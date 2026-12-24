@@ -43,11 +43,11 @@ stamp = re.search(r'"chalupa\.tech/mkfs-guard": "([0-9a-f]+)"', data["patch.json
 # comments, so that an `if curl`, a pipe or a $(...) counts too.
 code_lines = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
 assert len(re.findall(r"\bcurl\b", code_lines)) == 1, "a curl outside api() has no time limit"
-# The server below speaks HTTP/1.1 only, so it cannot show what curl does over HTTP/2.
+# The server below speaks HTTP/1.0, so it cannot show what curl does over HTTP/2.
 assert re.search(r"\bcurl\b[^\n]*--http1\.1", code_lines), "over HTTP/2 a timed-out try can keep its connection"
 limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time")}
-# curl starts no retry after retry-max-time, so a call ends at most one try later.
-call = limit["retry-max-time"] + limit["max-time"]
+# curl checks retry-max-time before the pause, so the last try starts at most a pause later.
+call = limit["retry-max-time"] + limit["retry-delay"] + limit["max-time"]
 assert (limit["retry"] + 1) * limit["max-time"] + limit["retry"] * limit["retry-delay"] <= call, "not every try fits"
 calls = len(re.findall(r'\bapi\s+["-]', code_lines))
 assert calls == 2 and calls * call <= job["activeDeadlineSeconds"] - 30, ("too long for the Job", calls, call)
@@ -69,7 +69,7 @@ class API(BaseHTTPRequestHandler):
             if silent:
                 s.silent[self.command] -= 1
             if s.every_other and len(s.seen) % 2 == 1:
-                silent = True  # one of two servers stays unreachable for the whole run
+                silent = True  # every other request is taken and never answered, for the whole run
         if silent:
             s.over.wait(30)  # never answers
             return
@@ -99,7 +99,7 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
     text = once(script, "sa=/var/run/secrets/kubernetes.io/serviceaccount", f"sa={d}")
     text = once(text, "https://kubernetes.default.svc", "http://127.0.0.1:%d" % server.server_port)
     text = once(text, "@/guard/patch.json", f"@{d}/patch.json")
-    text = once(text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1")  # the same shape, sooner
+    text = once(text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1")  # only the limits of one try are shortened
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     try:
         done = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60, env={**env, "TMPDIR": str(d)})

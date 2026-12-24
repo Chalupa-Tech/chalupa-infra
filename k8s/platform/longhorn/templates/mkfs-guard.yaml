@@ -34,16 +34,16 @@ data:
     ds=https://kubernetes.default.svc/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-csi-plugin
     auth="Authorization: Bearer $(cat $sa/token)"
     body="${TMPDIR:-/tmp}/daemonset.json"
-    # kubernetes.default.svc is one of the API servers, picked per connection, and curl waits
-    # for an unanswered one without end. So every try has a limit, and HTTP/1.1: a try that
-    # fails then closes its connection, where over HTTP/2 curl can keep it. A later try may
-    # reach another server but need not: with one of two unreachable, all seven tries of a
-    # call reach it about 1 time in 128, and that run fails. --retry-max-time also stops curl
-    # waiting out a long Retry-After, so both calls at their worst take 90s, inside
-    # activeDeadlineSeconds.
+    # kubernetes.default.svc is one of the API servers, picked per connection, and curl can
+    # wait on an unanswered one past the Job's deadline. So every try has a limit, and
+    # HTTP/1.1: a try that fails then closes its connection, where over HTTP/2 curl can keep
+    # it. A later try may reach another server but need not: with one of two unreachable,
+    # all seven tries of a call reach it about 1 time in 128, and that pod fails.
+    # --retry-max-time also stops curl waiting out a long Retry-After. Both calls at their
+    # worst take 88s of activeDeadlineSeconds, which also covers the pod's start.
     api() {
       curl -sSf --http1.1 --connect-timeout 3 --max-time 5 --retry 6 --retry-delay 1 \
-        --retry-max-time 40 --retry-all-errors --cacert $sa/ca.crt -H "$auth" -o "$body" "$@"
+        --retry-max-time 38 --retry-all-errors --cacert $sa/ca.crt -H "$auth" -o "$body" "$@"
     }
     api "$ds"
     if grep -q '"chalupa.tech/mkfs-guard": *"{{ $sum }}"' "$body"; then
