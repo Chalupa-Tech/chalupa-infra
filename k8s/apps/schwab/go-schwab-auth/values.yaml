@@ -6,6 +6,18 @@ image:
   # that moved the CronJob onto this image.
   tag: v0.8.6
 
+# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
+# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
+# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [site-dpi]
+
 vault:
   addr: "http://openbao.openbao.svc.cluster.local:8200"
 

@@ -760,6 +760,9 @@ if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then f
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'rig_reader'")" = 0 ] \
   || fail "rig_reader is a member of another role"
+[ "$(sql "SELECT string_agg(s, ',' ORDER BY s) FROM pg_roles, unnest(rolconfig) s WHERE rolname = 'rig_reader'")" \
+  = "default_transaction_read_only=on,idle_in_transaction_session_timeout=60s,statement_timeout=300s,temp_file_limit=8GB" ] \
+  || fail "rig_reader's settings are not the ones 016 and 050 give it"
 [ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "rig_reader cannot read the series"
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM orders" 2>&1)"; then fail "rig_reader can read orders"; fi
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM listing_snapshots_latest" 2>&1)"; then fail "rig_reader can read a _latest view"; fi

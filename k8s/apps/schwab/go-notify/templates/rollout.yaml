@@ -32,6 +32,10 @@ spec:
       labels:
         app: go-notify-subscriber
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       # go-notify calls neither the cluster API nor OpenBao: no token to mount.
       automountServiceAccountToken: false
       containers:

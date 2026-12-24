@@ -30,6 +30,10 @@ spec:
           labels:
             app: go-notify
         spec:
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           restartPolicy: Never
           # go-notify calls neither the cluster API nor OpenBao: no token to mount.
           automountServiceAccountToken: false

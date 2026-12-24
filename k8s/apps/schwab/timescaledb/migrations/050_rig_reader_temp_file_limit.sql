@@ -1,0 +1,11 @@
+-- A cap on the temp files a rig query may write to the database volume (platform phase 142).
+--
+-- On 2026-12-17 three rig queries spilled 21 GB of temp files in 32 minutes; nothing failed, and the
+-- volume's free space went from 44 GB to 41 GB. rig_reader had no limit, so one runaway statement could
+-- have filled the volume the database runs on (about 40 GB free on 2026-12-23).
+--
+-- temp_file_limit is the temp space one process may hold at one time, not a total over a run: a
+-- parallel query has the limit in each worker, and each of the role's 4 connections has its own.
+-- A statement that would pass it is cancelled. Only a superuser may set it, and the migrate Job
+-- connects as postgres. A role setting applies to connections opened after it: no restart or reload.
+ALTER ROLE rig_reader SET temp_file_limit = '8GB';

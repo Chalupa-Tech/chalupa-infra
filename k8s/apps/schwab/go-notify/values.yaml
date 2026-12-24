@@ -3,6 +3,18 @@
 schedule: "30 14 * * 1-5"
 timeZone: "America/Denver"
 
+# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
+# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
+# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [site-dpi]
+
 # The earnings message before the open (RUN_MODE=morning): after the event
 # collector's 06:30 and 07:00 New York sweeps, an hour before the open.
 morning:
