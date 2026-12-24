@@ -2,7 +2,8 @@
 # statements-live (market-data phase 42a): for each annual or quarterly report the feed puts on EVENTS, reads
 # the values it reported from the SEC and publishes them to EDGAR, for the statement tables, and to
 # EDGAR_LIVE, for whatever reacts to one. A process of its own from go-event-feed's image because the
-# largest company's file takes about 300 MiB to read; idle it holds next to nothing.
+# largest company's file takes about 300 MiB to read, and a joint report the files of every company in it;
+# idle it holds next to nothing.
 # Switched on once go-market-store's market-store-edgar runs: until then its messages would wait on EDGAR.
 apiVersion: apps/v1
 kind: Deployment
