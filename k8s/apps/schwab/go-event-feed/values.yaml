@@ -2,10 +2,22 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.15.1
+  tag: v0.17.0
 
 metrics:
   port: 9090
+
+# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
+# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
+# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [site-dpi]
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
@@ -95,18 +107,8 @@ headlineTagger:
     secretPath: "secret/data/schwab-ddowell/timescaledb/headline_tagger"
   # It holds one name per listed symbol (about 17,000) and ten messages at a time.
   goMemLimit: 100MiB
-  # The tagger saves one headline at a time, so each save costs a round trip to the database.
-  # From site-tpi that is about 21 ms (about 45 headlines a second); beside the database it is under 1 ms.
-  # Preferred, not required: with site-dpi full the tagger still runs, only slower to catch up.
-  affinity:
-    nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          preference:
-            matchExpressions:
-              - key: topology.kubernetes.io/zone
-                operator: In
-                values: [site-dpi]
+  # The tagger saves one headline at a time, so each save costs a round trip to the database:
+  # it is kept beside it by the chart's `affinity`.
   resources:
     requests:
       cpu: 10m
@@ -176,7 +178,6 @@ statementsHistory:
 statementsLive:
   enabled: false
   goMemLimit: 400MiB
-  affinity: {}
   resources:
     requests:
       cpu: 10m

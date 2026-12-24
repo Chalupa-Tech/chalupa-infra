@@ -109,6 +109,13 @@ spec:
         component: filings-history
     spec:
       restartPolicy: Never
+      # Beside NATS and TimescaleDB, as every pod of the chart is (../values.yaml `affinity`).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: topology.kubernetes.io/zone, operator: In, values: [site-dpi]}
       containers:
         - name: filings-history
           image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.9.0

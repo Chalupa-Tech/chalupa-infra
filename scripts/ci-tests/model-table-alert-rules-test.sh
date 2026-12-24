@@ -90,7 +90,7 @@ groups = [g for g in rule["spec"]["groups"] if g["name"] == "model-tables"]
 assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
-assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "PriceFetchFailed", "PriceRowsSkipped",
+assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "AssetTypesStale", "PriceFetchFailed", "PriceRowsSkipped",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
@@ -143,7 +143,9 @@ monthly = rig["rig-monthly"]
 assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
 assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
 assert "go-schwab-feed-asset-types" not in cronjobs("feed-new.yaml"), "a feed that does not know asset-types has its CronJob"
-assert not feed["go-schwab-feed-asset-types"].get("suspend"), "go-schwab-feed-asset-types is suspended"
+types = feed["go-schwab-feed-asset-types"]
+assert not types.get("suspend"), "go-schwab-feed-asset-types is suspended"
+assert (types["schedule"], types["timeZone"]) == ("15 20 * * *", "America/New_York"), "AssetTypesStale allows for a nightly run"
 load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
 assert feed["go-schwab-feed-prices-month-end"]["suspend"] is False, "the month-end load is suspended"
 # A run that starts as late as it may and then hangs must be gone, with its
@@ -169,10 +171,12 @@ assert values["listings"]["at"] == "21:00", "ListingDayMissing asks at 10 PM for
 
 am = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/templates/alertmanager-config.yaml")))
 cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
-muted = [m for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"] for m in i["target_matchers"]]
+muted = [m for i in cfg["inhibit_rules"] if {"alertname = MetricsPipelineStale", "cause = no-current-samples"} <= set(i["source_matchers"]) for m in i["target_matchers"]]
 for r in rules:
-    if "absent(" in r["expr"] or "vector(0)" in r["expr"]:
-        assert any(re.search(r"\b" + r["alert"] + r"\b", m) for m in muted), r["alert"] + " is not muted by MetricsPipelineStale"
+    if re.search(r"\babsent(_over_time)?\(", r["expr"]) or "vector(0)" in r["expr"]:
+        # As Alertmanager matches: the whole name, and only by =~.
+        names = [m.group(1) for m in (re.fullmatch(r'alertname =~ "(.*)"', t) for t in muted) if m]
+        assert any(re.fullmatch(n, r["alert"]) for n in names), r["alert"] + " is not muted by MetricsPipelineStale"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 

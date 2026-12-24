@@ -71,8 +71,8 @@ database:
 # The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
 # time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
 update:
-  # The first release with scripts/sharadar_load/daily.py.
-  tag: v0.19.0
+  # v0.19.1: the first whose loader gets past a nightly `metrics` pull.
+  tag: v0.19.1
   schedule: "0 5 * * *"
   deadline: 21600
   suspend: false

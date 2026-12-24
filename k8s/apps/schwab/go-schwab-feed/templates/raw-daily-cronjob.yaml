@@ -55,6 +55,10 @@ spec:
           labels:
             app: go-schwab-feed-raw-daily
         spec:
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           restartPolicy: Never
           containers:
             - name: raw-daily

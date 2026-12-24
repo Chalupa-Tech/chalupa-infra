@@ -174,8 +174,8 @@ spec:
           name: timescaledb-pricereader-secret
       # The ranking rig's database backend (namespace ranking-rig) reads the
       # price and listing tables and nothing else. Its SELECT grants and
-      # session settings are in migration 016, which also creates the role if
-      # this reconcile has not yet; no inRoles.
+      # session settings are in the migrations (016 first, which also creates the
+      # role if this reconcile has not yet; 050 caps temp files); no inRoles.
       - name: {{ .Values.database.rigReaderUser }}
         ensure: present
         login: true
