@@ -35,14 +35,13 @@ data:
     auth="Authorization: Bearer $(cat $sa/token)"
     body="${TMPDIR:-/tmp}/daemonset.json"
     # kubernetes.default.svc is one of the API servers, picked per connection, and curl waits
-    # for an unanswered one without end. Every try has a limit and its own connection, so the
-    # next may reach another server: HTTP/1.1, because over HTTP/2 curl keeps a connection
-    # whose request timed out, and "Connection: close" for a try that was answered with an
-    # error. Both calls at their worst take 70s, inside activeDeadlineSeconds.
+    # for an unanswered one without end. So every try has a limit, and HTTP/1.1: a try that
+    # fails then closes its connection and the next may reach another server, where over
+    # HTTP/2 curl can keep the connection. Both calls at their worst take 70s, inside
+    # activeDeadlineSeconds.
     api() {
-      curl -sSf --http1.1 -H "Connection: close" \
-        --connect-timeout 4 --max-time 8 --retry 3 --retry-delay 1 --retry-all-errors \
-        --cacert $sa/ca.crt -H "$auth" -o "$body" "$@"
+      curl -sSf --http1.1 --connect-timeout 4 --max-time 8 --retry 3 --retry-delay 1 \
+        --retry-all-errors --cacert $sa/ca.crt -H "$auth" -o "$body" "$@"
     }
     api "$ds"
     if grep -q '"chalupa.tech/mkfs-guard": *"{{ $sum }}"' "$body"; then

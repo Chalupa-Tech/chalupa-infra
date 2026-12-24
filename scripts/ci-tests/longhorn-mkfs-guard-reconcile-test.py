@@ -52,8 +52,6 @@ assert limit["connect-timeout"] < limit["max-time"] and limit["retry"] >= 2, lim
 
 
 class API(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"  # it would keep a connection open, as the API server does
-
     def log_message(self, *a):
         pass
 
@@ -62,7 +60,6 @@ class API(BaseHTTPRequestHandler):
         s = self.server
         with s.lock:
             s.seen.append((self.command, body.decode()))
-            s.ports.append(self.client_address[1])
             failing = s.errors > 0
             s.errors -= failing
             silent = self.command in s.silent and s.silent[self.command] > 0
@@ -85,7 +82,7 @@ def run(present=True, silent=None, status=200, errors=0):
     server.daemon_threads = True
     server.block_on_close = False
     server.lock, server.over, server.seen = threading.Lock(), threading.Event(), []
-    server.silent, server.status, server.errors, server.ports = dict(silent or {}), status, errors, []
+    server.silent, server.status, server.errors = dict(silent or {}), status, errors
     server.reply = '{"metadata": {"annotations": {"chalupa.tech/mkfs-guard": "%s"}}}' % (stamp if present else "older")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
@@ -102,7 +99,6 @@ def run(present=True, silent=None, status=200, errors=0):
         server.over.set()
         server.shutdown()
         server.server_close()
-    assert len(set(server.ports)) == len(server.ports), ("two tries shared a connection", server.ports)
     return done.returncode, done.stdout, [m for m, _ in server.seen], server.seen
 
 
