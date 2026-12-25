@@ -3,6 +3,8 @@
 For an order you did not place, or a break-in on any machine that can read the Schwab login.
 Work from the top. Everything in steps 1 and 3 works from a phone.
 
+Two things can tell you of an order: our Discord message, which is silent while home is down, and Schwab's own order alerts, which are not. Keep Schwab's on.
+
 What was stolen is the app's login, not your Schwab password.
 It can read the account and place orders until it ends: 7 days after it was made, unless something below ends it sooner.
 The app's key and secret cannot be changed, so the login itself has to die.
