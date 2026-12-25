@@ -1,0 +1,34 @@
+# The Discord webhooks Alertmanager posts to, one file each under
+# /etc/vm/secrets/alertmanager-discord-webhooks/ (values.yaml `secrets`,
+# read by `webhook_url_file` in alertmanager-config.yaml). Alertmanager reads
+# the file at each send, so a replaced webhook needs no restart.
+#
+# The vault's webhook_info is not here: no info alert is sent to Discord.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-discord-webhooks
+  annotations:
+    # Before Alertmanager, which mounts the Secret.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: alertmanager-discord-webhooks
+    creationPolicy: Owner
+  data:
+    - secretKey: warning
+      remoteRef:
+        key: secret/data/observability/discord
+        property: webhook_warning
+    - secretKey: error
+      remoteRef:
+        key: secret/data/observability/discord
+        property: webhook_error
+    - secretKey: critical
+      remoteRef:
+        key: secret/data/observability/discord
+        property: webhook_critical

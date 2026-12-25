@@ -369,10 +369,13 @@ victoria-metrics-k8s-stack:
     enabled: true
     spec:
       configSecret: vmalertmanager-config
+      # The Discord webhooks, as files (templates/alertmanager-discord-webhooks.yaml).
+      secrets:
+        - alertmanager-discord-webhooks
       replicaCount: 1
-      # The whole alert path at one site, with vmagent, vmalert and the Discord
-      # relay: on 2026-12-23 Alertmanager was on tpi1 and the relay on dpi3, and
-      # the tunnel that failed was the one between them, so nothing was sent.
+      # The whole alert path at one site, with vmagent and vmalert: on
+      # 2026-12-23 Alertmanager was on tpi1 and the Discord relay it then used
+      # on dpi3, and the tunnel between them failed, so nothing was sent.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -390,6 +393,44 @@ victoria-metrics-k8s-stack:
           memory: 32Mi
         limits:
           memory: 128Mi
+    # The text of a Discord message (templates/alertmanager-config.yaml). A
+    # message is one group, so one alertname. Discord's embed has no link
+    # field here, so the link is the first line of the text, where cutting a
+    # long message cannot lose it. vmalert's link holds characters a link in
+    # message text cannot, so they are escaped.
+    # scripts/ci-tests/alertmanager-discord-test.sh renders these.
+    templateFiles:
+      discord.tmpl: |
+        {{ define "discord.chalupa.emoji" -}}
+        {{ if eq . "critical" }}:fire:{{ else if eq . "error" }}:x:{{ else if eq . "warning" }}:warning:{{ else }}:grey_question:{{ end }}
+        {{- end }}
+
+        {{ define "discord.chalupa.content" -}}
+        Firing: {{ len .Alerts.Firing }}  |  Resolved: {{ len .Alerts.Resolved }}
+        {{- end }}
+
+        {{ define "discord.chalupa.title" -}}
+        {{ if .Alerts.Firing -}}
+        {{ with index .Alerts.Firing 0 }}{{ template "discord.chalupa.emoji" .Labels.severity }} {{ or .Annotations.summary .Labels.alertname }}{{ end }}
+        {{- else -}}
+        {{ with index .Alerts.Resolved 0 }}:white_check_mark: {{ or .Annotations.summary .Labels.alertname }}{{ end }}
+        {{- end }}
+        {{- end }}
+
+        {{ define "discord.chalupa.message" -}}
+        {{ with (index .Alerts 0).GeneratorURL -}}
+        [Query in Grafana]({{ . | reReplaceAll "\"" "%22" | reReplaceAll "[{]" "%7B" | reReplaceAll "[}]" "%7D" | reReplaceAll " " "%20" }})
+        {{ end -}}
+        {{ range .Alerts.Firing -}}
+        ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{ if and .Alerts.Firing .Alerts.Resolved -}}
+        :white_check_mark: Resolved
+        {{ end -}}
+        {{ range .Alerts.Resolved -}}
+        ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{- end }}
 
   ## VMAgent — scrapes targets and forwards to VMSingle
   vmagent:
@@ -426,12 +467,12 @@ victoria-metrics-k8s-stack:
                     values: [site-dpi]
       extraArgs:
         external.url: "https://grafana.chalupatech.com"
-        # The link on an alert. Discord refuses a message whose link is over
-        # 2048 characters, and alertmanager-discord still answers 200, so
-        # Alertmanager counts it sent and the message is lost (alert-triage
-        # phase-27: CronJobFailed, OptionRunMissingOrShort and ListingDayMissing
-        # were over). The chart's link carries the whole query; a query that
-        # would not fit links to the alert's own history instead. The outer
+        # The link on an alert. It is part of the Discord message's text, which
+        # is cut at 4096 characters, and a browser or Discord may not follow a
+        # very long one (alert-triage phase-27: CronJobFailed,
+        # OptionRunMissingOrShort and ListingDayMissing were over 2048). The
+        # chart's link carries the whole query; a query that would not fit
+        # links to the alert's own history instead. The outer
         # braces are for the chart, which runs these values through `tpl`.
         # scripts/ci-tests/alert-link-test.sh runs this template.
         external.alert.source: '{{`explore?left={"datasource":"VictoriaMetrics","queries":[{"expr":{{ $q := .Expr|jsonEscape|queryEscape }}{{ if lt (len $q) 1600 }}{{ $q }}{{ else }}{{ printf "ALERTS{alertname=%q}" .Labels.alertname|jsonEscape|queryEscape }}{{ end }},"refId":"A"}],"range":{"from":"{{ .ActiveAt.UnixMilli }}","to":"now"}}`}}'
@@ -447,6 +488,12 @@ victoria-metrics-k8s-stack:
       KubeJobNotCompleted:
         create: false
       KubeStatefulSetUpdateNotRolledOut:
+        create: false
+      # Replaced by DiscordNotificationsFailing (alert-triage phase-28): these
+      # fire on one burst of Discord's rate limit, which the next send repairs.
+      AlertmanagerFailedToSendAlerts:
+        create: false
+      AlertmanagerClusterFailedToSendAlerts:
         create: false
 
       vmoperator: false

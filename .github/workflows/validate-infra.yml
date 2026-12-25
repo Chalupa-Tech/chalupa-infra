@@ -146,6 +146,7 @@ jobs:
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/job-alert-rules*'
               - 'scripts/ci-tests/alert-link-test.sh'
+              - 'scripts/ci-tests/alertmanager-discord-test.sh'
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
@@ -543,6 +544,23 @@ jobs:
           echo "${PROMETHEUS_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/promtool"
           echo "PROMTOOL=$RUNNER_TEMP/$name/promtool" >> "$GITHUB_ENV"
+
+      # The version the cluster's Alertmanager runs.
+      - name: Install amtool
+        run: |
+          set -euo pipefail
+          name="alertmanager-0.28.1.linux-amd64"
+          url="https://github.com/prometheus/alertmanager/releases/download"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" "$url/v0.28.1/$name.tar.gz"
+          echo "5ac7ab5e4b8ee5ce4d8fb0988f9cb275efcc3f181b4b408179fafee121693311  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/amtool"
+          echo "AMTOOL=$RUNNER_TEMP/$name/amtool" >> "$GITHUB_ENV"
+
+      # Same job (its name is a status check): alert-triage phase-28.
+      - name: Test Alertmanager's Discord receivers
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/alertmanager-discord-test.sh
 
       - name: Test the nats-consumers alert rules
         run: |

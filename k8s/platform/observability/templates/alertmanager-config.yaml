@@ -22,6 +22,11 @@ stringData:
             - alertname =~ "KubeDaemonSet.*"
             - daemonset =~ "svclb-traefik-.*"
           receiver: "null"
+        # No info alert is sent to Discord. Above the routes below, which
+        # would otherwise take one (CronJobFailed has an info severity).
+        - matchers:
+            - severity = info
+          receiver: "null"
         # The paper-trader reconcile alerts are grouped per book and
         # kind with a short wait, so a second book's first firing alert
         # opens its own group and is sent within a minute, rather than
@@ -61,9 +66,6 @@ stringData:
         - matchers:
             - severity = error
           receiver: discord-error
-        - matchers:
-            - severity = info
-          receiver: discord-info
 
     inhibit_rules:
       # Site-wide outage suppresses per-node NodeDown/NodeNotReady alerts —
@@ -109,28 +111,48 @@ stringData:
         equal: ['namespace']
 
     receivers:
+      # Alertmanager's own Discord receiver (alert-triage phase-28): a message
+      # Discord refuses counts in alertmanager_notifications_failed_total and
+      # is sent again at the group's next interval, and a long one is cut to
+      # Discord's limits. The message's text is discord.tmpl (values.yaml).
       - name: "null"
-      - name: discord-info
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/info"
-            send_resolved: true
       - name: discord-warning
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/warning"
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/warning
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.message" . }}`}}'
             send_resolved: true
       - name: discord-job-warning
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/warning"
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/warning
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.message" . }}`}}'
             send_resolved: false
       - name: discord-job-error
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/error"
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/error
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.message" . }}`}}'
             send_resolved: false
       - name: discord-error
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/error"
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/error
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.message" . }}`}}'
             send_resolved: true
       - name: discord-critical
-        webhook_configs:
-          - url: "http://alertmanager-discord.observability.svc:8080/critical"
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/critical
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.message" . }}`}}'
             send_resolved: true
