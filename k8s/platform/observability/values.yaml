@@ -369,9 +369,9 @@ victoria-metrics-k8s-stack:
     enabled: true
     spec:
       configSecret: vmalertmanager-config
-      # The Discord webhooks, as files (templates/alertmanager-discord-webhooks.yaml).
+      # The Discord webhooks, as files (templates/alertmanager-discord-config.yaml).
       secrets:
-        - alertmanager-discord-webhooks
+        - alertmanager-discord-config
       replicaCount: 1
       # The whole alert path at one site, with vmagent and vmalert: on
       # 2026-12-23 Alertmanager was on tpi1 and the Discord relay it then used

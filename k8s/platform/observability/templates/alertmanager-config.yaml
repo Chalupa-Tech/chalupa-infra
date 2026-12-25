@@ -113,12 +113,13 @@ stringData:
     receivers:
       # Alertmanager's own Discord receiver (alert-triage phase-28): a message
       # Discord refuses counts in alertmanager_notifications_failed_total and
-      # is sent again at the group's next interval, and a long one is cut to
+      # is sent again at the group's next interval while its alert still
+      # fires (one that ends first is not sent), and a long one is cut to
       # Discord's limits. The message's text is discord.tmpl (values.yaml).
       - name: "null"
       - name: discord-warning
         discord_configs:
-          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/warning
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/warning
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
@@ -126,7 +127,7 @@ stringData:
             send_resolved: true
       - name: discord-job-warning
         discord_configs:
-          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/warning
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/warning
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
@@ -134,7 +135,7 @@ stringData:
             send_resolved: false
       - name: discord-job-error
         discord_configs:
-          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/error
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/error
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
@@ -142,7 +143,7 @@ stringData:
             send_resolved: false
       - name: discord-error
         discord_configs:
-          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/error
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/error
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
@@ -150,7 +151,7 @@ stringData:
             send_resolved: true
       - name: discord-critical
         discord_configs:
-          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-webhooks/critical
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/critical
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'

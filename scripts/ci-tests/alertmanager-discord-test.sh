@@ -22,7 +22,7 @@ command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 mkdir -p "$work/chart/templates"
 printf 'apiVersion: v2\nname: rules\nversion: 0.0.0\n' >"$work/chart/Chart.yaml"
 cp "$obs/templates/alertmanager-config.yaml" "$obs/templates/alert-rules.yaml" \
-  "$obs/templates/alertmanager-discord-webhooks.yaml" "$work/chart/templates/"
+  "$obs/templates/alertmanager-discord-config.yaml" "$work/chart/templates/"
 helm template rules "$work/chart" >"$work/render.yaml"
 
 OBS="$obs" WORK="$work" python3 -I - <<'PY' || fail "the rendered config"
@@ -36,8 +36,12 @@ stack = yaml.safe_load(open(f"{obs}/values.yaml"))["victoria-metrics-k8s-stack"]
 
 secret = external["spec"]["target"]["name"]
 assert secret in stack["alertmanager"]["spec"]["secrets"], "Alertmanager does not mount the webhooks"
-keys = {d["secretKey"]: d["remoteRef"]["property"] for d in external["spec"]["data"]}
-assert keys == {k: f"webhook_{k}" for k in ("warning", "error", "critical")}, keys
+# Each file the receivers read holds the vault's webhook of its channel.
+properties = {d["secretKey"]: d["remoteRef"]["property"] for d in external["spec"]["data"]}
+templated = external["spec"]["target"]["template"]["data"]
+for channel in ("warning", "error", "critical"):
+    assert templated[channel] == "{{ .webhook_%s }}" % channel, (channel, templated.get(channel))
+    assert properties[f"webhook_{channel}"] == f"webhook_{channel}", channel
 # Each receiver's channel, and whether it says that an alert has ended.
 want = {
     "discord-warning": ("warning", True),
@@ -145,6 +149,7 @@ expect resolved title ':white_check_mark: A node is down'
 expect resolved message "[Query in Grafana]($link)
 \`\`\`No description provided\`\`\`"
 
+# A sample a minute, as Alertmanager is scraped.
 cat >"$work/test.yaml" <<'YAML'
 rule_files: [rules.yaml]
 evaluation_interval: 1m
@@ -153,21 +158,41 @@ tests:
   - interval: 1m
     input_series:
       - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
-        values: '0x10 3x50'
+        values: '0x14 30x120'
     alert_rule_test:
-      - {eval_time: 20m, alertname: DiscordNotificationsFailing, exp_alerts: []}
-      - {eval_time: 40m, alertname: DiscordNotificationsFailing, exp_alerts: []}
-  # Refused at every send, 5 minutes apart.
-  - interval: 5m
+      - {eval_time: 30m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+      - {eval_time: 70m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+  # Two bursts in an hour.
+  - interval: 1m
     input_series:
       - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
-        values: '0+1x12'
+        values: '0x14 3x29 6x60'
+    alert_rule_test:
+      - {eval_time: 60m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+  # Refused at every send, 5 minutes apart.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
+        values: '0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13x4 14x4 15x4 16x4 17x4 18x4 19x4 20x4 21x4 22x4 23x4 24x10'
     alert_rule_test:
       - {eval_time: 15m, alertname: DiscordNotificationsFailing, exp_alerts: []}
-      - eval_time: 30m
-        alertname: DiscordNotificationsFailing
-        exp_alerts:
-          - exp_labels: {severity: critical, integration: discord}
+      - {eval_time: 40m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
+      - {eval_time: 100m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
+  # Short alerts, one refusal each, 12 minutes apart.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
+        values: '0x11 1x11 2x11 3x11 4x11 5x11 6x11 7x11 8x10'
+    alert_rule_test:
+      - {eval_time: 65m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
+  # It ends once the refusals do.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
+        values: '0x4 1x4 2x4 3x4 4x4 5x4 6x4 7x4 8x100'
+    alert_rule_test:
+      - {eval_time: 40m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
+      - {eval_time: 120m, alertname: DiscordNotificationsFailing, exp_alerts: []}
 YAML
 "$promtool" check rules "$work/rules.yaml" >/dev/null
 "$promtool" test rules "$work/test.yaml"
