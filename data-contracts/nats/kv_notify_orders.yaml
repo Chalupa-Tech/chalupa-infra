@@ -1,0 +1,55 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_notify_orders
+name: KV_NOTIFY_ORDERS
+version: 1.0.0
+status: proposed
+domain: account-history
+description:
+  purpose: "The key-value bucket NOTIFY_ORDERS, in which go-notify records which orders of the live account it has told the operator about (notifications phase 5)."
+  usage: "Read and written by go-notify's order alerts for each order list: one key per registration, value the ids told, and for an order still open a short description and its entry time."
+  limitations: "Not a history of orders: order_status_history is. Deleting the key makes go-notify list the last 7 days again."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_NOTIFY_ORDERS
+schema:
+  - name: <registration>
+    physicalName: "*"
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.NOTIFY_ORDERS.<key>
+    description: "One key per Schwab registration, with what was told of its orders."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; go-notify drops a finished order from the value 30 days after telling it" }
+customProperties:
+  - property: replaceability
+    value: operational # lost, the last 7 days are listed again and nothing else is missing
+  - property: producer
+    value: "go-notify subscriber, OrderWatcher.save (internal/nats/orders.go)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "go-notify subscriber, OrderWatcher.load (internal/nats/orders.go)"
+  - property: clock
+    value: { event: "the order list's envelope time, inside the value", receipt: "the entry's own time" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/orders.go)", live: unknown }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "30d after an order is told" }, { tier: deleted, after: "30d after an order is told" }]
+  - property: quality
+    value: { completeness: "an order is recorded only after Discord accepted its message", timeliness: none, uniqueness: "one value per key, written over the revision it was read at", validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "go_notify_orders_told_through_timestamp_seconds", alert: "OrdersNotTold" }
+  - property: alerts
+    value:
+      - "OrdersNotTold, OrderMessageUnsent (alert-rules.yaml)"
+  - property: sensitivity
+    value: personal financial
+  - property: measure
+    value: { kind: nats-stream, target: KV_NOTIFY_ORDERS }

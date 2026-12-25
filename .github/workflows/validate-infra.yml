@@ -150,6 +150,7 @@ jobs:
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
               - 'scripts/ci-tests/option-run-alert-rules*'
+              - 'scripts/ci-tests/order-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/longhorn-space-alert*'
@@ -559,6 +560,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/option-run-alert-rules-test.sh
+
+      # Same job (its name is a status check): notifications phase 5.
+      - name: Test the order alert rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/order-alert-rules-test.sh
 
       # Same job (its name is a status check): paper-trading-realism phase-20.
       - name: Test the paper-trader-reconcile alert rules

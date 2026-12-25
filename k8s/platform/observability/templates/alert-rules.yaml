@@ -1515,6 +1515,57 @@ spec:
             summary: "The 3:45 PM option run is missing or short"
             description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
+    # ── Order alerts of the live account (notifications phase 5) ──────
+    # go-notify tells every order on the account. These say, by another route,
+    # that it cannot: silence there must not pass for "no orders". They name
+    # no order.
+    # go-schwab-feed polls every 5 minutes, day and night, so 15 minutes is
+    # three missed polls. Basis (our measurement, VictoriaMetrics, 2026-12-24):
+    # over the 14 days this series was held, its age was above 900 s for 62
+    # minutes in all.
+    # last_over_time carries a value over a pod's replacement, whose own series
+    # starts with its first poll or first snapshot. Neither side of an `or`
+    # has labels, so an alert goes on as one when the series ends.
+    # Tests: scripts/ci-tests/order-alert-rules-test.sh.
+    - name: live-orders
+      rules:
+        - alert: OrdersNotPolled
+          expr: |
+            time() - min(max by (registration) (last_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m]))) > 900
+            or max(absent_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m]))
+          for: 1m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The account's orders have not been read for 15 minutes"
+            description: "go-schwab-feed has published no order list for 15 minutes, so an order placed now raises no message: look at the account at Schwab. Then check the go-schwab-feed log for 'order fetch failed' and 'orders publish failed', and the Schwab login. An answer of 3,000 orders or more is refused as possibly cut short, and shows here too. Orders placed meanwhile are told once polling works again, if that is within 7 days."
+
+        # Measured against the last poll, so a stopped feed fires only the
+        # alert above.
+        - alert: OrdersNotTold
+          expr: |
+            min(max by (registration) (last_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m])))
+              - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))) > 900
+            or max(absent_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))
+          for: 1m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "go-notify is not reading the account's orders"
+            description: "The feed publishes order lists and go-notify has handled none of the last 15 minutes, so an order placed now raises no message: look at the account at Schwab. Check that the go-notify-subscriber pod runs, its log for 'order snapshot refused' and 'orders not all told', and the durable go-notify-orders on stream SCHWAB_MARKET. Orders placed meanwhile are told once it reads again, if that is within 7 days."
+
+        - alert: OrderMessageUnsent
+          expr: max(max_over_time(go_notify_orders_unsent[2m])) == 1
+          for: 5m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "There is an order go-notify could not tell you about"
+            description: "An order on the account was seen and Discord has not accepted the message for 5 minutes: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': status 404 or 401 means the channel's webhook is gone (property orders_webhook_url of schwab-ddowell/discord in OpenBao, then restart the subscriber)."
+
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:

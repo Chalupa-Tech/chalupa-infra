@@ -70,6 +70,7 @@ customProperties:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
       - "go-market-store durable market-store-options (internal/consumer/options.go:66)"
       - "go-market-store durable market-store-account (internal/consumer/account.go:73)"
+      - "go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5)"
       - "go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813)"
       - "go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97)"
   - property: clock
@@ -89,6 +90,7 @@ customProperties:
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml)"
+      - "OrdersNotPolled, OrdersNotTold, OrderMessageUnsent on market.orders and go-notify-orders (alert-rules.yaml)"
       - "NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml)"
   - property: sensitivity
     value: personal financial # the stream also carries public market data; account, orders and transactions set the level
