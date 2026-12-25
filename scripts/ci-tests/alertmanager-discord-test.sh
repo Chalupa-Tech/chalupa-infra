@@ -116,12 +116,13 @@ WORK="$work" python3 -I - <<'PY'
 import json, os
 link = ('https://grafana.chalupatech.com/explore?left={"datasource":"VictoriaMetrics",'
         '"queries":[{"expr":"up+%3D%3D+0","refId":"A"}],"range":{"from":"1","to":"now"}}')
-def alert(status, severity, text):
+def alert(status, severity, text, summary="A node is down"):
     return {"status": status, "labels": {"alertname": "NodeDown", "severity": severity},
-            "annotations": {"summary": "A node is down", **({"description": text} if text else {})},
+            "annotations": {"summary": summary, **({"description": text} if text else {})},
             "generatorURL": link}
 for name, alerts in {
-    "mixed": [alert("firing", "critical", "dpi1 is down"), alert("resolved", "critical", "dpi2 is down")],
+    "mixed": [alert("firing", "critical", "not ready", "dpi1 is down"),
+              alert("resolved", "critical", "not ready", "dpi2 is down")],
     "resolved": [alert("resolved", "warning", "")],
 }.items():
     json.dump({"status": alerts[0]["status"], "alerts": alerts},
@@ -139,11 +140,13 @@ $3"
 }
 link='https://grafana.chalupatech.com/explore?left=%7B%22datasource%22:%22VictoriaMetrics%22,%22queries%22:[%7B%22expr%22:%22up+%3D%3D+0%22,%22refId%22:%22A%22%7D],%22range%22:%7B%22from%22:%221%22,%22to%22:%22now%22%7D%7D'
 expect mixed content 'Firing: 1  |  Resolved: 1'
-expect mixed title ':fire: A node is down'
+expect mixed title ':fire: dpi1 is down'
 expect mixed message "[Query in Grafana]($link)
-\`\`\`dpi1 is down\`\`\`
+**dpi1 is down**
+\`\`\`not ready\`\`\`
 :white_check_mark: Resolved
-\`\`\`dpi2 is down\`\`\`"
+**dpi2 is down**
+\`\`\`not ready\`\`\`"
 expect resolved content 'Firing: 0  |  Resolved: 1'
 expect resolved title ':white_check_mark: A node is down'
 expect resolved message "[Query in Grafana]($link)
@@ -193,6 +196,13 @@ tests:
     alert_rule_test:
       - {eval_time: 40m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
       - {eval_time: 120m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+  # Three within an hour, at minutes 6, 26 and 64: across the clock's tens.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="other"}'
+        values: '0x5 1x19 2x37 3x60'
+    alert_rule_test:
+      - {eval_time: 71m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
 YAML
 "$promtool" check rules "$work/rules.yaml" >/dev/null
 "$promtool" test rules "$work/test.yaml"

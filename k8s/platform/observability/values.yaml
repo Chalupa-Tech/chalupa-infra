@@ -397,7 +397,8 @@ victoria-metrics-k8s-stack:
     # message is one group, so one alertname. Discord's embed has no link
     # field here, so the link is the first line of the text, where cutting a
     # long message cannot lose it. vmalert's link holds characters a link in
-    # message text cannot, so they are escaped.
+    # message text cannot, so they are escaped. With more than one alert, each
+    # has its own summary, which names what it is about.
     # scripts/ci-tests/alertmanager-discord-test.sh renders these.
     templateFiles:
       discord.tmpl: |
@@ -422,12 +423,18 @@ victoria-metrics-k8s-stack:
         [Query in Grafana]({{ . | reReplaceAll "\"" "%22" | reReplaceAll "[{]" "%7B" | reReplaceAll "[}]" "%7D" | reReplaceAll " " "%20" }})
         {{ end -}}
         {{ range .Alerts.Firing -}}
+        {{ if gt (len $.Alerts) 1 -}}
+        **{{ or .Annotations.summary .Labels.alertname }}**
+        {{ end -}}
         ```{{ or .Annotations.description "No description provided" }}```
         {{ end -}}
         {{ if and .Alerts.Firing .Alerts.Resolved -}}
         :white_check_mark: Resolved
         {{ end -}}
         {{ range .Alerts.Resolved -}}
+        {{ if gt (len $.Alerts) 1 -}}
+        **{{ or .Annotations.summary .Labels.alertname }}**
+        {{ end -}}
         ```{{ or .Annotations.description "No description provided" }}```
         {{ end -}}
         {{- end }}
