@@ -4,7 +4,9 @@
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
--- Every rule is made again under its name in this one transaction, so a second run ends the same.
+-- Every rule is made again under its name in this one transaction, so a second run ends the same. A lost ledger over rows of
+-- `invariants` or `pulls` stops at 039, whose narrower list they break: 039 is applied and cannot be edited, so record it in
+-- migrations.schema_migrations by hand and run again.
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE derived.sharadar_checks DROP CONSTRAINT IF EXISTS sharadar_checks_words;
 -- squawk-ignore constraint-missing-not-valid
