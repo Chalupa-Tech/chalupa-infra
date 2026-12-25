@@ -3597,6 +3597,11 @@ for run in first second; do
     || fail "053, $run run: the feeder has $(rows051 2050229), the partnership $(rows051 2030772)"
 done
 
+echo "== the check's login reads who holds a report, and not the counts (054)"
+[ "$(sql "SELECT has_column_privilege('pricereader', 'statement_filing_counts', 'cik', 'SELECT') AND has_column_privilege('pricereader', 'statement_filing_counts', 'accession', 'SELECT')
+  AND NOT has_column_privilege('pricereader', 'statement_filing_counts', 'facts', 'SELECT') AND NOT has_table_privilege('pricereader', 'statement_filing_counts', 'INSERT, UPDATE, DELETE')")" = t ] \
+  || fail "054: pricereader's rights on statement_filing_counts"
+
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
   table="$(basename "$f" .yaml)"

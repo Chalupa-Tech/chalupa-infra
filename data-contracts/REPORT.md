@@ -103,7 +103,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [statement_facts](#timescaledb-market-public-statement-facts) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | not alerted |
 | [statement_fetch_counts](#timescaledb-market-public-statement-fetch-counts) | timescaledb | irreplaceable | 5,783 | - | 688 KiB | - | unlimited | - | - | 2 | alerted |
 | [statement_fetches](#timescaledb-market-public-statement-fetches) | timescaledb | irreplaceable | 1 | - | 48 KiB | - | unlimited | - | - | 2 | alerted |
-| [statement_filing_counts](#timescaledb-market-public-statement-filing-counts) | timescaledb | irreplaceable | 242,728 | - | 33 MiB | - | unlimited | - | - | 1 | alerted |
+| [statement_filing_counts](#timescaledb-market-public-statement-filing-counts) | timescaledb | irreplaceable | 242,728 | - | 33 MiB | - | unlimited | - | - | 2 | alerted |
 | [statement_submissions](#timescaledb-market-public-statement-submissions) | timescaledb | irreplaceable | ~233,978 | - | 134 MiB | - | unlimited | - | - | 1 | alerted |
 | [statement_values](#timescaledb-market-public-statement-values) | timescaledb | irreplaceable | ~69,588,792 | not read | 4.1 GiB | not read | unlimited | - | - | 2 | alerted |
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | withheld | withheld | 72 KiB | withheld | unlimited | - | - | 1 | not alerted |
@@ -4228,7 +4228,7 @@ Limitations: Created by migration 047_statement_values.sql. Counts only.
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load, started by hand) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | go-market-store itself (internal/store/edgar.go); no other |
+| Readers | go-market-store itself (internal/store/edgar.go); no other; go-event-feed statements-check, as pricereader: cik and accession only (internal/statements/db.go) |
 | Clock | event: none, receipt: the fetch's received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |

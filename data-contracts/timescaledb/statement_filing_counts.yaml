@@ -40,6 +40,7 @@ customProperties:
   - property: readers
     value:
       - go-market-store itself (internal/store/edgar.go); no other
+      - go-event-feed statements-check, as pricereader: cik and accession only (internal/statements/db.go)
   - property: clock
     value: { event: "none", receipt: "the fetch's received_at" }
   - property: policy
