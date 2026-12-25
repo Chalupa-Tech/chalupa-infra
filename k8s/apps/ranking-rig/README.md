@@ -56,6 +56,8 @@ The one ledger that counts is in the namespace `sharadar` (`k8s/apps/sharadar/jo
 `scripts/ci-tests/rig-ledger-test.py` fails a pull request after which both charts, or neither, render `counted`.
 It reads the charts, not the cluster: a Job keeps the setting it was made with, so let every Job end before the setting changes.
 A ledger is marked with one role for good, so a change of `ledger` needs a new `storage.chainSuffix` and `rig_job.py init-ledger` with it.
+**Do not revert the change that made it `uncounted`** once the ledger in `sharadar` is initialized: a revert brings back `counted`, the `-2` directories and no test, and the old chain's own mark still says `counted`, so both ledgers would count.
+To undo something else in that change, change it forward and keep `uncounted` and `-3`.
 
 ## The weekly price check (data-estate phase 3zn)
 

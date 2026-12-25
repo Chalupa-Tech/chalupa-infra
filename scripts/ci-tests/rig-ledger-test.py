@@ -9,7 +9,7 @@ with none, no counted trial can run.
 This renders both charts. A container named `rig` runs the rig on a ledger (the
 name rig_job.py requires); the charts' other containers of the same image load
 or check data and have no ledger. So every `rig` container must name one role in
-plain text, no other container may name one, and no container takes settings whole
+plain text, rig-task's must have its roots on a claim it mounts, no other container may name one, and no container takes settings whole
 (`envFrom`), where a role would go unseen.
 It reads what the charts say, not what the cluster runs.
 Needs helm and python3 with PyYAML. No cluster, no network.
@@ -40,17 +40,28 @@ def manifests(chart, *settings):
     return [d for d in yaml.safe_load_all(out.stdout) if d]
 
 
-def containers(node):
-    """Every container in a manifest, whatever kind holds it."""
+def pods(node):
+    """Every pod in a manifest, whatever kind holds it."""
     if isinstance(node, dict):
-        for key, value in node.items():
-            if key in ("containers", "initContainers", "ephemeralContainers"):
-                yield from value or []
-            else:
-                yield from containers(value)
+        if isinstance(node.get("containers"), list):
+            yield node
+        for value in node.values():
+            yield from pods(value)
     elif isinstance(node, list):
         for value in node:
-            yield from containers(value)
+            yield from pods(value)
+
+
+def containers(doc):
+    """[(pod, list it is in, container)] of a manifest."""
+    return [(pod, key, c) for pod in pods(doc) for key in ("containers", "initContainers", "ephemeralContainers") for c in pod.get(key) or []]
+
+
+def on_a_volume(pod, container, values):
+    """Whether the four roots are in directories of one claim that the container mounts."""
+    claims = {v["name"] for v in pod.get("volumes") or [] if "persistentVolumeClaim" in v}
+    mounted = [m["mountPath"] for m in container.get("volumeMounts") or [] if m["name"] in claims]
+    return {os.path.dirname(values[root] or "") for root in ROOTS} == set(mounted)
 
 
 def ledgers(docs):
@@ -58,20 +69,23 @@ def ledgers(docs):
     found = []
     for doc in docs:
         where = (doc["kind"], doc["metadata"]["name"])
-        for container in containers(doc):
+        for pod, key, container in containers(doc):
             if container.get("envFrom"):   # its names are not in the chart, so a role in it would go unseen
                 raise ValueError(f"{where}: the container {container['name']} takes settings by envFrom")
             env = container.get("env") or []
             names = [e["name"] for e in env if e["name"].startswith("CHALUPA_RIG_")]
-            if container["name"] != "rig":
-                if names:
-                    raise ValueError(f"{where}: the container {container['name']} has {names}, and only `rig` runs on a ledger")
+            if key != "containers" or container["name"] != "rig":   # rig_job.py looks for `rig` there only
+                if names or container["name"] == "rig":
+                    raise ValueError(f"{where}: {container['name']} in {key} has {names}, and only a pod's main container `rig` runs on a ledger")
                 continue
             if sorted(names) != sorted((ROLE, *ROOTS)):
                 raise ValueError(f"{where}: `rig` needs its role and four roots, once each, not {names}")
             values = {e["name"]: e.get("value") for e in env if e["name"] in names}
             if values[ROLE] not in ("counted", "uncounted"):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
+            # The daily and weekly checks read the database only and mount no volume.
+            if where == ("CronJob", "rig-task") and not on_a_volume(pod, container, values):
+                raise ValueError(f"{where}: its four roots are not on a claim it mounts")
             found.append((*where, values))
     return found
 
@@ -147,6 +161,19 @@ class RigLedger(unittest.TestCase):
         def renamed(docs):
             rig_task(docs)["containers"][0].update(name="main", env=[])
 
+        def first_only(docs):
+            pod = rig_task(docs)
+            pod["initContainers"], pod["containers"] = pod["containers"], [{"name": "other"}]
+
+        def no_volume(docs):
+            rig = rig_task(docs)["containers"][0]
+            rig["volumeMounts"] = [m for m in rig["volumeMounts"] if m["mountPath"] != "/rig"]
+
+        def empty_volume(docs):
+            for volume in rig_task(docs)["volumes"]:
+                if volume.pop("persistentVolumeClaim", None):
+                    volume["emptyDir"] = {}
+
         def whole_config_map(docs):
             renamed(docs)
             rig_task(docs)["containers"][0]["envFrom"] = [{"configMapRef": {"name": "x"}}]
@@ -154,7 +181,8 @@ class RigLedger(unittest.TestCase):
         def whole_config_map_beside(docs):
             rig_task(docs)["containers"].append({"name": "sidecar", "envFrom": [{"configMapRef": {"name": "x"}}]})
         for chart in CHARTS:
-            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, renamed, whole_config_map, whole_config_map_beside):
+            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, renamed, first_only, no_volume, empty_volume,
+                           whole_config_map, whole_config_map_beside):
                 with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
                     self.changed(chart, change)
 
