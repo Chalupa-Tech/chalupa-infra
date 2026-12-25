@@ -88,7 +88,7 @@ orders:
   # one. Set enabled only once the property exists: a missing one fails the
   # ExternalSecret. While false, order alerts go to the usual channel.
   webhook:
-    enabled: false
+    enabled: true
     secretPath: "secret/data/schwab-ddowell/discord"
     property: orders_webhook_url
   # The page a message links to for an order the operator did not place: the
