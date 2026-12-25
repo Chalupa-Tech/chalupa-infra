@@ -1471,3 +1471,31 @@ func TestNamesOfAnEarlierObject(t *testing.T) {
 		}
 	}
 }
+
+// The database holds rows of any day: prices of 1969, and a period the SEC
+// has as 6016. The first is read, and the second is said to be in the
+// future whether or not the oldest row's time was read.
+func TestRowsOfAnyDay(t *testing.T) {
+	orders := func(col string, v any) *snapshot.Dataset {
+		w := &world{edit: rewrite("sql time-range public.orders", func(x any) any {
+			x.([]any)[0].(map[string]any)[col] = v
+			return x
+		})}
+		return run(t, w).Datasets["db.orders"]
+	}
+	d := orders("oldest", "1969-12-31T00:00:00Z")
+	if d.Oldest.Text != "1969-12-31T00:00:00Z" || !d.RowsPerDay.Known() || len(d.Problems) != 0 || len(factsOf(d, "time.future")) != 0 {
+		t.Errorf("a row of 1969: oldest %v, %v a day, problems %v", d.Oldest, d.RowsPerDay, d.Problems)
+	}
+	if d := orders("newest", "6016-06-30T00:00:00Z"); len(factsOf(d, "time.future")) != 1 {
+		t.Errorf("a newest row of 6016: facts %v", d.Facts)
+	}
+	w := &world{edit: rewrite("sql time-range public.orders", func(x any) any {
+		m := x.([]any)[0].(map[string]any)
+		m["oldest"], m["newest"] = "no time", "6016-06-30T00:00:00Z"
+		return x
+	})}
+	if d := run(t, w).Datasets["db.orders"]; d.Oldest.Known() || !hasProblem(d, "sql:time-range", "shape") || len(factsOf(d, "time.future")) != 1 {
+		t.Errorf("a newest row of 6016 beside an unread oldest: oldest %v, facts %v, problems %v", d.Oldest, d.Facts, d.Problems)
+	}
+}

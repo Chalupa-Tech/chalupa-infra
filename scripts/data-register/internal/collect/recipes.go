@@ -158,7 +158,11 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	last7 := row.Num("last7", value.Count)
-	d.Oldest, d.Newest = row.OptTime("oldest"), row.OptTime("newest")
+	d.Oldest, d.Newest = row.OptRowTime("oldest"), row.OptRowTime("newest")
+	// judged whatever became of the oldest time
+	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
+		d.Facts = append(d.Facts, value.F("time.future"))
+	}
 	// Rows a day over the last 7 days, or over the table's age when it is
 	// younger than that.
 	window := 7.0
@@ -180,9 +184,6 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 			d.RowsPerDay = value.As(d.RowsPerDay, value.Estimate, value.Young)
 		}
 		d.Facts = append(d.Facts, value.F("rows.window", "window", value.Of(value.Seconds, window*86400)))
-	}
-	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
-		d.Facts = append(d.Facts, value.F("time.future"))
 	}
 	// Bytes a day: what a day costs once compressed when chunks are
 	// compressed, else rows a day at the table's current bytes per row.

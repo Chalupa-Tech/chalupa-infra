@@ -433,7 +433,7 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [statement_facts](#timescaledb-market-public-statement-facts) (timescaledb): the contract records the signal as: derived: a view; statement_values holds the rows
 - [transactions](#timescaledb-market-public-transactions) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
 - [victorialogs](#victorialogs-victoria-logs-single-observability-logs) (observability): the contract records its alerts as: none: LogIngestSpike fires on too many lines, not on lost ones
-- [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): the contract records the signal as: vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape
+- [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): the contract records the signal as: vt_rows_dropped_total, scraped by VictoriaMetrics (k8s/platform/observability/templates/victoriatraces-scrape.yaml)
 
 ## A cap within 30 days
 
@@ -4525,7 +4525,7 @@ Limitations: Three days and 5GiB at most, whichever binds first; no backup.
 | Aging | tier: hot, until: 3d; tier: deleted, after: 3d |
 | Quality | completeness: none, timeliness: none, uniqueness: none, validity: none |
 | Backup | none |
-| Loss signal | signal: vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape, alert: none |
+| Loss signal | signal: vt_rows_dropped_total, scraped by VictoriaMetrics (k8s/platform/observability/templates/victoriatraces-scrape.yaml), alert: none |
 | Alerts | none on the store |
 | Sensitivity | operational |
 | Retention | 3 d |

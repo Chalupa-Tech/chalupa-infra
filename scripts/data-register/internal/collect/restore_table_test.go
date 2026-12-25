@@ -599,6 +599,10 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "  and ch.range_end > now() - interval '30 days' and ch.range_end <= now()\n", "")}},
 	{[]string{"345#8", "1m:zero-time"}, "a zero-time sentinel read as a time", restoration{pkg: pSource, run: "^TestTimeValues$",
 		edits: one("internal/source/doc.go", "\tif t.IsZero() || !t.After(time.Unix(0, 0)) {\n", "\tif false {\n")}},
+	{[]string{"3zu:row-before-epoch"}, "a row dated before 1970 refused as a time nobody set", restoration{pkg: pCollect, run: "^TestRowsOfAnyDay$",
+		edits: one("internal/collect/recipes.go", `row.OptRowTime("oldest")`, `row.OptTime("oldest")`)}},
+	{[]string{"3zu:future-unjudged"}, "a future newest time not said when the oldest is unread", restoration{pkg: pCollect, run: "^TestRowsOfAnyDay$",
+		edits: one("internal/collect/recipes.go", "nt.After(c.Now().Add(time.Hour)) {", "nt.After(c.Now().Add(time.Hour)) && d.Oldest.State != value.NotRead {")}},
 	// ---- phase 1m item 7 (session 466): the owners' parsers, at their edges
 	{[]string{"345#11", "e2#83", "1m:cron-tz"}, "a schedule with TZ, which Kubernetes refuses, read as one", restoration{pkg: pValue, run: "^TestCanonicalWords$",
 		edits: one("internal/value/names.go", `if len(s) > 100 || strings.Contains(s, "TZ") {`, `if len(s) > 100 {`)}},
@@ -853,9 +857,9 @@ var restoredDefects = []cited{
 		edits: []srcEdit{{"internal/source/decoders.go", "\tif (k == value.Count || k == value.Bytes) && !kept {\n", "\tif false && !kept {\n"}}}},
 	// ---- phase 3zu: reads through a Service, and of the metrics store's scrape
 	{[]string{"3zu:endpoint-pod"}, "a Service that leads to another pod read as the store", restoration{pkg: pCollect, run: "^TestServiceLeadsToTheStoresPod$",
-		edits: one("internal/source/bind.go", " || uid != p.uid || ", " || ")}},
+		edits: one("internal/source/bind.go", " || uid != p.uid || ", " || uid == \"\" || ")}},
 	{[]string{"3zu:endpoint-held"}, "a Service that changed during the reads taken as held", restoration{pkg: pCollect, run: "^TestServiceLeadsToTheStoresPod$",
-		edits: one("internal/source/bind.go", "o.uid == e.uid && at == e.at", "o.uid == e.uid")}},
+		edits: one("internal/source/bind.go", "o.uid == e.uid && at == e.at", "o.uid == e.uid && at != \"\"")}},
 	{[]string{"3zu:scrape-instance"}, "another instance's metrics read as the store's", restoration{pkg: pCollect, run: "^TestTracesAreTheScrapeOfTheirPod$",
 		edits: one("internal/source/decoders.go", "if why, ok := v.onPin(i, pin); !ok {", "if why, ok := v.onPin(i, pin); !ok && false {")}},
 	{[]string{"1ma:sum"}, "a sum past what a float adds", restoration{pkg: pValue, run: "^TestSumPastAFloat$",
