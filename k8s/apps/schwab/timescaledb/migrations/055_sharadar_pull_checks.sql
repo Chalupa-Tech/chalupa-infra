@@ -53,9 +53,17 @@ ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words CHECK (
         AND CASE check_name
               WHEN 'invariants' THEN measure IN ('duplicate_keys', 'nonpositive_price', 'high_below_low', 'no_known_at')
                                      AND grouping - ARRAY['table', 'year'] = '{}'
+                                     AND (measure NOT IN ('nonpositive_price', 'high_below_low')
+                                          OR coalesce(grouping ->> 'table' IN ('stocks', 'funds'), false))
               ELSE measure IN ('rows_added', 'rows_retired', 'rows_reversioned', 'rows_silent')
-                   AND grouping - ARRAY['table', 'year', 'kind'] = '{}' END
+                   AND grouping - ARRAY['table', 'year', 'kind'] = '{}'
+                   -- A re-versioned row always has its kind, and no other count does. Only a table with `lastupdated`
+                   -- can show a silent restatement.
+                   AND (grouping ? 'kind') = (measure = 'rows_reversioned')
+                   AND (measure <> 'rows_silent'
+                        OR coalesce(grouping ->> 'table' IN ('stocks', 'funds', 'daily', 'fundamentals'), false)) END
         AND coalesce(grouping ->> 'table' IN ('stocks', 'funds', 'daily', 'fundamentals', 'insiders', 'events'), false)
         AND coalesce(jsonb_typeof(grouping -> 'year') = 'string' AND grouping ->> 'year' ~ '^(19|20)[0-9][0-9]$', false)
-        AND coalesce(grouping ->> 'kind' IN ('price', 'volume', 'other'), NOT grouping ? 'kind')
+        AND coalesce(grouping ->> 'kind' = 'other'
+                     OR (grouping ->> 'kind' IN ('price', 'volume') AND grouping ->> 'table' IN ('stocks', 'funds')), NOT grouping ? 'kind')
       ELSE false END);
