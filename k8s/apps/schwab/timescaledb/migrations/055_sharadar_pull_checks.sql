@@ -1,6 +1,6 @@
 -- The checks after each Sharadar pull (data-estate phase 3zo; py-ranking-rig scripts/sharadar_checks/recurring.py): the
--- readiness invariants and the two-pull comparison. 039's rules stand unchanged for its three checks, and the two new ones have their own branch: a row of these is unit `days`, and its
--- population is rows of one table's year, of `securities` securities (10 or more).
+-- readiness invariants and the two-pull comparison. 039's rules stand unchanged for its three checks, and the two new ones have
+-- their own branch: a row of these is unit `days`, and its population is rows of one table's year, of `securities` securities (10 or more).
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
