@@ -180,14 +180,14 @@
             },
             "diskLimit": {
               "type": "string",
-              "pattern": "^[0-9]+(Mi|Gi)$",
+              "pattern": "^[1-9][0-9]*(Mi|Gi)$",
               "description": "Of the node's disk. Without it a download could fill the node."
             }
           }
         },
         "diskLimit": {
           "type": "string",
-          "pattern": "^[0-9]+(Mi|Gi)$",
+          "pattern": "^[1-9][0-9]*(Mi|Gi)$",
           "description": "Of the node's disk. Without it a download could fill the node."
         },
         "ciks": {
