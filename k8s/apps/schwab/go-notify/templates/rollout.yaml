@@ -70,13 +70,16 @@ spec:
               value: {{ .Values.notifications.order.threadId | quote }}
             - name: NOTIFY_ORDER_HELP_URL
               value: {{ .Values.orders.helpUrl | quote }}
-            # Optional: with no Secret the order alerts go to the usual channel.
+            {{- if .Values.orders.webhook.enabled }}
+            # Optional, so a missing Secret still starts the pod; the order
+            # alerts then go to the usual channel.
             - name: DISCORD_ORDER_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
                   name: notify-orders-webhook
                   key: url
                   optional: true
+            {{- end }}
             - name: SCHWAB_REGISTRATION
               value: {{ .Values.schwab.registration | quote }}
             - name: SCHWAB_AUTH_URL

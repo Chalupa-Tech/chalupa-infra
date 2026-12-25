@@ -67,11 +67,15 @@
         "webhook": {
           "type": "object",
           "required": [
+            "enabled",
             "secretPath",
             "property"
           ],
           "additionalProperties": false,
           "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
             "secretPath": {
               "type": "string",
               "minLength": 1
