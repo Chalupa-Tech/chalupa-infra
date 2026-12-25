@@ -37,10 +37,8 @@ assert read == written, f"rules read {read}, the check writes {written}"
 
 obs = f"{root}/k8s/platform/observability"
 stack = yaml.safe_load(open(f"{obs}/values.yaml"))["victoria-metrics-k8s-stack"]
-relay = next(d for d in yaml.safe_load_all(open(f"{obs}/templates/alertmanager-discord.yaml")) if d["kind"] == "Deployment")
 path = {n: stack[n]["spec"] for n in ("vmagent", "vmsingle", "vmalert")}
 path["alertmanager"] = stack["alertmanager"]["spec"]
-path["alertmanager-discord"] = relay["spec"]["template"]["spec"]
 for name, spec in path.items():
     terms = spec["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
     assert all({"key": "topology.kubernetes.io/zone", "operator": "In", "values": ["site-dpi"]} in t["matchExpressions"]

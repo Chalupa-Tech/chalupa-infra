@@ -15,67 +15,14 @@ spec:
       data:
         # Alertmanager posts to these itself (alert-triage phase-28): one file
         # each under /etc/vm/secrets/alertmanager-discord-config/ (values.yaml
-        # `secrets`), read at each send. No info alert is sent to Discord, so
-        # webhook_info has no file. Each gets wait=true: without it Discord can
-        # answer success for a message it never saves. They are in the relay's
-        # Secret, so alerting needs no new Secret; on a rebuild from empty,
-        # Alertmanager's pod waits until External Secrets has made it.
-        # config.yaml is the relay's, which nothing sends to now.
+        # `secrets`), read at each send. No info alert is sent to Discord. Each
+        # gets wait=true: without it Discord can answer success for a message it
+        # never saves. On a rebuild from empty, Alertmanager's pod waits until
+        # External Secrets has made this Secret.
         warning: '{{`{{ .webhook_warning | trim }}{{ if contains "?" .webhook_warning }}&{{ else }}?{{ end }}wait=true`}}'
         error: '{{`{{ .webhook_error | trim }}{{ if contains "?" .webhook_error }}&{{ else }}?{{ end }}wait=true`}}'
         critical: '{{`{{ .webhook_critical | trim }}{{ if contains "?" .webhook_critical }}&{{ else }}?{{ end }}wait=true`}}'
-        config.yaml: |
-          username: K3s Alertmanager
-          prometheusURL: "https://grafana.chalupatech.com"
-          messageType: severity
-          severity:
-            label: severity
-            values:
-              info:
-                color: 3447003
-                emoji: ":information_source:"
-                priority: 0
-              warning:
-                color: 16027660
-                emoji: ":warning:"
-                priority: 1
-              error:
-                color: 15158332
-                emoji: ":x:"
-                priority: 2
-              critical:
-                color: 10038562
-                emoji: ":fire:"
-                priority: 3
-          status:
-            firing:
-              emoji: ":rotating_light:"
-              color: 15158332
-            resolved:
-              emoji: ":white_check_mark:"
-              color: 3066993
-          severitiesToMention:
-            - critical
-          severitiesToIgnoreWhenAlone:
-            - info
-          channels:
-            info:
-              name: alerts-info
-              webhookURL: "{{ "{{" }} .webhook_info {{ "}}" }}"
-            warning:
-              name: alerts-warning
-              webhookURL: "{{ "{{" }} .webhook_warning {{ "}}" }}"
-            error:
-              name: alerts-error
-              webhookURL: "{{ "{{" }} .webhook_error {{ "}}" }}"
-            critical:
-              name: alerts-critical
-              webhookURL: "{{ "{{" }} .webhook_critical {{ "}}" }}"
   data:
-    - secretKey: webhook_info
-      remoteRef:
-        key: secret/data/observability/discord
-        property: webhook_info
     - secretKey: webhook_warning
       remoteRef:
         key: secret/data/observability/discord
