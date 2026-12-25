@@ -21,7 +21,7 @@ schema:
     physicalType: subject # a key of the bucket; its subject on the stream is $KV.NOTIFY_ORDERS.<key>
     description: "One key per Schwab registration, with what was told of its orders."
 slaProperties:
-  - { property: retention, value: unlimited, description: "no max_age; go-notify drops a finished order from the value 30 days after telling it" }
+  - { property: retention, value: unlimited, description: "no max_age; go-notify drops a finished order from the value 10 days after telling it" }
 customProperties:
   - property: replaceability
     value: operational # lost, the last 7 days are listed again and nothing else is missing
@@ -39,7 +39,7 @@ customProperties:
       retention: { declared: "history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/orders.go)", live: unknown }
       compression: none
   - property: aging
-    value: [{ tier: hot, until: "30d after an order is told" }, { tier: deleted, after: "30d after an order is told" }]
+    value: [{ tier: hot, until: "10d after an order is told" }, { tier: deleted, after: "10d after an order is told" }]
   - property: quality
     value: { completeness: "an order is recorded only after Discord accepted its message", timeliness: none, uniqueness: "one value per key, written over the revision it was read at", validity: none }
   - property: backup

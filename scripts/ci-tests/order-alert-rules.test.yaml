@@ -405,3 +405,170 @@ tests:
       - eval_time: 90m
         alertname: OrdersNotTold
         exp_alerts: []
+
+  - name: "the pod dies with an order unsent and the feed stops at 15 minutes of lag"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_last_poll_timestamp{namespace="schwab-ddowell", pod="a", registration="r", type="orders"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400 2400'
+      - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500'
+      - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="b"}'
+        values: '0x29 1x8'
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 38m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 39m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 40m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 41m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 42m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 43m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 44m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 45m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 46m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 47m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 48m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 49m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 50m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 51m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 52m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 53m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 54m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 55m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 56m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 57m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 58m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 59m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 60m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 61m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 61m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell

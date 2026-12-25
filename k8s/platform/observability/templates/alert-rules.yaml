@@ -1560,13 +1560,14 @@ spec:
         # Faster than the alert above when an order is known to be waiting:
         # about 5 minutes after the first try. It ends only when a whole list
         # has been told since, by whichever pod: a pod that dies with an order
-        # unsent, or a scrape gap, does not read as recovery. Past 20 minutes
-        # OrdersNotTold has long taken over.
+        # unsent, or a scrape gap, does not read as recovery. It looks back an
+        # hour, so that it never ends before one of the two above has begun:
+        # they do within 21 minutes of the last sample.
         - alert: OrderMessageUnsent
           expr: |
-            max(last_over_time(go_notify_orders_unsent[20m])) == 1
+            max(last_over_time(go_notify_orders_unsent[1h])) == 1
             and
-            time() - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))) > 600
+            time() - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[1h]))) > 600
           for: 1m
           labels:
             severity: critical

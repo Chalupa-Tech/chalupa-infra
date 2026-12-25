@@ -1086,7 +1086,7 @@ Limitations: Not a history of orders: order_status_history is. Deleting the key 
 | Readers | go-notify subscriber, OrderWatcher.load (internal/nats/orders.go) |
 | Clock | event: the order list's envelope time, inside the value, receipt: the entry's own time |
 | Policy | retention: (declared: history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/orders.go), live: unknown), compression: none |
-| Aging | tier: hot, until: 30d after an order is told; tier: deleted, after: 30d after an order is told |
+| Aging | tier: hot, until: 10d after an order is told; tier: deleted, after: 10d after an order is told |
 | Quality | completeness: an order is recorded only after Discord accepted its message, timeliness: none, uniqueness: one value per key, written over the revision it was read at, validity: none |
 | Backup | none |
 | Loss signal | signal: go_notify_orders_told_through_timestamp_seconds, alert: OrdersNotTold |
