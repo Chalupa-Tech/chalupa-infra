@@ -9,8 +9,16 @@ image:
   repository: chalupa-tech/py-ranking-rig
   tag: v0.22.0
 
+# The role of the ledger the rig writes here. `uncounted` since data-estate phase
+# 3zf: the one chain of counted trials is on the volume `sharadar-rig` in the
+# namespace `sharadar`, beside the licensed rows (k8s/apps/sharadar/jobs), and the
+# rig refuses a counted run, a seal and an opening here. Two ledgers that count
+# would each miss the other's looks, so CI (scripts/ci-tests/rig-ledger-test.py)
+# requires exactly one of the two charts to render `counted`.
+ledger: uncounted
+
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
-# the counted ledger and the exports (eval), the cache, the state (revocations,
+# the uncounted ledger and the exports (eval), the cache, the state (revocations,
 # job records, withheld ledger records, kept models) and the file backend.
 # Size: the cache is the largest user. The free run reads daily bars for about
 # 500 symbols over 20 years, about 2.5 million rows, a few hundred MB as Parquet
@@ -28,17 +36,19 @@ storage:
   storageClassName: longhorn
   backupGroup: backup-14d-detached
   mountPath: /rig
-  # Which counted chain the rig writes: its four roots are <mountPath>/eval<suffix>,
+  # Which chain the rig writes: its four roots are <mountPath>/eval<suffix>,
   # cache<suffix>, state<suffix> and files<suffix>. The first chain (no suffix;
   # holdout boundary 2016-12-31) judged nothing and is closed: its directories stay
   # on the volume as they were, and no Job reads or sweeps them. They hold
-  # synthetic and free data only. The second (-2) has the boundary 2019-12-31
-  # (news-signals phase 2t). Before a new suffix, let every Job end, publish the chain in
+  # synthetic and free data only. The second (-2), the counted chain with the
+  # boundary 2019-12-31 (news-signals phase 2t), judged nothing either and is
+  # closed too. The third (-3) is the first uncounted one (data-estate phase 3zf),
+  # with the same boundary. Before a new suffix, let every Job end, publish the chain in
   # use, commit and push: no Job reads its directories afterwards. A new suffix needs `rig_job.py init-ledger
   # --holdout-boundary <date>` once, which records the boundary as the chain's first
-  # line, and every counted Job is refused until then; a chain that judged anything
+  # line, and every Job that uses the ledger is refused until then; a chain that judged anything
   # is never replaced. An empty suffix is refused: it names the closed chain.
-  chainSuffix: "-2"
+  chainSuffix: "-3"
 
 # The market database, read as rig_reader (chalupa-infra migration 016: SELECT
 # on the price and listing tables only). The password comes from OpenBao

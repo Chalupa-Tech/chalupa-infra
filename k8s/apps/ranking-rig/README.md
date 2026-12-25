@@ -49,6 +49,14 @@ The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New Yor
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.
 
+## The ledger here does not count (data-estate phase 3zf)
+
+`ledger: uncounted` in `values.yaml` sets `CHALUPA_RIG_LEDGER` in every rig Job here: trials on free data run, and the rig refuses a counted run, a seal and an opening.
+The one ledger that counts is in the namespace `sharadar` (`k8s/apps/sharadar/jobs/README.md`, "rig-task").
+`scripts/ci-tests/rig-ledger-test.py` fails a pull request after which both charts, or neither, render `counted`.
+It reads the charts, not the cluster: a Job keeps the setting it was made with, so let every Job end before the setting changes.
+A ledger is marked with one role for good, so a change of `ledger` needs a new `storage.chainSuffix` and `rig_job.py init-ledger` with it.
+
 ## The weekly price check (data-estate phase 3zn)
 
 The CronJob `rig-verify-prices` runs `rig verify-prices` every Sunday at 2:00 PM New York, as the reader and without the rig's volume.
@@ -90,5 +98,5 @@ Carried from the 2rb reviews (stopped at round 6 by the operator), for a later p
 - The rig pods' affinity prefers the node of other rig pods, finished ones included, rather than the node the volume is attached to; a Job placed elsewhere waits for the attach within its deadline.
 - `image-check-reusable.yml`'s secret scan reads gzip layers and refuses plain zstd ones, but does not walk the OCI index by media type, so a zstd layer that opens with a skippable frame would be left unread.
 - The NetworkPolicy is not enforced: the K3s servers run with `disable-network-policy` (`ansible/roles/k3s_config/templates/config.yaml.j2`, since #168), and in the 2rb live check a rig pod resolved DNS and connected out. Phase 2s gave the rig its first credential (`rig_reader`, read-only, free price and listing data) before enforcement, by the operator's choice (2026-12-09); the egress rule is written for when policies are enforced, a cluster-wide change for its own prompt, needed before licensed data reaches the cluster.
-- The volume is in Longhorn's nightly `backup-14d-detached` group (platform phase 98b), which is not encrypted: it may hold no licensed row. The counted ledger's other copy is in the rig's Git repository.
-- The first counted chain's four directories (`eval`, `cache`, `state`, `files`) stay on the volume beside the second's (`storage.chainSuffix`), and `rig delete-subscription` sweeps only the chain in use. They hold synthetic panels and free Schwab prices, and nothing writes to them any more.
+- The volume is in Longhorn's nightly `backup-14d-detached` group (platform phase 98b), which is not encrypted: it may hold no licensed row. The ledger's other copy is in the rig's Git repository, under `uncounted/`.
+- The two closed counted chains' directories (`eval`, `cache`, `state`, `files`, and the same with `-2`) stay on the volume beside the uncounted chain's (`-3`, `storage.chainSuffix`), and `rig delete-subscription` sweeps only the chain in use. They hold synthetic panels and free Schwab prices, and nothing writes to them any more.

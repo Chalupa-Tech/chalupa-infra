@@ -18,6 +18,15 @@ app.kubernetes.io/part-of: ranking-rig
 {{- $suffix -}}
 {{- end }}
 
+{{/* The ledger's role. Another word would reach the rig, which refuses it in every Job. */}}
+{{- define "ranking-rig.ledger" -}}
+{{- $ledger := .Values.ledger | toString }}
+{{- if not (has $ledger (list "counted" "uncounted")) }}
+{{- fail (printf "ledger is counted or uncounted, not %q" $ledger) }}
+{{- end }}
+{{- $ledger -}}
+{{- end }}
+
 {{- define "ranking-rig.jobSpec" -}}
 # One submission, one attempt: a retried pod would be a second run of the
 # same trial (or a second deletion) under a new run id.
@@ -64,7 +73,7 @@ template:
         imagePullPolicy: IfNotPresent
         env:
           - name: CHALUPA_RIG_LEDGER
-            value: counted
+            value: {{ include "ranking-rig.ledger" . }}
           - name: CHALUPA_RIG_EVAL_DIR
             value: "{{ .Values.storage.mountPath }}/eval{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_CACHE
