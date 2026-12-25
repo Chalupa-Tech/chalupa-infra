@@ -369,6 +369,9 @@ victoria-metrics-k8s-stack:
     enabled: true
     spec:
       configSecret: vmalertmanager-config
+      # The Discord webhooks, as files (templates/alertmanager-discord-config.yaml).
+      secrets:
+        - alertmanager-discord-config
       replicaCount: 1
       # The whole alert path at one site, with vmagent, vmalert and the Discord
       # relay: on 2026-12-23 Alertmanager was on tpi1 and the relay on dpi3, and
@@ -390,6 +393,50 @@ victoria-metrics-k8s-stack:
           memory: 32Mi
         limits:
           memory: 128Mi
+    # The text of a Discord message (templates/alertmanager-config.yaml). A
+    # message is one group, so one alertname. Discord's embed has no link
+    # field here, so the link is the first line of the text, where cutting a
+    # long message cannot lose it. vmalert's link holds characters a link in
+    # message text cannot, so they are escaped. With more than one alert, each
+    # has its own summary, which names what it is about.
+    templateFiles:
+      discord.tmpl: |
+        {{ define "discord.chalupa.emoji" -}}
+        {{ if eq . "critical" }}:fire:{{ else if eq . "error" }}:x:{{ else if eq . "warning" }}:warning:{{ else }}:grey_question:{{ end }}
+        {{- end }}
+
+        {{ define "discord.chalupa.content" -}}
+        Firing: {{ len .Alerts.Firing }}  |  Resolved: {{ len .Alerts.Resolved }}
+        {{- end }}
+
+        {{ define "discord.chalupa.title" -}}
+        {{ if .Alerts.Firing -}}
+        {{ with index .Alerts.Firing 0 }}{{ template "discord.chalupa.emoji" .Labels.severity }} {{ or .Annotations.summary .Labels.alertname }}{{ end }}
+        {{- else -}}
+        {{ with index .Alerts.Resolved 0 }}:white_check_mark: {{ or .Annotations.summary .Labels.alertname }}{{ end }}
+        {{- end }}
+        {{- end }}
+
+        {{ define "discord.chalupa.message" -}}
+        {{ with (index .Alerts 0).GeneratorURL -}}
+        [Query in Grafana]({{ . | reReplaceAll "\"" "%22" | reReplaceAll "[{]" "%7B" | reReplaceAll "[}]" "%7D" | reReplaceAll " " "%20" }})
+        {{ end -}}
+        {{ range .Alerts.Firing -}}
+        {{ if gt (len $.Alerts) 1 -}}
+        **{{ or .Annotations.summary .Labels.alertname }}**
+        {{ end -}}
+        ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{ if and .Alerts.Firing .Alerts.Resolved -}}
+        :white_check_mark: Resolved
+        {{ end -}}
+        {{ range .Alerts.Resolved -}}
+        {{ if gt (len $.Alerts) 1 -}}
+        **{{ or .Annotations.summary .Labels.alertname }}**
+        {{ end -}}
+        ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{- end }}
 
   ## VMAgent — scrapes targets and forwards to VMSingle
   vmagent:

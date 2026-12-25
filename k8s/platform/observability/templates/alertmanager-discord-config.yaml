@@ -13,6 +13,13 @@ spec:
     template:
       engineVersion: v2
       data:
+        # The same webhooks as files, one each, under
+        # /etc/vm/secrets/alertmanager-discord-config/ (values.yaml `secrets`),
+        # for Alertmanager to post to itself (alert-triage phase-28). Nothing
+        # reads them until alertmanager-config.yaml names them.
+        warning: "{{ "{{" }} .webhook_warning {{ "}}" }}"
+        error: "{{ "{{" }} .webhook_error {{ "}}" }}"
+        critical: "{{ "{{" }} .webhook_critical {{ "}}" }}"
         config.yaml: |
           username: K3s Alertmanager
           prometheusURL: "https://grafana.chalupatech.com"
