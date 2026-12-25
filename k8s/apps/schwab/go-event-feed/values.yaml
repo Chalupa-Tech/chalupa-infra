@@ -161,24 +161,23 @@ headlinesHistory:
   perMin: 8
 
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
-# phase 42a): a suspended CronJob and the volume its files stay on. Nothing runs until a Job is made from it.
+# phase 42a): a suspended CronJob. Nothing runs until a Job is made from it. What it downloads goes with its pod.
 statementsHistory:
   enabled: true
-  # Folder of the files on the volume, by the day they are asked for. The same value goes on with the same
-  # files and asks the SEC for nothing; a new value downloads them again (the SEC rebuilds them every night).
-  fetch: "2026-12-23"
   # Empty: every company with a security id. A comma-separated list of company numbers loads only those.
   ciks: ""
   # MB a second, both files one after the other: about 17 minutes at 3.
   maxMBPerSec: 3
   # Filings the store may have waiting before the load pauses.
   maxBacklog: 300
-  # The quarterly check runs by itself while this is true; set it once the history is loaded. A report not
-  # stored and filed since a week before its company's last load is counted (filings_not_loaded) and fails nothing.
+  # The quarterly check runs by itself while this is true. A report not stored and filed since a week before its
+  # company's last load is counted (filings_not_loaded) and fails nothing.
   check:
-    enabled: false
-  # Two fetches of about 3 GB and room for growth.
-  storage: 10Gi
+    enabled: true
+    # The largest quarter's file was 128 MB from 2012 to 2025.
+    diskLimit: 1Gi
+  # The two files were 3.0 GB on 2026-12-23.
+  diskLimit: 6Gi
   # The index of submissions.zip alone (a million files) takes about 220 MiB (measured 2026-12-23).
   goMemLimit: 800MiB
   resources:

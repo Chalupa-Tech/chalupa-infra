@@ -157,7 +157,7 @@
       "required": [
         "enabled",
         "check",
-        "fetch",
+        "diskLimit",
         "ciks",
         "maxBacklog",
         "maxMBPerSec"
@@ -170,19 +170,25 @@
         "check": {
           "type": "object",
           "required": [
-            "enabled"
+            "enabled",
+            "diskLimit"
           ],
           "properties": {
             "enabled": {
               "type": "boolean",
               "description": "A string such as \"false\" would test true in the template, so it is refused."
+            },
+            "diskLimit": {
+              "type": "string",
+              "pattern": "^[0-9]+(Mi|Gi)$",
+              "description": "Of the node's disk. Without it a download could fill the node."
             }
           }
         },
-        "fetch": {
+        "diskLimit": {
           "type": "string",
-          "pattern": "^[0-9A-Za-z][0-9A-Za-z._-]*$",
-          "description": "A folder name. Empty, every load would use one folder and read its old files again."
+          "pattern": "^[0-9]+(Mi|Gi)$",
+          "description": "Of the node's disk. Without it a download could fill the node."
         },
         "ciks": {
           "type": "string",
