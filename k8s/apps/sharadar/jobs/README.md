@@ -4,10 +4,44 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 
 ## update: the nightly pull
 
-`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
+`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified and rejected pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
 
 It fails when a download or a load fails. After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
-A table that would retire more than 1% of its rows stops the pull (the log says which table, with counts). After finding out why, run that pull's load by hand with `load.py load --pull <name> --allow-retired <table>` (a `w` pull also takes `--tickers-pull <the d pull of that day>`), from a Job made of the `load-p2` template with its arguments changed and its image set to `update.tag` (`image.tag`'s loader has no `--allow-retired`).
+A table that would retire more than 1% of its rows stops the pull: nothing of it is loaded, and the log says which tables, with counts.
+A stopped **weekly** pull does not hold back the nightly ones or price reads, but no new weekly pull is downloaded until it is loaded or rejected.
+A stopped or failed **nightly** pull holds back every later pull.
+While a weekly pull is held, `update` still fails every night, so `SharadarUpdateMissing` fires and cannot tell you about a second fault: resolve it soon.
+
+After finding out why, either accept the pull or reject it for good.
+Set `ARGS` with **one** of these two lines.
+To accept it (a `w` pull also takes `--tickers-pull <the d pull of that day>`):
+
+```bash
+ARGS='load --pull dYYYYMMDD --allow-retired <table>'
+```
+
+To never load it (rejecting a `d` pull also rejects that day's `w` pull):
+
+```bash
+ARGS='reject --pull dYYYYMMDD --reason "why"'
+```
+
+Then start the Job:
+
+```bash
+IMG=$(kubectl -n sharadar get cronjob update -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
+kubectl -n sharadar create job --from=cronjob/load-p2 fix-pull --dry-run=client -o json \
+  | jq --arg img "$IMG" --arg run "python /app/scripts/sharadar_load/load.py $ARGS" '.spec.template.spec.containers[0] |= (.image = $img | .args = [$run])' \
+  | kubectl create -f -
+```
+
+The image is `update`'s, since `image.tag`'s loader knows neither.
+Delete the Job `fix-pull` before using the name again.
+There is no command to take a rejection back, and a rejected pull's files are deleted in time, like a verified one's (they are not in the backup).
+
+The `rebuild` template replays every pull that has diffs and holds the volume's lock while it runs, so an `update` that starts meanwhile fails and downloads nothing.
+Start it soon after an `update` ends.
+If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
 
 ## reconcile: the weekly comparison with our own data

@@ -71,8 +71,8 @@ database:
 # The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
 # time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
 update:
-  # v0.20.1: a restated 13F table loads, and a failed download says why and is tried again.
-  tag: v0.20.1
+  # v0.21.0: a held weekly pull no longer holds back the nightly ones, and `load.py reject`.
+  tag: v0.21.0
   schedule: "0 5 * * *"
   deadline: 21600
   suspend: false
@@ -165,9 +165,11 @@ templates:
   - {name: load-first, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1"]}
   # The first pulls again before p2: a loaded one is skipped, and p2 can never go in ahead of x1.
   - {name: load-p2, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "load --pull p2"]}
-  # The rebuild proof: the first pulls and p2's diffs into the scratch database,
-  # then both databases compared (exit 8 when they differ).
+  # The rebuild proof: the first pulls and every later pull's diffs, in the order
+  # loaded, into the scratch database, then both databases compared (exit 8 when
+  # they differ). It runs `update`'s release: it must read what `update` writes.
   - name: rebuild
     deadline: 172800
     scratch: true
-    load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "replay --pull p2", "compare"]
+    updateImage: true
+    load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "replay --all", "compare"]
