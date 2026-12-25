@@ -26,7 +26,7 @@ cp "$obs/templates/alertmanager-config.yaml" "$obs/templates/alert-rules.yaml" \
 helm template rules "$work/chart" >"$work/render.yaml"
 
 OBS="$obs" WORK="$work" python3 -I - <<'PY' || fail "the rendered config"
-import os, yaml
+import json, os, subprocess, yaml
 obs, work = os.environ["OBS"], os.environ["WORK"]
 docs = [d for d in yaml.safe_load_all(open(f"{work}/render.yaml")) if d]
 config = next(d for d in docs if d["kind"] == "Secret")["stringData"]["alertmanager.yaml"]
@@ -40,7 +40,17 @@ assert secret in stack["alertmanager"]["spec"]["secrets"], "Alertmanager does no
 properties = {d["secretKey"]: d["remoteRef"]["property"] for d in external["spec"]["data"]}
 templated = external["spec"]["target"]["template"]["data"]
 for channel in ("warning", "error", "critical"):
-    assert templated[channel] == "{{ .webhook_%s }}" % channel, (channel, templated.get(channel))
+    # What External Secrets makes of a stored URL: wait=true added to it.
+    for stored, sent in (("https://h.invalid/a\n", "https://h.invalid/a?wait=true"),
+                         ("https://h.invalid/a?thread_id=1", "https://h.invalid/a?thread_id=1&wait=true")):
+        chart = f"{work}/url"
+        os.makedirs(f"{chart}/templates", exist_ok=True)
+        open(f"{chart}/Chart.yaml", "w").write("apiVersion: v2\nname: url\nversion: 0.0.0\n")
+        json.dump({f"webhook_{channel}": stored}, open(f"{chart}/values.yaml", "w"))
+        open(f"{chart}/templates/url.yaml", "w").write(
+            "{{- with .Values }}\nurl: |-\n  " + templated[channel] + "\n{{- end }}\n")
+        out = subprocess.check_output(["helm", "template", "u", chart], text=True)
+        assert [d["url"] for d in yaml.safe_load_all(out) if d] == [sent], (channel, out)
     assert properties[f"webhook_{channel}"] == f"webhook_{channel}", channel
 # Each receiver's channel, and whether it says that an alert has ended.
 want = {
@@ -66,9 +76,13 @@ assert got == want, got
 # relay's config.yaml.
 assert set(templated) - {"config.yaml"} == {key for key, _ in got.values()}, sorted(templated)
 assert "discord.com/api" not in open(f"{work}/render.yaml").read(), "a webhook URL is written in a template"
-# The text rendered below is what every receiver is configured with.
+# The text rendered below is what every receiver is configured with, but that
+# the critical one pings the channel while something fires.
+critical = texts.pop([r["name"] for r in config["receivers"] if "discord_configs" in r].index("discord-critical"))
 assert all(t == texts[0] for t in texts), texts
-for field, text in texts[0].items():
+ping = "{{ if .Alerts.Firing }}@here {{ end }}"
+assert critical == {**texts[0], "content": ping + texts[0]["content"]}, critical
+for field, text in [*texts[0].items(), ("critical", critical["content"])]:
     open(f"{work}/{field}.text", "w").write(text)
 
 for name in ("AlertmanagerFailedToSendAlerts", "AlertmanagerClusterFailedToSendAlerts"):
@@ -104,7 +118,7 @@ route discord-warning alertname=KubePodCrashLooping severity=warning
 route discord-warning alertname=NoSeverityAtAll
 route discord-error   alertname=Something severity=error
 route discord-critical alertname=NodeDown severity=critical
-route discord-critical alertname=DiscordNotificationsFailing severity=critical
+route discord-warning,discord-critical alertname=DiscordNotificationsFailing severity=critical
 route discord-warning alertname=PaperTraderFillsHeld severity=warning
 route discord-critical alertname=PaperTraderFillsHeld severity=critical
 route discord-job-warning alertname=CronJobFailed severity=warning
@@ -144,6 +158,7 @@ $3"
 }
 link='https://grafana.chalupatech.com/explore?left=%7B%22datasource%22:%22VictoriaMetrics%22,%22queries%22:[%7B%22expr%22:%22up+%3D%3D+0%22,%22refId%22:%22A%22%7D],%22range%22:%7B%22from%22:%221%22,%22to%22:%22now%22%7D%7D'
 expect mixed content 'Firing: 1  |  Resolved: 1'
+expect mixed critical '@here Firing: 1  |  Resolved: 1'
 expect mixed title ':fire: dpi1 is down'
 expect mixed message "[Query in Grafana]($link)
 **dpi1 is down**
@@ -152,6 +167,7 @@ expect mixed message "[Query in Grafana]($link)
 **dpi2 is down**
 \`\`\`not ready\`\`\`"
 expect resolved content 'Firing: 0  |  Resolved: 1'
+expect resolved critical 'Firing: 0  |  Resolved: 1'
 expect resolved title ':white_check_mark: A node is down'
 expect resolved message "[Query in Grafana]($link)
 \`\`\`No description provided\`\`\`"
