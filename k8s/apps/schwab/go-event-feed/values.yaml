@@ -178,15 +178,16 @@ statementsHistory:
     diskLimit: 1Gi
   # The two files were 3.0 GB on 2026-12-23.
   diskLimit: 6Gi
-  # The index of submissions.zip alone (a million files) takes about 220 MiB (measured 2026-12-23).
-  goMemLimit: 800MiB
+  # A subsidiary whose file has its parent's reports is read beside the parent's file: 1.3 GiB at the peak, and
+  # killed at 1 GiB (measured 2026-12-24).
+  goMemLimit: 1600MiB
   resources:
     requests:
       cpu: 100m
       memory: 512Mi
     limits:
       cpu: "1"
-      memory: 1Gi
+      memory: 2Gi
 
 # The live path of the statement values (templates/statements-live.yaml, market-data phase 42a). It needs
 # go-event-feed's phase-42a release, timescaledb migration 047 and a go-market-store that runs market-store-edgar.
