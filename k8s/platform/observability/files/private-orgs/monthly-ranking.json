@@ -1,0 +1,449 @@
+{
+  "annotations": {},
+  "description": "The month's recorded rankings and the record so far. Private to this organization.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "Rankings recorded before the month's first open. **Untested** until a model's stage says otherwise. The app places no orders.\n\nEvidence so far: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); the AI-run funds on record trailed or matched the index.",
+        "mode": "markdown"
+      },
+      "repeatDirection": "h",
+      "title": "",
+      "transparent": false,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Names"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 101,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT b.title AS \"Book\", coalesce(m.name, 'no ranking recorded for this month') AS \"Model\", m.stage AS \"Stage\", m.counted AS \"Counted trial\", m.picks AS \"Picks\", m.ranked AS \"Ranked\", CASE WHEN NOT m.names_shown THEN 'withheld by the data''s licence' END AS \"Names\", m.recorded_at AS \"Recorded\", m.model_id AS \"Model id\" FROM (VALUES (1, 'contribution', 'New money'), (2, 'roth_monthly', 'Roth')) AS b(sort, book, title) LEFT JOIN forward_log_models_v m ON m.book = b.book AND m.period = '$period' ORDER BY b.sort, m.number",
+          "refId": "A"
+        }
+      ],
+      "title": "Recorded for $period",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Place\\name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Place"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "id": 201,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'contribution' ORDER BY rank, number",
+          "refId": "A"
+        }
+      ],
+      "title": "New money: whole ranking, $period",
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "name",
+            "emptyValue": "empty",
+            "rowField": "Place",
+            "valueField": "symbol"
+          }
+        }
+      ],
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Place\\name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Place"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "id": 202,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'roth_monthly' ORDER BY rank, number",
+          "refId": "A"
+        }
+      ],
+      "title": "Roth: whole ranking, $period",
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "name",
+            "emptyValue": "empty",
+            "rowField": "Place",
+            "valueField": "symbol"
+          }
+        }
+      ],
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing. Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          },
+          "decimals": 1,
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model or fund"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Months counted"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 45
+      },
+      "id": 301,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' ELSE 'Fund' END AS \"Book\", coalesce(m.name, r.label) AS \"Model or fund\", r.stage AS \"Stage\", max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\", max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\", max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\", max(r.points) FILTER (WHERE r.horizon_months = 12) AS \"12m\", max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\", max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\", string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\", string_agg(r.horizon_months || 'm: ' || r.entries, ', ' ORDER BY r.horizon_months) FILTER (WHERE r.entries \u003e 0) AS \"Months counted\", max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\" FROM forward_log_record_v r LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m ON m.book = r.book AND m.model_id = r.label GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2",
+          "refId": "A"
+        }
+      ],
+      "title": "Record, after tax, against the same dollars in the S\u0026P 500 fund (points)",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The monthly message shows the first 12 digits of the log head as it was when sent.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 57
+      },
+      "id": 401,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v",
+          "refId": "A"
+        }
+      ],
+      "title": "Forward log",
+      "transparent": false,
+      "type": "table"
+    }
+  ],
+  "schemaVersion": 42,
+  "tags": [
+    "forward-log"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "includeAll": false,
+        "label": "Month",
+        "multi": false,
+        "name": "period",
+        "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v ORDER BY period DESC",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "type": "query"
+      }
+    ]
+  },
+  "timepicker": {
+    "hidden": true,
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "1d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "Monthly Ranking",
+  "uid": "monthly-ranking"
+}

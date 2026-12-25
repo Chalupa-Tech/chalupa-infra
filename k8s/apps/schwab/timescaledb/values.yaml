@@ -54,7 +54,8 @@ database:
   # go-event-feed's headline tagger: writes headline_tags and reads company names, granted in migration 023.
   headlineTaggerUser: headline_tagger
   headlineTaggerConnectionLimit: 3
-  # Grafana's private organization for this tenant: SELECT on the live account's six tables, granted in migration 028.
+  # Grafana's private organization for this tenant: SELECT on the live account's six tables (migration 028),
+  # candles and movers (032), and the monthly page's views (052).
   grafanaAccountUser: grafana_schwab_ddowell
   grafanaAccountConnectionLimit: 5
   # The weekly comparison with Sharadar (namespace sharadar, CronJob reconcile): SELECT on

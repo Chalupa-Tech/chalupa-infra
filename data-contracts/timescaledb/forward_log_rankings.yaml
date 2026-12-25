@@ -37,6 +37,7 @@ customProperties:
     value: direct # SQL insert by the writer role
   - property: readers
     value:
+      - the private Grafana's Monthly Ranking dashboard, through forward_log_ranking_v, and counted in forward_log_models_v (migrations/052_monthly_page.sql)
       - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql)
       - rig verify-log, as forward_log_writer
   - property: clock
