@@ -4228,7 +4228,7 @@ Limitations: Created by migration 047_statement_values.sql. Counts only.
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load, started by hand) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | go-market-store itself (internal/store/edgar.go); no other; go-event-feed statements-check, as pricereader: cik and accession only (internal/statements/db.go) |
+| Readers | go-market-store itself (internal/store/edgar.go); go-event-feed statements-check, as pricereader (internal/statements/db.go), cik and accession only |
 | Clock | event: none, receipt: the fetch's received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |

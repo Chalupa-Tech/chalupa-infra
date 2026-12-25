@@ -39,8 +39,8 @@ customProperties:
     value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
   - property: readers
     value:
-      - go-market-store itself (internal/store/edgar.go); no other
-      - go-event-feed statements-check, as pricereader: cik and accession only (internal/statements/db.go)
+      - go-market-store itself (internal/store/edgar.go)
+      - go-event-feed statements-check, as pricereader (internal/statements/db.go), cik and accession only
   - property: clock
     value: { event: "none", receipt: "the fetch's received_at" }
   - property: policy
