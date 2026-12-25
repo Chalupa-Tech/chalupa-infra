@@ -3075,7 +3075,7 @@ echo "== the weekly comparison with Sharadar reads what it needs and adds counts
 reads038="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
     AND has_any_column_privilege('sharadar_compare', c.oid, 'SELECT')")"
-[ "$reads038" = "public.listing_snapshots_latest public.option_snapshots public.price_daily public.price_fetches public.price_fetches_complete" ] \
+[ "$reads038" = "public.listing_snapshots_latest public.option_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.security_symbols" ] \
   || fail "038: sharadar_compare reads $reads038"
 [ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -3175,8 +3175,8 @@ sql "SET ROLE sharadar_compare; SELECT count(*) FROM public.price_series('AAPL',
 bad039 "a price of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO public.price_daily (symbol) VALUES ('AAPL')"
 rules039() { sql "SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), chr(10) ORDER BY conname) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass"; }
 before039="$(rules039)"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('038', '039', '055')"
-out="$(migrate 2>&1)" || fail "038, 039 and 055 re-run: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('038', '039', '055', '056')"
+out="$(migrate 2>&1)" || fail "038, 039, 055 and 056 re-run: $out"
 [ "$(rules039)" = "$before039" ] || fail "039 re-run changed the rules"
 [ "$(sql "SELECT count(*) FROM derived.sharadar_checks")" = 6 ] || fail "039 re-run changed the rows"
 sql "DELETE FROM derived.sharadar_checks"
@@ -3211,6 +3211,21 @@ bad038 "a price rule on a table without prices (055)" "sharadar_checks_words" "$
 bad038 "a silent count without a stamp (055)" "sharadar_checks_words" "$(row039 1 100 10 '{"table": "events", "year": "2024"}' rows_silent days pulls)"
 bad038 "securities of an after-pull check (055)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" duplicate_keys securities invariants)"
 bad038 "rows of nine securities (055)" "sharadar_checks_population" "$(row039 1 100 9 "$g" rows_added days pulls)"
+
+echo "== the identifiers after each pull are counted by table (056)"
+g='{"table": "stocks"}'
+for m in no_permaticker two_tickers no_security_id; do sql "$(row039 1 20 NULL "$g" "$m" securities identifiers)"; done
+sql "$(row039 0 20 NULL '{"table": "sp500"}' no_permaticker securities identifiers)"
+for g in '{}' '{"table": "AAPL"}' '{"table": null}' '{"table": "stocks", "year": "2024"}' '{"table": "stocks", "ticker": "AAPL"}'; do
+  bad038 "the group $g (056)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" two_tickers securities identifiers)"
+done
+g='{"table": "stocks"}'
+bad038 "a ticker as the measure (056)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" aapl securities identifiers)"
+bad038 "an identifier count under types (056)" "sharadar_checks_words" "$(row039 1 20 NULL '{}' two_tickers securities types)"
+bad038 "a security id looked up outside prices (056)" "sharadar_checks_words" "$(row039 1 20 NULL '{"table": "events"}' no_security_id securities identifiers)"
+bad038 "identifiers as days (056)" "sharadar_checks_words" "$(row039 1 100 10 "$g" two_tickers days identifiers)"
+as038 "SELECT count(*) FROM (SELECT symbol FROM public.security_symbols WHERE source = 'listing' AND valid_to IS NULL) x" >/dev/null || fail "056: the listed symbols cannot be read"
+if as038 "SELECT security_id FROM public.security_symbols" >/dev/null 2>&1; then fail "056: the login reads the security ids"; fi
 sql "DELETE FROM derived.sharadar_checks"
 
 echo "== the Backfill Gaps panel finds what the views define as a gap, with dates on every read"

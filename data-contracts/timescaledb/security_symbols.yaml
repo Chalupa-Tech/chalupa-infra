@@ -43,6 +43,7 @@ customProperties:
     value:
       - the guard on the forward log's rows, as forward_log_writer (migration 031)
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031)
+      - the identifiers check after each Sharadar pull, the symbol and its dates only, as sharadar_compare (migration 056)
   - property: clock
     value: { event: "valid_from and valid_to, snapshot dates", receipt: "recorded_at" }
   - property: policy
