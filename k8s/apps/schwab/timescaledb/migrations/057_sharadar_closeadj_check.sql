@@ -80,4 +80,6 @@ ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words CHECK (
         AND coalesce(jsonb_typeof(grouping -> 'year') = 'string' AND grouping ->> 'year' ~ '^(19|20)[0-9][0-9]$', false)
         -- Every count is of one price band: a total over the two would let one be subtracted from it.
         AND coalesce(grouping ->> 'band' IN ('under_5', '5_up'), false)
+        -- A security has at most a row a day, so no count here is large enough to be an id.
+        AND population <= 366 * securities
       ELSE false END);

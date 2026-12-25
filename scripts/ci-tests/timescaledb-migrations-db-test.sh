@@ -3243,6 +3243,7 @@ bad038 "a ticker as the measure (057)" "sharadar_checks_words" "$(row039 1 100 1
 bad038 "a pull's count under closeadj (057)" "sharadar_checks_words" "$(row039 1 100 10 "$g" rows_added days closeadj)"
 bad038 "an adjusted close under pulls (057)" "sharadar_checks_words" "$(row039 1 100 10 "$g" closeadj_uncompared days pulls)"
 bad038 "an adjusted close as securities (057)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" closeadj_uncompared securities closeadj)"
+bad038 "more rows than ten securities have in a year (057)" "sharadar_checks_words" "$(row039 1 3661 10 "$g" closeadj_uncompared days closeadj)"
 bad038 "rows of nine securities (057)" "sharadar_checks_population" "$(row039 1 100 9 "$g" closeadj_uncompared days closeadj)"
 sql "DELETE FROM derived.sharadar_checks"
 
