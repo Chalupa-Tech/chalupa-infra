@@ -205,8 +205,8 @@ spec:
 
         # The next four read what wg-tunnel-check writes on each gateway every
         # 30 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
-        # report it, and vmagent, vmalert, Alertmanager and the Discord relay
-        # all run at the Dustin site (values.yaml), so a tunnel's failure is
+        # report it, and vmagent, vmalert and Alertmanager all run at the
+        # Dustin site (values.yaml), so a tunnel's failure is
         # seen, judged and sent without that tunnel.
         #
         # Five minutes: a live tunnel shakes hands every two to three, and
@@ -1575,6 +1575,23 @@ spec:
           annotations:
             summary: "There is an order go-notify could not tell you about"
             description: "An order on the account was seen about 5 minutes ago and its message is not confirmed as sent: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': 'sending' with status 404 or 401 means the channel's webhook is gone (OpenBao, schwab-ddowell/discord, then restart the subscriber); 'recording what was told' means the message went out and NATS refused the record, so it is repeated."
+
+    # alert-triage phase-28. Failures in three separate 10-minute spans. The
+    # spans start on the clock's tens, so 70m is read to hold any three within
+    # an hour. A message refused at every send (5m apart at most) makes that,
+    # and so do three short alerts refused in separate spans; one burst that
+    # the next send repairs fills one span. Fewer spans than three in an hour
+    # are counted and do not fire it.
+    - name: alert-delivery
+      rules:
+        - alert: DiscordNotificationsFailing
+          expr: count_over_time((sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0)[70m:10m]) >= 3
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Alert messages are not being delivered ({{ "{{" }} $labels.integration {{ "}}" }})"
+            description: "Alertmanager failed to send messages in three or more 10-minute spans of about the last hour. A message whose alert still fires is tried again; one whose alert ended first is lost. This message goes to Discord too, so it does not arrive while Discord or the critical webhook is what fails: then it is seen only in Grafana (Alerting, or Explore: ALERTS{alertname=\"DiscordNotificationsFailing\"}). Why each send failed: kubectl -n observability logs vmalertmanager-vmstack-0 -c alertmanager | grep 'Notify for alerts failed'"
 
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
