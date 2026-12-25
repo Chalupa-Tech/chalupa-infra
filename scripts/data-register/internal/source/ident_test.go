@@ -273,7 +273,7 @@ func TestNATSIdentity(t *testing.T) {
 	varz := func(name, id string) string { return `{"server_name":"` + name + `","server_id":"` + id + `"}` }
 	run := func(f *Fetcher, server, v, j string) *Problem {
 		f.R = on(&fakeRunner{byArg: map[string][]byte{"/varz": []byte(v), "/jsz": []byte(j)}})
-		_, p := f.NATS("jsz", "/base", server, "$G")
+		_, p := f.NATS("jsz", Monitor{Namespace: "nats", Pod: server, Container: "nats", Port: 8222}, server, "$G")
 		return p
 	}
 	cases := []struct {

@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -10,10 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	dto "github.com/prometheus/client_model/go"
-	"github.com/prometheus/common/expfmt"
-	"github.com/prometheus/common/model"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
@@ -27,6 +22,8 @@ type vsample struct {
 	// as it (value.Keeps), so a number read from it is the one the server
 	// wrote (Codex review 466 #6), of whatever kind (591 #6)
 	kept bool
+	// text is the value as the server wrote it
+	text string
 }
 
 // exactNumber is a number's decimal text as an exact rational, bounded
@@ -102,7 +99,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 		if ok {
 			_, kept = value.Keeps(r)
 		}
-		v.samples = append(v.samples, vsample{labels: labels, v: x, kept: kept})
+		v.samples = append(v.samples, vsample{labels: labels, v: x, kept: kept, text: s})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -287,7 +284,7 @@ func (v *Vector) PinnedAggregateOf(k value.Kind, by map[string]string, pin *Pin)
 	if !x.Known() {
 		return x
 	}
-	if why, ok := v.onPin(pin); !ok {
+	if why, ok := v.onPin(0, pin); !ok {
 		return value.Unread(k, why)
 	}
 	return x
@@ -301,15 +298,15 @@ func (v *Vector) PinnedOneLabelOf(label, set string, want map[string]string, pin
 	if !x.Known() {
 		return x
 	}
-	if why, ok := v.onPin(pin); !ok {
+	if why, ok := v.onPin(0, pin); !ok {
 		return value.UnreadWord(set, why)
 	}
 	return x
 }
 
-// onPin checks the one sample's instance against pin, setting it if unset.
-func (v *Vector) onPin(pin *Pin) (value.Reason, bool) {
-	inst, ok := v.label(0, "instance")
+// onPin checks sample i's instance against pin, setting it if unset.
+func (v *Vector) onPin(i int, pin *Pin) (value.Reason, bool) {
+	inst, ok := v.label(i, "instance")
 	switch {
 	case !ok || inst == "":
 		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
@@ -357,18 +354,24 @@ func (v *Vector) carries(i int, want map[string]string) bool {
 	return true
 }
 
-// Families is a decoded Prometheus exposition (/metrics text).
+// Families is what a store says of itself: the metrics of its own /metrics,
+// read from the metrics store that scraped them (Scraped), each under the
+// labels the store wrote.
 type Families struct {
-	Read string
-	fam  map[string]*dto.MetricFamily
-	// texts is each family's sample values as the exporter wrote them, in
-	// the parser's order: the parser hands out floats, and a count is read
-	// from its text (phase 1ma)
-	texts map[string][]string
+	Read  string
+	fam   map[string][]series
 	extra []Problem
+	doc   *Doc
 }
 
-// Problems of an exposition: a metric a recipe needs that is not in it, or
+// series is one series of a family: its exporter's labels and its value's
+// text.
+type series struct {
+	labels map[string]string
+	text   string
+}
+
+// Problems of a store's metrics: one a recipe needs that is not there, or
 // one whose samples are not the ones asked for.
 func (fs *Families) Problems() []Problem {
 	if fs == nil {
@@ -394,112 +397,78 @@ func (fs *Families) bad(k ProblemKind) {
 	fs.extra = append(fs.extra, p)
 }
 
-// Text reads a /metrics path and decodes it with the Prometheus text
-// parser, so a sample's timestamp is never taken for its value.
-func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
-	out, p := f.raw(read, path)
+// targetLabels are what the scrape writes on every series, saying whom it
+// scraped: the exporter wrote the others.
+var targetLabels = map[string]bool{"job": true, "instance": true, "namespace": true, "service": true, "pod": true,
+	"container": true, "endpoint": true, "prometheus": true}
+
+// Scraped reads the metrics named, as job's scrape of the one instance pin
+// holds has them: a series of another job or instance, one held twice, or
+// no series at all, is no answer. A store always exposes its own metrics,
+// so none means it is not scraped.
+func (f *Fetcher) Scraped(read, base, job string, pin *Pin, names ...string) (*Families, *Problem) {
+	v, p := f.PromQL(read, base, fmt.Sprintf("{__name__=~%q,job=%q}", strings.Join(names, "|"), job))
 	if p != nil {
 		return nil, p
 	}
-	fam, err := parseText(out)
-	if err != nil {
-		f.logf("%s: exposition does not parse: %v", read, err)
-		return nil, f.failed(&Problem{Read: read, Kind: NotJSON})
+	refuse := func(k ProblemKind) (*Families, *Problem) {
+		v.bad(k)
+		return nil, &v.extra[0]
 	}
-	// Every exporter exposes its own metrics: an empty exposition is no
-	// answer, not one in which nothing is exposed.
-	if len(fam) == 0 {
-		return nil, f.failed(&Problem{Read: read, Kind: Empty})
-	}
-	// A series (name and label set) exposed twice is ambiguous: summing
-	// both would double it (e2#40, e4#41).
-	for name, mf := range fam {
-		seen := map[string]bool{}
-		for _, m := range mf.Metric {
-			k := seriesKey(m)
-			if seen[k] {
-				f.logf("%s: series %s exposed twice", read, name)
-				return nil, f.failed(&Problem{Read: read, Kind: Ambiguous})
-			}
-			seen[k] = true
+	fam, seen := map[string][]series{}, map[string]bool{}
+	for i, s := range v.samples {
+		name, ok := v.label(i, "__name__")
+		if !ok {
+			return refuse(Shape)
 		}
+		if !v.carries(i, map[string]string{"job": job}) {
+			return refuse(Mismatch)
+		}
+		if why, ok := v.onPin(i, pin); !ok {
+			f.logf("%s: %s is not of the store's pod: %s", read, name, why)
+			return nil, &v.extra[0]
+		}
+		own := map[string]string{}
+		for l, x := range s.labels {
+			if l != "__name__" && !targetLabels[l] {
+				own[l] = x
+			}
+		}
+		key := name + "\x01" + seriesKey(own)
+		if seen[key] {
+			f.logf("%s: series %s held twice", read, name)
+			return refuse(Ambiguous)
+		}
+		seen[key] = true
+		fam[name] = append(fam[name], series{labels: own, text: s.text})
 	}
-	fs := &Families{Read: read, fam: fam, texts: sampleTexts(out)}
+	if len(fam) == 0 {
+		return refuse(Empty)
+	}
+	fs := &Families{Read: read, fam: fam, doc: v.doc}
 	f.track(fs)
 	return fs, nil
 }
 
-// sampleTexts is each metric's sample values as written, in order: the
-// first field after the name and its label set. The parser has accepted the
-// body, so only where a label set ends is found here.
-func sampleTexts(b []byte) map[string][]string {
-	out := map[string][]string{}
-	for _, l := range strings.Split(string(b), "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || l[0] == '#' {
-			continue
-		}
-		end := strings.IndexAny(l, "{ \t")
-		if end < 0 {
-			continue
-		}
-		name, rest := l[:end], l[end:]
-		if rest = strings.TrimSpace(rest); strings.HasPrefix(rest, "{") {
-			quoted, i := false, 1
-			for ; i < len(rest) && (quoted || rest[i] != '}'); i++ {
-				switch {
-				case quoted && rest[i] == '\\':
-					i++
-				case rest[i] == '"':
-					quoted = !quoted
-				}
-			}
-			rest = rest[min(i+1, len(rest)):]
-		}
-		if fields := strings.Fields(rest); len(fields) > 0 {
-			out[name] = append(out[name], fields[0])
-		}
-	}
-	return out
-}
-
-// parseText runs the exposition parser, which can panic on malformed
-// input (prometheus/common v0.66.1 on a body of "{}"): a panic is a parse
-// error like any other.
-func parseText(b []byte) (fam map[string]*dto.MetricFamily, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			fam, err = nil, fmt.Errorf("exposition parser panicked: %v", r)
-		}
-	}()
-	parser := expfmt.NewTextParser(model.UTF8Validation)
-	return parser.TextToMetricFamilies(bytes.NewReader(b))
-}
-
-func seriesKey(m *dto.Metric) string {
+func seriesKey(labels map[string]string) string {
 	var parts []string
-	for _, l := range m.Label {
-		parts = append(parts, l.GetName()+"\x00"+l.GetValue())
+	for k, v := range labels {
+		parts = append(parts, k+"\x00"+v)
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\x01")
 }
 
-func sampleValue(m *dto.Metric) (float64, bool) {
-	switch {
-	case m.Gauge != nil:
-		return m.Gauge.GetValue(), true
-	case m.Counter != nil:
-		return m.Counter.GetValue(), true
-	case m.Untyped != nil:
-		return m.Untyped.GetValue(), true
+// reads records that a recipe read the label l.
+func (fs *Families) reads(l string) {
+	if l != "" {
+		fs.doc.s.access["data.result[].metric."+l] = true
 	}
-	return 0, false
 }
 
 // Sum adds every sample of the metric whose by label holds match (every
 // sample when match is empty), as kind k. Each sample must be told from the
-// others by that one label and carry no other: an exposition that splits
+// others by that one label and carry no other: a store that splits
 // the metric another way is not the one the recipe knows. With by empty the
 // metric is one sample without labels.
 //
@@ -518,26 +487,21 @@ func (fs *Families) Sum(name, by, match string, k value.Kind, need ...string) va
 		fs.bad(Missing)
 		return value.Unread(k, value.NotExposed)
 	}
-	texts := fs.texts[name]
+	fs.reads(by)
 	total, n, seen := new(big.Rat), 0, map[string]bool{}
-	for i, m := range mf.Metric {
-		if by == "" && len(m.Label) != 0 || by != "" && (len(m.Label) != 1 || m.Label[0].GetName() != by) {
+	for _, m := range mf {
+		if by == "" && len(m.labels) != 0 || by != "" && (len(m.labels) != 1 || m.labels[by] == "") {
 			fs.bad(Mismatch)
 			return value.Unread(k, value.Conflict)
 		}
-		if by != "" && !strings.Contains(m.Label[0].GetValue(), match) {
+		if by != "" && !strings.Contains(m.labels[by], match) {
 			continue
 		}
 		if by != "" {
-			seen[m.Label[0].GetValue()] = true
+			seen[m.labels[by]] = true
 		}
-		// from the exporter's text, exactly: a float sum rounds
-		_, plain := sampleValue(m)
-		if !plain || len(texts) != len(mf.Metric) {
-			fs.bad(Shape)
-			return value.Unread(k, value.Missing)
-		}
-		x, ok := exactNumber(texts[i])
+		// from the server's text, exactly: a float sum rounds
+		x, ok := exactNumber(m.text)
 		if !ok {
 			fs.bad(Shape)
 			return value.Unread(k, value.Missing)
@@ -583,28 +547,24 @@ func (fs *Families) label(name string, match map[string]string, key string) (str
 		return "", false
 	}
 	// exactly one matching sample, and it carries the label (e2#41)
-	var hits []*dto.Metric
-	for _, m := range mf.Metric {
-		if labelsMatch(m, match) {
+	fs.reads(key)
+	for l := range match {
+		fs.reads(strings.TrimSuffix(l, "~"))
+	}
+	var hits []series
+	for _, m := range mf {
+		if labelsMatch(m.labels, match) {
 			hits = append(hits, m)
 		}
 	}
 	if len(hits) != 1 {
 		return "", false
 	}
-	for _, l := range hits[0].Label {
-		if l.GetName() == key {
-			return l.GetValue(), true
-		}
-	}
-	return "", false
+	x := hits[0].labels[key]
+	return x, x != ""
 }
 
-func labelsMatch(m *dto.Metric, match map[string]string) bool {
-	have := map[string]string{}
-	for _, l := range m.Label {
-		have[l.GetName()] = l.GetValue()
-	}
+func labelsMatch(have, match map[string]string) bool {
 	for k, v := range match {
 		if strings.HasSuffix(k, "~") {
 			if !strings.Contains(have[strings.TrimSuffix(k, "~")], v) {
@@ -619,7 +579,7 @@ func labelsMatch(m *dto.Metric, match map[string]string) bool {
 	return true
 }
 
-// Names lists the metric names in the exposition, sorted (for tests).
+// Names lists the names of the metrics read, sorted (for tests).
 func (fs *Families) Names() []string {
 	var out []string
 	for n := range fs.fam {

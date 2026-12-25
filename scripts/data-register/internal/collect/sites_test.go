@@ -356,17 +356,17 @@ func TestRootFilesystemIsOne(t *testing.T) {
 	}
 }
 
-// A direct read asks the pod that holds the store's claim, by its own name,
-// and its answer is used only while that name is still that pod's: a
-// Service's path goes wherever the API server last looked (591/3 #4).
+// A direct read goes through the store's Service, and its answer is used
+// only while the Service is proven to lead to the pod that holds the
+// store's claim: a Service's path alone goes wherever the API server last
+// looked (591/3 #4).
 func TestDirectReadsReachTheStoresPod(t *testing.T) {
 	stores := map[string]struct {
-		pod, route string
-		reads      func(d *snapshot.Dataset) bool
+		pod, service, route string
+		reads               func(d *snapshot.Dataset) bool
 	}{
-		"obs.vm": {"vmsingle-vmstack-5c4-xyz", "vm-tsdb", func(d *snapshot.Dataset) bool { return d.Rows.Known() }},
-		"obs.vl": {"victoria-logs-victoria-logs-single-server-0", "logsql", func(d *snapshot.Dataset) bool { return len(factsOf(d, "log.other")) > 0 }},
-		"obs.vt": {"victoria-traces-vt-single-server-0", "vt-metrics", func(d *snapshot.Dataset) bool { return d.Bytes.Known() }},
+		"obs.vm": {"vmsingle-vmstack-5c4-xyz", "vmsingle-vmstack", "vm-tsdb", func(d *snapshot.Dataset) bool { return d.Rows.Known() }},
+		"obs.vl": {"victoria-logs-victoria-logs-single-server-0", "victoria-logs-victoria-logs-single-server", "logsql", func(d *snapshot.Dataset) bool { return len(factsOf(d, "log.other")) > 0 }},
 	}
 	well := &world{}
 	s := run(t, well)
@@ -374,7 +374,7 @@ func TestDirectReadsReachTheStoresPod(t *testing.T) {
 		if !st.reads(s.Datasets[id]) {
 			t.Fatalf("%s: healthy, and not read: %v", id, s.Datasets[id].Problems)
 		}
-		if a := well.asked[st.route]; len(a) != 1 || !strings.Contains(a[0], "/pods/"+st.pod+":") {
+		if a := well.asked[st.route]; len(a) != 1 || !strings.Contains(a[0], "/services/"+st.service+":") {
 			t.Errorf("%s: asked of %v", id, a)
 		}
 		again := rewrite("pod "+st.pod, func(v any) any { v.(map[string]any)["metadata"].(map[string]any)["uid"] = "uid-again"; return v })
@@ -400,12 +400,88 @@ func TestDirectReadsReachTheStoresPod(t *testing.T) {
 			t.Errorf("%s: the pod is gone after the read, and it is used", id)
 		}
 	}
+	// a session is refused every pod's proxy, and a read through one would
+	// make a collection the operator's to run again (phase 3zu)
 	for r, as := range well.asked {
 		for _, a := range as {
-			if strings.Contains(a, "/services/") {
-				t.Errorf("%s: read through a Service: %s", r, a)
+			if strings.Contains(a, "/pods/") {
+				t.Errorf("%s: read through a pod's proxy: %s", r, a)
 			}
 		}
+	}
+}
+
+// A Service that leads elsewhere, to two pods, or that changed while it was
+// read through, says nothing of the store's pod (phase 3zu).
+func TestServiceLeadsToTheStoresPod(t *testing.T) {
+	const logs, metrics = "endpoint victoria-logs-victoria-logs-single-server", "endpoint vmsingle-vmstack"
+	slice := func(f func(m map[string]any)) func(any) any { return each(f) }
+	first := func(m map[string]any, list string) map[string]any { return m[list].([]any)[0].(map[string]any) }
+	wrong := map[string]func(any) any{
+		"another pod": slice(func(m map[string]any) {
+			first(m, "endpoints")["targetRef"].(map[string]any)["uid"] = "uid-other"
+		}),
+		"another port": slice(func(m map[string]any) { first(m, "ports")["port"] = 8429 }),
+		"a second pod": slice(func(m map[string]any) {
+			m["endpoints"] = append(m["endpoints"].([]any), map[string]any{"targetRef": map[string]any{"kind": "Pod", "uid": "uid-other"}})
+		}),
+		"no pod": slice(func(m map[string]any) { m["endpoints"] = []any{} }),
+		"a second list": func(v any) any {
+			m := v.(map[string]any)
+			two := clone(m["items"].([]any)[0]).(map[string]any)
+			two["metadata"].(map[string]any)["name"], two["metadata"].(map[string]any)["uid"] = "second", "uid-second"
+			m["items"] = append(m["items"].([]any), two)
+			return m
+		},
+	}
+	for what, f := range wrong {
+		if d := run(t, &world{edit: rewrite(logs, f)}).Datasets["obs.vl"]; len(factsOf(d, "log.other")) > 0 || !hasProblem(d, "kube:store-endpoint", "mismatch") {
+			t.Errorf("the logs store's Service leads to %s: %v", what, d.Problems)
+		}
+		if _, err := collector(&world{edit: rewrite(metrics, f)}).Collect(); err == nil || !strings.Contains(err.Error(), "kube:metrics-endpoint") {
+			t.Errorf("the metrics store's Service leads to %s: %v", what, err)
+		}
+	}
+	// the same pod at the end, after the list said something else between:
+	// the version moved
+	moved := func(route string, after int) *world {
+		n := 0
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if r == route {
+				if n++; n > after {
+					return bytes.ReplaceAll(b, []byte("158579647"), []byte("158579648")), nil
+				}
+			}
+			return b, nil
+		}}
+	}
+	if d := run(t, moved(logs, 1)).Datasets["obs.vl"]; len(factsOf(d, "log.other")) > 0 || !hasProblem(d, "kube:store-endpoint", "moved") {
+		t.Errorf("the logs store's Service changed during the read: %v", d.Problems)
+	}
+	if _, err := collector(moved(metrics, 1)).Collect(); err == nil || !strings.Contains(err.Error(), "kube:metrics-endpoint") {
+		t.Errorf("the metrics store's Service changed during the run: %v", err)
+	}
+}
+
+// The traces store is read from the metrics store's scrape of the pod that
+// holds its claim: another instance's or job's series are not its own, and
+// a store nobody scrapes is not one with nothing in it (phase 3zu).
+func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
+	own := podIP("victoria-traces-vt-single-server-0") + ":10428"
+	for what, w := range map[string]*world{
+		"another instance": vtAnswers(func() []byte {
+			return bytes.ReplaceAll(scrapedVT(vtText), []byte(own), []byte("10.42.9.9:10428"))
+		}),
+		"another job": vtAnswers(func() []byte {
+			return bytes.ReplaceAll(scrapedVT(vtText), []byte(`"job":"victoria-traces-vt-single-server"`), []byte(`"job":"other"`))
+		}),
+	} {
+		if d := run(t, w).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
+			t.Errorf("%s: %v, %v", what, d.Bytes, d.Problems)
+		}
+	}
+	if d := run(t, vtAnswers(func() []byte { return vector() })).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "empty") {
+		t.Errorf("not scraped: %v, %v", d.Bytes, d.Problems)
 	}
 }
 
@@ -1212,10 +1288,10 @@ func TestLessThanADay(t *testing.T) {
 		t.Errorf("rows a day of a table three hours old: %v", d.RowsPerDay)
 	}
 	up := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if r != "vt-metrics" {
+		if r != "vt-store" {
 			return b, nil
 		}
-		return regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAll(b, []byte(fmt.Sprintf("process_start_time_seconds %d", now.Add(-3*time.Hour).Unix()))), nil
+		return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAllString(vtText, fmt.Sprintf("process_start_time_seconds %d", now.Add(-3*time.Hour).Unix()))), nil
 	}}
 	if d := run(t, up).Datasets["obs.vt"]; d.RowsPerDay.State != value.NotRead || d.RowsPerDay.Why != value.UnderADay {
 		t.Errorf("rows a day of a store up for three hours: %v", d.RowsPerDay)
@@ -1258,11 +1334,22 @@ func TestNodeWithNoImages(t *testing.T) {
 	}
 }
 
-// vtWith is the world whose traces store's exposition has old replaced.
-func vtWith(old, with string) *world {
+// vtAnswers is the world whose read of the traces store's metrics gets f's.
+func vtAnswers(f func() []byte) *world {
 	return &world{edit: func(r string, b []byte) ([]byte, error) {
-		if r == "vt-metrics" {
-			return bytes.ReplaceAll(b, []byte(old), []byte(with)), nil
+		if r == "vt-store" {
+			return f(), nil
+		}
+		return b, nil
+	}}
+}
+
+// vtWith is the world whose traces store exposes with for old, and so on
+// for each further pair.
+func vtWith(pairs ...string) *world {
+	return &world{edit: func(r string, b []byte) ([]byte, error) {
+		if r == "vt-store" {
+			return scrapedVT(strings.NewReplacer(pairs...).Replace(vtText)), nil
 		}
 		return b, nil
 	}}
@@ -1272,7 +1359,7 @@ func vtWith(old, with string) *world {
 // rest is no total (591/3 #2).
 func TestTracesTotalsAreWhole(t *testing.T) {
 	for _, l := range []string{`vt_data_size_bytes{type="indexdb"} 1000000`, `vt_data_size_bytes{type="storage"} 200000000`} {
-		if d := run(t, vtWith(l+"\n", "")).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "vt-metrics", "not-found") {
+		if d := run(t, vtWith(l+"\n", "")).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "not-found") {
 			t.Errorf("without %s: %v, %v", l, d.Bytes, d.Problems)
 		}
 	}
@@ -1302,16 +1389,10 @@ func TestTracesCapIsHeldAgainstTheDisk(t *testing.T) {
 		t.Errorf("no big parts' size: %+v", d.Limit)
 	}
 	const gauge = `vt_max_disk_space_usage_bytes{path="/storage"}`
-	if d := run(t, vtWith(gauge, "other")).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 0 || !hasProblem(d, "vt-metrics", "shape") {
+	if d := run(t, vtWith(gauge, "other")).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 0 || !hasProblem(d, "promql:vt-store", "shape") {
 		t.Errorf("a flag sets a cap and no metric gives it: %+v %v", d.Limit, d.Problems)
 	}
-	none := vtWith(gauge, "other")
-	edit := none.edit
-	none.edit = func(r string, b []byte) ([]byte, error) {
-		b, _ = edit(r, b)
-		return bytes.ReplaceAll(b, []byte(`value="5GiB"`), []byte(`value="0"`)), nil
-	}
-	if d := run(t, none).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 1 {
+	if d := run(t, vtWith(gauge, "other", `value="5GiB"`, `value="0"`)).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 1 {
 		t.Errorf("no cap: %+v", d.Limit)
 	}
 }

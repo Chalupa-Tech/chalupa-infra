@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -156,8 +155,6 @@ func classify(access map[string]bool, p string) string {
 	return "unused"
 }
 
-var sampleLine = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*(\{[^}]*\})?) (\S+)$`)
-
 func faultsFor(body []byte, access map[string]bool) []fault {
 	fs := []fault{
 		{"error", "required", func([]byte) ([]byte, error) { return nil, errors.New("fault") }},
@@ -165,40 +162,6 @@ func faultsFor(body []byte, access map[string]bool) []fault {
 		{"{}", "required", func([]byte) ([]byte, error) { return []byte("{}"), nil }},
 	}
 	prefix, docs := bodyParts(body)
-	if _, ok := decodeAny(docs[0]); !ok {
-		// Prometheus exposition text
-		lines := strings.Split(string(body), "\n")
-		fs = append(fs, fault{"sample timestamps", "unused", func([]byte) ([]byte, error) {
-			out := make([]string, len(lines))
-			for i, l := range lines {
-				out[i] = l
-				if sampleLine.MatchString(l) {
-					out[i] = l + " 1764000000000"
-				}
-			}
-			return []byte(strings.Join(out, "\n")), nil
-		}})
-		metrics := map[string]bool{}
-		for _, l := range lines {
-			if m := sampleLine.FindStringSubmatch(l); m != nil {
-				metrics[strings.SplitN(m[1], "{", 2)[0]] = true
-			}
-		}
-		for m := range metrics {
-			m := m
-			fs = append(fs, fault{"garbled " + m, "required", func([]byte) ([]byte, error) {
-				out := make([]string, len(lines))
-				for i, l := range lines {
-					out[i] = l
-					if sm := sampleLine.FindStringSubmatch(l); sm != nil && strings.SplitN(sm[1], "{", 2)[0] == m {
-						out[i] = sm[1] + " x1"
-					}
-				}
-				return []byte(strings.Join(out, "\n")), nil
-			}})
-		}
-		return fs
-	}
 	all := map[string]bool{}
 	for _, d := range docs {
 		v, _ := decodeAny(d)

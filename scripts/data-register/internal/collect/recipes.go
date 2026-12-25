@@ -538,7 +538,7 @@ func (c *Collector) upADay(s store) value.Value {
 }
 
 // store is one observability store: the job its own metrics are scraped
-// under, the port it answers on, and the claim its data is on. The pod that holds the claim is the store:
+// under, which is its Service's name, the port it answers on, and the claim its data is on. The pod that holds the claim is the store:
 // every number of the dataset is that pod's.
 type store struct {
 	job, claim string
@@ -547,11 +547,11 @@ type store struct {
 
 const obsNS = "observability"
 
-// promQL asks the pod that is the metrics store, by its name. Collect
-// checks after the last of them that the pod of the name is still that pod.
+// promQL asks the metrics store, through the Service Collect proved to lead
+// to its pod before the first of them and after the last. A store with no
+// pod has no path, and nothing is asked.
 func (c *Collector) promQL(read, q string) (*source.Vector, *source.Problem) {
-	pod, _ := c.storePod(vmStoreOf.claim) // none has no path, and nothing is asked
-	return c.src.PromQL(read, pod.Proxy(vmStoreOf.port), q)
+	return c.src.PromQL(read, c.inv.metrics.Proxy(), q)
 }
 
 // scraped is the flag "the metrics store holds job's scrape of the time
@@ -571,14 +571,14 @@ func (c *Collector) scraped(read, job, offset string) value.Value {
 var (
 	vmStoreOf = store{job: vmJob, claim: obsNS + "/vmsingle-vmstack", port: 8428}
 	vlStoreOf = store{job: vlJob, claim: obsNS + "/server-volume-victoria-logs-victoria-logs-single-server-0", port: 9428}
-	vtStoreOf = store{claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
+	vtStoreOf = store{job: vtJob, claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
 )
 
 // pin is the instance a store job's metric reads must come from: the pod
 // that holds the store's claim. When that pod is not known the pin matches
 // nothing.
 func (c *Collector) pin(job string) *source.Pin {
-	for _, s := range []store{vmStoreOf, vlStoreOf} {
+	for _, s := range []store{vmStoreOf, vlStoreOf, vtStoreOf} {
 		if s.job != job {
 			continue
 		}
@@ -598,10 +598,11 @@ func (c *Collector) keptSince(s store, t time.Time) value.Value {
 	return c.reaches(v.Created, time.Unix(c.src.At, 0).Sub(t).Hours()/24)
 }
 
-// through is one direct read of a store, asked of the pod that holds its
-// claim by that pod's own name. A StatefulSet gives a new pod the old one's
-// name, so the answer is used only when the pod of the name is still that
-// pod after it.
+// through is one direct read of a store, asked through its Service while
+// that is proven to lead to the pod that holds its claim and nowhere else.
+// The answer is used only when, after it, the Service's endpoints have not
+// changed and the pod of the name is still that pod: a StatefulSet gives a
+// new pod the old one's name.
 func through[T any](c *Collector, d *snapshot.Dataset, s store, read func(base string) (T, *source.Problem)) (T, bool) {
 	var none T
 	pod, ok := c.storePod(s.claim)
@@ -609,9 +610,20 @@ func through[T any](c *Collector, d *snapshot.Dataset, s store, read func(base s
 		problem(d, "kube:store-pod", source.Missing)
 		return none, false
 	}
-	v, p := read(pod.Proxy(s.port))
+	at, p := c.src.EndpointOf("kube:store-endpoint", s.job, s.port, pod)
 	if p != nil {
 		return none, false
+	}
+	v, p := read(at.Proxy())
+	if p != nil {
+		return none, false
+	}
+	switch held := c.src.Held("kube:store-endpoint", at); {
+	case value.Not(held).True():
+		problem(d, "kube:store-endpoint", source.Moved)
+		return none, false
+	case !held.Known():
+		return none, false // the read's own problem says why
 	}
 	switch same := c.src.Same("kube:store-pod", pod); {
 	case value.Not(same).True():
@@ -631,6 +643,7 @@ func (c *Collector) flag(d *snapshot.Dataset, job string) {
 const (
 	vmJob = "vmsingle-vmstack"
 	vlJob = "victoria-logs-victoria-logs-single-server"
+	vtJob = "victoria-traces-vt-single-server"
 )
 
 func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
@@ -818,15 +831,18 @@ func onlyRunningOwner(owners map[string]bool) bool {
 	return false
 }
 
+// vtSeries is what the recipe reads of the traces store's own metrics.
+var vtSeries = []string{"flag", "process_start_time_seconds", "vt_bytes_ingested_total", "vt_compressed_data_size_bytes",
+	"vt_data_size_bytes", "vt_max_disk_space_usage_bytes", "vt_rows_dropped_total", "vt_rows_ingested_total"}
+
 func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows = value.NA(value.Count, value.NotExposed)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
-	// an exposition names no instance: it is asked of the pod that holds the
-	// store's claim
-	fs, ok := through(c, d, vtStoreOf, func(base string) (*source.Families, *source.Problem) {
-		return c.src.Text("vt-metrics", base+"/metrics")
-	})
-	if !ok {
+	// the metrics store's scrape of the pod that holds the store's claim:
+	// sessions have no path to the store itself, which holds the traces
+	// (data-estate phase 3zu)
+	fs, p := c.src.Scraped("promql:vt-store", c.inv.metrics.Proxy(), vtJob, c.pin(vtJob), vtSeries...)
+	if p != nil {
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
@@ -835,8 +851,7 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	const otlp = "opentelemetry"
-	// the counters are read minutes after the instant the age is counted to,
-	// and hours are not a day
+	// hours are not a day
 	if upDays, ok := c.ageDays(start); ok && c.reaches(start, 1).True() {
 		up := value.Of(value.Days, upDays)
 		d.RowsPerDay = value.As(value.Div(value.PerDay, fs.Sum("vt_rows_ingested_total", "type", otlp, value.Count), up), value.Estimate, value.SinceStart)
@@ -869,7 +884,9 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	case capB.State == value.NotApplicable && value.Not(value.Or(asked("retention.maxDiskSpaceUsageBytes"), asked("retention.maxDiskUsagePercent"))).True():
 		d.Facts = append(d.Facts, value.F("store.cap-unset"))
 	default:
-		problem(d, "vt-metrics", source.Shape)
+		// which of the two limits binds is not known, so neither is stated
+		problem(d, "promql:vt-store", source.Shape)
+		d.Limit = limit(value.UnreadWord("limit", value.Missing), disk, value.Unread(value.Bytes, value.Missing), value.Unread(value.Days, value.Missing))
 	}
 }
 

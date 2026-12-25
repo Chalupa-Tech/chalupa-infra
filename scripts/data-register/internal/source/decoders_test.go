@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -236,34 +237,44 @@ func TestVectorLabelAccessRecorded(t *testing.T) {
 	}
 }
 
-func fam(t *testing.T, text string) (*Families, *Problem, *Fetcher, Mark) {
+var seriesLine = regexp.MustCompile(`^([a-z_]+)(?:\{(.*)\})? (\S+)$`)
+
+// scraped is each line, a series as a store exposes it, as the metrics
+// store answers for it: under the labels its scrape adds.
+func scraped(t *testing.T, target string, lines ...string) string {
 	t.Helper()
-	f := &Fetcher{R: on(&fakeRunner{body: []byte(text)})}
+	var out []string
+	for _, l := range lines {
+		m := seriesLine.FindStringSubmatch(l)
+		if m == nil {
+			t.Fatalf("not a series: %q", l)
+		}
+		labels := `"__name__":"` + m[1] + `",` + target
+		for _, x := range regexp.MustCompile(`([a-z_]+)=("[^"]*")`).FindAllStringSubmatch(m[2], -1) {
+			labels += `,"` + x[1] + `":` + x[2]
+		}
+		out = append(out, sample(labels, m[3]))
+	}
+	return body(out...)
+}
+
+// target is the labels of the scrape fam asks for.
+const target = `"job":"j","instance":"10.0.0.9:1","namespace":"ns","service":"j","pod":"p-0","container":"c","endpoint":"http","prometheus":"x/y"`
+
+func famOf(body string) (*Families, *Problem, *Fetcher, Mark) {
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(body)})}
 	m := f.Mark()
-	fs, p := f.Text("m", "/metrics")
+	fs, p := f.Scraped("m", "/base", "j", PinTo(Pod{ip: "10.0.0.9"}, 1), "m", "n")
 	return fs, p, f, m
 }
 
-func TestFamiliesTimestampNotValue(t *testing.T) {
-	fs, p, _, _ := fam(t, "# TYPE vt_rows_ingested_total counter\nvt_rows_ingested_total{type=\"a\"} 5 1764000000000\n")
-	if p != nil {
-		t.Fatal(p)
-	}
-	if got := fs.Sum("vt_rows_ingested_total", "type", "", value.Count); got.F() != 5 || got.State != value.Measured {
-		t.Errorf("got %v", got)
-	}
-	// untyped, as in a body with no TYPE line
-	fs, p, _, _ = fam(t, "vt_rows_ingested_total{type=\"a\"} 5 1764000000000\n")
-	if p != nil {
-		t.Fatal(p)
-	}
-	if got := fs.Sum("vt_rows_ingested_total", "type", "a", value.Count); got.F() != 5 {
-		t.Errorf("untyped: %v", got)
-	}
+func fam(t *testing.T, text string) (*Families, *Problem, *Fetcher, Mark) {
+	t.Helper()
+	return famOf(scraped(t, target, strings.Split(strings.TrimSpace(text), "\n")...))
 }
 
 func TestFamiliesSumMatching(t *testing.T) {
-	fs, p, f, m := fam(t, "# TYPE m gauge\nm{type=\"alpha\"} 1\nm{type=\"alpine\"} 2\nm{type=\"beta\"} 4\n")
+	fs, p, f, m := fam(t, "m{type=\"alpha\"} 1\nm{type=\"alpine\"} 2\nm{type=\"beta\"} 4\n")
 	if p != nil {
 		t.Fatal(p)
 	}
@@ -311,7 +322,7 @@ func TestFamiliesAbsentIsNotRead(t *testing.T) {
 		"no such metric":     {"absent_metric", "type", ""},
 		"no sample matching": {"m", "type", "x"},
 	} {
-		fs, p, f, m := fam(t, "# TYPE m gauge\nm{type=\"a\"} 1\n")
+		fs, p, f, m := fam(t, "m{type=\"a\"} 1\n")
 		if p != nil {
 			t.Fatal(p)
 		}
@@ -335,11 +346,10 @@ func TestFamiliesSumIsExact(t *testing.T) {
 		want float64
 		ok   bool
 	}{
-		"whole":                       {"m{type=\"a\"} 1e3\nm{type=\"b\"} 5\n", 1005, true},
-		"a value the float rounds":    {"m{type=\"a\"} 9007199254740993\n", 0, false},
-		"a fraction the float drops":  {"m{type=\"a\"} 9007199254740990.6\n", 0, false},
-		"a sum the float rounds":      {"m{type=\"a\"} 9007199254740992\nm{type=\"b\"} 1\n", 0, false},
-		"a brace, a quote in a label": {"m{type=\"a}\\\" 9\"} 5 1764000000000\nm{type=\"b\"} 6\n", 11, true},
+		"whole":                      {"m{type=\"a\"} 1e3\nm{type=\"b\"} 5\n", 1005, true},
+		"a value the float rounds":   {"m{type=\"a\"} 9007199254740993\n", 0, false},
+		"a fraction the float drops": {"m{type=\"a\"} 9007199254740990.6\n", 0, false},
+		"a sum the float rounds":     {"m{type=\"a\"} 9007199254740992\nm{type=\"b\"} 1\n", 0, false},
 	} {
 		fs, p, _, _ := fam(t, c.body)
 		if p != nil {
@@ -372,30 +382,45 @@ func TestFamiliesSumOfOneSample(t *testing.T) {
 	}
 }
 
-func TestFamiliesParserRejects(t *testing.T) {
-	for _, body := range []string{"{}", "x 1 2 3 4", "m{a=} 1", "m notanumber", "# TYPE m", "m{a=\"x\" 1"} {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Errorf("%q panicked: %v", body, r)
-				}
-			}()
-			fs, p, f, m := fam(t, body)
-			if p == nil || fs != nil {
-				t.Errorf("%q accepted (fs=%v, p=%v)", body, fs, p)
-				return
-			}
-			if got := f.ProblemsSince(m); len(got) != 1 || got[0].Read != "m" {
-				t.Errorf("%q: problems %v", body, got)
-			}
-		}()
+// A store's metrics are its own job's, of the one instance asked for, each
+// series once, and there are some: anything else is no answer (phase 3zu).
+func TestScrapedIsTheStoresOwn(t *testing.T) {
+	at := func(old, with string) string { return strings.Replace(target, old, with, 1) }
+	for name, c := range map[string]struct {
+		body string
+		want ProblemKind
+	}{
+		"another job":       {scraped(t, at(`"j"`, `"k"`), "m 5"), Mismatch},
+		"another instance":  {scraped(t, at("10.0.0.9", "10.0.0.8"), "m 5"), Mismatch},
+		"no instance":       {scraped(t, at(`"instance":"10.0.0.9:1",`, ""), "m 5"), Shape},
+		"one of each":       {strings.Replace(scraped(t, target, "m 5", "n 6"), "10.0.0.9:1", "10.0.0.8:1", 1), Mismatch},
+		"no name":           {body(sample(target, "5")), Shape},
+		"not scraped":       {body(), Empty},
+		"two containers'":   {body(sample(`"__name__":"m",`+target, "5"), sample(`"__name__":"m",`+at(`"c"`, `"d"`), "5")), Ambiguous},
+		"an unfinished one": {`{"status":"success","isPartial":true,"data":{"resultType":"vector","result":[]}}`, Partial},
+	} {
+		fs, p, f, m := famOf(c.body)
+		if fs != nil || p == nil || p.Kind != c.want {
+			t.Errorf("%s: %v, %v, want %s", name, fs, p, c.want)
+			continue
+		}
+		if got := f.ProblemsSince(m); len(got) != 1 || got[0].Read != "m" {
+			t.Errorf("%s: problems %v", name, got)
+		}
+	}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(scraped(t, target, "m 5"))})}
+	if _, p := f.Scraped("m", "/base", "j", PinTo(Pod{ip: "10.0.0.9"}, 1), "m", "n"); p != nil {
+		t.Fatal(p)
+	}
+	if a := strings.Join(f.Calls[0].Args, " "); !strings.Contains(a, "%7B__name__%3D~%22m%7Cn%22%2Cjob%3D%22j%22%7D") {
+		t.Errorf("asked for %s", a)
 	}
 }
 
-func TestFamiliesFailedCall(t *testing.T) {
+func TestScrapedFailedCall(t *testing.T) {
 	f := &Fetcher{R: on(&fakeRunner{err: fmt.Errorf("down")})}
 	m := f.Mark()
-	fs, p := f.Text("m", "/metrics")
+	fs, p := f.Scraped("m", "/base", "j", PinTo(Pod{ip: "10.0.0.9"}, 1), "m")
 	if fs != nil || p == nil || p.Kind != Failed {
 		t.Fatalf("%v %v", fs, p)
 	}
@@ -447,20 +472,18 @@ func TestKeyedByDerivedCollision(t *testing.T) {
 	}
 }
 
-// A series exposed twice is ambiguous; a flag sample that does not carry
+// A series held twice is ambiguous; a flag sample that does not carry
 // the label asked for does not let another one answer (P3): e2#40, e2#41,
 // e4#41.
-func TestExpositionDuplicates(t *testing.T) {
-	f := &Fetcher{R: on(&fakeRunner{body: []byte("vt_data_size_bytes{type=\"a\"} 10\nvt_data_size_bytes{type=\"a\"} 20\n")})}
-	if _, p := f.Text("t", "/metrics"); p == nil || p.Kind != Ambiguous {
+func TestScrapedDuplicates(t *testing.T) {
+	if _, p, _, _ := fam(t, "m{type=\"a\"} 10\nm{type=\"a\"} 20\n"); p == nil || p.Kind != Ambiguous {
 		t.Errorf("duplicate series: %v", p)
 	}
-	f = &Fetcher{R: on(&fakeRunner{body: []byte("flag{name=\"cap\",value=\"10GB\"} 1\nflag{name=\"cap\"} 1\n")})}
-	fs, p := f.Text("t", "/metrics")
+	fs, p, _, _ := fam(t, "n{name=\"cap\",value=\"10GB\"} 1\nn{name=\"cap\"} 1\n")
 	if p != nil {
 		t.Fatal(p)
 	}
-	if s, ok := fs.label("flag", map[string]string{"name": "cap"}, "value"); ok {
+	if s, ok := fs.label("n", map[string]string{"name": "cap"}, "value"); ok {
 		t.Errorf("ambiguous flag answered %q", s)
 	}
 }
