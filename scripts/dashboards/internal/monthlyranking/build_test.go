@@ -2,6 +2,7 @@ package monthlyranking
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -86,5 +87,121 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	}
 	if report != 1 {
 		t.Errorf("the record, which computes every score, is read %d times", report)
+	}
+}
+
+// The sentence that says why a month is empty stands in the Model column, and
+// a column with no width of its own cut it. Each long text has a column wide
+// enough for it on one line, or on two when it can break at a space; every
+// width names a column its panel's query returns.
+func TestLongTextHasRoom(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Panels []struct {
+			ID          int
+			Targets     []struct{ RawSQL string }
+			Type        string
+			FieldConfig struct {
+				Defaults struct {
+					Custom struct{ Inspect bool }
+				}
+				Overrides []struct {
+					Matcher struct {
+						ID      string
+						Options any
+					}
+					Properties []struct {
+						ID    string
+						Value any
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	widths := map[string]float64{}
+	for _, p := range page.Panels {
+		// A text longer than any width (a model id may be 80 characters with no space) is read whole by opening its cell.
+		if p.Type == "table" && !p.FieldConfig.Defaults.Custom.Inspect {
+			t.Errorf("panel %d: a cell does not open to its whole text", p.ID)
+		}
+		if p.ID != 101 && p.ID != 301 { // the rankings' columns are named by the models
+			continue
+		}
+		for _, o := range p.FieldConfig.Overrides {
+			column := fmt.Sprint(o.Matcher.Options)
+			if o.Matcher.ID != "byName" || strings.Count(p.Targets[0].RawSQL, fmt.Sprintf("AS %q", column)) != 1 {
+				t.Errorf("panel %d: the override %s %q names no column of its query", p.ID, o.Matcher.ID, column)
+			}
+			props := map[string]any{}
+			for _, prop := range o.Properties {
+				props[prop.ID] = prop.Value
+			}
+			width, isNumber := props["custom.width"].(float64)
+			cell, _ := props["custom.cellOptions"].(map[string]any)
+			if len(o.Properties) != 2 || !isNumber || cell["type"] != "auto" || cell["wrapText"] != true {
+				t.Errorf("panel %d: %s has not one width and one wrapping cell: %v", p.ID, column, o.Properties)
+			}
+			widths[fmt.Sprint(p.ID, " ", column)] = width
+		}
+	}
+	mix := "equal_weight_mix:0123456789abcdef"
+	for column, c := range map[string]struct {
+		text  string
+		lines int
+	}{
+		"101 Model":          {"no ranking recorded for this month", 1},
+		"101 Names":          {"withheld by the data's licence", 1},
+		"101 Model id":       {mix, 1},
+		"301 Model id":       {mix, 1},
+		"301 Model or fund":  {"4: 12m equal weight mix", 1},
+		"301 Months counted": {"1m: 47, 3m: 45, 6m: 42, 12m: 36, 24m: 24, 36m: 12", 2},
+	} {
+		if need := float64(8*len(c.text)/c.lines + 16); widths[column] < need {
+			t.Errorf("%s is %v pixels wide; %q needs about %v", column, widths[column], c.text, need)
+		}
+	}
+}
+
+// A blank place in a ranking is a model that ranked fewer names than another,
+// not a month with nothing recorded, and a model's name in a heading wraps.
+func TestRankingPanels(t *testing.T) {
+	for _, book := range []string{"contribution", "roth_monthly"} {
+		p, err := ranking(1, "t", book, 0).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.FieldConfig.Defaults.NoValue == nil || *p.FieldConfig.Defaults.NoValue != "" {
+			t.Errorf("%s: a blank place is not left blank", book)
+		}
+		wraps := false
+		for _, o := range p.FieldConfig.Overrides {
+			if o.Matcher.Id != "byRegexp" {
+				continue
+			}
+			raw, err := json.Marshal(o.Matcher.Options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pattern string
+			if err := json.Unmarshal(raw, &pattern); err != nil {
+				t.Fatal(err)
+			}
+			pattern = strings.Trim(pattern, "/")
+			if !regexp.MustCompile(pattern).MatchString("1: 12m elastic net") {
+				t.Errorf("%s: %s matches no model's heading", book, pattern)
+			}
+			for _, prop := range o.Properties {
+				wraps = wraps || prop.Id == "custom.wrapHeaderText" && prop.Value == true
+			}
+		}
+		if !wraps {
+			t.Errorf("%s: a model's heading does not wrap", book)
+		}
 	}
 }

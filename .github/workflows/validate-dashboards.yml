@@ -26,6 +26,7 @@ on:
       - 'k8s/platform/observability/files/storage-logs.json'
       - 'k8s/platform/observability/files/nats-jetstream.json'
       - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
+      - 'k8s/platform/observability/files/private-orgs/monthly-ranking.json'
       - '.github/workflows/validate-dashboards.yml'
 
 concurrency:
@@ -49,6 +50,10 @@ jobs:
         run: |
           go vet ./...
           go build ./...
+
+      - name: Test
+        working-directory: scripts/dashboards
+        run: go test ./...
 
       - name: Render each cmd/ binary twice and assert byte-identical output
         working-directory: scripts/dashboards
@@ -77,6 +82,7 @@ jobs:
             "k8s/platform/observability/files/storage-logs.json"
             "k8s/platform/observability/files/nats-jetstream.json"
             "k8s/platform/observability/files/private-orgs/schwab-account.json"
+            "k8s/platform/observability/files/private-orgs/monthly-ranking.json"
           )
           if ! git diff --exit-code "${guarded[@]}"; then
             echo "::error::scripts/dashboards/ source and one or more committed JSONs are out of sync."
