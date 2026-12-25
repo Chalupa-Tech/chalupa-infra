@@ -47,7 +47,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: sharadar
-              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $v.image.tag }}"
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ if .updateImage }}{{ $v.update.tag }}{{ else }}{{ $v.image.tag }}{{ end }}"
               imagePullPolicy: IfNotPresent
               {{- if .load }}
               command: ["bash", "-euc"]
