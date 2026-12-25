@@ -167,9 +167,9 @@ templates:
   - {name: load-p2, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "load --pull p2"]}
   # The rebuild proof: the first pulls and every later pull's diffs, in the order
   # loaded, into the scratch database, then both databases compared (exit 8 when
-  # they differ). Its own tag: `replay --all` is from v0.21.0.
+  # they differ). It runs `update`'s release: it must read what `update` writes.
   - name: rebuild
     deadline: 172800
     scratch: true
-    tag: v0.21.0
+    updateImage: true
     load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "replay --all", "compare"]
