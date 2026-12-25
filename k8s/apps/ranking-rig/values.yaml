@@ -47,7 +47,7 @@ storage:
   # use, commit and push: no Job reads its directories afterwards. A new suffix needs `rig_job.py init-ledger
   # --holdout-boundary <date>` once, which records the boundary as the chain's first
   # line, and every Job that uses the ledger is refused until then; a chain that judged anything
-  # is never replaced. An empty suffix is refused: it names the closed chain.
+  # is never replaced. An empty suffix and -2 are refused: they name the closed chains.
   chainSuffix: "-3"
 
 # The market database, read as rig_reader (chalupa-infra migration 016: SELECT

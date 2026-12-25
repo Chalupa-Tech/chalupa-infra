@@ -6,10 +6,14 @@ py-ranking-rig runs in two namespaces, `ranking-rig` (free data) and `sharadar`
 writes. With two that count, each would miss the other's looks at the holdout;
 with none, no counted trial can run.
 
-This renders both charts and reads the role from every container that runs the
-rig on a ledger. It reads what the charts say, not what the cluster runs.
+This renders both charts. A container named `rig` runs the rig on a ledger (the
+name rig_job.py requires); the charts' other containers of the same image load
+or check data and have no ledger. So every `rig` container must name one role in
+plain text, no other container may name one, and none is left out of the count.
+It reads what the charts say, not what the cluster runs.
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
+import copy
 import os
 import subprocess
 import unittest
@@ -18,7 +22,8 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHARTS = {"ranking-rig": "k8s/apps/ranking-rig", "sharadar": "k8s/apps/sharadar/jobs"}
-VARIABLE = "CHALUPA_RIG_LEDGER"
+ROLE = "CHALUPA_RIG_LEDGER"
+ROOTS = ("CHALUPA_RIG_EVAL_DIR", "CHALUPA_RIG_CACHE", "CHALUPA_RIG_STATE", "CHALUPA_RIG_FILES")
 
 
 def render(chart, *settings):
@@ -27,11 +32,18 @@ def render(chart, *settings):
                           capture_output=True, text=True)
 
 
+def manifests(chart, *settings):
+    out = render(chart, *settings)
+    if out.returncode:
+        raise RuntimeError(out.stderr)
+    return [d for d in yaml.safe_load_all(out.stdout) if d]
+
+
 def containers(node):
     """Every container in a manifest, whatever kind holds it."""
     if isinstance(node, dict):
         for key, value in node.items():
-            if key in ("containers", "initContainers"):
+            if key in ("containers", "initContainers", "ephemeralContainers"):
                 yield from value or []
             else:
                 yield from containers(value)
@@ -40,40 +52,112 @@ def containers(node):
             yield from containers(value)
 
 
-def roles(chart, *settings):
-    """{workload: its ledger's role}; a role from anywhere but a plain value is an error."""
-    out = render(chart, *settings)
-    if out.returncode:
-        raise RuntimeError(out.stderr)
-    found = {}
-    for doc in yaml.safe_load_all(out.stdout):
-        for container in containers(doc or {}):
-            for env in container.get("env") or []:
-                if env["name"] == VARIABLE:
-                    found[doc["metadata"]["name"]] = env["value"]
+def ledgers(docs):
+    """[(kind, workload, {setting: value})], one entry for each `rig` container."""
+    found = []
+    for doc in docs:
+        where = (doc["kind"], doc["metadata"]["name"])
+        for container in containers(doc):
+            env = container.get("env") or []
+            names = [e["name"] for e in env if e["name"].startswith("CHALUPA_RIG_")]
+            if container["name"] != "rig":
+                if names:
+                    raise ValueError(f"{where}: the container {container['name']} has {names}, and only `rig` runs on a ledger")
+                continue
+            if sorted(names) != sorted((ROLE, *ROOTS)):
+                raise ValueError(f"{where}: `rig` needs its role and four roots, once each, not {names}")
+            values = {e["name"]: e.get("value") for e in env if e["name"] in names}
+            if values[ROLE] not in ("counted", "uncounted"):
+                raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
+            found.append((*where, values))
     return found
 
 
 def counting(by_chart):
-    """The charts with a workload whose ledger counts."""
-    return sorted(chart for chart, found in by_chart.items() if "counted" in found.values())
+    """The charts whose ledger counts. Each has the template every Job is copied from, and one role."""
+    out = []
+    for chart, docs in by_chart.items():
+        found = ledgers(docs)
+        if [f[:2] for f in found].count(("CronJob", "rig-task")) != 1:
+            raise ValueError(f"{chart}: no one CronJob rig-task with a ledger")
+        roles = {values[ROLE] for _, _, values in found}
+        if len(roles) != 1:
+            raise ValueError(f"{chart}: its workloads name different roles")
+        out += [chart] if roles == {"counted"} else []
+    return out
+
+
+def rig_task(docs):
+    """The pod of the CronJob rig-task, to change in place."""
+    return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
 
 class RigLedger(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.charts = {chart: manifests(chart) for chart in CHARTS}
+
+    def changed(self, chart, change):
+        """What the rule says of both charts after `change` to one of them."""
+        docs = copy.deepcopy(self.charts)
+        change(docs[chart])
+        return counting(docs)
+
     def test_exactly_one_chart_counts(self):
-        by_chart = {chart: roles(chart) for chart in CHARTS}
-        for chart, found in by_chart.items():
-            # rig_job.py copies every Job from this one.
-            self.assertIn("rig-task", found, chart)
-            self.assertEqual(len(set(found.values())), 1, f"{chart}: its workloads name different roles: {found}")
-            self.assertLessEqual(set(found.values()), {"counted", "uncounted"}, chart)
-        self.assertEqual(len(counting(by_chart)), 1, by_chart)
+        self.assertEqual(len(counting(self.charts)), 1)
 
     def test_the_rule_sees_two_and_none(self):
-        here = roles("ranking-rig", "ledger=counted")
-        there = roles("sharadar", "rig.ledger=uncounted")
-        self.assertEqual(counting({"ranking-rig": here, "sharadar": roles("sharadar", "rig.ledger=counted")}), ["ranking-rig", "sharadar"])
-        self.assertEqual(counting({"ranking-rig": roles("ranking-rig", "ledger=uncounted"), "sharadar": there}), [])
+        ours, theirs = (lambda r: manifests("ranking-rig", f"ledger={r}")), (lambda r: manifests("sharadar", f"rig.ledger={r}"))
+        self.assertEqual(counting({"ranking-rig": ours("counted"), "sharadar": theirs("counted")}), ["ranking-rig", "sharadar"])
+        self.assertEqual(counting({"ranking-rig": ours("uncounted"), "sharadar": theirs("uncounted")}), [])
+
+    def test_a_workload_of_the_same_name_does_not_hide_another(self):
+        def add(docs):
+            template = copy.deepcopy(rig_task(docs))
+            role = next(e for e in template["containers"][0]["env"] if e["name"] == ROLE)
+            role["value"] = "counted" if role["value"] == "uncounted" else "uncounted"
+            docs.insert(0, {"kind": "Job", "metadata": {"name": "rig-task"}, "spec": {"template": {"spec": template}}})
+        for chart in CHARTS:
+            with self.assertRaisesRegex(ValueError, "different roles", msg=chart):
+                self.changed(chart, add)
+
+    def test_the_role_is_on_the_container_that_runs_the_rig(self):
+        def missing(docs):
+            rig = rig_task(docs)["containers"][0]
+            rig["env"] = [e for e in rig["env"] if e["name"] != ROLE]
+
+        def on_a_sidecar(docs):
+            missing(docs)
+            rig_task(docs)["containers"].append({"name": "sidecar", "env": [{"name": ROLE, "value": "counted"}]})
+
+        def twice(docs):
+            rig_task(docs)["containers"][0]["env"].append({"name": ROLE, "value": "uncounted"})
+
+        def from_elsewhere(docs):
+            role = next(e for e in rig_task(docs)["containers"][0]["env"] if e["name"] == ROLE)
+            del role["value"]
+            role["valueFrom"] = {"configMapKeyRef": {"name": "x", "key": "y"}}
+
+        def beside(docs):
+            rig_task(docs)["initContainers"] = [{"name": "first", "env": [{"name": ROLE, "value": "counted"}]}]
+
+        def renamed(docs):
+            rig_task(docs)["containers"][0].update(name="main", env=[])
+        for chart in CHARTS:
+            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, renamed):
+                with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
+                    self.changed(chart, change)
+
+    def test_ranking_rig_uses_one_chain_that_is_not_closed(self):
+        for kind, name, values in ledgers(self.charts["ranking-rig"]):
+            suffixes = {values[root].rpartition("/")[2].partition("-")[2] for root in ROOTS}
+            self.assertEqual(len(suffixes), 1, (kind, name, values))
+            self.assertGreaterEqual(int(suffixes.pop()), 3, (kind, name, values))
+        for suffix in ("", "-1", "-2", "3"):
+            out = render("ranking-rig", f"storage.chainSuffix={suffix}")
+            self.assertNotEqual(out.returncode, 0, suffix)
+            self.assertIn("storage.chainSuffix is -3, -4", out.stderr)
+        self.assertEqual(render("ranking-rig", "storage.chainSuffix=-10").returncode, 0)
 
     def test_ranking_rig_refuses_another_word(self):
         for word in ("Counted", "development", ""):
