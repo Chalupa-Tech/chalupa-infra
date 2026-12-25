@@ -82,7 +82,7 @@ spec:
                       key: password
                 - name: GOMEMLIMIT
                   value: {{ .goMemLimit | quote }}
-              resources: {{- toYaml .resources | nindent 16 }}
+              resources: {{- toYaml (mergeOverwrite (deepCopy .resources) (dict "requests" (dict "ephemeral-storage" .diskLimit))) | nindent 16 }}
               volumeMounts:
                 - name: data
                   mountPath: /data
@@ -161,7 +161,7 @@ spec:
                       key: password
                 - name: GOMEMLIMIT
                   value: {{ .goMemLimit | quote }}
-              resources: {{- toYaml .resources | nindent 16 }}
+              resources: {{- toYaml (mergeOverwrite (deepCopy .resources) (dict "requests" (dict "ephemeral-storage" .check.diskLimit))) | nindent 16 }}
               volumeMounts:
                 - name: data
                   mountPath: /data
