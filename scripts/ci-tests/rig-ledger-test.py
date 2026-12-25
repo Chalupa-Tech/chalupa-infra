@@ -9,7 +9,8 @@ with none, no counted trial can run.
 This renders both charts. A container named `rig` runs the rig on a ledger (the
 name rig_job.py requires); the charts' other containers of the same image load
 or check data and have no ledger. So every `rig` container must name one role in
-plain text, no other container may name one, and none is left out of the count.
+plain text, no other container may name one, and no container takes settings whole
+(`envFrom`), where a role would go unseen.
 It reads what the charts say, not what the cluster runs.
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
@@ -58,6 +59,8 @@ def ledgers(docs):
     for doc in docs:
         where = (doc["kind"], doc["metadata"]["name"])
         for container in containers(doc):
+            if container.get("envFrom"):   # its names are not in the chart, so a role in it would go unseen
+                raise ValueError(f"{where}: the container {container['name']} takes settings by envFrom")
             env = container.get("env") or []
             names = [e["name"] for e in env if e["name"].startswith("CHALUPA_RIG_")]
             if container["name"] != "rig":
@@ -143,8 +146,15 @@ class RigLedger(unittest.TestCase):
 
         def renamed(docs):
             rig_task(docs)["containers"][0].update(name="main", env=[])
+
+        def whole_config_map(docs):
+            renamed(docs)
+            rig_task(docs)["containers"][0]["envFrom"] = [{"configMapRef": {"name": "x"}}]
+
+        def whole_config_map_beside(docs):
+            rig_task(docs)["containers"].append({"name": "sidecar", "envFrom": [{"configMapRef": {"name": "x"}}]})
         for chart in CHARTS:
-            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, renamed):
+            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, renamed, whole_config_map, whole_config_map_beside):
                 with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
                     self.changed(chart, change)
 
