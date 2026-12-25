@@ -1578,8 +1578,9 @@ spec:
 
     # alert-triage phase-28. Failures in three separate 10-minute spans of the
     # last hour. A message refused at every send (5m apart at most) makes that,
-    # and so do short alerts refused now and then; one burst that the next
-    # send repairs fills one span.
+    # and so do three short alerts refused in separate spans; one burst that
+    # the next send repairs fills one span. Fewer spans than three in an hour
+    # are counted and do not fire it.
     - name: alert-delivery
       rules:
         - alert: DiscordNotificationsFailing
