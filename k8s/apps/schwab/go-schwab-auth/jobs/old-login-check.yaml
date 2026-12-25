@@ -9,6 +9,8 @@
 #   kubectl -n schwab-ddowell logs -f job/schwab-old-login-check
 #
 # MODE once: one try of the stored login, then exit (a check of the Job itself).
+# Give it a name of its own, so that it never stands in the way of the watch:
+#   sed -e 's/name: schwab-old-login-check$/&-once/' -e 's/value: watch/value: once/' <this file> | kubectl -n schwab-ddowell create -f -
 # MODE watch: wait up to 4 hours for the new login, then try the old one every
 # minute for an hour and every 15 minutes for 6 more. It ends early once the
 # old login has been refused three times in a row, and once the old access token has
