@@ -69,8 +69,6 @@ spec:
                   value: {{ $v.storage.mountPath | quote }}
                 - name: SHARADAR_RESULTS_DIR
                   value: "{{ $v.storage.mountPath }}/results/$(JOB_NAME)"
-                - name: SHARADAR_PRINT_RESULTS
-                  value: "1"
                 - name: SHARADAR_DISK_MARGIN_GB
                   value: {{ $v.diskMarginGb | quote }}
                 - name: TMPDIR
