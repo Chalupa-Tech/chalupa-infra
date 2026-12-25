@@ -599,6 +599,8 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "  and ch.range_end > now() - interval '30 days' and ch.range_end <= now()\n", "")}},
 	{[]string{"345#8", "1m:zero-time"}, "a zero-time sentinel read as a time", restoration{pkg: pSource, run: "^TestTimeValues$",
 		edits: one("internal/source/doc.go", "\tif t.IsZero() || !t.After(time.Unix(0, 0)) {\n", "\tif false {\n")}},
+	{[]string{"3zu:traces-no-pod"}, "traces metrics read though no one pod holds the claim", restoration{pkg: pCollect, run: "^TestFaultInjection$",
+		edits: one("internal/collect/recipes.go", "if _, ok := c.storePod(vtStoreOf.claim); !ok {", "if _, ok := c.storePod(vtStoreOf.claim); !ok && false {")}},
 	{[]string{"3zu:row-before-epoch"}, "a row dated before 1970 refused as a time nobody set", restoration{pkg: pCollect, run: "^TestRowsOfAnyDay$",
 		edits: one("internal/collect/recipes.go", `row.OptRowTime("oldest")`, `row.OptTime("oldest")`)}},
 	{[]string{"3zu:future-unjudged"}, "a future newest time not said when the oldest is unread", restoration{pkg: pCollect, run: "^TestRowsOfAnyDay$",

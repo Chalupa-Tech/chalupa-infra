@@ -36,7 +36,10 @@ func PinTo(p Pod, port int) *Pin {
 // does not say which pod answered (Codex review 591/3 #4). What says it is
 // the list of the Service's endpoints: it held this pod and no other
 // (EndpointOf), and is the same object at the same version after the reads
-// (Held), so it named no other pod between.
+// (Held), so the list named no other pod between. The API server may route
+// by the Service's older Endpoints object, which another controller writes
+// from the same pods: a pod that one names moments before the other is not
+// seen here.
 //
 // A pod's own path would say it by itself, and Claude sessions, which run
 // the collection, are refused it (data-estate phase 3zu).

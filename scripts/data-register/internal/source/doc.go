@@ -546,7 +546,7 @@ func (d *Doc) optTime0(path string) value.Value {
 // OptRowTime is the time at path of a table's rows; absent or empty is
 // "never" (not applicable). A row can be of any day a calendar has, so the
 // Unix epoch and the days before it are times here: prices go back to 1969.
-// Only Go's zero time is still a time nobody set.
+// Only the year of Go's zero time is still a time nobody set.
 func (d *Doc) OptRowTime(path string) value.Value { return d.state(d.optRowTime0(path)) }
 
 func (d *Doc) optRowTime0(path string) value.Value {
@@ -558,7 +558,7 @@ func (d *Doc) optRowTime0(path string) value.Value {
 		return value.NA(value.Time, value.Empty)
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil || t.IsZero() {
+	if err != nil || t.Year() <= 1 {
 		d.fail(join(d.path, path), "not a row's time")
 		return value.Unread(value.Time, value.Missing)
 	}

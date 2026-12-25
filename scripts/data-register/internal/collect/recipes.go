@@ -842,6 +842,10 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	// the metrics store's scrape of the pod that holds the store's claim:
 	// sessions have no path to the store itself, which holds the traces
 	// (data-estate phase 3zu)
+	if _, ok := c.storePod(vtStoreOf.claim); !ok {
+		problem(d, "kube:store-pod", source.Missing) // no one pod's metrics are the store's
+		return
+	}
 	fs, p := c.src.Scraped("promql:vt-store", c.inv.metrics.Proxy(), vtJob, c.pin(vtJob), vtSeries...)
 	if p != nil {
 		return
