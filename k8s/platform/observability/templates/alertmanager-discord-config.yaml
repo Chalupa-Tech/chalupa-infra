@@ -13,6 +13,17 @@ spec:
     template:
       engineVersion: v2
       data:
+        # Alertmanager posts to these itself (alert-triage phase-28): one file
+        # each under /etc/vm/secrets/alertmanager-discord-config/ (values.yaml
+        # `secrets`), read at each send. No info alert is sent to Discord, so
+        # webhook_info has no file. Each gets wait=true: without it Discord can
+        # answer success for a message it never saves. They are in the relay's
+        # Secret, so alerting needs no new Secret; on a rebuild from empty,
+        # Alertmanager's pod waits until External Secrets has made it.
+        # config.yaml is the relay's, which nothing sends to now.
+        warning: '{{`{{ .webhook_warning | trim }}{{ if contains "?" .webhook_warning }}&{{ else }}?{{ end }}wait=true`}}'
+        error: '{{`{{ .webhook_error | trim }}{{ if contains "?" .webhook_error }}&{{ else }}?{{ end }}wait=true`}}'
+        critical: '{{`{{ .webhook_critical | trim }}{{ if contains "?" .webhook_critical }}&{{ else }}?{{ end }}wait=true`}}'
         config.yaml: |
           username: K3s Alertmanager
           prometheusURL: "https://grafana.chalupatech.com"
