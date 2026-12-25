@@ -36,16 +36,32 @@ stack = yaml.safe_load(open(f"{obs}/values.yaml"))["victoria-metrics-k8s-stack"]
 
 secret = external["spec"]["target"]["name"]
 assert secret in stack["alertmanager"]["spec"]["secrets"], "Alertmanager does not mount the webhooks"
-keys = {d["secretKey"] for d in external["spec"]["data"]}
-used = set()
+keys = {d["secretKey"]: d["remoteRef"]["property"] for d in external["spec"]["data"]}
+assert keys == {k: f"webhook_{k}" for k in ("warning", "error", "critical")}, keys
+# Each receiver's channel, and whether it says that an alert has ended.
+want = {
+    "discord-warning": ("warning", True),
+    "discord-job-warning": ("warning", False),
+    "discord-job-error": ("error", False),
+    "discord-error": ("error", True),
+    "discord-critical": ("critical", True),
+}
+got, texts = {}, []
 for receiver in config["receivers"]:
-    assert set(receiver) <= {"name", "discord_configs"}, receiver
-    for c in receiver.get("discord_configs", []):
-        assert "webhook_url" not in c, "a webhook URL is written in the config"
-        folder, key = c["webhook_url_file"].rsplit("/", 1)
-        assert folder == f"/etc/vm/secrets/{secret}" and key in keys, c["webhook_url_file"]
-        used.add(key)
-assert used == keys, f"webhooks no receiver reads: {keys - used}"
+    if receiver == {"name": "null"}:
+        continue
+    assert set(receiver) == {"name", "discord_configs"}, receiver
+    (c,) = receiver["discord_configs"]
+    assert "webhook_url" not in c, "a webhook URL is written in the config"
+    folder, key = c["webhook_url_file"].rsplit("/", 1)
+    assert folder == f"/etc/vm/secrets/{secret}", c["webhook_url_file"]
+    got[receiver["name"]] = (key, c["send_resolved"])
+    texts.append({f: c[f] for f in ("content", "title", "message")})
+assert got == want, got
+# The text rendered below is what every receiver is configured with.
+assert all(t == texts[0] for t in texts), texts
+for field, text in texts[0].items():
+    open(f"{work}/{field}.text", "w").write(text)
 
 for name in ("AlertmanagerFailedToSendAlerts", "AlertmanagerClusterFailedToSendAlerts"):
     assert stack["defaultRules"]["rules"][name] == {"create": False}, name
@@ -86,10 +102,10 @@ route discord-critical alertname=PaperTraderFillsHeld severity=critical
 route discord-job-warning alertname=CronJobFailed severity=warning
 route discord-job-error   alertname=PriceLoadFailed severity=error
 
-# render <data file> <definition>
+# render <data file> <field>: the receivers' own string for that field.
 render() {
   "$amtool" template render --template.glob="$work/discord.tmpl" --template.data="$1" \
-    --template.text="{{ template \"discord.chalupa.$2\" . }}"
+    --template.text="$(cat "$work/$2.text")"
 }
 
 WORK="$work" python3 -I - <<'PY'
@@ -108,7 +124,7 @@ for name, alerts in {
               open(f"{os.environ['WORK']}/{name}.json", "w"))
 PY
 
-# expect <data file> <definition> <the whole text>
+# expect <data file> <field> <the whole text>
 expect() {
   local got
   got="$(render "$work/$1.json" "$2")"

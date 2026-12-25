@@ -8,9 +8,6 @@ apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
   name: alertmanager-discord-webhooks
-  annotations:
-    # Before Alertmanager, which mounts the Secret.
-    argocd.argoproj.io/sync-wave: "-1"
 spec:
   refreshInterval: 1h
   secretStoreRef:

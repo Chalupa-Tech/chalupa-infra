@@ -23,7 +23,7 @@ stringData:
             - daemonset =~ "svclb-traefik-.*"
           receiver: "null"
         # No info alert is sent to Discord. Above the routes below, which
-        # would otherwise take one (CronJobFailed has an info severity).
+        # pick alerts by name and would otherwise take an info one.
         - matchers:
             - severity = info
           receiver: "null"

@@ -205,8 +205,8 @@ spec:
 
         # The next four read what wg-tunnel-check writes on each gateway every
         # 30 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
-        # report it, and vmagent, vmalert, Alertmanager and the Discord relay
-        # all run at the Dustin site (values.yaml), so a tunnel's failure is
+        # report it, and vmagent, vmalert and Alertmanager all run at the
+        # Dustin site (values.yaml), so a tunnel's failure is
         # seen, judged and sent without that tunnel.
         #
         # Five minutes: a live tunnel shakes hands every two to three, and
@@ -1576,7 +1576,6 @@ spec:
             summary: "There is an order go-notify could not tell you about"
             description: "An order on the account was seen about 5 minutes ago and its message is not confirmed as sent: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': 'sending' with status 404 or 401 means the channel's webhook is gone (OpenBao, schwab-ddowell/discord, then restart the subscriber); 'recording what was told' means the message went out and NATS refused the record, so it is repeated."
 
-    # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     # alert-triage phase-28. A message Discord refuses is sent again at the
     # group's next interval (5m at most), so failures that go on are seen in
     # every 10m, and one burst that the next send repairs is not.
@@ -1591,6 +1590,7 @@ spec:
             summary: "Alert messages are not being delivered ({{ "{{" }} $labels.integration {{ "}}" }})"
             description: "Alertmanager has failed to send messages for 15 minutes, and keeps trying. This message goes to Discord too, so it does not arrive while Discord or the critical webhook is what fails: then it is seen only in Grafana (Alerting, or Explore: ALERTS{alertname=\"DiscordNotificationsFailing\"}). Why each send failed: kubectl -n observability logs vmalertmanager-vmstack-0 -c alertmanager | grep 'Notify for alerts failed'"
 
+    # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:
         # One alert for a failed Job, and only for one nobody started by
