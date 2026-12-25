@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs vmalert's link template (observability values.yaml,
 # external.alert.source) as vmalert does, and fails when any query could make a
-# link over 2,048 characters. The link is part of the Discord message's text,
-# so a long one takes the room the alert's description needs (alert-triage
-# phase-27).
+# link Discord refuses. alertmanager-discord answers Alertmanager 200 either
+# way, so a refused message is lost without a trace in Alertmanager
+# (alert-triage phase-27).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/alert-link.XXXXXX")"
@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-// The longest link a message carries.
+// Discord's limit on a link in a message.
 const limit = 2048
 
 func main() {
@@ -104,4 +104,4 @@ func fail(format string, args ...any) {
 GO
 
 (cd "$work" && GO111MODULE=off go run main.go source.tpl)
-echo "PASS: alert links stay short"
+echo "PASS: alert links fit Discord"
