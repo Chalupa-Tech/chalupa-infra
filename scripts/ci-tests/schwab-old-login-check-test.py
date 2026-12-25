@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""The old-login check (k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml)
+against a pretend Schwab, OpenBao and clock. Nothing is called."""
+import base64
+import contextlib
+import io
+import json
+import os
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+JOB = Path(__file__).resolve().parents[2] / "k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml"
+POD = yaml.safe_load(JOB.read_text())["spec"]["template"]["spec"]["containers"][0]
+ENV = {e["name"]: e["value"] for e in POD["env"]}
+SECRETS = ["OLD-REFRESH", "NEW-REFRESH", "ACCESS-", "APP-KEY", "APP-SECRET", "VAULT-TOKEN", "POD-JWT", "HASH-1"]
+
+
+class World:
+    """The login is replaced at login_at; old_dies and old_access_dies are
+    seconds after it (None: never)."""
+
+    def __init__(self, login_at=700, old_dies=None, old_access_dies=None, new_dies=None,
+                 new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=()):
+        self.now, self.start = 1_000_000.0, 1_000_000.0
+        self.login_at, self.old_dies, self.old_access_dies = login_at, old_dies, old_access_dies
+        self.new_dies, self.new_refresh, self.outage = new_dies, new_refresh, outage
+        self.refresh_status, self.store_down = refresh_status, store_down
+        self.access, self.calls = {}, []
+
+    def since_login(self):
+        return self.now - self.start - self.login_at
+
+    def dead(self, after):
+        return after is not None and self.since_login() >= after
+
+    def down(self, spans):
+        return any(a <= self.now - self.start < b for a, b in spans)
+
+    def send(self, url, headers=None, data=None):
+        self.now += 0.2
+        self.calls.append((self.now, url))
+        if url.startswith(ENV["VAULT_ADDR"]):
+            return self.openbao(url, headers, data)
+        if self.down(self.outage):
+            return 503, b"OLD-REFRESH"
+        if url == "https://api.schwabapi.com/v1/oauth/token":
+            basic = base64.b64decode(headers["Authorization"].split()[1]).decode()
+            assert basic == "APP-KEY:APP-SECRET"
+            token = urllib.parse.parse_qs(data.decode())["refresh_token"][0]
+            if self.dead(self.old_dies if token == "OLD-REFRESH" else self.new_dies):
+                return self.refresh_status, json.dumps(
+                    {"error": "invalid_grant", "error_description": token}).encode()
+            access = f"ACCESS-{len(self.access)}"
+            self.access[access] = (token, self.now + 1800)
+            return 200, json.dumps({"access_token": access, "refresh_token": token, "expires_in": 1800}).encode()
+        assert url == "https://api.schwabapi.com/trader/v1/accounts/accountNumbers", url
+        token, ends = self.access[headers["Authorization"].split()[1]]
+        if self.now > ends or (token == "OLD-REFRESH" and self.dead(self.old_access_dies)):
+            return 401, b"no"
+        return 200, b'[{"accountNumber": "HASH-1"}]'
+
+    def openbao(self, url, headers, data):
+        if self.down(self.store_down):
+            return 503, b""
+        if url.endswith("auth/kubernetes/login"):
+            assert json.loads(data) == {"role": ENV["VAULT_KUBE_ROLE"], "jwt": "POD-JWT"}
+            return 200, b'{"auth": {"client_token": "VAULT-TOKEN"}}'
+        assert headers["X-Vault-Token"] == "VAULT-TOKEN"
+        if url.endswith(ENV["KEY_PATH"]):
+            fields = {"api_key": "APP-KEY", "api_secret": "APP-SECRET"}
+        else:
+            assert url.endswith(ENV["TOKEN_PATH"])
+            done = self.since_login() >= 0
+            fields = {"refresh_token": self.new_refresh if done else "OLD-REFRESH", "expires_at": str(done)}
+        return 200, json.dumps({"data": {"data": fields}}).encode()
+
+
+def run(world, mode="watch"):
+    check = {"__name__": "check"}
+    exec(compile(POD["args"][0], "check.py", "exec"), check)
+    check["send"] = world.send
+    check["open"] = lambda path: io.StringIO("POD-JWT")
+
+    def sleep(seconds):
+        world.now += seconds
+
+    out = io.StringIO()
+    with mock.patch.dict(os.environ, {**ENV, "MODE": mode}), contextlib.redirect_stdout(out), \
+            mock.patch("time.time", lambda: world.now), mock.patch("time.sleep", sleep):
+        code = check["main"]()
+    text = out.getvalue()
+    for secret in SECRETS:
+        assert secret not in text, f"{secret} was printed"
+    return code, text
+
+
+class OldLoginCheck(unittest.TestCase):
+    def test_once_tries_the_stored_login_and_stops(self):
+        world = World()
+        code, text = run(world, "once")
+        self.assertEqual(code, 0)
+        self.assertIn("stored login accepted (200)", text)
+        self.assertIn("access token accepted (200)", text)
+        self.assertNotIn("waiting", text)
+
+    def test_a_login_that_ends_the_old_one_at_once(self):
+        code, text = run(World(old_dies=0, old_access_dies=0))
+        self.assertEqual(code, 0)
+        self.assertIn("old login REFUSED (400 invalid_grant)", text)
+        self.assertIn("old access token REFUSED (401)", text)
+        self.assertTrue(text.rstrip().endswith("DONE: the new login ended the old one"))
+
+    def test_the_access_token_is_watched_after_the_login_has_died(self):
+        code, text = run(World(old_dies=0))
+        self.assertEqual(code, 0)
+        self.assertIn("old access token ran out by itself", text)
+        # Renewed within 5 minutes of the login, so at least 25 are watched.
+        self.assertGreaterEqual(text.count("old access token accepted"), 24)
+
+    def test_a_login_that_dies_later_gives_the_minute(self):
+        _, text = run(World(old_dies=600, old_access_dies=600))
+        first = next(line for line in text.splitlines() if "old login REFUSED" in line)
+        seconds = int(first.split("+")[1].split(" s")[0])
+        self.assertTrue(590 <= seconds <= 670, first)
+
+    def test_an_old_login_that_lives_on_is_watched_to_the_end(self):
+        world = World()
+        code, text = run(world)
+        self.assertEqual(code, 0)
+        self.assertNotIn("old login REFUSED", text)
+        self.assertNotIn("ended the old one", text)
+        self.assertGreater(world.since_login(), 7 * 3600)
+
+    def test_a_refused_new_login_stops_the_check(self):
+        code, text = run(World(new_dies=120))
+        self.assertEqual(code, 2)
+        self.assertIn("STOP: THE NEW LOGIN IS REFUSED", text)
+
+    def test_schwab_being_down_is_no_verdict(self):
+        _, text = run(World(outage=[(700, 2000)]))
+        self.assertIn("old login no verdict (503)", text)
+        self.assertNotIn("REFUSED", text)
+
+    def test_refusals_of_both_are_not_taken_for_the_old_one_ending(self):
+        _, text = run(World(old_dies=0, old_access_dies=0, new_dies=0))
+        self.assertNotIn("ended the old one", text)
+
+    def test_the_same_refresh_token_again_is_said(self):
+        code, text = run(World(new_refresh="OLD-REFRESH"))
+        self.assertEqual(code, 0)
+        self.assertIn("the same refresh token", text)
+
+    def test_openbao_away_while_waiting_is_ridden_out(self):
+        code, text = run(World(old_dies=0, old_access_dies=0, store_down=[(300, 900)]))
+        self.assertEqual(code, 0)
+        self.assertIn("NEW LOGIN stored", text)
+
+    def test_no_login_ends_the_wait(self):
+        code, text = run(World(login_at=10**6))
+        self.assertEqual(code, 1)
+        self.assertIn("STOP: no new login came", text)
+
+    def test_a_dead_stored_login_stops_at_the_start(self):
+        code, text = run(World(login_at=0, new_dies=0))
+        self.assertEqual(code, 1)
+        self.assertNotIn("ready", text)
+
+    def test_schwab_is_asked_little(self):
+        world = World()
+        run(world)
+        asked = [at for at, url in world.calls if "schwabapi" in url]
+        for at in asked:
+            self.assertLessEqual(sum(at <= other < at + 60 for other in asked), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

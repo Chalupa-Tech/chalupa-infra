@@ -1,0 +1,239 @@
+# Does a new Schwab login end the old one, and how fast? (platform phase 187)
+# The result is in docs/runbooks/schwab-login-cut-off.md.
+#
+# Not part of the chart (Helm renders templates/ only, so Argo CD never applies
+# it). Apply it by hand BEFORE the weekly login, with markets closed: the login
+# replaces the stored token, and this Job must already hold the old one.
+#
+#   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml
+#   kubectl -n schwab-ddowell logs -f job/schwab-old-login-check
+#
+# MODE once: one try of the stored login, then exit (a check of the Job itself).
+# MODE watch: wait up to 4 hours for the new login, then try the old one every
+# minute for an hour and every 15 minutes for 6 more. It ends early once the
+# old login has been refused three times in a row, and once the old access token has
+# been refused or run out.
+#
+# It changes nothing: it writes to no store and places no order. The login stays
+# in its memory. It prints fixed words, an HTTP status, Schwab's short error
+# code and times, never a token, an account or an answer's text.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: schwab-old-login-check
+  labels:
+    app: schwab-old-login-check
+spec:
+  backoffLimit: 0 # a second pod would take the new login for the old one
+  activeDeadlineSeconds: 43200
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app: schwab-old-login-check
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      # With the feed and OpenBao's readers (../../go-schwab-feed/values.yaml `affinity`).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: topology.kubernetes.io/zone, operator: In, values: [site-dpi]}
+      containers:
+        - name: check
+          image: python:3.13-alpine
+          env:
+            - {name: MODE, value: watch}
+            - {name: VAULT_ADDR, value: "http://openbao.openbao.svc.cluster.local:8200"}
+            - {name: VAULT_KUBE_ROLE, value: schwab-ddowell-role}
+            - {name: KEY_PATH, value: secret/data/schwab-ddowell/schwab}
+            - {name: TOKEN_PATH, value: secret/data/schwab-ddowell/tokens/individual}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          command: [python3, -I, -u, -c]
+          args:
+            - |
+              import base64, json, os, re, sys, time
+              import urllib.error, urllib.parse, urllib.request
+
+              LOGIN_URL = "https://api.schwabapi.com/v1/oauth/token"
+              ACCOUNT_URL = "https://api.schwabapi.com/trader/v1/accounts/accountNumbers"
+              JWT = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+              WAIT_FOR_LOGIN = 4 * 3600
+              FAST, FAST_FOR = 60, 3600
+              SLOW, SLOW_FOR = 900, 6 * 3600
+              ACCEPTED, REFUSED, UNKNOWN = "accepted", "REFUSED", "no verdict"
+
+
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args):
+                      return None  # a redirect would carry the login elsewhere
+
+
+              OPENER = urllib.request.build_opener(NoRedirect)
+
+
+              def send(url, headers=None, data=None):
+                  """(status, body); status 0 is no answer, with the error's type."""
+                  headers = {"User-Agent": "schwab-old-login-check", **(headers or {})}
+                  request = urllib.request.Request(url, data=data, headers=headers)
+                  try:
+                      with OPENER.open(request, timeout=20) as answer:
+                          return answer.status, answer.read(65536)
+                  except urllib.error.HTTPError as err:
+                      try:
+                          return err.code, err.read(65536)
+                      except Exception:
+                          return err.code, b""
+                  except Exception as err:
+                      return 0, type(err).__name__.encode()
+
+
+              def say(text):
+                  print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), text, flush=True)
+
+
+              def read_store(path):
+                  """The secret's fields, or None when OpenBao gave none."""
+                  try:
+                      with open(JWT) as f:
+                          body = json.dumps({"role": os.environ["VAULT_KUBE_ROLE"], "jwt": f.read()})
+                      base = os.environ["VAULT_ADDR"] + "/v1/"
+                      status, answer = send(base + "auth/kubernetes/login", data=body.encode())
+                      if status != 200:
+                          return None
+                      token = json.loads(answer)["auth"]["client_token"]
+                      status, answer = send(base + path, {"X-Vault-Token": token})
+                      return json.loads(answer)["data"]["data"] if status == 200 else None
+                  except Exception:
+                      return None
+
+
+              def error_code(body):
+                  try:
+                      code = json.loads(body)["error"]
+                      if re.fullmatch(r"[a-z_]{1,40}", code):
+                          return code
+                  except Exception:
+                      pass
+                  return "no code"
+
+
+              def try_login(key, refresh):
+                  """Renew from a refresh token: (verdict, detail, access token, its end)."""
+                  basic = base64.b64encode(f"{key['api_key']}:{key['api_secret']}".encode()).decode()
+                  form = urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": refresh})
+                  status, body = send(LOGIN_URL, {"Authorization": "Basic " + basic}, form.encode())
+                  if status == 200:
+                      try:
+                          answer = json.loads(body)
+                          access, ends = answer["access_token"], time.time() + int(answer["expires_in"])
+                          return ACCEPTED, "200", access, ends
+                      except Exception:
+                          return UNKNOWN, "200, no token in the answer", None, 0
+                  if status in (400, 401):
+                      return REFUSED, f"{status} {error_code(body)}", None, 0
+                  return UNKNOWN, str(status or "no answer"), None, 0
+
+
+              def try_access(access):
+                  """Ask for the account list with an access token; only the status is kept."""
+                  status, _ = send(ACCOUNT_URL, {"Authorization": "Bearer " + access})
+                  verdict = {200: ACCEPTED, 401: REFUSED}.get(status, UNKNOWN)
+                  return verdict, str(status or "no answer")
+
+
+              def main():
+                  key = read_store(os.environ["KEY_PATH"])
+                  stored = read_store(os.environ["TOKEN_PATH"])
+                  if not key or not stored or not stored.get("refresh_token"):
+                      say("STOP: OpenBao gave no login")
+                      return 1
+                  old = stored["refresh_token"]
+                  old_end = stored.get("expires_at")
+                  verdict, detail, access, ends = try_login(key, old)
+                  say(f"before: stored login {verdict} ({detail})")
+                  if verdict != ACCEPTED:
+                      say("STOP: the stored login does not work, so there is nothing to compare")
+                      return 1
+                  say("before: its access token {} ({})".format(*try_access(access)))
+                  if os.environ["MODE"] != "watch":
+                      return 0
+
+                  say("ready: waiting for the new login")
+                  began = renewed = time.time()
+                  while True:
+                      stored = read_store(os.environ["TOKEN_PATH"])
+                      new = (stored or {}).get("refresh_token")
+                      if new and new != old:
+                          break
+                      if new and stored.get("expires_at") != old_end:
+                          say("DONE: a login was stored with the same refresh token, so it replaced nothing")
+                          return 0
+                      if time.time() - began > WAIT_FOR_LOGIN:
+                          say("STOP: no new login came")
+                          return 1
+                      # A young access token leaves the most time to watch it.
+                      if time.time() - renewed > 300:
+                          verdict, detail, fresh, fresh_ends = try_login(key, old)
+                          say(f"before: stored login {verdict} ({detail})")
+                          if fresh:
+                              access, ends = fresh, fresh_ends
+                          renewed = time.time()
+                      time.sleep(5)
+
+                  start = time.time()
+                  say(f"NEW LOGIN stored; the old access token has {int(ends - start)} s left")
+                  refused = new_refused = 0
+                  while True:
+                      after = f"+{int(time.time() - start)} s:"
+                      if access and time.time() > ends - 5:
+                          say(f"{after} old access token ran out by itself")
+                          access = None
+                      if access:
+                          verdict, detail = try_access(access)
+                          say(f"{after} old access token {verdict} ({detail})")
+                          if verdict == REFUSED:
+                              access = None
+                      verdict, detail, _, _ = try_login(key, old)
+                      say(f"{after} old login {verdict} ({detail})")
+                      # The new one shows whether a refusal is about the old login
+                      # or about Schwab, and that the check does it no harm.
+                      new_verdict, detail, _, _ = try_login(key, new)
+                      say(f"{after} new login {new_verdict} ({detail})")
+                      new_refused = new_refused + 1 if new_verdict == REFUSED else 0
+                      if new_refused == 2:
+                          say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
+                          return 2
+                      if verdict == REFUSED and new_verdict == ACCEPTED:
+                          refused += 1
+                      elif verdict == ACCEPTED:
+                          refused = 0
+                      if refused >= 3 and not access:
+                          say("DONE: the new login ended the old one")
+                          return 0
+                      passed = time.time() - start
+                      if passed > FAST_FOR + SLOW_FOR:
+                          say("DONE: the watch is over; the last old login line is the result")
+                          return 0
+                      time.sleep(FAST if passed < FAST_FOR else SLOW)
+
+
+              if __name__ == "__main__":
+                  try:
+                      sys.exit(main())
+                  except Exception as err:  # a traceback could quote a value
+                      say(f"STOP: {type(err).__name__}")
+                      sys.exit(1)

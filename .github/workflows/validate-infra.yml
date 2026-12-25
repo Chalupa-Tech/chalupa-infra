@@ -201,6 +201,7 @@ jobs:
               - 'scripts/chart-images/**'
               - 'scripts/ci-tests/chart-images-test.sh'
               - 'scripts/ci-tests/schwab-site-affinity-test.py'
+              - 'scripts/ci-tests/schwab-old-login-check-test.py'
               - '.github/workflows/validate-infra.yml'
             deploydetect:
               - '.github/workflows/deploy-infra.yml'
@@ -494,6 +495,9 @@ jobs:
 
       - name: Test that the schwab workloads are kept at site-dpi
         run: python3 scripts/ci-tests/schwab-site-affinity-test.py
+
+      - name: Test the check of an old Schwab login
+        run: python3 scripts/ci-tests/schwab-old-login-check-test.py
 
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
