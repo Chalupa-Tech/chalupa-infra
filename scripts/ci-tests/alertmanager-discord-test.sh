@@ -62,6 +62,10 @@ for receiver in config["receivers"]:
     got[receiver["name"]] = (key, c["send_resolved"])
     texts.append({f: c[f] for f in ("content", "title", "message")})
 assert got == want, got
+# The mounted Secret holds what the receivers read and nothing more, but for the
+# relay's config.yaml.
+assert set(templated) - {"config.yaml"} == {key for key, _ in got.values()}, sorted(templated)
+assert "discord.com/api" not in open(f"{work}/render.yaml").read(), "a webhook URL is written in a template"
 # The text rendered below is what every receiver is configured with.
 assert all(t == texts[0] for t in texts), texts
 for field, text in texts[0].items():
