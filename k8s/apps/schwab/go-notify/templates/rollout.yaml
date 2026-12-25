@@ -64,6 +64,22 @@ spec:
               value: {{ .Values.notifications.tokenAlert.level | quote }}
             - name: NOTIFY_TOKEN_ALERT_THREAD_ID
               value: {{ .Values.notifications.tokenAlert.threadId | quote }}
+            - name: NOTIFY_ORDER_LEVEL
+              value: {{ .Values.notifications.order.level | quote }}
+            - name: NOTIFY_ORDER_THREAD_ID
+              value: {{ .Values.notifications.order.threadId | quote }}
+            - name: NOTIFY_ORDER_HELP_URL
+              value: {{ .Values.orders.helpUrl | quote }}
+            {{- if .Values.orders.webhook.enabled }}
+            # Not optional: a pod that started before the Secret exists would
+            # send to the usual channel until its next restart. It waits for the
+            # Secret instead, and the pod before it runs on.
+            - name: DISCORD_ORDER_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: notify-orders-webhook
+                  key: url
+            {{- end }}
             - name: SCHWAB_REGISTRATION
               value: {{ .Values.schwab.registration | quote }}
             - name: SCHWAB_AUTH_URL

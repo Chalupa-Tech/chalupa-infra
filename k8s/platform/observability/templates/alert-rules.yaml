@@ -1515,6 +1515,67 @@ spec:
             summary: "The 3:45 PM option run is missing or short"
             description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
+    # ── Order alerts of the live account (notifications phase 5) ──────
+    # go-notify tells every order on the account. These say, by another route,
+    # that it cannot: silence there must not pass for "no orders". They name
+    # no order.
+    # go-schwab-feed polls every 5 minutes, day and night, so 15 minutes is
+    # three missed polls. Basis (our measurement, VictoriaMetrics, 2026-12-24):
+    # over the 14 days this series was held, its age was above 900 s for 62
+    # minutes in all.
+    # last_over_time carries a value over a pod's replacement, whose own series
+    # starts with its first poll or first snapshot. Neither side of an `or`
+    # has labels, so an alert goes on as one when the series ends.
+    # Tests: scripts/ci-tests/order-alert-rules-test.sh.
+    - name: live-orders
+      rules:
+        - alert: OrdersNotPolled
+          expr: |
+            time() - min(max by (registration) (last_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m]))) > 900
+            or max(absent_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m]))
+          for: 1m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The account's orders have not been read for 15 minutes"
+            description: "go-schwab-feed has got no order list from Schwab for 15 minutes, so an order placed now raises no message: look at the account at Schwab. Then check the go-schwab-feed log for 'order fetch failed', and the Schwab login. An answer of 3,000 orders or more is refused as possibly cut short, and shows here too. Orders placed meanwhile are told once polling works again, if that is within 7 days."
+
+        # Measured against the last poll, so a stopped feed fires only the
+        # alert above. The feed's time moves on even when it could not publish
+        # the list, so this one covers the whole way from the feed to Discord.
+        - alert: OrdersNotTold
+          expr: |
+            min(max by (registration) (last_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m])))
+              - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))) > 900
+            or max(absent_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))
+          for: 1m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The account's orders are read at Schwab but do not reach you"
+            description: "No order list of the last 15 minutes has been handled to its end, so an order placed now may raise no message: look at the account at Schwab. Check, in this order: that the go-notify-subscriber pod runs; its log for 'order snapshot refused', 'orders not all told' and 'not reading'; the go-schwab-feed log for 'orders publish failed'; and the durable go-notify-orders on stream SCHWAB_MARKET. Orders placed meanwhile are told once it reads again, if that is within 7 days."
+
+        # Faster than the alert above when an order is known to be waiting:
+        # about 5 minutes after the first try. It ends only when a whole list
+        # has been told since, by whichever pod: a pod that dies with an order
+        # unsent, or a scrape gap, does not read as recovery. It looks back an
+        # hour, so that it never ends before one of the two above has begun:
+        # they do within 21 minutes of the last sample.
+        - alert: OrderMessageUnsent
+          expr: |
+            max(last_over_time(go_notify_orders_unsent[1h])) == 1
+            and
+            time() - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[1h]))) > 600
+          for: 1m
+          labels:
+            severity: critical
+            namespace: schwab-ddowell
+          annotations:
+            summary: "There is an order go-notify could not tell you about"
+            description: "An order on the account was seen about 5 minutes ago and its message is not confirmed as sent: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': 'sending' with status 404 or 401 means the channel's webhook is gone (OpenBao, schwab-ddowell/discord, then restart the subscriber); 'recording what was told' means the message went out and NATS refused the record, so it is repeated."
+
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:
