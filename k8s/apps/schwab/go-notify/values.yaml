@@ -77,6 +77,24 @@ notifications:
   monthly:
     level: ping
     threadId: ""
+  # An order on the live account (notifications phase 5), told by the subscriber.
+  order:
+    level: ping
+    threadId: ""
+
+# The order alerts (notifications phase 5; read from the release after v0.16.0 on).
+orders:
+  # The webhook of their own channel, in the same OpenBao entry as the usual
+  # one. Set enabled only once the property exists: a missing one fails the
+  # ExternalSecret. While false, order alerts go to the usual channel.
+  webhook:
+    enabled: false
+    secretPath: "secret/data/schwab-ddowell/discord"
+    property: orders_webhook_url
+  # The page a message links to for an order the operator did not place: the
+  # cut-off runbook, once platform phase 187 has written it. https, no query;
+  # "" sends no link.
+  helpUrl: ""
 
 schwab:
   registration: "ddowell-individual"
