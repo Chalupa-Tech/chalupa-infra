@@ -241,17 +241,17 @@ tests:
         alertname: OrderMessageUnsent
         exp_alerts: []
 
-  - name: "an order that is refused for 5 minutes"
+  - name: "an order is refused from 30m and accepted at 50m"
     interval: 1m
     input_series:
       - series: 'schwab_feed_last_poll_timestamp{namespace="schwab-ddowell", pod="a", registration="r", type="orders"}'
         values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
       - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
-        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
       - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="b"}'
-        values: '0x30 1x20 0x60'
+        values: '0x29 1x19 0x69'
     alert_rule_test:
-      - eval_time: 33m
+      - eval_time: 34m
         alertname: OrderMessageUnsent
         exp_alerts: []
       - eval_time: 37m
@@ -260,20 +260,26 @@ tests:
           - exp_labels:
               severity: critical
               namespace: schwab-ddowell
-      - eval_time: 50m
+      - eval_time: 49m
         alertname: OrderMessageUnsent
         exp_alerts:
           - exp_labels:
               severity: critical
               namespace: schwab-ddowell
-      - eval_time: 56m
+      - eval_time: 49m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 51m
         alertname: OrderMessageUnsent
         exp_alerts: []
-      - eval_time: 50m
-        alertname: OrdersNotPolled
-        exp_alerts: []
-      - eval_time: 50m
+      - eval_time: 60m
         alertname: OrdersNotTold
+        exp_alerts: []
+      - eval_time: 49m
+        alertname: OrdersNotPolled
         exp_alerts: []
 
   - name: "one refusal that the retry gets past is quiet"
@@ -282,9 +288,9 @@ tests:
       - series: 'schwab_feed_last_poll_timestamp{namespace="schwab-ddowell", pod="a", registration="r", type="orders"}'
         values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
       - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
-        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1500 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
       - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="b"}'
-        values: '0x30 1 0x80'
+        values: '0x29 1 0x88'
     alert_rule_test:
       - eval_time: 31m
         alertname: OrderMessageUnsent
@@ -292,6 +298,110 @@ tests:
       - eval_time: 34m
         alertname: OrderMessageUnsent
         exp_alerts: []
+      - eval_time: 37m
+        alertname: OrderMessageUnsent
+        exp_alerts: []
       - eval_time: 40m
         alertname: OrderMessageUnsent
+        exp_alerts: []
+
+  - name: "the pod dies with an order unsent: never a moment without an alert"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_last_poll_timestamp{namespace="schwab-ddowell", pod="a", registration="r", type="orders"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
+      - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500'
+      - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="b"}'
+        values: '0x29 1x9'
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 41m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 44m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 44m
+        alertname: OrdersNotPolled
+        exp_alerts: []
+      - eval_time: 47m
+        alertname: OrderMessageUnsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 47m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 58m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 62m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+      - eval_time: 90m
+        alertname: OrdersNotTold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: schwab-ddowell
+
+  - name: "another pod sends what the first was refused"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_last_poll_timestamp{namespace="schwab-ddowell", pod="a", registration="r", type="orders"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1800 1800 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
+      - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
+        values: '0 0 0 0 0 300 300 300 300 300 600 600 600 600 600 900 900 900 900 900 1200 1200 1200 1200 1200 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500'
+      - series: 'go_notify_orders_told_through_timestamp_seconds{namespace="schwab-ddowell", pod="c", registration="r"}'
+        values: '_x31 1800 1800 1800 2100 2100 2100 2100 2100 2400 2400 2400 2400 2400 2700 2700 2700 2700 2700 3000 3000 3000 3000 3000 3300 3300 3300 3300 3300 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6900 6900 6900 6900 6900'
+      - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="b"}'
+        values: '0x29 1x89'
+      - series: 'go_notify_orders_unsent{namespace="schwab-ddowell", pod="c"}'
+        values: '0x119'
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: OrderMessageUnsent
+        exp_alerts: []
+      - eval_time: 34m
+        alertname: OrdersNotTold
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: OrderMessageUnsent
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: OrdersNotTold
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: OrderMessageUnsent
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: OrdersNotTold
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: OrderMessageUnsent
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: OrdersNotTold
         exp_alerts: []

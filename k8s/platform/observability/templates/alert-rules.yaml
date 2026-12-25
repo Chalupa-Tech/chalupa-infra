@@ -1539,10 +1539,11 @@ spec:
             namespace: schwab-ddowell
           annotations:
             summary: "The account's orders have not been read for 15 minutes"
-            description: "go-schwab-feed has published no order list for 15 minutes, so an order placed now raises no message: look at the account at Schwab. Then check the go-schwab-feed log for 'order fetch failed' and 'orders publish failed', and the Schwab login. An answer of 3,000 orders or more is refused as possibly cut short, and shows here too. Orders placed meanwhile are told once polling works again, if that is within 7 days."
+            description: "go-schwab-feed has got no order list from Schwab for 15 minutes, so an order placed now raises no message: look at the account at Schwab. Then check the go-schwab-feed log for 'order fetch failed', and the Schwab login. An answer of 3,000 orders or more is refused as possibly cut short, and shows here too. Orders placed meanwhile are told once polling works again, if that is within 7 days."
 
         # Measured against the last poll, so a stopped feed fires only the
-        # alert above.
+        # alert above. The feed's time moves on even when it could not publish
+        # the list, so this one covers the whole way from the feed to Discord.
         - alert: OrdersNotTold
           expr: |
             min(max by (registration) (last_over_time(schwab_feed_last_poll_timestamp{type="orders"}[20m])))
@@ -1553,18 +1554,26 @@ spec:
             severity: critical
             namespace: schwab-ddowell
           annotations:
-            summary: "go-notify is not reading the account's orders"
-            description: "The feed publishes order lists and go-notify has handled none of the last 15 minutes, so an order placed now raises no message: look at the account at Schwab. Check that the go-notify-subscriber pod runs, its log for 'order snapshot refused' and 'orders not all told', and the durable go-notify-orders on stream SCHWAB_MARKET. Orders placed meanwhile are told once it reads again, if that is within 7 days."
+            summary: "The account's orders are read at Schwab but do not reach you"
+            description: "No order list of the last 15 minutes has been handled to its end, so an order placed now may raise no message: look at the account at Schwab. Check, in this order: that the go-notify-subscriber pod runs; its log for 'order snapshot refused', 'orders not all told' and 'not reading'; the go-schwab-feed log for 'orders publish failed'; and the durable go-notify-orders on stream SCHWAB_MARKET. Orders placed meanwhile are told once it reads again, if that is within 7 days."
 
+        # Faster than the alert above when an order is known to be waiting:
+        # about 5 minutes after the first try. It ends only when a whole list
+        # has been told since, by whichever pod: a pod that dies with an order
+        # unsent, or a scrape gap, does not read as recovery. Past 20 minutes
+        # OrdersNotTold has long taken over.
         - alert: OrderMessageUnsent
-          expr: max(max_over_time(go_notify_orders_unsent[2m])) == 1
-          for: 5m
+          expr: |
+            max(last_over_time(go_notify_orders_unsent[20m])) == 1
+            and
+            time() - min(max by (registration) (last_over_time(go_notify_orders_told_through_timestamp_seconds[20m]))) > 600
+          for: 1m
           labels:
             severity: critical
             namespace: schwab-ddowell
           annotations:
             summary: "There is an order go-notify could not tell you about"
-            description: "An order on the account was seen and Discord has not accepted the message for 5 minutes: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': status 404 or 401 means the channel's webhook is gone (property orders_webhook_url of schwab-ddowell/discord in OpenBao, then restart the subscriber)."
+            description: "An order on the account was seen about 5 minutes ago and its message is not confirmed as sent: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': 'sending' with status 404 or 401 means the channel's webhook is gone (OpenBao, schwab-ddowell/discord, then restart the subscriber); 'recording what was told' means the message went out and NATS refused the record, so it is repeated."
 
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
