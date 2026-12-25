@@ -27,6 +27,73 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Names"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
       "gridPos": {
         "h": 9,
         "w": 24,
@@ -57,9 +124,9 @@
           "custom": {
             "align": "auto",
             "filterable": true,
-            "inspect": false
+            "inspect": true
           },
-          "noValue": "No names recorded for this month."
+          "noValue": ""
         },
         "overrides": [
           {
@@ -75,6 +142,22 @@
               {
                 "id": "custom.width",
                 "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
               }
             ]
           }
@@ -121,9 +204,9 @@
           "custom": {
             "align": "auto",
             "filterable": true,
-            "inspect": false
+            "inspect": true
           },
-          "noValue": "No names recorded for this month."
+          "noValue": ""
         },
         "overrides": [
           {
@@ -139,6 +222,22 @@
               {
                 "id": "custom.width",
                 "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
               }
             ]
           }
@@ -182,10 +281,72 @@
       "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing. Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.",
       "fieldConfig": {
         "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          },
           "decimals": 1,
           "noValue": ""
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model or fund"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Months counted"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 12,
@@ -212,6 +373,15 @@
         "uid": "schwab-account"
       },
       "description": "The monthly message shows the first 12 digits of the log head as it was when sent.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": []
+      },
       "gridPos": {
         "h": 4,
         "w": 24,

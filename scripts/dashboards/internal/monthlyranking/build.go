@@ -13,6 +13,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
 	"github.com/grafana/grafana-foundation-sdk/go/table"
@@ -86,7 +88,21 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		Title(title).
 		GridPos(layout.Pos(0, y, layout.GridWidth, h)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.Table("A", query))
+		WithTarget(sql.Table("A", query)).
+		Inspect(true) // a cell opens to its whole text, however long
+}
+
+// wide gives each named column its own width and wraps its text: a table shares
+// its width equally among the others, which cut "no ranking recorded for this
+// month".
+func wide(p *table.PanelBuilder, columns map[string]int) *table.PanelBuilder {
+	for _, column := range slices.Sorted(maps.Keys(columns)) {
+		p = p.OverrideByName(column, []dashboard.DynamicConfigValue{
+			{Id: "custom.width", Value: columns[column]},
+			{Id: "custom.cellOptions", Value: map[string]any{"type": "auto", "wrapText": true}},
+		})
+	}
+	return p
 }
 
 // ranking puts the models of one book side by side: a row per place, a column
@@ -100,17 +116,21 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 			"rowField": "Place", "columnField": "name", "valueField": "symbol", "emptyValue": "empty",
 		}}).
 		OverrideByName("Place\\name", []dashboard.DynamicConfigValue{{Id: "displayName", Value: "Place"}, {Id: "custom.width", Value: 80}}).
+		OverrideByRegexp("/^\\d+: /", []dashboard.DynamicConfigValue{{Id: "custom.wrapHeaderText", Value: true}, {Id: "custom.minWidth", Value: 180}}).
 		Filterable(true).
-		NoValue("No names recorded for this month.")
+		// A model that ranked fewer names than another has blank places at the
+		// end; "Recorded for" above says when a month has no ranking.
+		NoValue("")
 }
 
 func record(y int) *table.PanelBuilder {
-	return grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
+	p := grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
 		Description("Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. " +
 			"Gap names the ages at which a close, or what a stopped pick paid out, is missing. " +
 			"Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.").
 		Decimals(1).
 		NoValue("")
+	return wide(p, map[string]int{"Model or fund": 200, "Months counted": 260, "Model id": 290})
 }
 
 func compose() (dashboard.Dashboard, error) {
@@ -126,7 +146,7 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 0, layout.GridWidth, 4)).
 			Mode(text.TextModeMarkdown).
 			Content(intro)).
-		WithPanel(grid(101, "Recorded for $period", modelsQuery, 4, 9)).
+		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, 4, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
 		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", 13)).
 		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", 29)).
 		WithPanel(record(45)).
