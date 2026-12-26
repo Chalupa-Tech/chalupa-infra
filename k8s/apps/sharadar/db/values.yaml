@@ -67,6 +67,8 @@ logins:
 # The restricted-set grants check (templates/grants-check.yaml), weekly and after each migration,
 # as the superuser. Suspended until data-estate phase 3x: today it fails on CloudNativePG's
 # metrics role. `suspend: false` turns both on.
+# Going back to true: delete a failed Job sharadar-db-grants-after-migrate by hand, since no later
+# sync replaces it and its alert stays.
 grants:
   suspend: true
   schedule: "0 15 * * 1"   # Mondays, UTC

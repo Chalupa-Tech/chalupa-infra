@@ -41,7 +41,7 @@ done
 
 if [ -n "${RENDER:-}" ]; then cp "$RENDER" "$work/render.yaml"; else helm template t "$chart" >"$work/render.yaml"; fi
 RENDER="$work/render.yaml" CHART="$chart" MARKET="$market" OUT="$work" python3 -I - <<'PY' || fail "rendered chart"
-import glob, os, yaml
+import glob, os, subprocess, yaml
 docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
 chart, out = os.environ["CHART"], os.environ["OUT"]
 cluster, = [d for d in docs if d["kind"] == "Cluster"]
@@ -66,7 +66,7 @@ cms = {d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap
 want = {os.path.basename(f): open(f).read() for f in glob.glob(chart + "/migrations/*.sql")}
 assert cms["sharadar-db-migrations"] == want, "Helm altered a migration"
 assert cms["sharadar-db-migrate-script"] == {"migrate.sh": open(chart + "/files/migrate.sh").read()}
-job, = [d for d in docs if d["kind"] == "Job"]
+job, = [d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == "sharadar-db-migrate"]
 # The grants check: what its pod mounts and runs, written out to run below.
 import json
 os.mkdir(f"{out}/grants")
@@ -85,9 +85,25 @@ assert pw["valueFrom"]["secretKeyRef"] == {"name": "sharadar-db-superuser", "key
 assert gc["command"] == ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
 genv = {e["name"]: e.get("value") for e in gc["env"]}
 assert genv["PGDATABASE"] == genv["EXPECT_DB"] == "sharadar" and genv["PGHOST"] == "sharadar-db-rw"
-assert cron["spec"]["suspend"] is True, "suspended until phase 3x"
 assert gpod["securityContext"]["runAsNonRoot"] and gpod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
 assert gc["securityContext"]["capabilities"] == {"drop": ["ALL"]} and gc["securityContext"]["allowPrivilegeEscalation"] is False
+# Both states of grants.suspend: off, no Job runs by itself; on, the CronJob and a hook after the migrations.
+def rendered(suspend):
+    text = subprocess.run(["helm", "template", "t", chart, "--set", f"grants.suspend={suspend}"],
+                          stdout=subprocess.PIPE, text=True, check=True).stdout
+    ds = [d for d in yaml.safe_load_all(text) if d]
+    cj, = [d for d in ds if d["kind"] == "CronJob"]
+    return ds, cj, {d["metadata"]["name"]: d for d in ds if d["kind"] == "Job"}
+ds, cj, jobs = rendered("true")
+assert cj["spec"]["suspend"] is True and set(jobs) == {"sharadar-db-migrate"}
+ds, cj, jobs = rendered("false")
+assert cj["spec"]["suspend"] is False and set(jobs) == {"sharadar-db-migrate", "sharadar-db-grants-after-migrate"}
+hook = jobs["sharadar-db-grants-after-migrate"]
+notes = hook["metadata"]["annotations"]
+assert notes["argocd.argoproj.io/hook"] == "PostSync" and notes["argocd.argoproj.io/sync-wave"] == "1", "not after the migrations"
+assert "BeforeHookCreation" in notes["argocd.argoproj.io/hook-delete-policy"]
+assert hook["spec"]["template"]["spec"] == cj["spec"]["jobTemplate"]["spec"]["template"]["spec"], "the hook runs another pod"
+assert gname in {d["metadata"]["name"] for d in ds if d["kind"] == "ConfigMap"}
 # CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
 trusted = {d["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"] for d in docs if d["kind"] == "SecretStore"}
 assert trusted == {"sharadar"} and cluster["metadata"]["name"] not in trusted, "the database would run as OpenBao's service account"
