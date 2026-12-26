@@ -3741,8 +3741,10 @@ sql "SELECT compress_chunk(c) FROM show_chunks('events', newer_than => '2101-04-
 # Where the rows lie: the chunks, and the separate table a compressed chunk keeps its rows in.
 store061="SELECT c FROM show_chunks('events') c
   UNION ALL SELECT s.compress_relid FROM show_chunks('events') c JOIN _timescaledb_catalog.compression_settings s ON s.relid = c WHERE s.compress_relid IS NOT NULL"
+# What grafana reads whole, or the payload of.
 reach061() { sql "SELECT count(*) FROM (SELECT 'events'::regclass AS r UNION ALL SELECT 'events_current'::regclass UNION ALL ($store061)) x
-                  WHERE has_column_privilege('grafana', x.r, 'payload', 'SELECT')"; }
+                  WHERE has_table_privilege('grafana', x.r, 'SELECT') OR EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = x.r
+                    AND a.attname = 'payload' AND NOT a.attisdropped AND has_column_privilege('grafana', x.r, a.attnum, 'SELECT'))"; }
 chunks061="$(sql "SELECT count(*) FROM show_chunks('events')")" all061="$(sql "SELECT count(*) + 2 FROM ($store061) x")"
 [ "$chunks061" -ge 2 ] && [ "$all061" -gt "$((chunks061 + 2))" ] || fail "061: not two chunks and a compressed one to check: $chunks061, $all061"
 # As the live database had it: 020's grant, on chunks that exist.
