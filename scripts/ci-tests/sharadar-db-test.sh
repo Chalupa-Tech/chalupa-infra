@@ -41,7 +41,7 @@ done
 
 if [ -n "${RENDER:-}" ]; then cp "$RENDER" "$work/render.yaml"; else helm template t "$chart" >"$work/render.yaml"; fi
 RENDER="$work/render.yaml" CHART="$chart" MARKET="$market" OUT="$work" python3 -I - <<'PY' || fail "rendered chart"
-import glob, os, subprocess, yaml
+import glob, os, shutil, subprocess, yaml
 docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
 chart, out = os.environ["CHART"], os.environ["OUT"]
 cluster, = [d for d in docs if d["kind"] == "Cluster"]
@@ -104,6 +104,14 @@ assert notes["argocd.argoproj.io/hook"] == "PostSync" and notes["argocd.argoproj
 assert "BeforeHookCreation" in notes["argocd.argoproj.io/hook-delete-policy"]
 assert hook["spec"]["template"]["spec"] == cj["spec"]["jobTemplate"]["spec"]["template"]["spec"], "the hook runs another pod"
 assert gname in {d["metadata"]["name"] for d in ds if d["kind"] == "ConfigMap"}
+# The ConfigMap is immutable, so a changed file must give it a new name.
+changed = f"{out}/changed-chart"
+shutil.copytree(chart, changed)
+with open(f"{changed}/files/restricted-grants.sql", "a") as f:
+    f.write("-- changed\n")
+other = subprocess.run(["helm", "template", "t", changed], stdout=subprocess.PIPE, text=True, check=True).stdout
+onames = [d["metadata"]["name"] for d in yaml.safe_load_all(other) if d and d["kind"] == "ConfigMap"]
+assert gname not in onames and sum(n.startswith("sharadar-db-grants-check-") for n in onames) == 1, "a changed file keeps the name"
 quoted = subprocess.run(["helm", "template", "t", chart, "--set-string", "grants.suspend=false"], capture_output=True, text=True)
 assert quoted.returncode != 0 and "grants.suspend must be" in quoted.stderr, "a quoted false renders"
 # CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
