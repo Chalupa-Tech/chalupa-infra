@@ -161,7 +161,7 @@ func TestRowTimeIsAnyDay(t *testing.T) {
 			t.Errorf("%s: %v ok=%v", s, v, d.OK())
 		}
 	}
-	for _, b := range []string{`"0001-01-01T00:00:00Z"`, `"0001-12-31T00:00:00Z"`, `"yesterday"`, `7`} {
+	for _, b := range []string{`"0001-01-01T00:00:00Z"`, `"0001-12-31T00:00:00Z"`, `"yesterday"`, `"infinity"`, `""`, `7`} {
 		d := mustDecode(t, `{"t":`+b+`}`)
 		if v := d.OptRowTime("t"); v.State != value.NotRead || d.OK() {
 			t.Errorf("%s: %v ok=%v", b, v, d.OK())

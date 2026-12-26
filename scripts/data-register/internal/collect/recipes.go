@@ -145,11 +145,14 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	c.hop(d, k, g)
 	// Both ends of the window are bounded: a row stamped in the future is
-	// not a row of the last 7 days.
+	// not a row of the last 7 days. to_char has null for an infinite time
+	// and no era for a year before 1: the text is kept, which is no row's
+	// time, so that neither reads as no rows or as a year of ours (Codex
+	// reviews 650/4 #4, 650/18 #2).
 	res, _ := c.src.Query("sql:time-range", c.Cfg.DB, g,
 		fmt.Sprintf(`select (select count(*) from %[1]s where %[2]s > now() - interval '7 days' and %[2]s <= now()) as last7,
-  (select to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as oldest,
-  (select to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as newest`, t, col))
+  (select case when isfinite(min(%[2]s)) and extract(year from min(%[2]s)) > 0 then to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') else min(%[2]s)::text end from %[1]s) as oldest,
+  (select case when isfinite(max(%[2]s)) and extract(year from max(%[2]s)) > 0 then to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') else max(%[2]s)::text end from %[1]s) as newest`, t, col))
 	if res == nil {
 		return
 	}
@@ -159,6 +162,11 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	last7 := row.Num("last7", value.Count)
 	d.Oldest, d.Newest = row.OptRowTime("oldest"), row.OptRowTime("newest")
+	if none := d.Oldest.State == value.NotApplicable; none != (d.Newest.State == value.NotApplicable) || none && value.Positive(last7).True() {
+		// a table has both ends or neither, and neither has no recent rows
+		problem(d, "sql:time-range", source.Shape)
+		d.Oldest, d.Newest = value.Unread(value.Time, value.Missing), value.Unread(value.Time, value.Missing)
+	}
 	// judged whatever became of the oldest time
 	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
 		d.Facts = append(d.Facts, value.F("time.future"))
@@ -850,11 +858,26 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	if p != nil {
 		return
 	}
-	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
-	start := value.UnixTime(fs.Sum("process_start_time_seconds", "", "", value.Seconds))
-	if !start.Known() {
+	// An address is used again, and a set's pod has its predecessor's name:
+	// samples of a process older than the pod are the pod's before it
+	// (Codex review 650/4 #2). A sample can be as old as the lookback, so a
+	// process younger than that is not told from the one before it, nor its
+	// volume from the last (650/18 #1): a later run reads it.
+	since := fs.Sum("process_start_time_seconds", "", "", value.Seconds)
+	start := value.UnixTime(since)
+	began, ran := start.Time()
+	made, ok := c.inv.holders[vtStoreOf.claim][0].Time("metadata.creationTimestamp").Time()
+	switch {
+	case !since.Known():
+		return // the sum's own problem says why
+	case !ran:
+		problem(d, "promql:vt-store", source.Shape) // a number that is no time
+		return
+	case !ok || began.Before(made) || !c.reaches(start, 0).True():
+		problem(d, "promql:vt-store", source.Mismatch)
 		return
 	}
+	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
 	const otlp = "opentelemetry"
 	// hours are not a day
 	if upDays, ok := c.ageDays(start); ok && c.reaches(start, 1).True() {
@@ -867,7 +890,11 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		d.RowsPerDay = value.Unread(value.PerDay, value.UnderADay)
 	}
 	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", "reason", "", value.Count, "debug", "too_many_fields", "too_big_timestamp", "too_small_timestamp")))
-	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")))
+	keeps := fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")
+	if !keeps.Known() {
+		problem(d, "promql:vt-store", source.Shape) // it has the flag once, with a value
+	}
+	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", keeps))
 	c.storeVolume(d, "observability/server-volume-victoria-traces-vt-single-server-0")
 	// The store's own disk cap binds before the volume's: report against it.
 	// It is held against what the store has on disk, index, small and big
