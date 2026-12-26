@@ -1793,7 +1793,10 @@ spec:
         # fires 30h after the newest backup first showed Completed. The PVC list is here, not taken
         # from the recurring-job labels, so a PVC that lost its labels (a
         # StatefulSet claim recreated from its template) still alerts, and so
-        # does a volume that has never had a backup. longhorn_backup_state 3 is
+        # does a volume that has never had a backup. A claim made less than 28h
+        # ago is left out (alert-triage phase-30: three replaced volumes alerted
+        # until their first night), so with `for: 2h` a new one with no backup
+        # fires at 30h of age, as a stale one does. longhorn_backup_state 3 is
         # Completed (longhorn-manager v1.7.2 metrics_collector/backup_collector.go).
         # "Completed 28h ago" reads the last state in the 6h before that, so a
         # metrics gap 28h back (a vmsingle restart) does not make every backup
@@ -1818,11 +1821,15 @@ spec:
           expr: |
             max by (volume, pvc, pvc_namespace) (
               label_replace(label_replace(label_replace(
+                (
                 last_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}[6h])
                 or
                 last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h])
                 or
-                last_over_time(kube_persistentvolumeclaim_info{namespace="ranking-rig", persistentvolumeclaim=~"ranking-rig-data"}[6h]),
+                last_over_time(kube_persistentvolumeclaim_info{namespace="ranking-rig", persistentvolumeclaim=~"ranking-rig-data"}[6h])
+                )
+                unless on (namespace, persistentvolumeclaim)
+                (time() - last_over_time(kube_persistentvolumeclaim_created[6h]) < 28 * 3600),
               "volume", "$1", "volumename", "(.+)"), "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")
             )
             unless on (volume)
