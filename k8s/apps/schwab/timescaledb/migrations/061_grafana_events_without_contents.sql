@@ -1,12 +1,16 @@
--- The main Grafana organization's login stops reading what an event holds (market-data phase 44).
+-- The main Grafana organization's login stops reading the payload of events (market-data phase 44).
 --
 -- 020 gave that login every table in public. Each user of the organization can query the data source, and events holds
 -- Kalshi's prices, soon with its settled trades and candles, which are for the operator's own Kalshi trading alone.
 -- It keeps every other column, so a dashboard still counts events by source, type, symbol and time; the one panel on
 -- them (schwab-trading, rows a day by source) reads nothing else. 052 did the same for the forward log.
+-- headlines_tagged (023) stays as it is: it holds Finnhub's headlines and nothing of Kalshi's.
+-- The lock waits for inserts under way, as in 033: a chunk one of them is making would copy the old grant and be
+-- missed by the revoke.
 
 SET LOCAL search_path = pg_catalog, pg_temp;
-SET LOCAL lock_timeout = '10s';
+SET LOCAL lock_timeout = '30s';
+LOCK TABLE public.events IN SHARE ROW EXCLUSIVE MODE;
 
 REVOKE ALL ON public.events, public.events_current FROM grafana;
 GRANT SELECT (event_id, source, source_event_id, event_type, symbol, event_time, published_at, received_at, known_at,
@@ -14,9 +18,14 @@ GRANT SELECT (event_id, source, source_event_id, event_type, symbol, event_time,
   ON public.events, public.events_current TO grafana;
 
 DO $$
+DECLARE
+  bad text;
 BEGIN
-  IF has_column_privilege('grafana', 'public.events', 'payload', 'SELECT')
-     OR has_column_privilege('grafana', 'public.events_current', 'payload', 'SELECT') THEN
-    RAISE EXCEPTION 'grafana still reads events.payload: through which role?';
+  SELECT string_agg(r.t::text, ', ') INTO bad
+    FROM (SELECT 'public.events'::regclass AS t UNION ALL SELECT 'public.events_current'::regclass
+          UNION ALL SELECT public.show_chunks('public.events'::regclass)) r
+   WHERE has_column_privilege('grafana', r.t, 'payload', 'SELECT');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'grafana still reads the payload of %: through which role?', bad;
   END IF;
 END $$;
