@@ -16,12 +16,12 @@ description:
     headline, and headline_coverage for what Finnhub answered ("sent" in the "headline load summary" log line
     counts the headlines the stream took in that run). The last run of load y1 ended 2026-12-25 14:39 UTC with
     symbols 5104, done 5104 (5041 of them done before it), calls 205, rows 24168, sent 23276, dropped 0, nothing
-    failed; the trial load trial1 (3 symbols, 2026-12-24) ended with rows 5676, sent 5342. The load is stored once the consumer market-store-events-history has drained
+    failed; the trial load trial1 (3 symbols, 2026-12-24) ended with rows 5676, sent 5342. The load is taken as stored once the consumer market-store-events-history has drained
     (num_pending and num_ack_pending both 0, read as k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml says) and
     every symbol has coverage rows for all its days and as many headlines as its coverage rows give, less the days
-    asked twice. The store's counters only help to look into a difference.
+    asked twice. This compares counts, not headline ids, so it does not prove that each headline is stored. The store's counters only help to look into a difference.
 
-    Taking the load out: with no headline load Job running or stopping, and that consumer drained, run
+    Taking the headline loads out (all of them, y1 and trial1: the statement does not tell them apart): with no headline load Job running or stopping, and that consumer drained, run
     DELETE FROM events WHERE source = 'finnhub_history' AND event_type IN ('headline', 'headline_coverage');
     (earnings_quarter rows of the same source are another load's). The records of the load stay in this bucket, so
     loading again needs a new load name, and gets only what Finnhub still serves that day.
