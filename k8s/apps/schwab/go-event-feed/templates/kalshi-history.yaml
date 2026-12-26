@@ -10,15 +10,17 @@
 # last Job has ended, then delete it (its log is also in VictoriaLogs).
 #
 # It needs go-event-feed v0.20.0 and a go-market-store whose EVENTS_HISTORY_SOURCES lists kalshi_history (its chart).
-# About a day at one request a second for some 25,000 markets, beside the feed's two a second. It ends, failed, on
+# About 31 hours at 0.75 requests a second for some 25,000 markets, beside the feed's 1.25. It ends, failed, on
 # the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
 # goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left.
 #
-# A market is whole when its market_loaded event is stored and as many trades and candles as it says are there. The
+# A market arrived whole when its market_loaded event is stored and as many trades and candles as it says are there;
+# that event also says whether they add up to the market's volume, which Kalshi's own lists do not for a few. The
 # rows are source kalshi_history in the events table, for the operator's own Kalshi trading only.
 #
 # To take the load out again: delete the Job with --cascade=foreground, wait until market-store-events-history has
 # drained, then DELETE FROM events WHERE source = 'kalshi_history'; loading again then needs a new `load` name.
+# So does a database restored to a time before the load: the bucket still calls its markets loaded.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -55,6 +57,7 @@ spec:
               args:
                 - "-load={{ .load }}"
                 - "-stop={{ .stopAt }}"
+                - "-per-sec={{ .perSec }}"
                 {{- if .series }}
                 - "-series={{ .series }}"
                 {{- end }}
