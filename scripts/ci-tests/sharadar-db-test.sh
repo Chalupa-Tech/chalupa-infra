@@ -32,6 +32,9 @@ refused() {  # role, statement: fails for want of a privilege, and for no other 
 echo "== copies of the market database's files are identical"
 cmp "$chart/files/migrate.sh" "$market/files/migrate.sh" || fail "files/migrate.sh differs from the market chart's"
 fn() { sed -n '/^CREATE OR REPLACE FUNCTION migrations.create_restricted_schema/,$p' "$1"; }
+for f in restricted-grants.sh restricted-grants.sql; do
+  cmp "$chart/files/$f" "$market/checks/$f" || fail "files/$f differs from the market chart's"
+done
 [ -n "$(fn "$chart/migrations/001_restricted_schema_function.sql")" ] || fail "001 holds no function"
 [ "$(fn "$chart/migrations/001_restricted_schema_function.sql")" = "$(fn "$market/migrations/021_restricted_schema_function.sql")" ] \
   || fail "001's function differs from the market database's 021"
@@ -64,6 +67,22 @@ want = {os.path.basename(f): open(f).read() for f in glob.glob(chart + "/migrati
 assert cms["sharadar-db-migrations"] == want, "Helm altered a migration"
 assert cms["sharadar-db-migrate-script"] == {"migrate.sh": open(chart + "/files/migrate.sh").read()}
 job, = [d for d in docs if d["kind"] == "Job"]
+# The grants check: what its pod mounts and runs, written out to run below.
+import json
+os.mkdir(f"{out}/grants")
+for name, text in cms["sharadar-db-grants-check"].items():
+    open(f"{out}/grants/{name}", "w").write(text)
+assert json.loads(cms["sharadar-db-grants-check"]["restricted-schemas.json"]) \
+    == yaml.safe_load(open(chart + "/restricted-schemas.yaml")), "Helm altered the declaration"
+cron, = [d for d in docs if d["kind"] == "CronJob"]
+gpod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+gc, = gpod["containers"]
+assert gc["command"] == ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
+genv = {e["name"]: e.get("value") for e in gc["env"]}
+assert genv["PGDATABASE"] == genv["EXPECT_DB"] == "sharadar" and genv["PGHOST"] == "sharadar-db-rw"
+assert cron["spec"]["suspend"] is True, "suspended until phase 3x"
+assert gpod["securityContext"]["runAsNonRoot"] and gpod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+assert gc["securityContext"]["capabilities"] == {"drop": ["ALL"]} and gc["securityContext"]["allowPrivilegeEscalation"] is False
 # CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
 trusted = {d["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"] for d in docs if d["kind"] == "SecretStore"}
 assert trusted == {"sharadar"} and cluster["metadata"]["name"] not in trusted, "the database would run as OpenBao's service account"
@@ -268,4 +287,14 @@ sql "REVOKE SELECT ON sharadar.stocks FROM st_outsider; REVOKE USAGE ON SCHEMA s
 sql "GRANT USAGE ON SCHEMA sharadar_findings TO st_outsider; GRANT SELECT ON sharadar_findings.check_findings TO st_outsider"
 if out="$(check)"; then fail "the grants check does not watch the findings"; fi
 grep -q "sharadar_findings.check_findings.*st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+echo "== the Job's own files do the same, with no PyYAML (the database image has none)"
+mkdir "$work/bin"
+printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$work/bin/python3"
+chmod +x "$work/bin/python3"
+if PATH="$work/bin:$PATH" python3 -I -c 'import yaml' 2>/dev/null; then fail "the stand-in python3 still has PyYAML"; fi
+incluster() { PATH="$work/bin:$PATH" PGDATABASE="$db" EXPECT_DB="$db" bash "$work/grants/restricted-grants.sh" "$work/grants/restricted-schemas.json" 2>&1; }
+if out="$(incluster)"; then fail "the Job's check missed an undeclared reader"; fi
+grep -q "st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+sql "REVOKE SELECT ON sharadar_findings.check_findings FROM st_outsider; REVOKE USAGE ON SCHEMA sharadar_findings FROM st_outsider"
+out="$(incluster)" || fail "the Job's check: $out"
 echo "sharadar db: ok"

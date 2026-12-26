@@ -1,0 +1,117 @@
+{{- /*
+The restricted-set grants check against this database (data-estate phase 3zo; storage design,
+section 9): weekly, and after the migrations of each sync. files/restricted-grants.* are copies of
+the market chart's checks/, which CI keeps identical. It reads rights, never a row, in a READ ONLY
+transaction. A problem found fails the Job, as a check that could not run does: its log names the
+roles, and CronJobFailed is how anyone hears of it.
+To run it now: kubectl -n sharadar create job --from=cronjob/grants-check grants-check-1
+*/}}
+{{- define "sharadar-db.grantsPod" -}}
+restartPolicy: Never
+automountServiceAccountToken: false
+enableServiceLinks: false
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 26
+  runAsGroup: 26
+  seccompProfile:
+    type: RuntimeDefault
+containers:
+  - name: grants-check
+    image: {{ .Values.image.name }}
+    command: ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
+    env:
+      - name: PGHOST
+        value: {{ .Values.name }}-rw
+      - name: PGDATABASE
+        value: {{ .Values.database | quote }}
+      - name: EXPECT_DB
+        value: {{ .Values.database | quote }}
+      - name: PGUSER
+        value: postgres
+      - name: PGSSLMODE
+        value: require
+      - name: PGPASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: {{ .Values.name }}-superuser
+            key: password
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+    volumeMounts:
+      - name: check
+        mountPath: /check
+      - name: tmp
+        mountPath: /tmp
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+volumes:
+  - name: check
+    configMap:
+      name: {{ .Values.name }}-grants-check
+  - name: tmp
+    emptyDir:
+      sizeLimit: 16Mi
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.name }}-grants-check
+data:
+  restricted-grants.sh: |
+{{ .Files.Get "files/restricted-grants.sh" | indent 4 }}
+  restricted-grants.sql: |
+{{ .Files.Get "files/restricted-grants.sql" | indent 4 }}
+  restricted-schemas.json: |
+    {{ .Files.Get "restricted-schemas.yaml" | fromYaml | toJson }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: grants-check
+spec:
+  suspend: {{ .Values.grants.suspend }}
+  schedule: {{ .Values.grants.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ .Values.name }}-grants-check
+        spec:
+          {{- include "sharadar-db.grantsPod" . | nindent 10 }}
+{{- if not .Values.grants.suspend }}
+---
+# After the migration Job (wave 0 of PostSync), so it reads what that sync left.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.name }}-grants-after-migrate
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Values.name }}-grants-check
+    spec:
+      {{- include "sharadar-db.grantsPod" . | nindent 6 }}
+{{- end }}
