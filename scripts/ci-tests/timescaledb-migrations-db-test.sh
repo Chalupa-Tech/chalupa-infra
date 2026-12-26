@@ -1624,6 +1624,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDA
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^practice_ranking_(runs|lists|models|scores):' | paste -sd ' ' -)"
 # 047 takes UPDATE and DELETE on the statement tables, and every write on their view, away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(statement_(fetches|submissions|concepts|values|filing_counts|fetch_counts):(UPDATE|DELETE)|statement_facts:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
+# 060 takes UPDATE and DELETE on the Kalshi book tables away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^kalshi_book(s|_sweeps):(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -3693,6 +3695,34 @@ echo "== the check's login reads who holds a report, and not the counts (054)"
 [ "$(sql "SELECT has_column_privilege('pricereader', 'statement_filing_counts', 'cik', 'SELECT') AND has_column_privilege('pricereader', 'statement_filing_counts', 'accession', 'SELECT')
   AND NOT has_column_privilege('pricereader', 'statement_filing_counts', 'facts', 'SELECT') AND NOT has_table_privilege('pricereader', 'statement_filing_counts', 'INSERT, UPDATE, DELETE')")" = t ] \
   || fail "054: pricereader's rights on statement_filing_counts"
+
+echo "== Kalshi order books: the store adds rows and changes none, a repeat adds nothing, also in a compressed chunk (060)"
+st060() { sql "SET ROLE marketstore; $1"; }
+book060() { st060 "INSERT INTO kalshi_books (market_ticker, observed_at, sweep_id, reason, yes_dollars, no_dollars, received_at)
+  VALUES ('KXT-1', '2026-12-26 12:00+00', '00000000-0000-4000-8000-000000000601', '$1', '$2', '[]', now()) ON CONFLICT (market_ticker, observed_at) DO NOTHING"; }
+sweep060() { st060 "INSERT INTO kalshi_book_sweeps (sweep_id, started_at, ended_at, asked, returned, saved, whole, received_at)
+  VALUES (gen_random_uuid(), '2026-12-26 12:00+00', '2026-12-26 12:01+00', $1, now())"; }
+book060 first '[["0.0100", "50.00"]]' >/dev/null || fail "060: the store cannot add a book"
+sweep060 '3, 2, 1, false' >/dev/null || fail "060: the store cannot add a sweep"
+[ "$(sql "SELECT yes_dollars #>> '{0,0}' FROM kalshi_books")" = 0.0100 ] || fail "060: a price lost its digits"
+if out="$(book060 other '[]' 2>&1)"; then fail "060: took a reason it does not know"; fi
+if out="$(sweep060 '3, 2, 1, true' 2>&1)"; then fail "060: a sweep with a market missing was taken as whole"; fi
+if out="$(sweep060 '3, 4, 1, false' 2>&1)"; then fail "060: more books came back than were asked for"; fi
+sql "SELECT compress_chunk(c) FROM show_chunks('public.kalshi_books') c" >/dev/null
+book060 hourly '[]' >/dev/null || fail "060: a repeat into a compressed chunk is an error"
+[ "$(sql "SELECT count(*) || ' ' || min(reason) FROM kalshi_books")" = "1 first" ] || fail "060: a repeat changed the rows"
+for write in "UPDATE kalshi_books SET reason = 'hourly'" "DELETE FROM kalshi_books" "UPDATE kalshi_book_sweeps SET saved = 0" "DELETE FROM kalshi_book_sweeps"; do
+  if out="$(st060 "$write" 2>&1)"; then fail "060: the store may run: $write"; fi
+  grep -q 'permission denied' <<<"$out" || fail "060: $write failed for another reason: $out"
+done
+for role in rig_reader pricereader; do
+  [ "$(sql "SELECT has_table_privilege('$role', 'kalshi_books', 'SELECT') OR has_table_privilege('$role', 'kalshi_book_sweeps', 'SELECT')")" = f ] || fail "060: $role reads Kalshi's books"
+done
+[ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid IN ('public.kalshi_books'::regclass, 'public.kalshi_book_sweeps'::regclass)
+             AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] || fail "060: a column has no comment"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '060_kalshi_books.sql'"
+out="$(migrate 2>&1)" || fail "060 re-run over a compressed chunk: $out"
+[ "$(sql "SELECT count(*) FROM kalshi_books")" = 1 ] || fail "060 re-run changed the rows"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
