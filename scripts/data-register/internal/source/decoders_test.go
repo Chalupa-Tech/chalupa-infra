@@ -533,3 +533,20 @@ func TestWholeNumbersFromTheWireText(t *testing.T) {
 		t.Errorf("quantity 1e9: %d %v", n, ok)
 	}
 }
+
+// A recipe's read of a label is recorded under that label, for the fault
+// tests to take away, and a sum over no label records none.
+func TestFamiliesRecordsTheLabelsRead(t *testing.T) {
+	fs, p, _, _ := famOf(scraped(t, target, `m{type="a"} 5`, "n 6"))
+	if p != nil {
+		t.Fatal(p)
+	}
+	read := func(l string) bool { return fs.doc.s.access["data.result[].metric."+l] }
+	fs.Sum("n", "", "", value.Count)
+	if read("") || read("type") {
+		t.Errorf("a sum over no label recorded %v", fs.doc.s.access)
+	}
+	if fs.Sum("m", "type", "", value.Count, "a"); !read("type") {
+		t.Errorf("the label a sum is split by is not recorded: %v", fs.doc.s.access)
+	}
+}
