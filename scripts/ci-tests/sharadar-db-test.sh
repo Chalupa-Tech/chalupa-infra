@@ -104,6 +104,8 @@ assert notes["argocd.argoproj.io/hook"] == "PostSync" and notes["argocd.argoproj
 assert "BeforeHookCreation" in notes["argocd.argoproj.io/hook-delete-policy"]
 assert hook["spec"]["template"]["spec"] == cj["spec"]["jobTemplate"]["spec"]["template"]["spec"], "the hook runs another pod"
 assert gname in {d["metadata"]["name"] for d in ds if d["kind"] == "ConfigMap"}
+quoted = subprocess.run(["helm", "template", "t", chart, "--set-string", "grants.suspend=false"], capture_output=True, text=True)
+assert quoted.returncode != 0 and "grants.suspend must be" in quoted.stderr, "a quoted false renders"
 # CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
 trusted = {d["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"] for d in docs if d["kind"] == "SecretStore"}
 assert trusted == {"sharadar"} and cluster["metadata"]["name"] not in trusted, "the database would run as OpenBao's service account"
@@ -325,4 +327,12 @@ out="$(PSQL="$work/bin/record" incluster)" || fail "the recorded run: $out"
 [ "$(head -n 1 "$work/sent.sql")" = "BEGIN READ ONLY;" ] && [ "$(tail -n 1 "$work/sent.sql")" = "ROLLBACK;" ] \
   || fail "the check is not run read-only and rolled back"
 if out="$(PSQL=false incluster)"; then fail "the Job's check passed without a database"; fi
+# A write after the check's own SQL must be refused: nothing in that SQL may have left the transaction.
+cp -R "$work/grants" "$work/probe"
+printf '\nCREATE TABLE public.grants_probe (x int);\n' >>"$work/probe/restricted-grants.sql"
+if out="$(PGDATABASE="$db" EXPECT_DB="$db" PATH="$work/bin:$PATH" bash "$work/probe/restricted-grants.sh" "$work/probe/restricted-schemas.json" 2>&1)"; then
+  fail "a write ran inside the check"
+fi
+grep -q "read-only transaction" <<<"$out" || fail "the write failed for another reason: $out"
+[ "$(sql "SELECT to_regclass('public.grants_probe') IS NULL")" = t ] || fail "the check left a table behind"
 echo "sharadar db: ok"

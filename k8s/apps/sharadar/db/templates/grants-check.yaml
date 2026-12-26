@@ -72,6 +72,9 @@ restricted-schemas.json: |
   {{ .Files.Get "restricted-schemas.yaml" | fromYaml | toJson }}
 {{- end }}
 {{- if eq .Values.name "sharadar-db" }}
+{{- if not (kindIs "bool" .Values.grants.suspend) }}
+{{- fail "grants.suspend must be true or false, unquoted: the string false would suspend nothing and drop the hook" }}
+{{- end }}
 {{- $decl := .Files.Get "restricted-schemas.yaml" }}
 {{- if not (fromYaml $decl).restricted_sets }}
 {{- fail "restricted-schemas.yaml declares no set: the grants check would watch nothing" }}
