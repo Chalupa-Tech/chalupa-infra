@@ -60,7 +60,8 @@ customProperties:
     value: { signal: "a failed reconcile Job: a check that could not run exits 1", alert: "CronJobFailed" }
   - property: alerts
     value:
-      - "CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); a run started by hand, or one that never started, raises nothing"
+      - "CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); a run started by hand raises nothing"
+      - "CronJobNotStarted: a scheduled run that had not started an hour after its time"
   - property: sensitivity
     value: public market data # counts derived from licensed data; the derived-data brief (P18) lets counts leave
   - property: measure

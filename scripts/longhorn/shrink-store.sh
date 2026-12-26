@@ -320,7 +320,7 @@ wait_for "the volume to join $group" in_group \
   || { echo "$claim is not in $group: see docs/runbooks/longhorn-backups.md" >&2; exit 1; }
 # No backup now: the Job takes the whole group, and each run drops the oldest
 # backup of every other volume in it.
-echo "DONE: $claim is $size, bound and healthy. Its first backup is tonight's; LonghornBackupMissing can fire for it until then."
+echo "DONE: $claim is $size, bound and healthy. Its first backup is tonight's; LonghornBackupMissing fires if there is none when the claim is 30h old."
 if [[ -n "$probe" ]]; then
   echo "Look at the store in Grafana. The old volume still holds its promised space; this deletes it for good:"
   echo "  ${KUBECTL_CMD[*]} patch pv $old_pv --type=merge -p '{\"spec\":{\"persistentVolumeReclaimPolicy\":\"Delete\"}}'"

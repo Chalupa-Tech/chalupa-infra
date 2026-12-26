@@ -117,7 +117,8 @@ def main():
         (work / "chart/Chart.yaml").write_text("apiVersion: v2\nname: rules\nversion: 0.0.0\n")
         for name in ["alert-rules.yaml", "alertmanager-config.yaml", "controller-scrapes.yaml"]:
             shutil.copy(TEMPLATES / name, work / "chart/templates" / name)
-        render = subprocess.run(["helm", "template", "rules", str(work / "chart")], capture_output=True, text=True, check=True).stdout
+        # stderr is left alone, so that a template error is shown.
+        render = subprocess.run(["helm", "template", "rules", str(work / "chart")], stdout=subprocess.PIPE, text=True, check=True).stdout
         docs = [d for d in yaml.safe_load_all(render) if d]
         rules = {r.get("alert") or r.get("record"): r
                  for d in docs if d["kind"] == "VMRule" for g in d["spec"]["groups"] for r in g["rules"]}

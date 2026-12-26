@@ -4092,7 +4092,7 @@ Limitations: Created by migration 038_sharadar_checks.sql, widened by 039_sharad
 | Quality | completeness: a run's counts are written in one transaction, after its findings: they are whole or absent, timeliness: types, sp500 and prices weekly, Sunday 10:00 New York; invariants, pulls, identifiers and closeadj daily, 18:00 UTC, uniqueness: primary key (run_id, measure, grouping), validity: for unit securities a population of 10 to 99,999; for unit days securities of 10 to 99,999 and a population from that number to 1,000,000,000; value from 0 to the population, every text from a fixed list of words (constraint sharadar_checks_words) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed reconcile Job: a check that could not run exits 1, alert: CronJobFailed |
-| Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); a run started by hand, or one that never started, raises nothing |
+| Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); a run started by hand raises nothing; CronJobNotStarted: a scheduled run that had not started an hour after its time |
 | Sensitivity | public market data |
 | Retention | unlimited |
 

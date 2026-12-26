@@ -1695,7 +1695,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "No series for {{ "{{" }} $labels.metric {{ "}}" }} in 3 days: a rule that reads it cannot fire"
+            summary: "No series for {{ "{{" }} $labels.metric {{ "}}" }} in 3 days: a rule that reads it may not be able to fire"
             description: "Find the rules in alert-rules.yaml (chalupa-infra) that read {{ "{{" }} $labels.metric {{ "}}" }}, then what should export it: a scrape that is missing or whose keep list drops it, a renamed metric, or a service that no longer runs. A metric that only appears after an event belongs in EXCUSED in scripts/ci-tests/alert-series-test.py, with the reason."
 
     # alert-triage phase-28. Failures in three separate 10-minute spans. The
@@ -1789,7 +1789,7 @@ spec:
             severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, or a later Job of the same CronJob completes, and is not sent again."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, or a Job of the same CronJob completes after this one was made, and is not sent again."
 
         # A scheduled run that did not start, for every CronJob that is not
         # suspended (alert-triage phase-30). kube_cronjob_next_schedule_time
@@ -1804,9 +1804,13 @@ spec:
         # counted as 0, which no slot equals. The subquery step is 1m: at 5m
         # a CronJob that runs every 5 minutes is never seen ahead of its slot.
         #
-        # A run is 1 hour late before it is told. The label "due" is the slot
-        # (seconds since 1970), so each skipped slot is one message
-        # (alertmanager-config.yaml). It fires for up to 3 days.
+        # A run is 1 hour late before it is told. The label "due" is the first
+        # slot skipped (seconds since 1970). It stays there until a run
+        # starts, so a CronJob that stops starting is one message, not one a
+        # slot (alertmanager-config.yaml). It fires for up to 3 days.
+        #
+        # Not seen: after a resume or a schedule edit that left the next slot
+        # in the past, a skipped run stays quiet until one run has started.
         - alert: CronJobNotStarted
           expr: |
             count_values by (namespace, cronjob) ("due",
@@ -1823,7 +1827,7 @@ spec:
             severity: warning
           annotations:
             summary: "CronJob {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.cronjob {{ "}}" }} did not start on schedule"
-            description: "The run due at {{ "{{" }} $labels.due | humanizeTimestamp {{ "}}" }} had not started an hour later. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe cronjob {{ "{{" }} $labels.cronjob {{ "}}" }}` shows why: an earlier run still active, a startingDeadlineSeconds that passed, or a controller that was down. If the work is still wanted, start it with `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} create job --from=cronjob/{{ "{{" }} $labels.cronjob {{ "}}" }} <name>`, after checking the job's own rules on when it may run. This stays firing until a later slot starts, or for 3 days."
+            description: "The run due at {{ "{{" }} $labels.due | humanizeTimestamp {{ "}}" }} had not started an hour later. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe cronjob {{ "{{" }} $labels.cronjob {{ "}}" }}` shows why: an earlier run still active, a startingDeadlineSeconds that passed, or a controller that was down. If the work is still wanted, start it with `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} create job --from=cronjob/{{ "{{" }} $labels.cronjob {{ "}}" }} <name>`, after checking the job's own rules on when it may run. This stays firing until that run or a later one starts on schedule, or for 3 days."
 
         # The stock rule (switched off in values.yaml) without the Jobs
         # started by hand: a session's one-off may run for a day on purpose.

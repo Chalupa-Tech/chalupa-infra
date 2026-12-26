@@ -45,14 +45,15 @@ stringData:
         # A failed Job is told once (alert-triage phase-27): the failure is
         # final, so a reminder says nothing new for as long as the Job
         # exists. One group per Job, so a second failure is its own message.
-        # "resolved" would only mean the Job was deleted, so it is not sent.
-        # Every failed Job that still exists is sent again after Alertmanager
+        # "resolved" would only mean the Job was deleted, or that a later run
+        # of its CronJob worked (CronJobFailed), so it is not sent. Every
+        # failed Job still alerting is sent again after Alertmanager
         # restarts (its record is an emptyDir), after its alert has resolved
         # because vmalert or the metrics store was away, and after a year.
         # repeat_interval must not exceed vmalertmanager's retention
         # (values.yaml), or the message is sent again when that runs out.
         # A run that did not start (CronJobNotStarted) is told once too, one
-        # group per CronJob and skipped slot; no Job exists, so it has
+        # group per CronJob and first skipped slot; no Job exists, so it has
         # "cronjob" and "due" where the others have "job_name" and
         # "created_day".
         - matchers:
