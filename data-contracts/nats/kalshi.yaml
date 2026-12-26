@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Order books of open Kalshi company markets read by go-event-feed, held until go-market-store writes them to kalshi_books.
   usage: One durable consumer, market-store-kalshi, writes kalshi_books and kalshi_book_sweeps. Nothing else reads the stream.
-  limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform's streams package does not name it yet, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and the poller's run fails, so books are lost only while the store has been down for most of a day.
+  limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform's streams package does not name it yet, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and the poller's run fails, so a store that is down loses books only after about most of a day (an estimate); a message the store refuses is lost at once, and alerts.
 servers:
   - server: nats
     type: custom

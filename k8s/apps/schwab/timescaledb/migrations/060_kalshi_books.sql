@@ -119,7 +119,7 @@ REVOKE ALL ON public.kalshi_books, public.kalshi_book_sweeps FROM grafana;
 
 COMMENT ON TABLE public.kalshi_books IS
 'Used for: judging the operator''s own Kalshi trades (what depth was there); no reader yet, and no other use is allowed by Kalshi''s terms.
-One order book of one open Kalshi company market, looked at every 5 minutes and saved when a best price moved, else hourly if anything in it changed. Append-only. Between two rows of a market its best prices did not move at any whole look (kalshi_book_sweeps) whose books all arrived: count the rows of its sweep_id against saved. Its deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old.';
+One order book of one open Kalshi company market, looked at every 5 minutes and saved when a best price moved, else hourly if anything in it changed. Append-only. The best prices of a market did not move between two of its rows if every look between them is whole (kalshi_book_sweeps) and all their books arrived: count the rows of each sweep_id against saved. Its deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old.';
 COMMENT ON COLUMN public.kalshi_books.market_ticker IS 'Kalshi''s market ticker (KXNVDAEPS-26Q4-1.25); the events table has its prices under the same ticker';
 COMMENT ON COLUMN public.kalshi_books.observed_at IS 'when go-event-feed received the book from Kalshi';
 COMMENT ON COLUMN public.kalshi_books.sweep_id IS 'the look it was read in (kalshi_book_sweeps)';

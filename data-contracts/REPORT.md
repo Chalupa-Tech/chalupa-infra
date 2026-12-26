@@ -782,7 +782,7 @@ Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platf
 
 Order books of open Kalshi company markets read by go-event-feed, held until go-market-store writes them to kalshi_books.
 One durable consumer, market-store-kalshi, writes kalshi_books and kalshi_book_sweeps. Nothing else reads the stream.
-Limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform's streams package does not name it yet, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and the poller's run fails, so books are lost only while the store has been down for most of a day.
+Limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform's streams package does not name it yet, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and the poller's run fails, so a store that is down loses books only after about most of a day (an estimate); a message the store refuses is lost at once, and alerts.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2531,7 +2531,7 @@ Limitations: No row for a time means it is not known whether anybody looked. The
 
 Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later
 Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it.
-Limitations: Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: between two rows the best prices did not move at any whole look (kalshi_book_sweeps) whose books all arrived (count the rows of its sweep_id against saved), but deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql.
+Limitations: Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: the best prices did not move between two rows if every look between them is whole (kalshi_book_sweeps) and all their books arrived (count the rows of each sweep_id against saved); deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
