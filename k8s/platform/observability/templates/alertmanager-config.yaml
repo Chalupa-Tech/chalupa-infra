@@ -65,6 +65,14 @@ stringData:
             - matchers:
                 - severity = error
               receiver: discord-job-error
+        # One message per metric: these alerts have no namespace, so they
+        # would share one, and kube-state-metrics gone would put over 20 in
+        # it, past the 4096 characters Discord keeps (alert-triage phase-30).
+        - matchers:
+            - alertname = AlertRuleHasNoSeries
+          receiver: discord-warning
+          group_by: ['alertname', 'metric']
+          repeat_interval: 24h
         # This alert says sends are failing, perhaps the critical webhook's
         # own, so the warning channel is told as well.
         - matchers:

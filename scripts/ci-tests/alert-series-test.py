@@ -174,6 +174,10 @@ def main():
                  for m in i["target_matchers"]]
         assert any(re.search(r"\b%s\b" % GUARD, m) for m in muted), "%s is not muted by MetricsPipelineStale" % GUARD
 
+        # One message per metric, or Discord cuts an exporter-wide loss short.
+        (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r["matchers"]]
+        assert "metric" in route["group_by"], "%s is not grouped by metric" % GUARD
+
         picked = []
         for name in TESTED:
             rule = dict(rules[name])

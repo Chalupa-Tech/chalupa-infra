@@ -1746,9 +1746,13 @@ spec:
         # its rerun worked). It reads the CronJob's lastSuccessfulTime, which
         # a run started with `create job --from` moves too, and which outlives
         # the Job that moved it. While that Job exists, it does not count if it
-        # was made before the failed one (a hand run that finished late). A
-        # CronJob whose later run cannot make up for the failed one keeps a
-        # rule of its own above.
+        # was made before the failed one (a hand run that finished late).
+        #
+        # A completion is all this reads, not that the later run redid the
+        # failed one's work: a day's Schwab fundamentals, or a day's vendor
+        # revisions in sharadar/update, stay lost. The failure's message has
+        # gone out by then (no `for`); clearing only takes it off what is
+        # firing.
         #
         # kube_job_failed is the Job's Failed condition, so a Job that passed
         # on a retry says nothing. This replaces the stock KubeJobFailed
