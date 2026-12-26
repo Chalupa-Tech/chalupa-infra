@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Which failed Jobs alert, and how often (alert-triage phase-27):
-#   1. renders alert-rules.yaml and runs the Job and held-rollout rules
+# Which failed Jobs alert, and how often (alert-triage phase-27), and which
+# skipped CronJob runs do (phase-30):
+#   1. renders alert-rules.yaml and runs the Job, CronJob and held-rollout rules
 #      against job-alert-rules.test.yaml;
 #   2. checks that every Job manifest ArgoCD applies was decided on, that the
-#      failed-Job route sends once, and that the stock rules these replace
+#      failed-Job route, which the skipped runs share, sends once, and that the stock rules these replace
 #      are off.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
@@ -34,9 +35,10 @@ am = yaml.safe_load(next(d for d in docs if d["kind"] == "Secret")["stringData"]
 
 rules = {r["alert"]: r for g in vmrule["spec"]["groups"] for r in g["rules"] if "alert" in r}
 job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed", "PriceFingerprintCheckFailed"]
-tested = job_alerts + ["KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]
+tested = job_alerts + ["CronJobNotStarted", "KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]
 # Every rule that reads a Job's failure must be one that is sent once.
-reads = sorted(n for n, r in rules.items() if re.search(r"kube_job_(status_)?failed", r["expr"]))
+# (AlertRuleHasNoSeries only asks whether the metric has series.)
+reads = sorted(n for n, r in rules.items() if n != "AlertRuleHasNoSeries" and re.search(r"kube_job_(status_)?failed", r["expr"]))
 assert reads == sorted(job_alerts), "a rule about failed Jobs is new or gone: %s" % reads
 
 picked = []
@@ -54,6 +56,7 @@ decided = {
     ("apps/schwab/go-market-store/templates/wait-for-migrations.yaml", "go-market-store-wait-for-migrations"): ["go-market-store-wait-for-migrations"],
     ("apps/schwab/go-event-feed/templates/earnings-history.yaml", "go-event-feed-earnings-history-{{ .Values.earningsHistory.run }}"): ["go-event-feed-earnings-history-1"],
     ("apps/sharadar/db/templates/migrate.yaml", "{{ .Values.name }}-migrate"): ["sharadar-db-migrate"],  # sharadar-scratch-migrate is made by hand (scripts/sharadar/ops.py)
+    ("apps/sharadar/db/templates/grants-check.yaml", "{{ .Values.name }}-grants-after-migrate"): ["sharadar-db-grants-after-migrate"],
     ("apps/sharadar/canary.yaml", "canary-seed"): ["canary-seed"],
     ("platform/observability/templates/grafana-private-org.yaml", "grafana-private-org-schwab-ddowell"): ["grafana-private-org-schwab-ddowell"],
     ("platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml", "grafana-sa-mint-claude-desktop"): ["grafana-sa-mint-claude-desktop"],
@@ -91,8 +94,8 @@ def seconds(d):
 routes = am["route"]["routes"]
 route = next(r for r in routes if r["receiver"] == "discord-job-warning")
 matcher = re.fullmatch(r'alertname =~ "([^"]+)"', route["matchers"][0]).group(1)
-assert sorted(matcher.split("|")) == sorted(job_alerts), matcher
-assert {"namespace", "job_name", "created_day"} <= set(route["group_by"]), "one group per failure, or an old one is repeated beside a new one"
+assert sorted(matcher.split("|")) == sorted(job_alerts + ["CronJobNotStarted"]), matcher
+assert {"namespace", "job_name", "created_day", "cronjob", "due"} <= set(route["group_by"]), "one group per failure or skipped run, or an old one is repeated beside a new one"
 # The first route that matches wins: none above may take these alerts, but for
 # the one that drops info alerts, which are not sent to Discord.
 for earlier in routes[:routes.index(route)]:
@@ -123,4 +126,4 @@ PY
 cp "$root/scripts/ci-tests/job-alert-rules.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: failed-Job and held-rollout alert rules"
+echo "PASS: failed-Job, skipped-run and held-rollout alert rules"

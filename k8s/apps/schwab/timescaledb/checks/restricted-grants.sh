@@ -4,7 +4,8 @@
 #
 #   restricted-grants.sh [declaration.yaml]
 #
-# Declaration: restricted-schemas.yaml beside this directory unless given. Connection: whatever psql
+# Declaration: restricted-schemas.yaml beside this directory unless given; a .json file is the same
+# fields as JSON, read without PyYAML (the database image has none). Connection: whatever psql
 # finds in PGHOST, PGUSER, PGDATABASE and so on, as a superuser (the check reads every role's rights),
 # or the command in PSQL, for example the live database:
 #   PSQL="kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market" \
@@ -17,10 +18,24 @@ here="$(cd "$(dirname "$0")" && pwd)"
 decl_file="${1:-$here/../restricted-schemas.yaml}"
 
 decl="$(python3 -I - "$decl_file" <<'PY'
-import json, re, sys, yaml
+import json, re, sys
 
-class Loader(yaml.SafeLoader):
-    pass
+def no_duplicate_keys(pairs):
+    if len(dict(pairs)) != len(pairs):
+        sys.exit(f"{sys.argv[1]}: duplicate key")
+    return dict(pairs)
+
+def load_json(path):
+    return json.load(open(path), object_pairs_hook=no_duplicate_keys)
+
+def load_yaml(path):
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_duplicates)
+    return yaml.load(open(path), Loader=Loader)
 
 def no_duplicates(loader, node, deep=False):
     # A repeated key would let a later readers: or released: replace an earlier one unseen.
@@ -32,8 +47,7 @@ def no_duplicates(loader, node, deep=False):
         seen.add(key)
     return loader.construct_mapping(node, deep=deep)
 
-Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_duplicates)
-doc = yaml.load(open(sys.argv[1]), Loader=Loader) or {}
+doc = (load_json if sys.argv[1].endswith(".json") else load_yaml)(sys.argv[1]) or {}
 if set(doc) - {"restricted_sets"}:
     sys.exit(f"{sys.argv[1]}: unknown top-level keys {sorted(set(doc) - {'restricted_sets'})}")
 sets = doc.get("restricted_sets") or []

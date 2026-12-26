@@ -121,6 +121,8 @@ route discord-warning,discord-critical alertname=DiscordNotificationsFailing sev
 route discord-warning alertname=PaperTraderFillsHeld severity=warning
 route discord-critical alertname=PaperTraderFillsHeld severity=critical
 route discord-job-warning alertname=CronJobFailed severity=warning
+route discord-job-warning alertname=CronJobNotStarted severity=warning
+route discord-warning alertname=AlertRuleHasNoSeries severity=warning
 route discord-job-error   alertname=PriceLoadFailed severity=error
 
 # render <data file> <field>: the receivers' own string for that field.
