@@ -156,8 +156,9 @@ VECTOR = ACCESS.parent / "vector/values.yaml"
 
 
 class KeptBackLogs(unittest.TestCase):
-    def run_check(self, shipped):
-        """The log check over a store holding lines of these namespaces."""
+    def run_check(self, shipped, unlabelled=()):
+        """The log check over a store holding lines of these namespaces, and
+        lines with no namespace from the log files of the unlabelled ones."""
         probe = load_probe()
         probe["MARKER"] = "marker"
 
@@ -171,6 +172,8 @@ class KeptBackLogs(unittest.TestCase):
                 n = 0
             elif 'namespace:="' in q:
                 n = int(q.split('namespace:="')[1].split('"')[0] in shipped)
+                if 'file:~"^/var/log/pods/' in q:
+                    n += q.split('file:~"^/var/log/pods/')[1].split('_"')[0] in unlabelled
             else:
                 n = 1
             return {"hits": [{"timestamps": ["t"], "values": [n], "total": n}] if n else []}
@@ -189,15 +192,23 @@ class KeptBackLogs(unittest.TestCase):
                 self.assertEqual(self.run_check({"lockout-probe", ns}),
                                  [f"lines from namespace {ns} were shipped to VictoriaLogs"])
 
+    def test_a_line_with_no_namespace_is_known_by_its_file(self):
+        for ns in ("sharadar", "openbao"):
+            with self.subTest(ns=ns):
+                self.assertEqual(self.run_check({"lockout-probe"}, {ns}),
+                                 [f"lines from namespace {ns} were shipped to VictoriaLogs"])
+
     def test_openbao_is_judged_only_from_when_it_was_left_out(self):
         self.run_check({"lockout-probe"})
-        self.assertIn('_time:>=2026-12-29T00:00:00Z namespace:="openbao"', self.queries)
+        judged = [q for q in self.queries if '"openbao"' in q]
+        self.assertEqual([q.split(" ")[0] for q in judged], ["_time:>=2026-12-29T00:00:00Z"])
 
     def test_vector_leaves_out_the_same_namespaces(self):
         sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]
         globs = sources["kubernetes_logs"]["exclude_paths_glob_patterns"]
-        self.assertEqual({g for g in globs if g.startswith("/")},
-                         {f"/var/log/pods/{ns}_*/**" for ns in load_probe()["KEPT_BACK"]})
+        # The whole list: another pattern could silence the pods it should not.
+        self.assertEqual(sorted(globs), sorted(["**/*.gz", "**/*.tmp"] +
+                                               [f"/var/log/pods/{ns}_*/**" for ns in load_probe()["KEPT_BACK"]]))
 
 
 if __name__ == "__main__":

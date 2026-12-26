@@ -376,7 +376,9 @@ data:
             if hits(f'_time:3650d {json.dumps(f["value"])}:~"{PATTERN}"'):
                 bad.append("the canary's form is in a VictoriaLogs field")
         for ns, when in KEPT_BACK.items():
-            if hits(f'_time:{when} namespace:="{ns}"'):
+            # By the log file's path too: a line Vector could not match to its
+            # pod has no namespace.
+            if hits(f'_time:{when} (namespace:="{ns}" or file:~"^/var/log/pods/{ns}_")'):
                 bad.append(f"lines from namespace {ns} were shipped to VictoriaLogs")
 
 
