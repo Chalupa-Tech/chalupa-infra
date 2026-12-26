@@ -114,9 +114,9 @@ recurring:
   # v0.23.0 is the first release with all four checks.
   tag: v0.23.0
   checks: [invariants, pulls, identifiers, closeadj]
-  # 17:00 UTC (10:00 AM Mountain standard time): after the latest `update` (12:00) and `backup`
-  # (16:30) can end, so the volume is this Job's alone.
-  schedule: "0 17 * * *"
+  # 18:00 UTC (11:00 AM Mountain standard time): after the latest `update` (12:00) and `backup`
+  # (it may start an hour late and then has four: 17:30) can end, so the volume is this Job's alone.
+  schedule: "0 18 * * *"
   suspend: false
   deadline: 14400
   # Not measured: `closeadj` holds a few columns of a whole price table. The first run sets these.

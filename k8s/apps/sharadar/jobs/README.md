@@ -46,7 +46,7 @@ If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, be
 
 ## recurring: the checks after each pull
 
-`recurring` (py-ranking-rig `scripts/sharadar_checks/recurring.py`), at 17:00 UTC: the readiness invariants, the comparison of each new pull with the one before, the identifiers, and `closeadj` recomputed against the pull file's (data-estate phase 3zo; storage design, section 9).
+`recurring` (py-ranking-rig `scripts/sharadar_checks/recurring.py`), at 18:00 UTC: the readiness invariants, the comparison of each new pull with the one before, the identifiers, and `closeadj` recomputed against the pull file's (data-estate phase 3zo; storage design, section 9).
 The script's docstring says what each counts.
 Counts go to `derived.sharadar_checks` and names to `sharadar_findings.check_findings`, by the logins of `reconcile` below.
 It mounts the pull files read-only, for `closeadj`.
