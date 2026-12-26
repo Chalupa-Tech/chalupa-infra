@@ -77,6 +77,206 @@
  },
  "db-primary | renamed items[].status.containerStatuses": {},
  "db-primary | renamed items[].status.containerStatuses #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].endpoints": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].endpoints #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].ports": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].ports #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].endpoints": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].endpoints #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].ports": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].ports #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | renamed items": {},
+ "endpoint victoria-logs-victoria-logs-single-server | renamed items #2": {},
+ "endpoint victoria-logs-victoria-logs-single-server | renamed items[].ports": {},
+ "endpoint victoria-logs-victoria-logs-single-server | renamed items[].ports #2": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate items": {
+  "stops": "metrics store: kube:metrics-endpoint: more than one sample where one was expected; nothing written"
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items #3": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #3": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #4": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #3": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #4": {},
+ "endpoint vmsingle-vmstack | duplicate items": {
+  "stops": "metrics store: kube:metrics-endpoint: more than one sample where one was expected; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate items #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate items #3": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate items #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate items[].endpoints": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate items[].endpoints #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate items[].endpoints #3": {},
+ "endpoint vmsingle-vmstack | duplicate items[].endpoints #4": {},
+ "endpoint vmsingle-vmstack | duplicate items[].ports": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate items[].ports #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate items[].ports #3": {},
+ "endpoint vmsingle-vmstack | duplicate items[].ports #4": {},
+ "endpoint vmsingle-vmstack | renamed items": {},
+ "endpoint vmsingle-vmstack | renamed items #2": {},
+ "endpoint vmsingle-vmstack | renamed items #3": {},
+ "endpoint vmsingle-vmstack | renamed items #4": {},
+ "endpoint vmsingle-vmstack | renamed items[].ports": {},
+ "endpoint vmsingle-vmstack | renamed items[].ports #2": {},
+ "endpoint vmsingle-vmstack | renamed items[].ports #3": {},
+ "endpoint vmsingle-vmstack | renamed items[].ports #4": {},
  "etcd | disagreeing duplicate items": {
   "changes": {
    "/datasets/backups.etcd/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"conflict\"}",
@@ -1981,19 +2181,6 @@
  "pod victoria-logs-victoria-logs-single-server-0 | renamed spec.volumes": {},
  "pod victoria-logs-victoria-logs-single-server-0 | renamed status.containerStatuses": {},
  "pod victoria-logs-victoria-logs-single-server-0 | unknown words": {},
- "pod victoria-traces-vt-single-server-0 | disagreeing duplicate metadata.ownerReferences": {},
- "pod victoria-traces-vt-single-server-0 | disagreeing duplicate spec.containers": {},
- "pod victoria-traces-vt-single-server-0 | disagreeing duplicate spec.volumes": {},
- "pod victoria-traces-vt-single-server-0 | disagreeing duplicate status.containerStatuses": {},
- "pod victoria-traces-vt-single-server-0 | duplicate metadata.ownerReferences": {},
- "pod victoria-traces-vt-single-server-0 | duplicate spec.containers": {},
- "pod victoria-traces-vt-single-server-0 | duplicate spec.volumes": {},
- "pod victoria-traces-vt-single-server-0 | duplicate status.containerStatuses": {},
- "pod victoria-traces-vt-single-server-0 | renamed metadata.ownerReferences": {},
- "pod victoria-traces-vt-single-server-0 | renamed spec.containers": {},
- "pod victoria-traces-vt-single-server-0 | renamed spec.volumes": {},
- "pod victoria-traces-vt-single-server-0 | renamed status.containerStatuses": {},
- "pod victoria-traces-vt-single-server-0 | unknown words": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate metadata.ownerReferences": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate metadata.ownerReferences #2": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate spec.containers": {},
@@ -7639,6 +7826,286 @@
    "/datasets/obs.vm/facts[vm.series]/key": "",
    "/datasets/obs.vm/problems[vm-tsdb status]": "{\"kind\":\"status\",\"read\":\"vm-tsdb\"}",
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | answer: isPartial": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store partial]": "{\"kind\":\"partial\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | answer: status error": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store status]": "{\"kind\":\"status\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | answer: warnings": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store partial]": "{\"kind\":\"partial\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store shape]": "{\"kind\":\"shape\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | renamed data.result": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "vt-store | unknown words": {
+  "changes": {
+   "/datasets/obs.vt/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[days-to-cap.no-proj]/key": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/args/rows": "",
+   "/datasets/obs.vt/facts[store.dropped-start]/key": "",
+   "/datasets/obs.vt/facts[store.ingest]/args/bytes": "",
+   "/datasets/obs.vt/facts[store.ingest]/key": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/args/flag": "",
+   "/datasets/obs.vt/facts[store.retention-flag]/key": "",
+   "/datasets/obs.vt/facts[store.since-start]/args/days": "",
+   "/datasets/obs.vt/facts[store.since-start]/key": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/capacity": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/configured": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/healthy": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/rebuilding": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/robustness": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.replicas(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/limit/atCap": "",
+   "/datasets/obs.vt/limit/bytes": "",
+   "/datasets/obs.vt/limit/daysTo": "",
+   "/datasets/obs.vt/limit/kind": "",
+   "/datasets/obs.vt/limit/used": "",
+   "/datasets/obs.vt/problems[promql:vt-store status]": "{\"kind\":\"status\",\"read\":\"promql:vt-store\"}",
+   "/datasets/obs.vt/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  }
 }
