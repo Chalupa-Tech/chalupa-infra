@@ -92,6 +92,9 @@ def metrics(expr):
     assert "__name__" not in expr, "a selector by __name__ cannot be read here: %s" % expr
     e = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', expr)
     e = re.sub(r"#.*", "", e)
+    for brace in re.finditer(r"\{", e):
+        word = re.search(r"[a-zA-Z0-9_:]*$", e[:brace.start()].rstrip()).group()
+        assert word and word.lower() not in KEYWORDS, "a selector with no metric name before it cannot be read here: %s" % expr
     e = re.sub(r"\{[^{}]*\}", "", e)
     e = re.sub(r"\[[^\]]*\]", "", e)
     e = re.sub(r"\b(by|without|on|ignoring|group_left|group_right)\s*\([^()]*\)", " ", e)
@@ -105,6 +108,12 @@ def metrics(expr):
 
 
 assert metrics('sum by (a, b) (rate(x_total{job="y(z)"}[5m] offset 1h)) > 0.5 and on (a) label_replace(up, "c", "$1", "d", "(.+)") == bool 1e3') == {"x_total", "up"}
+for unreadable in ('{"quoted_metric"} > 0', 'up and {job="x"}', 'sum({job="x"})'):
+    try:
+        metrics(unreadable)
+    except AssertionError:
+        continue
+    raise AssertionError("read a selector with no metric name: " + unreadable)
 
 
 def main():

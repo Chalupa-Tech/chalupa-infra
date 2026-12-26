@@ -349,12 +349,12 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
 
-  - name: a claim too young for a backup is quiet, and fires at 30h with none
+  - name: a volume too young for a backup is quiet, and fires at 30h with none
     interval: 30m
     input_series:
       - series: 'kube_persistentvolumeclaim_info{volumename="pvc-new", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x80'
-      - series: 'kube_persistentvolumeclaim_created{persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+      - series: 'kube_persistentvolume_created{persistentvolume="pvc-new"}'
         values: '0x80'
     alert_rule_test:
       - eval_time: 2h30m
@@ -368,12 +368,12 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, volume: pvc-new, pvc: nats-js-nats-1, pvc_namespace: nats}
 
-  - name: a new claim whose first night's backup completes stays quiet
+  - name: a new volume whose first night's backup completes stays quiet
     interval: 30m
     input_series:
       - series: 'kube_persistentvolumeclaim_info{volumename="pvc-new", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x80'
-      - series: 'kube_persistentvolumeclaim_created{persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+      - series: 'kube_persistentvolume_created{persistentvolume="pvc-new"}'
         values: '0x80'
       - series: 'longhorn_backup_state{volume="pvc-new", backup="b1"}'
         values: '_x36 3x44'
@@ -388,12 +388,12 @@ tests:
         alertname: LonghornBackupMissing
         exp_alerts: []
 
-  - name: an old claim with no backup still fires after 2h
+  - name: an old volume with no backup still fires after 2h, however new its claim
     interval: 30m
     input_series:
       - series: 'kube_persistentvolumeclaim_info{volumename="pvc-old", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x80'
-      - series: 'kube_persistentvolumeclaim_created{persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+      - series: 'kube_persistentvolume_created{persistentvolume="pvc-old"}'
         values: '-360000x80'
     alert_rule_test:
       - eval_time: 1h
@@ -404,15 +404,19 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, volume: pvc-old, pvc: nats-js-nats-1, pvc_namespace: nats}
 
-  - name: a replaced claim is left out while the new one is young, its old volume too
+  - name: a replaced volume is left out while it is young, and the one it replaced had its backup
     interval: 30m
     input_series:
       - series: 'kube_persistentvolumeclaim_info{volumename="pvc-was", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x20 stale'
+      - series: 'kube_persistentvolume_created{persistentvolume="pvc-was"}'
+        values: '-360000x80'
+      - series: 'longhorn_backup_state{volume="pvc-was", backup="b0"}'
+        values: '_x5 3x75'
       - series: 'kube_persistentvolumeclaim_info{volumename="pvc-new", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '_x21 1x59'
-      - series: 'kube_persistentvolumeclaim_created{persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
-        values: '-360000x20 37800x59'
+      - series: 'kube_persistentvolume_created{persistentvolume="pvc-new"}'
+        values: '_x21 37800x59'
     alert_rule_test:
       - eval_time: 12h30m
         alertname: LonghornBackupMissing

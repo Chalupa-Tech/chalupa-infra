@@ -1088,6 +1088,8 @@ tests:
         values: '_x20 1x160'
       - series: 'kube_job_created{namespace="sharadar", job_name="update-retry"}'
         values: '_x20 1200x160'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-retry"}'
+        values: '_x30 1800x150'
       - series: 'kube_job_complete{namespace="sharadar", job_name="update-retry", condition="true"}'
         values: '_x20 1x160'
       - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
@@ -1118,6 +1120,8 @@ tests:
         values: '_x60 1x120'
       - series: 'kube_job_created{namespace="sharadar", job_name="update-29969640"}'
         values: '_x60 3600x120'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-29969640"}'
+        values: '_x65 3900x115'
       - series: 'kube_job_complete{namespace="sharadar", job_name="update-29969640", condition="true"}'
         values: '_x60 1x120'
       - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
@@ -1212,6 +1216,33 @@ tests:
       - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
         values: '1x180'
       - series: 'kube_cronjob_status_last_successful_time{namespace="openbao", cronjob="update"}'
+        values: '_x30 1800x150'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+
+  - name: 'a hand run made before the failed one finishes after it: still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '_x20 1x160'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '_x20 1200x160'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '_x25 1x155'
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-early", owner_kind="CronJob", owner_name="update"}'
+        values: '_x10 1x170'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-early"}'
+        values: '_x10 600x170'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-early"}'
+        values: '_x30 1800x150'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
         values: '_x30 1800x150'
     alert_rule_test:
       - eval_time: 150m
