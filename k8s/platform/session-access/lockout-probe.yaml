@@ -336,7 +336,7 @@ data:
     # k8s/platform/vector/values.yaml), and the time from which the store must
     # hold no line of theirs. openbao's were shipped until late December 2026:
     # those lines stay up to 14 days and are not judged.
-    KEPT_BACK = {"sharadar": "3650d", "openbao": ">=2026-12-29T00:00:00Z"}
+    KEPT_BACK = {"sharadar": ">=2016-01-01T00:00:00Z", "openbao": ">=2026-12-29T00:00:00Z"}
 
 
     # ...and its form is in no log line, no field, no metric label.

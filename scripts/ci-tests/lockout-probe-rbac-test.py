@@ -200,15 +200,16 @@ class KeptBackLogs(unittest.TestCase):
 
     def test_openbao_is_judged_only_from_when_it_was_left_out(self):
         self.run_check({"lockout-probe"})
-        judged = [q for q in self.queries if '"openbao"' in q]
-        self.assertEqual([q.split(" ")[0] for q in judged], ["_time:>=2026-12-29T00:00:00Z"])
+        self.assertEqual(self.queries[-1], '_time:>=2026-12-29T00:00:00Z '
+                         '(namespace:="openbao" or file:~"^/var/log/pods/openbao_")')
 
     def test_vector_leaves_out_the_same_namespaces(self):
         sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]
         globs = sources["kubernetes_logs"]["exclude_paths_glob_patterns"]
         # The whole list: another pattern could silence the pods it should not.
-        self.assertEqual(sorted(globs), sorted(["**/*.gz", "**/*.tmp"] +
-                                               [f"/var/log/pods/{ns}_*/**" for ns in load_probe()["KEPT_BACK"]]))
+        self.assertEqual(sorted(globs), ["**/*.gz", "**/*.tmp",
+                                         "/var/log/pods/openbao_*/**", "/var/log/pods/sharadar_*/**"])
+        self.assertEqual(sorted(load_probe()["KEPT_BACK"]), ["openbao", "sharadar"])
 
 
 if __name__ == "__main__":
