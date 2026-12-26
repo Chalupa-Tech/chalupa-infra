@@ -32,13 +32,16 @@ refused() {  # role, statement: fails for want of a privilege, and for no other 
 echo "== copies of the market database's files are identical"
 cmp "$chart/files/migrate.sh" "$market/files/migrate.sh" || fail "files/migrate.sh differs from the market chart's"
 fn() { sed -n '/^CREATE OR REPLACE FUNCTION migrations.create_restricted_schema/,$p' "$1"; }
+for f in restricted-grants.sh restricted-grants.sql; do
+  cmp "$chart/files/$f" "$market/checks/$f" || fail "files/$f differs from the market chart's"
+done
 [ -n "$(fn "$chart/migrations/001_restricted_schema_function.sql")" ] || fail "001 holds no function"
 [ "$(fn "$chart/migrations/001_restricted_schema_function.sql")" = "$(fn "$market/migrations/021_restricted_schema_function.sql")" ] \
   || fail "001's function differs from the market database's 021"
 
 if [ -n "${RENDER:-}" ]; then cp "$RENDER" "$work/render.yaml"; else helm template t "$chart" >"$work/render.yaml"; fi
 RENDER="$work/render.yaml" CHART="$chart" MARKET="$market" OUT="$work" python3 -I - <<'PY' || fail "rendered chart"
-import glob, os, yaml
+import glob, os, shutil, subprocess, yaml
 docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
 chart, out = os.environ["CHART"], os.environ["OUT"]
 cluster, = [d for d in docs if d["kind"] == "Cluster"]
@@ -63,7 +66,54 @@ cms = {d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap
 want = {os.path.basename(f): open(f).read() for f in glob.glob(chart + "/migrations/*.sql")}
 assert cms["sharadar-db-migrations"] == want, "Helm altered a migration"
 assert cms["sharadar-db-migrate-script"] == {"migrate.sh": open(chart + "/files/migrate.sh").read()}
-job, = [d for d in docs if d["kind"] == "Job"]
+job, = [d for d in docs if d["kind"] == "Job" and d["metadata"]["name"] == "sharadar-db-migrate"]
+# The grants check: what its pod mounts and runs, written out to run below.
+import json
+os.mkdir(f"{out}/grants")
+gname, = [n for n in cms if n.startswith("sharadar-db-grants-check-")]
+for name, text in cms[gname].items():
+    open(f"{out}/grants/{name}", "w").write(text)
+assert json.loads(cms[gname]["restricted-schemas.json"]) \
+    == yaml.safe_load(open(chart + "/restricted-schemas.yaml")), "Helm altered the declaration"
+cron, = [d for d in docs if d["kind"] == "CronJob"]
+gpod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+gc, = gpod["containers"]
+assert {m["name"]: m["mountPath"] for m in gc["volumeMounts"]} == {"check": "/check", "tmp": "/tmp"}
+assert gpod["volumes"][0] == {"name": "check", "configMap": {"name": gname}}, "the pod does not mount this version of the files"
+pw, = [e for e in gc["env"] if e["name"] == "PGPASSWORD"]
+assert pw["valueFrom"]["secretKeyRef"] == {"name": "sharadar-db-superuser", "key": "password"}
+assert gc["command"] == ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
+genv = {e["name"]: e.get("value") for e in gc["env"]}
+assert genv["PGDATABASE"] == genv["EXPECT_DB"] == "sharadar" and genv["PGHOST"] == "sharadar-db-rw"
+assert gpod["securityContext"]["runAsNonRoot"] and gpod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+assert gc["securityContext"]["capabilities"] == {"drop": ["ALL"]} and gc["securityContext"]["allowPrivilegeEscalation"] is False
+# Both states of grants.suspend: off, no Job runs by itself; on, the CronJob and a hook after the migrations.
+def rendered(suspend):
+    text = subprocess.run(["helm", "template", "t", chart, "--set", f"grants.suspend={suspend}"],
+                          stdout=subprocess.PIPE, text=True, check=True).stdout
+    ds = [d for d in yaml.safe_load_all(text) if d]
+    cj, = [d for d in ds if d["kind"] == "CronJob"]
+    return ds, cj, {d["metadata"]["name"]: d for d in ds if d["kind"] == "Job"}
+ds, cj, jobs = rendered("true")
+assert cj["spec"]["suspend"] is True and set(jobs) == {"sharadar-db-migrate"}
+ds, cj, jobs = rendered("false")
+assert cj["spec"]["suspend"] is False and set(jobs) == {"sharadar-db-migrate", "sharadar-db-grants-after-migrate"}
+hook = jobs["sharadar-db-grants-after-migrate"]
+notes = hook["metadata"]["annotations"]
+assert notes["argocd.argoproj.io/hook"] == "PostSync" and notes["argocd.argoproj.io/sync-wave"] == "1", "not after the migrations"
+assert "BeforeHookCreation" in notes["argocd.argoproj.io/hook-delete-policy"]
+assert hook["spec"]["template"]["spec"] == cj["spec"]["jobTemplate"]["spec"]["template"]["spec"], "the hook runs another pod"
+assert gname in {d["metadata"]["name"] for d in ds if d["kind"] == "ConfigMap"}
+# The ConfigMap is immutable, so a changed file must give it a new name.
+changed = f"{out}/changed-chart"
+shutil.copytree(chart, changed)
+with open(f"{changed}/files/restricted-grants.sql", "a") as f:
+    f.write("-- changed\n")
+other = subprocess.run(["helm", "template", "t", changed], stdout=subprocess.PIPE, text=True, check=True).stdout
+onames = [d["metadata"]["name"] for d in yaml.safe_load_all(other) if d and d["kind"] == "ConfigMap"]
+assert gname not in onames and sum(n.startswith("sharadar-db-grants-check-") for n in onames) == 1, "a changed file keeps the name"
+quoted = subprocess.run(["helm", "template", "t", chart, "--set-string", "grants.suspend=false"], capture_output=True, text=True)
+assert quoted.returncode != 0 and "grants.suspend must be" in quoted.stderr, "a quoted false renders"
 # CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
 trusted = {d["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"] for d in docs if d["kind"] == "SecretStore"}
 assert trusted == {"sharadar"} and cluster["metadata"]["name"] not in trusted, "the database would run as OpenBao's service account"
@@ -268,4 +318,29 @@ sql "REVOKE SELECT ON sharadar.stocks FROM st_outsider; REVOKE USAGE ON SCHEMA s
 sql "GRANT USAGE ON SCHEMA sharadar_findings TO st_outsider; GRANT SELECT ON sharadar_findings.check_findings TO st_outsider"
 if out="$(check)"; then fail "the grants check does not watch the findings"; fi
 grep -q "sharadar_findings.check_findings.*st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+echo "== the Job's own files do the same, with no PyYAML (the database image has none)"
+mkdir "$work/bin"
+printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$work/bin/python3"
+chmod +x "$work/bin/python3"
+if PATH="$work/bin:$PATH" python3 -I -c 'import yaml' 2>/dev/null; then fail "the stand-in python3 still has PyYAML"; fi
+incluster() { PATH="$work/bin:$PATH" PGDATABASE="$db" EXPECT_DB="$db" bash "$work/grants/restricted-grants.sh" "$work/grants/restricted-schemas.json" 2>&1; }
+if out="$(incluster)"; then fail "the Job's check missed an undeclared reader"; fi
+grep -q "st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+sql "REVOKE SELECT ON sharadar_findings.check_findings FROM st_outsider; REVOKE USAGE ON SCHEMA sharadar_findings FROM st_outsider"
+out="$(incluster)" || fail "the Job's check: $out"
+# It runs as the superuser, so its transaction must be one that cannot write.
+printf '#!/bin/sh\ncat >%s\necho "restricted-grants-complete | %s | "\n' "$work/sent.sql" "$db" >"$work/bin/record"
+chmod +x "$work/bin/record"
+out="$(PSQL="$work/bin/record" incluster)" || fail "the recorded run: $out"
+[ "$(head -n 1 "$work/sent.sql")" = "BEGIN READ ONLY;" ] && [ "$(tail -n 1 "$work/sent.sql")" = "ROLLBACK;" ] \
+  || fail "the check is not run read-only and rolled back"
+if out="$(PSQL=false incluster)"; then fail "the Job's check passed without a database"; fi
+# A write after the check's own SQL must be refused: nothing in that SQL may have left the transaction.
+cp -R "$work/grants" "$work/probe"
+printf '\nCREATE TABLE public.grants_probe (x int);\n' >>"$work/probe/restricted-grants.sql"
+if out="$(PGDATABASE="$db" EXPECT_DB="$db" PATH="$work/bin:$PATH" bash "$work/probe/restricted-grants.sh" "$work/probe/restricted-schemas.json" 2>&1)"; then
+  fail "a write ran inside the check"
+fi
+grep -q "read-only transaction" <<<"$out" || fail "the write failed for another reason: $out"
+[ "$(sql "SELECT to_regclass('public.grants_probe') IS NULL")" = t ] || fail "the check left a table behind"
 echo "sharadar db: ok"
