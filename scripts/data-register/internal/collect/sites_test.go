@@ -484,8 +484,9 @@ func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
 	if d := run(t, old).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
 		t.Errorf("the pod before this one: %v, %v", d.Bytes, d.Problems)
 	}
-	// a start that is no time, or later than the reading, is said (650/11 #5)
-	for start, kind := range map[int64]string{0: "shape", now.Add(day).Unix(): "mismatch"} {
+	// a start that is no time, or later than the reading (650/11 #5), or so
+	// late that a sample may be of the process before (650/18 #1), is said
+	for start, kind := range map[int64]string{0: "shape", now.Add(day).Unix(): "mismatch", now.Add(-90 * time.Second).Unix(): "mismatch"} {
 		w := vtAnswers(func() []byte {
 			return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAllString(vtText, fmt.Sprintf("process_start_time_seconds %d", start)))
 		})
@@ -1547,17 +1548,19 @@ func TestRowBoundsAgree(t *testing.T) {
 		"rows and no ends":   ends(4, nil, nil),
 		"an infinite oldest": ends(4, "-infinity", day1),
 		"an infinite newest": ends(4, day1, "infinity"),
+		"an oldest BC":       ends(4, "2026-12-23 00:00:00+00 BC", day1),
 	} {
 		if !hasProblem(d, "sql:time-range", "shape") || name != "an infinite newest" && d.RowsPerDay.Known() {
 			t.Errorf("%s: %v a day, problems %v", name, d.RowsPerDay, d.Problems)
 		}
 	}
-	// to_char has null for an infinite time, so the query keeps its text
+	// to_char has null for an infinite time and drops the era of a year
+	// before 1, so the query keeps their text
 	w := &world{}
 	run(t, w)
 	asked := strings.Join(w.asked["sql time-range public.orders"], " ")
 	for _, end := range []string{"min", "max"} {
-		if col := end + `("created_at")`; !strings.Contains(asked, "case when isfinite("+col+") then to_char("+col) || !strings.Contains(asked, "else "+col+"::text end") {
+		if col := end + `("created_at")`; !strings.Contains(asked, "case when isfinite("+col+") and extract(year from "+col+") > 0 then to_char("+col) || !strings.Contains(asked, "else "+col+"::text end") {
 			t.Errorf("the %s of an infinite time is not kept: %s", end, asked)
 		}
 	}
