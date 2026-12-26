@@ -3182,8 +3182,8 @@ sql "SET ROLE sharadar_compare; SELECT count(*) FROM public.price_series('AAPL',
 bad039 "a price of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO public.price_daily (symbol) VALUES ('AAPL')"
 rules039() { sql "SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), chr(10) ORDER BY conname) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass"; }
 before039="$(rules039)"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('038', '039', '055', '056', '057')"
-out="$(migrate 2>&1)" || fail "038, 039, 055, 056 and 057 re-run: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('038', '039', '055', '056', '057', '059')"
+out="$(migrate 2>&1)" || fail "038, 039, 055, 056, 057 and 059 re-run: $out"
 [ "$(rules039)" = "$before039" ] || fail "039 re-run changed the rules"
 [ "$(sql "SELECT count(*) FROM derived.sharadar_checks")" = 6 ] || fail "039 re-run changed the rows"
 sql "DELETE FROM derived.sharadar_checks"
@@ -3252,6 +3252,21 @@ bad038 "an adjusted close under pulls (057)" "sharadar_checks_words" "$(row039 1
 bad038 "an adjusted close as securities (057)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" closeadj_uncompared securities closeadj)"
 bad038 "more rows than ten securities have in a year (057)" "sharadar_checks_words" "$(row039 1 3661 10 "$g" closeadj_uncompared days closeadj)"
 bad038 "rows of nine securities (057)" "sharadar_checks_population" "$(row039 1 100 9 "$g" closeadj_uncompared days closeadj)"
+sql "DELETE FROM derived.sharadar_checks"
+
+echo "== the weekly market cap check counts daily's rows by year (059)"
+g='{"table": "daily", "year": "2024"}'
+for m in daily_differs daily_uncompared; do sql "$(row039 1 100 10 "$g" "$m" days daily)"; done
+for g in '{"table": "daily"}' '{"year": "2024"}' '{"table": "stocks", "year": "2024"}' '{"table": "daily", "year": 2024}' \
+         '{"table": "daily", "year": "AAPL"}' '{"table": "daily", "year": "2024", "band": "5_up"}' '{"table": "daily", "year": "2024", "ticker": "AAPL"}'; do
+  bad038 "the group $g (059)" "sharadar_checks_words" "$(row039 1 100 10 "$g" daily_differs days daily)"
+done
+g='{"table": "daily", "year": "2024"}'
+bad038 "a ticker as the measure (059)" "sharadar_checks_words" "$(row039 1 100 10 "$g" aapl days daily)"
+bad038 "a market cap count under closeadj (059)" "sharadar_checks_words" "$(row039 1 100 10 "$g" daily_differs days closeadj)"
+bad038 "a market cap count as securities (059)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" daily_differs securities daily)"
+bad038 "more rows than ten securities have in a year (059)" "sharadar_checks_words" "$(row039 1 3661 10 "$g" daily_differs days daily)"
+bad038 "rows of nine securities (059)" "sharadar_checks_population" "$(row039 1 100 9 "$g" daily_differs days daily)"
 sql "DELETE FROM derived.sharadar_checks"
 
 echo "== the Backfill Gaps panel finds what the views define as a gap, with dates on every read"
