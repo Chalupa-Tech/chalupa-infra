@@ -751,10 +751,10 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031, 047, 049) reads exactly the rig's thirteen relations: every relation in the database,
+# The rig's role (016, 031, 047, 049, 058) reads exactly the rig's fourteen relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-[ "$(rig_reads)" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
-  || fail "rig_reader reads other relations than the rig's thirteen: $(rig_reads)"
+[ "$(rig_reads)" = "public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
+  || fail "rig_reader reads other relations than the rig's fourteen: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -769,6 +769,13 @@ if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then f
 [ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "rig_reader cannot read the series"
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM orders" 2>&1)"; then fail "rig_reader can read orders"; fi
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM listing_snapshots_latest" 2>&1)"; then fail "rig_reader can read a _latest view"; fi
+if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM finra_short_interest_latest" 2>&1)"; then fail "rig_reader can read FINRA's _latest view (058)"; fi
+# 058 itself: the whole table, by its own grant and not PUBLIC's, that the rig cannot pass on. The list above is satisfied by one column.
+finra_acl() { sql "SELECT coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END || ' ' || a.privilege_type || ' ' || a.is_grantable, ',' ORDER BY 1), 'none')
+  FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.finra_short_interest'::regclass AND a.grantee IN (0, 'rig_reader'::regrole)"; }
+[ "$(finra_acl)" = "rig_reader SELECT false" ] || fail "058: the grants on finra_short_interest: $(finra_acl)"
+[ "$(sql "SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.finra_short_interest'::regclass AND attacl IS NOT NULL")" = 0 ] \
+  || fail "058: a column of finra_short_interest has a grant of its own"
 # A lost ledger re-runs 015 over compressed chunks.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"

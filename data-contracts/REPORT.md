@@ -39,7 +39,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 33 | - | 88 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,723,715 | 237,920 | 1.5 GiB | ~6.0 MiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
@@ -349,7 +349,6 @@ What each contract's readers label says; nothing in this list is checked against
 - [EDGAR_LIVE](#nats-nats-nats-edgar-live) (nats)
 - [KV_EDGAR_STATE](#nats-nats-nats-kv-edgar-state) (nats)
 - [events_current](#timescaledb-market-public-events-current) (timescaledb)
-- [finra_short_interest](#timescaledb-market-public-finra-short-interest) (timescaledb)
 - [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) (timescaledb)
 - [finra_short_volume](#timescaledb-market-public-finra-short-volume) (timescaledb)
 - [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) (timescaledb)
@@ -1789,7 +1788,7 @@ Limitations: Nothing in the service code reads it; go-notify reads events direct
 <a id="timescaledb-market-public-finra-short-interest"></a>`timescaledb.market.public.finra_short_interest` · `data-contracts/timescaledb/finra_short_interest.yaml` · active
 
 FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
-Written by go-market-store from the FINRA stream. No reader yet; meant as point-in-time research input (a short-interest feature), taking rows with received_at <= t and the newest per (settlement_date, symbol), which the view finra_short_interest_latest gives for the present.
+Written by go-market-store from the FINRA stream. The ranking rig may read it, as rig_reader; nothing there reads it yet, and its short-interest input is being built (data-estate phase 3o). received_at does not date the history, so a point-in-time reader needs a publication rule of its own (limitations). The view finra_short_interest_latest gives the newest version of each (settlement_date, symbol) for the present.
 Limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -1800,7 +1799,7 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 | Replaceability | refetchable-until FINRA's rolling window ends |
 | Producer | go-market-store, Store.InsertFinraRow (internal/store/finra.go) from FinraConsumer.Handle (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_interest (internal/pollers/finra.go) |
 | Transport | NATS stream FINRA, subject finra.short_interest, durable market-store-finra; published by go-event-feed |
-| Readers | none |
+| Readers | the ranking rig may (rig_reader, migration 058); its short-interest input is being built (data-estate phase 3o) |
 | Clock | event: settlement_date, FINRA's settlement date of the short position, receipt: received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication date is not recorded |
 | Policy | retention: (declared: none (migrations/013_finra_short_interest.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
