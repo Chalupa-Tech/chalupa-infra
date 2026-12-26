@@ -863,14 +863,14 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	start := value.UnixTime(fs.Sum("process_start_time_seconds", "", "", value.Seconds))
 	began, ran := start.Time()
 	made, ok := c.inv.holders[vtStoreOf.claim][0].Time("metadata.creationTimestamp").Time()
-	if !ok || ran && began.Before(made) {
+	switch {
+	case !ran:
+		return // the sum's own problem says why
+	case !ok || began.Before(made):
 		problem(d, "promql:vt-store", source.Mismatch)
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
-	if !ran {
-		return
-	}
 	const otlp = "opentelemetry"
 	// hours are not a day
 	if upDays, ok := c.ageDays(start); ok && c.reaches(start, 1).True() {

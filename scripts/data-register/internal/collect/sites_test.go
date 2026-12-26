@@ -484,6 +484,13 @@ func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
 	if d := run(t, old).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
 		t.Errorf("the pod before this one: %v, %v", d.Bytes, d.Problems)
 	}
+	// nor is a size with no process to hold against the pod the store's
+	none := vtAnswers(func() []byte {
+		return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*\n`).ReplaceAllString(vtText, ""))
+	})
+	if d := run(t, none).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || len(d.Problems) == 0 {
+		t.Errorf("no process start: %v, %v", d.Bytes, d.Problems)
+	}
 	// a flag that is not there once, with a value, is said (Codex 650/4 #5)
 	flag := regexp.MustCompile(`(?m)^flag\{name="retentionPeriod".*\n`)
 	line := flag.FindString(vtText)
