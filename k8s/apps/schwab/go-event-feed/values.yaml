@@ -39,6 +39,15 @@ feed:
   # The feed also checks, before each date, that market-store-finra carries metadata
   # chalupa.finra.stores listing short_volume (v0.22.0 declares it), and pulls nothing until it does.
   finraShortVolume: true
+  # The order books of the open Kalshi company markets, every 5 minutes (poller kalshi_books, go-event-feed v0.20.0 and
+  # later; market-data phase 44). True only while go-market-store is v0.31.0 or later: an older one stores no book, and
+  # the stream KALSHI (64 MiB) then fills in most of a day and the poller fails.
+  kalshiBooks: true
+  # Requests a second to Kalshi, all of the feed's pollers together. What runs beside the feed adds to it: on 2026-12-26
+  # 2 here and 2 from a test drew seven refusals (429) in five minutes, where 2 alone draws about one a week. So 2 is
+  # shared with kalshiHistory.perSec below while its load runs: put this back to 2 once the load is done. The hourly
+  # sweep may take 45 minutes, so not below 1.25 while the books run too.
+  kalshiRatePerSec: 1.25
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
@@ -143,6 +152,20 @@ earningsHistory:
   run: ""
   # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
   symbols: ""
+
+# The load of Kalshi's settled company markets (templates/kalshi-history.yaml, market-data phase 44): a suspended
+# CronJob. Nothing runs until a Job is made from it.
+kalshiHistory:
+  enabled: true
+  # A run with the same name goes on where the last one stopped, and adds the markets settled since.
+  load: "s1"
+  # Nothing is published after this: 5:30 PM MST on December 30, 2026, half an hour before the January ranking's
+  # quiet time begins. Move it on once that ranking is recorded.
+  stopAt: "2026-12-31T00:30:00Z"
+  # Requests a second, at most 1; with feed.kalshiRatePerSec no more than 2 together.
+  perSec: 0.75
+  # Empty loads every company series; a comma-separated list only those.
+  series: ""
 
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
 # phase 42a): a suspended CronJob. Nothing runs until a Job is made from it. What it downloads goes with its pod.
