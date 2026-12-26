@@ -126,7 +126,10 @@ RIG_NAMESPACE=sharadar python3 rig_job.py publish
 
 `check-login` passes when it prints `"login": "sharadar_rig"`, `"read": 2`, `"ways": 0` and `"allowed": 0`.
 It connects to this namespace's database as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
-A Job here has the market database's `rig_reader` login too (`PGHOST` and the rest; Secret `sharadar-rig-market-db`, `rig.market` in `values.yaml`), for one table, FINRA's short interest (py-ranking-rig `rig/short_interest.py`, data-estate phase 3o). `check-login` does not try it.
+A Job here also has the market database's login `rig_reader`, under `FINRA_PG*` (Secret `sharadar-rig-market-db`, `rig.market` in `values.yaml`; data-estate phase 3o).
+The rig reads one table with it, FINRA's short interest (py-ranking-rig `rig/short_interest.py`), from the first release that has that file; an earlier image ignores the settings.
+The login itself may read all that the rig reads in the namespace `ranking-rig` (prices, listings, security ids, statement values), and write nothing; a leaked password is rotated for both namespaces (`k8s/apps/ranking-rig/README.md`).
+After a change here, `kubectl -n sharadar get externalsecret sharadar-rig-market-db` must say `SecretSynced`: until then a Job that reads short interest stops with the name of the missing setting, and every other Job runs as before. `check-login` does not try this login.
 A trial on free prices still runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway, and refuses one that joins them with Sharadar's. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
 What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
 

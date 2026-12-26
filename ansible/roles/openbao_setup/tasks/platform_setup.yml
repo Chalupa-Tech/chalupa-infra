@@ -385,8 +385,9 @@
     validate_certs: false
   no_log: true
 
-# The rig's Jobs here read FINRA's short interest from the market database as
-# rig_reader (data-estate phase 3o), the login they have in namespace ranking-rig.
+# The rig's Jobs here may read the market database as rig_reader, for FINRA's
+# short interest (data-estate phase 3o): the login they have in namespace
+# ranking-rig, with all it may read.
 - name: Write sharadar-rig-reader policy
   ansible.builtin.uri:
     url: "{{ openbao_url }}/v1/sys/policies/acl/sharadar-rig-reader-policy"

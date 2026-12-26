@@ -3,7 +3,8 @@ A ranking-rig trial on the licensed rows (data-estate phase 3v; design: chalupa-
 2026-12-sharadar-storage-design.md, section 14). py-ranking-rig's rig_job.py copies the
 suspended CronJob `rig-task` into each Job, as it does in namespace ranking-rig; here only
 the operator can run it (RIG_NAMESPACE=sharadar). It connects to this namespace's database as
-a login that reads, and for FINRA's short interest to the market database as rig_reader. README: "rig-task".
+a login that reads, and from the first release with rig/short_interest.py to the market database
+as rig_reader, for FINRA's short interest. README: "rig-task".
 */}}
 {{- $v := .Values }}
 {{- $r := .Values.rig }}
@@ -115,15 +116,14 @@ spec:
                     secretKeyRef:
                       name: {{ $r.loginSecret }}
                       key: password
-                - name: PGHOST
+                # Not libpq's own names: a purge here would then look into the market database too.
+                - name: FINRA_PGHOST
                   value: {{ $r.market.host }}
-                - name: PGDATABASE
+                - name: FINRA_PGDATABASE
                   value: {{ $r.market.database }}
-                - name: PGSSLMODE
-                  value: require
-                - name: PGUSER
+                - name: FINRA_PGUSER
                   value: {{ $r.market.user }}
-                - name: PGPASSWORD
+                - name: FINRA_PGPASSWORD
                   valueFrom:
                     secretKeyRef:
                       name: sharadar-rig-market-db

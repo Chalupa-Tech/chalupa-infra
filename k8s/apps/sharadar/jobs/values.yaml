@@ -137,8 +137,9 @@ rig:
   # nothing until `init-ledger` has run (README: when).
   ledger: counted
   loginSecret: sharadar-db-rig
-  # The market database, for FINRA's short interest alone (py-ranking-rig rig/short_interest.py), as the login
-  # the rig has in ranking-rig. The password is seeded already (k8s/apps/ranking-rig/README.md).
+  # The market database, which py-ranking-rig's rig/short_interest.py reads one table of, FINRA's short interest,
+  # as the login the rig has in ranking-rig: it may read every table that login may. The password is seeded
+  # already (k8s/apps/ranking-rig/README.md).
   market:
     host: timescaledb-rw.schwab-ddowell.svc
     database: market
