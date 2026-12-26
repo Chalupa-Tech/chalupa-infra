@@ -198,10 +198,21 @@ class KeptBackLogs(unittest.TestCase):
                 self.assertEqual(self.run_check({"lockout-probe"}, {ns}),
                                  [f"lines from namespace {ns} were shipped to VictoriaLogs"])
 
-    def test_openbao_is_judged_only_from_when_it_was_left_out(self):
+    def test_what_is_asked_of_the_store(self):
+        """openbao is judged from when it was left out, sharadar always."""
         self.run_check({"lockout-probe"})
-        self.assertEqual(self.queries[-1], '_time:>=2026-12-29T00:00:00Z '
-                         '(namespace:="openbao" or file:~"^/var/log/pods/openbao_")')
+        self.assertEqual(self.queries[-2:], [
+            '_time:>=2016-01-01T00:00:00Z (namespace:="sharadar" or file:~"^/var/log/pods/sharadar_")',
+            '_time:>=2026-12-29T00:00:00Z (namespace:="openbao" or file:~"^/var/log/pods/openbao_")'])
+
+    def test_the_weekly_run_makes_the_log_check(self):
+        cm = next(d for d in DOCS if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "lockout-probe")
+        self.assertIn('("logs", logs)', cm["data"]["probe.py"].partition("\n# This run's own marker")[2])
+
+    def test_vector_ships_the_path_the_probe_asks_for(self):
+        transforms = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["transforms"]
+        for name in ("drop_self", "remap_logs"):
+            self.assertNotIn("del(.file", transforms[name]["source"])
 
     def test_vector_leaves_out_the_same_namespaces(self):
         sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]
