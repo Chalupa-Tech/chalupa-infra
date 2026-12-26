@@ -57,6 +57,13 @@
       "table": "public.events"
     },
     {
+      "interval": "3 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.kalshi_books"
+    },
+    {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
@@ -228,6 +235,14 @@
     {
       "kind": "table",
       "name": "public.instrument_snapshots"
+    },
+    {
+      "kind": "table",
+      "name": "public.kalshi_book_sweeps"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.kalshi_books"
     },
     {
       "kind": "table",
