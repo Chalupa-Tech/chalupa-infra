@@ -15,6 +15,8 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
+The rig's Jobs in the namespace `sharadar` have the same login, from their own copy of the password (ExternalSecret `sharadar-rig-market-db`, policy `sharadar-rig-reader-policy`; data-estate phase 3o): in the steps below, refresh and check that copy too when the password is rotated, and remove its ExternalSecret and policy too when the access is taken away.
+
 Rotating the password: the database and the rig read it through two ExternalSecrets that refresh hourly, each on its own clock, and a Job takes its copy when it starts. So, with no database-backed rig Job submitted meanwhile:
 
 1. Write the new value as the seed does, without `-cas=0`, and note its sha256 (`printf %s "$pw" | shasum -a 256`).

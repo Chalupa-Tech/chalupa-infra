@@ -137,6 +137,13 @@ rig:
   # nothing until `init-ledger` has run (README: when).
   ledger: counted
   loginSecret: sharadar-db-rig
+  # The market database, for FINRA's short interest alone (py-ranking-rig rig/short_interest.py), as the login
+  # the rig has in ranking-rig. The password is seeded already (k8s/apps/ranking-rig/README.md).
+  market:
+    host: timescaledb-rw.schwab-ddowell.svc
+    database: market
+    user: rig_reader
+    secretPath: secret/data/schwab-ddowell/timescaledb/rig_reader
   # The ledger is kilobytes and has its copy in Git; the cache is the largest user, and
   # holds licensed rows once the operator opens its gate. In no backup, as the pulls.
   storage:
