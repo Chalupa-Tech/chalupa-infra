@@ -3263,7 +3263,7 @@ for g in '{"table": "daily"}' '{"year": "2024"}' '{"table": "stocks", "year": "2
 done
 g='{"table": "daily", "year": "2024"}'
 bad038 "a ticker as the measure (059)" "sharadar_checks_words" "$(row039 1 100 10 "$g" aapl days daily)"
-bad038 "a market cap count under closeadj (059)" "sharadar_checks_words" "$(row039 1 100 10 "$g" daily_differs days closeadj)"
+bad038 "a market cap count under closeadj (059)" "sharadar_checks_words" "$(row039 1 100 10 '{"table": "stocks", "year": "2024", "band": "5_up"}' daily_differs days closeadj)"
 bad038 "a market cap count as securities (059)" "sharadar_checks_words" "$(row039 1 20 NULL "$g" daily_differs securities daily)"
 bad038 "more rows than ten securities have in a year (059)" "sharadar_checks_words" "$(row039 1 3661 10 "$g" daily_differs days daily)"
 bad038 "rows of nine securities (059)" "sharadar_checks_population" "$(row039 1 100 9 "$g" daily_differs days daily)"
