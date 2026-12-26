@@ -1,0 +1,71 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kalshi
+name: KALSHI
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: Order books of open Kalshi company markets read by go-event-feed, held until go-market-store writes them to kalshi_books.
+  usage: One durable consumer, market-store-kalshi, writes kalshi_books and kalshi_book_sweeps. Nothing else reads the stream.
+  limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform's streams package does not name it yet, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and the poller's run fails, so books are lost only while the store has been down for most of a day.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KALSHI
+schema:
+  - name: kalshi.books
+    physicalName: kalshi.books
+    physicalType: subject
+    description: The saved order books of one Kalshi response, at most 100; published by go-event-feed (internal/pollers/kalshi_books.go).
+  - name: kalshi.book_sweep
+    physicalName: kalshi.book_sweep
+    physicalType: subject
+    description: One look at the books of every open market, sent after its books; published by go-event-feed (internal/pollers/kalshi_books.go).
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 67108864 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; kalshi_books is the store
+  - property: producer
+    value: go-event-feed, poller kalshi_books (internal/pollers/kalshi_books.go); it declares the stream with CreateOrUpdateStream (internal/publisher/kalshi.go)
+  - property: transport
+    value: stream KALSHI, subjects kalshi.>, durable market-store-kalshi (filter kalshi.>, DeliverAll, explicit ack; go-market-store internal/consumer/kalshi.go)
+  - property: readers
+    value:
+      - go-market-store Kalshi consumer, market-store-kalshi (go-market-store internal/consumer/kalshi.go)
+  - property: clock
+    value: { event: "received_at, when go-event-feed received the books from Kalshi, which sends no time of its own", receipt: "the same" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 67108864, discard new (go-event-feed internal/kalshi/message.go, StreamConfig)", live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-kalshi" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "each look at the markets ends with a message saying how many were asked for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "eventfeed_last_success_timestamp_seconds{poller=\"kalshi_books\"}; marketstore_kalshi_messages_skipped_total{reason}", alert: "EventFeedPollerStale; NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"
+      - "NatsStreamAtByteCap (alert-rules.yaml)"
+  - property: sensitivity
+    value: licensed market data # for the operator's own Kalshi trading only; not to be passed on (data-licences brief)
+  - property: measure
+    value: { kind: nats-stream, target: KALSHI }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["kalshi.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: 64Mi }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store-kalshi, equals: durable }
+      - { measure: consumer.filters, subject: market-store-kalshi, equals: ["kalshi.>"] }
