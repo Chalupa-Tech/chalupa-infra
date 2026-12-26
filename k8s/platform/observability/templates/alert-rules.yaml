@@ -1611,6 +1611,16 @@ spec:
         # A one-off Job alerts nobody: it stays listed until its TTL, and
         # whoever started it reads its result.
         #
+        # A CronJob's failed run stops counting once a Job of the same CronJob
+        # has completed since it was made, on schedule or by hand
+        # (alert-triage phase-30: sharadar/update stayed up for hours after
+        # its rerun worked). It reads the CronJob's lastSuccessfulTime, which
+        # a run started with `create job --from` moves too, and which outlives
+        # the Job that moved it. So it is the completion that must be later:
+        # a Job made before the failed one that finishes after it clears it
+        # as well. A CronJob whose later run cannot make up for the failed one
+        # keeps a rule of its own above.
+        #
         # kube_job_failed is the Job's Failed condition, so a Job that passed
         # on a retry says nothing. This replaces the stock KubeJobFailed
         # (values.yaml). Price load and forward log Jobs have rules of their
@@ -1641,12 +1651,57 @@ spec:
               or
               kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-(log|prices)-.+"}
             )
+            unless on (namespace, job_name) (
+              (
+                max by (namespace, job_name) (kube_job_created)
+                * on (namespace, job_name) group_left (owner_name)
+                max by (namespace, job_name, owner_name) (kube_job_owner{owner_kind="CronJob"})
+              )
+              < on (namespace, owner_name) group_left ()
+              max by (namespace, owner_name) (
+                label_replace(kube_cronjob_status_last_successful_time, "owner_name", "$1", "cronjob", "(.+)")
+              )
+            )
           keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not sent again."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, or a later Job of the same CronJob completes, and is not sent again."
+
+        # A scheduled run that did not start, for every CronJob that is not
+        # suspended (alert-triage phase-30). kube_cronjob_next_schedule_time
+        # is the first slot after the last one the CronJob started, so it
+        # falls into the past when a slot is skipped, and stays there until a
+        # later slot starts a Job (one started by hand does not move it).
+        #
+        # Being in the past is not enough: it also lands there when a schedule
+        # is edited (sharadar/backup, 2026-12-23) or a suspended CronJob is
+        # resumed (go-schwab-feed-prices, 2026-12-18). So the slot must be the
+        # last future value seen in 3 days, with a suspension in between
+        # counted as 0, which no slot equals. The subquery step is 1m: at 5m
+        # a CronJob that runs every 5 minutes is never seen ahead of its slot.
+        #
+        # A run is 1 hour late before it is told. The label "due" is the slot
+        # (seconds since 1970), so each skipped slot is one message
+        # (alertmanager-config.yaml). It fires for up to 3 days.
+        - alert: CronJobNotStarted
+          expr: |
+            count_values by (namespace, cronjob) ("due",
+              (max by (namespace, cronjob) (kube_cronjob_next_schedule_time) < time() - 3600)
+              == on (namespace, cronjob)
+              last_over_time((
+                (max by (namespace, cronjob) (kube_cronjob_next_schedule_time) > time())
+                or
+                (max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 1) * 0
+              )[3d:1m])
+            )
+          keep_firing_for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.cronjob {{ "}}" }} did not start on schedule"
+            description: "The run due at {{ "{{" }} $labels.due | humanizeTimestamp {{ "}}" }} had not started an hour later. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe cronjob {{ "{{" }} $labels.cronjob {{ "}}" }}` shows why: an earlier run still active, a startingDeadlineSeconds that passed, or a controller that was down. If the work is still wanted, start it with `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} create job --from=cronjob/{{ "{{" }} $labels.cronjob {{ "}}" }} <name>`, after checking the job's own rules on when it may run. This stays firing until a later slot starts, or for 3 days."
 
         # The stock rule (switched off in values.yaml) without the Jobs
         # started by hand: a session's one-off may run for a day on purpose.

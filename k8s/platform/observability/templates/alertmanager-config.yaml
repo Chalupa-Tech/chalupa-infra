@@ -51,10 +51,14 @@ stringData:
         # because vmalert or the metrics store was away, and after a year.
         # repeat_interval must not exceed vmalertmanager's retention
         # (values.yaml), or the message is sent again when that runs out.
+        # A run that did not start (CronJobNotStarted) is told once too, one
+        # group per CronJob and skipped slot; no Job exists, so it has
+        # "cronjob" and "due" where the others have "job_name" and
+        # "created_day".
         - matchers:
-            - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
+            - alertname =~ "CronJobFailed|CronJobNotStarted|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
           receiver: discord-job-warning
-          group_by: ['alertname', 'namespace', 'job_name', 'created_day']
+          group_by: ['alertname', 'namespace', 'job_name', 'created_day', 'cronjob', 'due']
           repeat_interval: 8760h
           routes:
             - matchers:
