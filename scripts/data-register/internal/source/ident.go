@@ -41,6 +41,7 @@ var (
 	CNPGClusters      = Res{Name: "clusters.postgresql.cnpg.io", Kind: "Cluster", Group: "postgresql.cnpg.io"}
 	CNPGBackups       = Res{Name: "backups.postgresql.cnpg.io", Kind: "Backup", Group: "postgresql.cnpg.io"}
 	CNPGScheduled     = Res{Name: "scheduledbackups.postgresql.cnpg.io", Kind: "ScheduledBackup", Group: "postgresql.cnpg.io"}
+	EndpointSlices    = Res{Name: "endpointslices.discovery.k8s.io", Kind: "EndpointSlice", Group: "discovery.k8s.io"}
 	EtcdSnapshotFiles = Res{Name: "etcdsnapshotfiles.k3s.cattle.io", Kind: "ETCDSnapshotFile", Group: "k3s.cattle.io", Cluster: true}
 )
 
@@ -668,13 +669,26 @@ func CSIHandle(pv *Doc) (driver, handle string, l value.Lookup) {
 
 // ---- NATS servers
 
-// NATS reads one NATS server's /jsz for account acc through base (a pod
-// proxy path), and proves the answer is that server's (brief P1): /varz
+// Monitor is where a NATS server answers about itself: a port of its pod
+// that is open without a login, asked from inside the pod. Sessions, which
+// run the collection, may exec there and are refused the pod's proxy
+// (data-estate phase 3zu). An answer the exec stream cut is not JSON.
+type Monitor struct {
+	Namespace, Pod, Container string
+	Port                      int
+}
+
+func (f *Fetcher) monitor(read string, m Monitor, path string) (*Doc, *Problem) {
+	return f.kubeArgs(read, "-n", m.Namespace, "exec", m.Pod, "-c", m.Container, "--",
+		"wget", "-qO-", "http://127.0.0.1:"+strconv.Itoa(m.Port)+path)
+}
+
+// NATS reads one NATS server's /jsz for account acc at m, and proves the answer is that server's (brief P1): /varz
 // from the same endpoint must name the configured server (O1b) and carry
 // the server_id /jsz carries (O1a), no two configured servers may share a
 // server_id, and /jsz must describe exactly the one account asked for.
-func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
-	vz, p := f.RawJSON(read+":varz", base+"/varz")
+func (f *Fetcher) NATS(read string, m Monitor, server, acc string) (*Doc, *Problem) {
+	vz, p := f.monitor(read+":varz", m, "/varz")
 	if p != nil {
 		return nil, p
 	}
@@ -687,7 +701,7 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 		f.logf("%s: the endpoint for %s answered as another server", read, server)
 		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
 	}
-	d, p := f.RawJSON(read, base+"/jsz?accounts=true&streams=true&consumers=true&config=true")
+	d, p := f.monitor(read, m, "/jsz?accounts=true&streams=true&consumers=true&config=true")
 	if p != nil {
 		return nil, p
 	}

@@ -120,3 +120,87 @@ func TestStreamWithNoName(t *testing.T) {
 		}
 	}
 }
+
+// storePodOf is the pod a Service's endpoint list is held against.
+var storePodOf = Pod{ns: "ns1", name: "store-0", uid: "p1", ip: "10.0.0.9"}
+
+// endpointList is one EndpointSlice of the Service "svc", as the API server
+// lists it.
+func endpointList(meta, endpoints, ports string) string {
+	return `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"namespace":"ns1","name":"svc-abc","labels":{"kubernetes.io/service-name":"svc"}` + meta + `},"endpoints":[` + endpoints + `],"ports":[` + ports + `]}`
+}
+
+const (
+	sliceMeta = `,"uid":"e1","resourceVersion":"7"`
+	slicePod  = `{"addresses":["10.0.0.9"],"targetRef":{"kind":"Pod","name":"store-0","uid":"p1"}}`
+	slicePort = `{"name":"http","port":8428}`
+)
+
+// A Service's answer is the store's only while its list of endpoints holds
+// the store's pod and port and nothing else.
+func TestEndpointIsTheStoresPodAlone(t *testing.T) {
+	good := endpointList(sliceMeta, slicePod, slicePort)
+	for name, c := range map[string]struct {
+		body string
+		want ProblemKind // "" for an endpoint
+	}{
+		"the store's pod alone": {list(good), ""},
+		"no list":               {list(), Mismatch},
+		"two lists":             {list(good, strings.NewReplacer("svc-abc", "svc-def", `"e1"`, `"e2"`).Replace(good)), Mismatch},
+		"no endpoint":           {list(endpointList(sliceMeta, "", slicePort)), Mismatch},
+		"a second endpoint":     {list(endpointList(sliceMeta, slicePod+","+strings.Replace(slicePod, "p1", "p2", 1), slicePort)), Mismatch},
+		"a second port":         {list(endpointList(sliceMeta, slicePod, slicePort+`,{"name":"x","port":9}`)), Mismatch},
+		"another pod":           {list(endpointList(sliceMeta, strings.Replace(slicePod, "p1", "p2", 1), slicePort)), Mismatch},
+		"another port":          {list(endpointList(sliceMeta, slicePod, `{"name":"http","port":8429}`)), Mismatch},
+		"not a pod":             {list(endpointList(sliceMeta, strings.Replace(slicePod, `"Pod"`, `"Node"`, 1), slicePort)), Mismatch},
+		"no target":             {list(endpointList(sliceMeta, `{"addresses":["10.0.0.9"]}`, slicePort)), Shape},
+		"no port number":        {list(endpointList(sliceMeta, slicePod, `{"name":"http"}`)), Shape},
+		"no version":            {list(endpointList(`,"uid":"e1"`, slicePod, slicePort)), Shape},
+		"an empty version":      {list(endpointList(`,"uid":"e1","resourceVersion":""`, slicePod, slicePort)), Shape},
+	} {
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}
+		m := f.Mark()
+		e, p := f.EndpointOf("kube:ep", "svc", 8428, storePodOf)
+		if c.want != "" {
+			if p == nil || p.Kind != c.want || e.Proxy() != "" || len(f.ProblemsSince(m)) == 0 {
+				t.Errorf("%s: %q, %v, want %s", name, e.Proxy(), p, c.want)
+			}
+			continue
+		}
+		if p != nil || e.Proxy() != "/api/v1/namespaces/ns1/services/svc:8428/proxy" {
+			t.Errorf("%s: %q, %v", name, e.Proxy(), p)
+		}
+	}
+	f := &Fetcher{R: on(&fakeRunner{err: fmt.Errorf("refused")})}
+	if e, p := f.EndpointOf("kube:ep", "svc", 8428, storePodOf); p == nil || e.Proxy() != "" {
+		t.Errorf("a refused read: %q, %v", e.Proxy(), p)
+	}
+}
+
+// The list is held only as the same object at the same version.
+func TestEndpointHeld(t *testing.T) {
+	good := endpointList(sliceMeta, slicePod, slicePort)
+	e, p := (&Fetcher{R: on(&fakeRunner{body: []byte(list(good))})}).EndpointOf("kube:ep", "svc", 8428, storePodOf)
+	if p != nil {
+		t.Fatal(p)
+	}
+	yes, no := value.Bool(true), value.Bool(false)
+	for name, c := range map[string]struct {
+		body string
+		want value.Value
+	}{
+		"unchanged":       {list(good), yes},
+		"another version": {list(strings.Replace(good, `"7"`, `"8"`, 1)), no},
+		"made again":      {list(strings.Replace(good, `"e1"`, `"e2"`, 1)), no},
+		"gone":            {list(), no},
+		"a second list":   {list(good, strings.NewReplacer("svc-abc", "svc-def", `"e1"`, `"e2"`).Replace(good)), no},
+		"no version":      {list(strings.Replace(good, `,"resourceVersion":"7"`, "", 1)), value.Unread(value.Flag, value.Missing)},
+	} {
+		if got := (&Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}).Held("kube:ep", e); got.State != c.want.State || got.True() != c.want.True() {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	if got := (&Fetcher{R: on(&fakeRunner{err: fmt.Errorf("refused")})}).Held("kube:ep", e); got.Known() {
+		t.Errorf("a refused read: %v", got)
+	}
+}

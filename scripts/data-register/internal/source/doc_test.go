@@ -152,6 +152,27 @@ func TestTimeValues(t *testing.T) {
 	}
 }
 
+// A table's rows can be of any day: the epoch and the years before it are
+// days like others, and only a time nobody set, or no time, is refused.
+func TestRowTimeIsAnyDay(t *testing.T) {
+	for _, s := range []string{"1969-12-31T00:00:00Z", "1970-01-01T00:00:00Z", "0002-01-01T00:00:00Z", "6016-06-30T00:00:00Z"} {
+		d := mustDecode(t, `{"t":"`+s+`"}`)
+		if v := d.OptRowTime("t"); v.State != value.Measured || v.Text != s || !d.OK() {
+			t.Errorf("%s: %v ok=%v", s, v, d.OK())
+		}
+	}
+	for _, b := range []string{`"0001-01-01T00:00:00Z"`, `"0001-12-31T00:00:00Z"`, `"yesterday"`, `7`} {
+		d := mustDecode(t, `{"t":`+b+`}`)
+		if v := d.OptRowTime("t"); v.State != value.NotRead || d.OK() {
+			t.Errorf("%s: %v ok=%v", b, v, d.OK())
+		}
+	}
+	d := mustDecode(t, `{"t":null}`)
+	if v := d.OptRowTime("t"); v.State != value.NotApplicable || !d.OK() {
+		t.Errorf("no rows: %v ok=%v", v, d.OK())
+	}
+}
+
 func TestOptAccessors(t *testing.T) {
 	d := mustDecode(t, `{"x":null}`)
 	if s, ok := d.optStr("absent"); s != "" || !ok {

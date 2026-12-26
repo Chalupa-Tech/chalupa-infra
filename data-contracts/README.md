@@ -12,7 +12,7 @@ Other tenant namespaces are not covered.
 From `scripts/data-register/`:
 
 ```bash
-go run ./cmd/data-register collect   # read-only; needs kubectl against the cluster; writes ../../data-contracts/measured.json
+go run ./cmd/data-register collect   # read-only, under a minute; a Claude session can run it; writes ../../data-contracts/measured.json
 go run ./cmd/data-register report    # offline; writes ../../data-contracts/REPORT.md
 go run ./cmd/data-register check     # offline; what CI runs
 ```
@@ -20,6 +20,7 @@ go run ./cmd/data-register check     # offline; what CI runs
 `check` fails when a stream or table has no contract, when a contract lacks a required label, or when `REPORT.md` is not what `report` would write.
 Streams are declared in the services' Go code, not here, so `check` takes stream names from `measured.json` and from the alert rules, and table names from the TimescaleDB migrations, its init SQL and `measured.json`.
 Run `collect` and commit its output after adding a stream or a table that a service creates for itself.
+A Claude session runs it with its own `kubectl` (user `claude-session`), and needs nobody else for it (data-estate phase 3zu).
 A contract for a dataset that the same change creates (a new migration, a new stream) has `status: proposed`: `collect` does not look for it and `check` does not ask for a `measured.json` entry, since the dataset does not exist until the change is deployed.
 The change after the deploy sets `status: active` and commits a collection; `check` then asks for the entry, and fails a proposed contract as soon as a collection finds its table or stream live.
 `collect` writes nothing when it cannot list the streams or the database's relations, so a failed read cannot drop a stream from the snapshot.
@@ -66,7 +67,7 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 | `cagg` | `schema.view` | size of the materialized hypertable, refresh job |
 | `view` | `schema.view` | nothing measured; listed for readers |
 | `nats-stream` | stream name | `/jsz`: messages, bytes, limits, first message time, consumers |
-| `victoriametrics`, `victorialogs`, `victoriatraces` | the store's service | its own metrics: size on disk, ingest per day, series, retention flag |
+| `victoriametrics`, `victorialogs`, `victoriatraces` | the store's service | its own metrics, as VictoriaMetrics scraped them: size on disk, ingest per day, series, retention flag |
 | `pvc` | `namespace/name` | capacity and used bytes from `kubelet_volume_stats_*` |
 | `cnpg-backup` | `namespace/cluster` | the last backups and their status |
 | `cronjob` | `namespace/name` | last schedule and last successful run |
@@ -103,6 +104,7 @@ Promote it then: write the collected contract and delete the wanted file.
 
 `scripts/data-register` reads the cluster through one shared layer, so a new dataset of an existing kind needs a contract and no code.
 - **Sources** (`internal/source`): every read is a declared call (Kubernetes object, `/jsz`, PromQL, SQL), and its decoder fails closed: a missing, garbled or ambiguous field is a recorded problem, never a zero.
+- **Paths**: every read is one `claude-session` may make (`k8s/platform/session-access`), so never a pod's proxy, a Secret or anything in `sharadar`. NATS is asked with `wget` inside each server's pod. VictoriaMetrics and VictoriaLogs are asked through their Services, and an answer counts only while the Service's endpoint list holds the store's pod alone and is unchanged after the reads. VictoriaTraces' numbers come from VictoriaMetrics' scrape of it: sessions have no path to the traces.
 - **Values** (`internal/value`): every number, time, word and name carries a state: `measured`, `provisional` (a follower's counts), `estimate` (with why), `not-read` (with why), `n/a` or `withheld`. A value not read never renders as 0, and a sum with any input not read is itself not read (partial).
 - **Facts**: what a dataset says beyond its numbers is a typed fact from a fixed phrase table, not free text. A word from the cluster is kept only when it is in its fixed set. A stream, consumer, subject or relation name is kept only when a contract or `schema-catalog.json` declares it, and a job procedure only when it is one of TimescaleDB's or the migrations'. Volume, owner, node, storage-class, server and workload names are the names of objects the API server lists: they are checked for shape and kept, and volumes outside the covered namespaces are not read. Anything else is withheld, so no free text from the cluster reaches a committed file.
 - **Recipes** (`internal/collect/recipes.go`): one per measure kind, built only from sources, values and facts.

@@ -30,6 +30,8 @@ type inventory struct {
 	logPods map[string]string
 	// holders is the pods that may hold each claim now
 	holders map[string][]*source.Doc
+	// metrics is the metrics store's Service, proven to lead to its pod
+	metrics source.Endpoint
 	// makers is the pod each claim of a pod's own name was made for
 	makers map[string]*source.Doc
 	// volumes: the volume list was read; volProblems are the problems of
@@ -77,7 +79,7 @@ func (c *Collector) readStreams() error {
 	all := map[string]bool{}
 	var servers []string
 	for _, srv := range c.Cfg.JSZ {
-		acct, p := c.src.NATS("jsz:"+srv.Server, srv.Base, srv.Server, natsAccount)
+		acct, p := c.src.NATS("jsz:"+srv.Server, srv.At, srv.Server, natsAccount)
 		if p != nil {
 			return fmt.Errorf("%s", p.Words())
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ func routeOf(args []string) string {
 		return "db-primary"
 	case strings.Contains(j, "/jsz"), strings.Contains(j, "/varz"):
 		for _, s := range []string{"nats-0", "nats-1", "nats-2"} {
-			if strings.Contains(j, "/pods/"+s+":") {
+			if strings.Contains(j, " exec "+s+" ") {
 				if strings.Contains(j, "/varz") {
 					return "varz " + s
 				}
@@ -89,13 +90,18 @@ func routeOf(args []string) string {
 		}
 	case strings.Contains(j, "/api/v1/query?nocache=1&query="):
 		u, _ := url.Parse(j[strings.Index(j, "/api/v1/query"):])
-		return "promql " + u.Query().Get("query")
+		if q := u.Query().Get("query"); !strings.HasPrefix(q, "{__name__=~") {
+			return "promql " + q
+		}
+		return "vt-store"
 	case strings.Contains(j, "/api/v1/status/tsdb"):
 		return "vm-tsdb"
 	case strings.Contains(j, "/select/logsql/query"):
 		return "logsql"
-	case strings.Contains(j, "/metrics"):
-		return "vt-metrics"
+	case strings.Contains(j, "get endpointslices.discovery.k8s.io -l kubernetes.io/service-name="):
+		_, n, _ := strings.Cut(j, "service-name=")
+		n, _, _ = strings.Cut(n, " ")
+		return "endpoint " + n
 	case strings.HasPrefix(j, "-n observability get pods "):
 		n, _, _ := strings.Cut(strings.TrimPrefix(j, "-n observability get pods "), " ")
 		return "pod " + n
@@ -487,6 +493,8 @@ func (w *world) answer(r string) ([]byte, error) {
 			}
 		}
 		return nil, fmt.Errorf("no pod %s", r)
+	case strings.HasPrefix(r, "endpoint "):
+		return endpointSlice(strings.TrimPrefix(r, "endpoint ")), nil
 	case strings.HasPrefix(r, "varz "):
 		s := strings.TrimPrefix(r, "varz ")
 		return js(obj{"server_name": s, "server_id": "SRV" + s}), nil
@@ -672,6 +680,57 @@ func snap(node, loc string, size string, created time.Duration, ready bool) obj 
 		"status": obj{"size": size, "creationTime": ago(created), "readyToUse": ready}}
 }
 
+// endpoints are the stores' Services: the pod behind each, and its port.
+var endpoints = map[string]struct {
+	pod  string
+	port int
+}{
+	"vmsingle-vmstack":                          {"vmsingle-vmstack-5c4-xyz", 8428},
+	"victoria-logs-victoria-logs-single-server": {"victoria-logs-victoria-logs-single-server-0", 9428},
+}
+
+// endpointSlice is the list of a Service's endpoints as the API server
+// gives it, asked for by the Service's name.
+func endpointSlice(service string) []byte {
+	e, ok := endpoints[service]
+	if !ok {
+		return js(obj{"kind": "List", "apiVersion": "v1", "metadata": obj{"resourceVersion": ""}, "items": arr{}})
+	}
+	return js(obj{"kind": "List", "apiVersion": "v1", "metadata": obj{"resourceVersion": ""}, "items": arr{obj{
+		"kind": "EndpointSlice", "apiVersion": "discovery.k8s.io/v1",
+		"metadata": obj{"name": service + "-tbtww", "namespace": "observability", "uid": uidOf("EndpointSlice", "observability", service),
+			"resourceVersion": "158579647", "labels": obj{"kubernetes.io/service-name": service}},
+		"endpoints": arr{obj{"addresses": arr{podIP(e.pod)},
+			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": e.pod, "uid": uidOf("Pod", "observability", e.pod)}}},
+		"ports": arr{obj{"name": "http", "port": e.port}}}}})
+}
+
+// vtSeriesLine is one line of the traces store's own /metrics.
+var vtSeriesLine = regexp.MustCompile(`^([a-z_]+)(?:\{(.*)\})? (\S+)$`)
+
+// scrapedVT is text, the traces store's own /metrics, as the metrics store
+// answers for it: each series under the labels the scrape adds.
+func scrapedVT(text string) []byte {
+	var out []obj
+	for _, l := range strings.Split(text, "\n") {
+		m := vtSeriesLine.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		labels := []string{"__name__", m[1], "job", "victoria-traces-vt-single-server", "namespace", "observability",
+			"service", "victoria-traces-vt-single-server", "pod", "victoria-traces-vt-single-server-0", "container", "vtraces", "endpoint", "http",
+			"prometheus", "observability/vmstack", "instance", podIP("victoria-traces-vt-single-server-0") + ":10428"}
+		for _, p := range regexp.MustCompile(`([a-z_]+)="([^"]*)"`).FindAllStringSubmatch(m[2], -1) {
+			labels = append(labels, p[1], p[2])
+		}
+		out = append(out, sample(m[3], labels...))
+	}
+	return vector(out...)
+}
+
+// vtText is what the traces store exposes.
+var vtText = fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())
+
 const vtMetrics = `# HELP vt_data_size_bytes size
 # TYPE vt_data_size_bytes gauge
 vt_data_size_bytes{type="indexdb"} 1000000
@@ -777,7 +836,7 @@ var fixed = map[string][]byte{
 	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
 {"rows":"92708","namespace":"observability","pod":"vector-x2x4z","container":"vector"}
 `),
-	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
+	"vt-store": scrapedVT(vtText),
 }
 
 // contracts is one contract per measure kind, declaring what the world's
