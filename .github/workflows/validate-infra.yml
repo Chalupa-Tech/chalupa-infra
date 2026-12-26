@@ -152,6 +152,7 @@ jobs:
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
+              - 'scripts/ci-tests/rig-ledger-test.py'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/order-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
@@ -657,6 +658,12 @@ jobs:
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
+
+      # Same job (its name is a status check): data-estate phase 3zf.
+      - name: Test that exactly one rig ledger counts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/rig-ledger-test.py
 
   nats-logins-test:
     name: NATS Logins Test
