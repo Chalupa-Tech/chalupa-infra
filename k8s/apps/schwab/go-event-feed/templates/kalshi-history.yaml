@@ -1,0 +1,76 @@
+{{- with .Values.kalshiHistory }}
+{{- if .enabled }}
+# The load of Kalshi's settled company markets: final record, every trade and candles, once each (market-data
+# phase 44, chalupa-brain workstreams/market-data/briefs/2026-12-phase-44-kalshi-books-and-history.md). Suspended: it
+# never runs on its own, and each run is started by hand, with the operator's yes:
+#
+#   kubectl -n schwab-ddowell create job --from=cronjob/go-event-feed-kalshi-history kalshi-history
+#
+# Always under that one name: Kubernetes then refuses a second run beside the first. To run again, check that the
+# last Job has ended, then delete it (its log is also in VictoriaLogs).
+#
+# It needs go-event-feed v0.20.0 and a go-market-store whose EVENTS_HISTORY_SOURCES lists kalshi_history (its chart).
+# About a day at one request a second for some 25,000 markets, beside the feed's two a second. It ends, failed, on
+# the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
+# goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left.
+#
+# A market is whole when its market_loaded event is stored and as many trades and candles as it says are there. The
+# rows are source kalshi_history in the events table, for the operator's own Kalshi trading only.
+#
+# To take the load out again: delete the Job with --cascade=foreground, wait until market-store-events-history has
+# drained, then DELETE FROM events WHERE source = 'kalshi_history'; loading again then needs a new `load` name.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-event-feed-kalshi-history
+  labels:
+    app: go-event-feed
+    component: kalshi-history
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *" # required by the API; never used while suspended
+  startingDeadlineSeconds: 60 # a run missed while suspended is not made up
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a stopped run is looked at and started again by hand
+      activeDeadlineSeconds: 259200 # 3 days
+      ttlSecondsAfterFinished: 1209600 # 14 days, for its log
+      template:
+        metadata:
+          labels:
+            app: go-event-feed
+            component: kalshi-history
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: kalshi-history
+              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+              command: ["./kalshi-history"]
+              args:
+                - "-load={{ .load }}"
+                - "-stop={{ .stopAt }}"
+                {{- if .series }}
+                - "-series={{ .series }}"
+                {{- end }}
+              env:
+                - name: NATS_URL
+                  value: {{ $.Values.nats.url | quote }}
+                - name: NATS_REPLICAS
+                  value: {{ $.Values.nats.replicas | quote }}
+                - name: GOMEMLIMIT
+                  value: "200MiB"
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi # all trades and candles of one market are held at a time: 30 MiB in a trial
+{{- end }}
+{{- end }}

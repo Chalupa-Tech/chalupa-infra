@@ -160,6 +160,18 @@ headlinesHistory:
   # Calls a minute, at most 10: the feed takes up to 50 of the key's 60.
   perMin: 8
 
+# The load of Kalshi's settled company markets (templates/kalshi-history.yaml, market-data phase 44): a suspended
+# CronJob. Nothing runs until a Job is made from it.
+kalshiHistory:
+  enabled: true
+  # A run with the same name goes on where the last one stopped, and adds the markets settled since.
+  load: "s1"
+  # Nothing is published after this: 5:30 PM MST on December 30, 2026, half an hour before the January ranking's
+  # quiet time begins. Move it on once that ranking is recorded.
+  stopAt: "2026-12-31T00:30:00Z"
+  # Empty loads every company series; a comma-separated list only those.
+  series: ""
+
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
 # phase 42a): a suspended CronJob. Nothing runs until a Job is made from it. What it downloads goes with its pod.
 statementsHistory:
