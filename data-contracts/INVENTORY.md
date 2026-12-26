@@ -73,7 +73,10 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 ## Built, not live yet
 
-None.
+| Table | Used for | Rows |
+|---|---|---:|
+| [kalshi_book_sweeps](timescaledb/kalshi_book_sweeps.yaml) | One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at | - |
+| [kalshi_books](timescaledb/kalshi_books.yaml) | Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later | - |
 
 ## Bought, and not in a database this register reads
 

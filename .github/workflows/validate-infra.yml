@@ -234,6 +234,8 @@ jobs:
             sessionaccess:
               - 'k8s/platform/session-access/**'
               - 'scripts/ci-tests/lockout-probe-rbac-test.py'
+              # The namespaces it leaves out are compared with the probe's.
+              - 'k8s/platform/vector/values.yaml'
               - '.github/workflows/validate-infra.yml'
             sharadarscripts:
               - 'scripts/sharadar/**'
@@ -472,7 +474,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run the probe's RBAC check against the session-access manifests
+      - name: Run the probe's RBAC and log checks against the manifests
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           python3 scripts/ci-tests/lockout-probe-rbac-test.py

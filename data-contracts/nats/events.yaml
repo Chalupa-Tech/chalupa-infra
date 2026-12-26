@@ -40,6 +40,10 @@ schema:
     physicalName: events.kalshi.market_price
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
+  - name: events.kalshi.series_terms
+    physicalName: events.kalshi.series_terms
+    physicalType: subject
+    description: The whole record of each followed Kalshi series (contract terms link, settlement sources, prohibitions), when new or changed, from go-event-feed v0.19.0; published by go-event-feed (internal/pollers/kalshi.go).
   - name: events.sec.filing
     physicalName: events.sec.filing
     physicalType: subject
