@@ -127,6 +127,25 @@ recurring:
     limits:
       memory: 4Gi
 
+# Our market cap against `daily`'s, weekly (data-estate phase 3zo; recurring.py `daily`): counts
+# and names as `recurring`, by the same logins. It reads the stored versions alone, not the volume.
+daily:
+  # v0.24.0 is the first release with this check.
+  tag: v0.24.0
+  checks: [daily]
+  # Saturday 14:00 UTC (7:00 AM Mountain standard time): after the latest `update` can end (12:00),
+  # since the check refuses an unfinished pull, and before `recurring`.
+  schedule: "0 14 * * 6"
+  suspend: false
+  deadline: 14400
+  # Not measured: it reads 50 securities at a time. The first run sets these.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1536Mi
+    limits:
+      memory: 4Gi
+
 # A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
