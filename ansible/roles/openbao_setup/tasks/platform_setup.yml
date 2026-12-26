@@ -364,8 +364,8 @@
   no_log: true
 
 # The weekly comparison with Sharadar (data-estate phase 3m) runs in namespace
-# sharadar and logs in to the market database as sharadar_compare. This is the
-# one path outside secret/data/sharadar/* that the namespace reads: the password
+# sharadar and logs in to the market database as sharadar_compare. This and
+# rig_reader's below are the paths outside secret/data/sharadar/* that the namespace reads: the password
 # the timescaledb chart also gives CloudNativePG's managed role. The operator
 # seeds it before that chart syncs.
 - name: Write sharadar-compare-reader policy
@@ -385,13 +385,33 @@
     validate_certs: false
   no_log: true
 
+# The rig's Jobs here may read the market database as rig_reader, for FINRA's
+# short interest (data-estate phase 3o): the login they have in namespace
+# ranking-rig, with all it may read.
+- name: Write sharadar-rig-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/sharadar-rig-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # rig_reader's database password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/rig_reader" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
 - name: Write sharadar K8s auth role
   ansible.builtin.shell: |
     kubectl exec -n openbao openbao-0 -- sh -c "
       BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/sharadar-role \
         bound_service_account_names=sharadar \
         bound_service_account_namespaces=sharadar \
-        policies=sharadar-reader-policy,sharadar-compare-reader-policy \
+        policies=sharadar-reader-policy,sharadar-compare-reader-policy,sharadar-rig-reader-policy \
         ttl=1h
     "
   environment:
