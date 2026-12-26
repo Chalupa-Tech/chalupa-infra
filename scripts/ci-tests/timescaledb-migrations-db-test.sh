@@ -1633,6 +1633,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|rankin
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v|record_v)|monthly_report_v):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
+# 061 leaves the main grafana every column of an event but its payload.
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(events|events_current):' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -3730,6 +3732,21 @@ if out="$(migrate 2>&1)"; then fail "060: adopted a sweeps table without its key
 grep -q 'kalshi_book_sweeps without PRIMARY KEY' <<<"$out" || fail "060: refused a sweeps table without its key for another reason: $out"
 sql "ALTER TABLE kalshi_book_sweeps ADD PRIMARY KEY (sweep_id)"
 out="$(migrate 2>&1)" || fail "060 run again with the key back: $out"
+
+echo "== the main grafana counts events and reads none of their contents (061)"
+sql "INSERT INTO events (source, source_event_id, event_type, received_at, known_at, payload, content_hash)
+     VALUES ('kalshi', 'KXT-061', 'market_price', now(), now(), '{\"yes_bid_dollars\": \"0.0100\"}', '\\x00'::bytea)" >/dev/null || fail "061: the fixture row"
+for t in events events_current; do
+  [ "$(sql "SET ROLE grafana; SELECT source || ' ' || count(*) FROM $t WHERE source_event_id = 'KXT-061' AND received_at > now() - interval '1 day' GROUP BY source" | tail -n 1)" = "kalshi 1" ] \
+    || fail "061: grafana cannot count the rows of $t"
+  for read in "payload" "*" "e"; do
+    if out="$(sql "SET ROLE grafana; SELECT $read FROM $t e" 2>&1)"; then fail "061: grafana reads $read of $t"; fi
+    grep -q 'permission denied' <<<"$out" || fail "061: $read of $t failed for another reason: $out"
+  done
+  chunk="$(sql "SELECT c FROM show_chunks('public.events') c LIMIT 1")"
+  if out="$(sql "SET ROLE grafana; SELECT payload FROM $chunk" 2>&1)"; then fail "061: grafana reads the payload of a chunk"; fi
+done
+sql "DELETE FROM events WHERE source_event_id = 'KXT-061'"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

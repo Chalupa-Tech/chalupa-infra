@@ -12,15 +12,17 @@
 # It needs go-event-feed v0.20.0 and a go-market-store whose EVENTS_HISTORY_SOURCES lists kalshi_history (its chart).
 # About 31 hours at 0.75 requests a second for some 25,000 markets, beside the feed's 1.25. It ends, failed, on
 # the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
-# goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left.
+# goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left
+# but markets that ended in the last three hours. Before a run, check that kalshiHistory.perSec and the running feed's
+# KALSHI_RATE_PER_SEC make no more than 2 together.
 #
-# A market arrived whole when its market_loaded event is stored and as many trades and candles as it says are there;
+# A market arrived whole when its market_settled and market_loaded events are stored and as many trades and candles as it says are there;
 # that event also says whether they add up to the market's volume, which Kalshi's own lists do not for a few. The
 # rows are source kalshi_history in the events table, for the operator's own Kalshi trading only.
 #
 # To take the load out again: delete the Job with --cascade=foreground, wait until market-store-events-history has
 # drained, then DELETE FROM events WHERE source = 'kalshi_history'; loading again then needs a new `load` name.
-# So does a database restored to a time before the load: the bucket still calls its markets loaded.
+# So does a database restored to any time before the last run ended: the bucket still calls its markets loaded.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
