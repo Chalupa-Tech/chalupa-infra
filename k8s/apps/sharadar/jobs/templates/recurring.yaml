@@ -1,0 +1,111 @@
+{{- /*
+The checks after each pull. One attempt: a check that could not run says why in its log,
+the Job fails and CronJobFailed fires. What a check counts is a result and fails nothing.
+Its two logins' Secrets are reconcile's (reconcile.yaml).
+*/}}
+{{- $v := .Values }}
+{{- $r := .Values.recurring }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: recurring
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $r.suspend }}
+  schedule: {{ $r.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $r.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: recurring
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: recurring
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $r.tag }}"
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/app/scripts/sharadar_checks/recurring.py"]
+              args: {{ toJson $r.checks }}
+              env:
+                - name: TMPDIR
+                  value: /tmp
+                - name: SHARADAR_DATA_DIR
+                  value: {{ $v.storage.mountPath | quote }}
+                - name: SHARADAR_PGHOST
+                  value: {{ $v.database.host }}
+                - name: SHARADAR_PGPORT
+                  value: "5432"
+                - name: SHARADAR_PGDATABASE
+                  value: {{ $v.database.name }}
+                - name: SHARADAR_PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.reconcile.checksSecret }}
+                      key: username
+                - name: SHARADAR_PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.reconcile.checksSecret }}
+                      key: password
+                - name: PGHOST
+                  value: {{ $v.reconcile.market.host }}
+                - name: PGDATABASE
+                  value: {{ $v.reconcile.market.database }}
+                - name: PGSSLMODE
+                  value: require
+                - name: PGUSER
+                  value: {{ $v.reconcile.market.user }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: sharadar-compare-db
+                      key: password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $r.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: {{ $v.storage.mountPath }}
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: sharadar-data
+                readOnly: true
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
