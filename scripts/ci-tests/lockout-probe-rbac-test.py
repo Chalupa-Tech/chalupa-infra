@@ -191,7 +191,7 @@ class KeptBackLogs(unittest.TestCase):
 
     def test_openbao_is_judged_only_from_when_it_was_left_out(self):
         self.run_check({"lockout-probe"})
-        self.assertIn('_time:>=2026-12-28T00:00:00Z namespace:="openbao"', self.queries)
+        self.assertIn('_time:>=2026-12-29T00:00:00Z namespace:="openbao"', self.queries)
 
     def test_vector_leaves_out_the_same_namespaces(self):
         sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]

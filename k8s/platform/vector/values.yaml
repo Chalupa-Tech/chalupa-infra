@@ -36,7 +36,8 @@ vector:
         # directories are named <namespace>_<pod>_<uid>.
         # Namespace openbao is left out too (data-boundaries phase 8): sessions
         # may not read its logs, and can query the whole store. Its lines are in
-        # `kubectl logs` with the admin kubeconfig, until a pod is deleted.
+        # `kubectl logs` with the admin kubeconfig, until the log file is turned
+        # over (by size) or the pod is deleted.
         # The lockout probe's KEPT_BACK names the same namespaces.
         # Setting the list replaces Vector's own default, so its two entries
         # (rotated and temporary files) are kept here.

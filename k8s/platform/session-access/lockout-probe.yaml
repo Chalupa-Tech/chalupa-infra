@@ -5,7 +5,7 @@
 # namespaces sessions may create pods in, checks the canary exists, looks for
 # the canary's form in VictoriaLogs and in VictoriaMetrics' label values, and
 # checks that VictoriaLogs holds no line of the namespaces kept out of it
-# (sharadar and openbao). Anything that gets through fails the Job, and CronJobFailed fires.
+# (sharadar; openbao from the date in KEPT_BACK). Anything that gets through fails the Job, and CronJobFailed fires.
 # The machine half (the admin kubeconfig, the SSH key, the OpenBao token,
 # the transcripts) is chalupa-brain's scripts/sharadar_lockout_probe.py,
 # which has to run where sessions run.
@@ -334,9 +334,9 @@ data:
 
     # Namespaces whose logs Vector leaves out (exclude_paths_glob_patterns in
     # k8s/platform/vector/values.yaml), and the time from which the store must
-    # hold no line of theirs. openbao's were shipped until late December 2026
-    # and age out of the store in 14 days.
-    KEPT_BACK = {"sharadar": "3650d", "openbao": ">=2026-12-28T00:00:00Z"}
+    # hold no line of theirs. openbao's were shipped until late December 2026:
+    # those lines stay up to 14 days and are not judged.
+    KEPT_BACK = {"sharadar": "3650d", "openbao": ">=2026-12-29T00:00:00Z"}
 
 
     # ...and its form is in no log line, no field, no metric label.

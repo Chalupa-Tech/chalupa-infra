@@ -16,7 +16,8 @@ Sessions use the identity `claude-session`, a client certificate signed through 
 Logs: `kubectl logs` works in the write set only, but the proxy lets a session query the whole of VictoriaLogs, every other namespace's lines included.
 Grafana's log panels and a pod in the write set reach the same store.
 So a namespace whose logs sessions must not read is kept out of the store: `sharadar` and `openbao` are, by `exclude_paths_glob_patterns` in `k8s/platform/vector/values.yaml`, and the probe fails on a line from either (its `KEPT_BACK`).
-Add one to both in the same change; its lines are then only in `kubectl logs` with the admin kubeconfig, and go when the pod does.
+`openbao`'s lines from before 2026-12-29 are not judged: they were shipped, and stay readable until they are 14 days old.
+Add one to both in the same change; its lines are then only in `kubectl logs` with the admin kubeconfig, and go when the log file is turned over (by size) or the pod is deleted.
 
 The write set is the namespaces where no ServiceAccount reaches beyond the namespace (the audit in the design's section 8): `schwab-ddowell`, `nats`, `ranking-rig`, `telemetry-mesh`, `go-notify`, `ci`, `ddowell`, `default`.
 Adding one: check its ServiceAccounts first, then add it to `rolebindings.yaml`, `namespaces.yaml` and the probe's `WRITE_NAMESPACES` in the same change.

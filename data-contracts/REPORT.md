@@ -4424,7 +4424,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 
 <a id="victorialogs-victoria-logs-single-observability-logs"></a>`victorialogs.victoria-logs-single.observability.logs` · `data-contracts/observability/victorialogs.yaml` · active
 
-Container logs of every pod in the cluster, shipped by the Vector DaemonSet.
+Container logs of the cluster's pods, but for those in namespaces sharadar and openbao, shipped by the Vector DaemonSet.
 Read through the VictoriaLogs Grafana datasource, the victorialogs-explorer and storage-logs dashboards, and the Grafana MCP.
 Limitations: No backup. Vector drops what its 1000-event memory buffer cannot hold and what the per-container throttle (200 lines/s) refuses, so completeness is not guaranteed. Health-probe lines and Vector's own lines are filtered out.
 
