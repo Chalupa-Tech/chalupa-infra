@@ -145,6 +145,8 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/job-alert-rules*'
+              # Reads every rule's metrics, and the controller scrapes (k8s/** below).
+              - 'scripts/ci-tests/alert-series*'
               - 'scripts/ci-tests/alert-link-test.sh'
               - 'scripts/ci-tests/alertmanager-discord-test.sh'
               # job-alert-rules-test.sh reads every Job manifest and TTL.
@@ -643,6 +645,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/job-alert-rules-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-30.
+      - name: Test that every rule's metric is watched or excused
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/alert-series-test.py
 
       - name: Test that every alert's link fits Discord
         run: scripts/ci-tests/alert-link-test.sh

@@ -37,7 +37,8 @@ rules = {r["alert"]: r for g in vmrule["spec"]["groups"] for r in g["rules"] if 
 job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed", "PriceFingerprintCheckFailed"]
 tested = job_alerts + ["CronJobNotStarted", "KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]
 # Every rule that reads a Job's failure must be one that is sent once.
-reads = sorted(n for n, r in rules.items() if re.search(r"kube_job_(status_)?failed", r["expr"]))
+# (AlertRuleHasNoSeries only asks whether the metric has series.)
+reads = sorted(n for n, r in rules.items() if n != "AlertRuleHasNoSeries" and re.search(r"kube_job_(status_)?failed", r["expr"]))
 assert reads == sorted(job_alerts), "a rule about failed Jobs is new or gone: %s" % reads
 
 picked = []
