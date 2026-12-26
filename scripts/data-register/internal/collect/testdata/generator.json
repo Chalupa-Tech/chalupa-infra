@@ -77,27 +77,7 @@
  },
  "db-primary | renamed items[].status.containerStatuses": {},
  "db-primary | renamed items[].status.containerStatuses #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items": {
-  "changes": {
-   "/datasets/obs.vl/facts[log.other]/args/lines": "",
-   "/datasets/obs.vl/facts[log.other]/key": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
-   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
-  }
- },
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items #2": {
-  "changes": {
-   "/datasets/obs.vl/facts[log.other]/args/lines": "",
-   "/datasets/obs.vl/facts[log.other]/key": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
-   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
-  }
- },
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].endpoints": {
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets": {
   "changes": {
    "/datasets/obs.vl/facts[log.other]/args/lines": "",
    "/datasets/obs.vl/facts[log.other]/key": "",
@@ -107,8 +87,7 @@
    "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
   }
  },
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].endpoints #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].ports": {
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets #2": {
   "changes": {
    "/datasets/obs.vl/facts[log.other]/args/lines": "",
    "/datasets/obs.vl/facts[log.other]/key": "",
@@ -118,28 +97,7 @@
    "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
   }
  },
- "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate items[].ports #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items": {
-  "changes": {
-   "/datasets/obs.vl/facts[log.other]/args/lines": "",
-   "/datasets/obs.vl/facts[log.other]/key": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
-   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
-  }
- },
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items #2": {
-  "changes": {
-   "/datasets/obs.vl/facts[log.other]/args/lines": "",
-   "/datasets/obs.vl/facts[log.other]/key": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
-   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
-   "/datasets/obs.vl/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}"
-  }
- },
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].endpoints": {
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets[].addresses": {
   "changes": {
    "/datasets/obs.vl/facts[log.other]/args/lines": "",
    "/datasets/obs.vl/facts[log.other]/key": "",
@@ -149,8 +107,7 @@
    "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
   }
  },
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].endpoints #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].ports": {
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets[].addresses #2": {
   "changes": {
    "/datasets/obs.vl/facts[log.other]/args/lines": "",
    "/datasets/obs.vl/facts[log.other]/key": "",
@@ -160,39 +117,116 @@
    "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
   }
  },
- "endpoint victoria-logs-victoria-logs-single-server | duplicate items[].ports #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | renamed items": {},
- "endpoint victoria-logs-victoria-logs-single-server | renamed items #2": {},
- "endpoint victoria-logs-victoria-logs-single-server | renamed items[].ports": {},
- "endpoint victoria-logs-victoria-logs-single-server | renamed items[].ports #2": {},
- "endpoint vmsingle-vmstack | disagreeing duplicate items": {
-  "stops": "metrics store: kube:metrics-endpoint: more than one sample where one was expected; nothing written"
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets[].ports": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items #2": {
+ "endpoint victoria-logs-victoria-logs-single-server | disagreeing duplicate subsets[].ports #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets[].addresses": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets[].addresses #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets[].ports": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | duplicate subsets[].ports #2": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}"
+  }
+ },
+ "endpoint victoria-logs-victoria-logs-single-server | renamed subsets[].ports": {},
+ "endpoint victoria-logs-victoria-logs-single-server | renamed subsets[].ports #2": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets #2": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
    "/datasets/obs.vm/facts[vm.series]/key": "",
-   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items #3": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets #3": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
    "/datasets/obs.vm/facts[vm.series]/key": "",
-   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items #4": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets #4": {
   "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].addresses": {
   "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #2": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].addresses #2": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
@@ -201,12 +235,7 @@
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #3": {},
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].endpoints #4": {},
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports": {
-  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
- },
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #2": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].addresses #3": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
@@ -215,36 +244,13 @@
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #3": {},
- "endpoint vmsingle-vmstack | disagreeing duplicate items[].ports #4": {},
- "endpoint vmsingle-vmstack | duplicate items": {
-  "stops": "metrics store: kube:metrics-endpoint: more than one sample where one was expected; nothing written"
- },
- "endpoint vmsingle-vmstack | duplicate items #2": {
-  "changes": {
-   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
-   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
-   "/datasets/obs.vm/facts[vm.series]/key": "",
-   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
-   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
-  }
- },
- "endpoint vmsingle-vmstack | duplicate items #3": {
-  "changes": {
-   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
-   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
-   "/datasets/obs.vm/facts[vm.series]/key": "",
-   "/datasets/obs.vm/problems[kube:store-endpoint ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"kube:store-endpoint\"}",
-   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
-  }
- },
- "endpoint vmsingle-vmstack | duplicate items #4": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].addresses #4": {
   "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
  },
- "endpoint vmsingle-vmstack | duplicate items[].endpoints": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].ports": {
   "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
  },
- "endpoint vmsingle-vmstack | duplicate items[].endpoints #2": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].ports #2": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
@@ -253,12 +259,7 @@
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | duplicate items[].endpoints #3": {},
- "endpoint vmsingle-vmstack | duplicate items[].endpoints #4": {},
- "endpoint vmsingle-vmstack | duplicate items[].ports": {
-  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
- },
- "endpoint vmsingle-vmstack | duplicate items[].ports #2": {
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].ports #3": {
   "changes": {
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
    "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
@@ -267,16 +268,85 @@
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "endpoint vmsingle-vmstack | duplicate items[].ports #3": {},
- "endpoint vmsingle-vmstack | duplicate items[].ports #4": {},
- "endpoint vmsingle-vmstack | renamed items": {},
- "endpoint vmsingle-vmstack | renamed items #2": {},
- "endpoint vmsingle-vmstack | renamed items #3": {},
- "endpoint vmsingle-vmstack | renamed items #4": {},
- "endpoint vmsingle-vmstack | renamed items[].ports": {},
- "endpoint vmsingle-vmstack | renamed items[].ports #2": {},
- "endpoint vmsingle-vmstack | renamed items[].ports #3": {},
- "endpoint vmsingle-vmstack | renamed items[].ports #4": {},
+ "endpoint vmsingle-vmstack | disagreeing duplicate subsets[].ports #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets #3": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].addresses": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].addresses #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].addresses #3": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].addresses #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].ports": {
+  "stops": "metrics store: kube:metrics-endpoint: not the kind the contract says; nothing written"
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].ports #2": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].ports #3": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[kube:store-endpoint mismatch]": "{\"kind\":\"mismatch\",\"read\":\"kube:store-endpoint\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
+ "endpoint vmsingle-vmstack | duplicate subsets[].ports #4": {
+  "stops": "STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written"
+ },
+ "endpoint vmsingle-vmstack | renamed subsets[].ports": {},
+ "endpoint vmsingle-vmstack | renamed subsets[].ports #2": {},
+ "endpoint vmsingle-vmstack | renamed subsets[].ports #3": {},
+ "endpoint vmsingle-vmstack | renamed subsets[].ports #4": {},
  "etcd | disagreeing duplicate items": {
   "changes": {
    "/datasets/backups.etcd/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"conflict\"}",

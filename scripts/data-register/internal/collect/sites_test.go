@@ -415,24 +415,20 @@ func TestDirectReadsReachTheStoresPod(t *testing.T) {
 // read through, says nothing of the store's pod (phase 3zu).
 func TestServiceLeadsToTheStoresPod(t *testing.T) {
 	const logs, metrics = "endpoint victoria-logs-victoria-logs-single-server", "endpoint vmsingle-vmstack"
-	slice := func(f func(m map[string]any)) func(any) any { return each(f) }
+	edit := func(f func(set map[string]any)) func(any) any {
+		return func(v any) any { f(v.(map[string]any)["subsets"].([]any)[0].(map[string]any)); return v }
+	}
 	first := func(m map[string]any, list string) map[string]any { return m[list].([]any)[0].(map[string]any) }
 	wrong := map[string]func(any) any{
-		"another pod": slice(func(m map[string]any) {
-			first(m, "endpoints")["targetRef"].(map[string]any)["uid"] = "uid-other"
+		"another pod": edit(func(m map[string]any) {
+			first(m, "addresses")["targetRef"].(map[string]any)["uid"] = "uid-other"
 		}),
-		"another port": slice(func(m map[string]any) { first(m, "ports")["port"] = 8429 }),
-		"a second pod": slice(func(m map[string]any) {
-			m["endpoints"] = append(m["endpoints"].([]any), map[string]any{"targetRef": map[string]any{"kind": "Pod", "uid": "uid-other"}})
+		"another address": edit(func(m map[string]any) { first(m, "addresses")["ip"] = "10.42.9.9" }),
+		"another port":    edit(func(m map[string]any) { first(m, "ports")["port"] = 8429 }),
+		"a second pod": edit(func(m map[string]any) {
+			m["addresses"] = append(m["addresses"].([]any), map[string]any{"ip": "10.42.9.9", "targetRef": map[string]any{"kind": "Pod", "uid": "uid-other"}})
 		}),
-		"no pod": slice(func(m map[string]any) { m["endpoints"] = []any{} }),
-		"a second list": func(v any) any {
-			m := v.(map[string]any)
-			two := clone(m["items"].([]any)[0]).(map[string]any)
-			two["metadata"].(map[string]any)["name"], two["metadata"].(map[string]any)["uid"] = "second", "uid-second"
-			m["items"] = append(m["items"].([]any), two)
-			return m
-		},
+		"no ready pod": func(v any) any { delete(v.(map[string]any), "subsets"); return v },
 	}
 	for what, f := range wrong {
 		if d := run(t, &world{edit: rewrite(logs, f)}).Datasets["obs.vl"]; len(factsOf(d, "log.other")) > 0 || !hasProblem(d, "kube:store-endpoint", "mismatch") {
@@ -478,6 +474,40 @@ func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
 	} {
 		if d := run(t, w).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
 			t.Errorf("%s: %v, %v", what, d.Bytes, d.Problems)
+		}
+	}
+	// the address and the pod's name are its predecessor's too: the process
+	// is not (Codex review 650/4 #2)
+	old := vtAnswers(func() []byte {
+		return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAllString(vtText, fmt.Sprintf("process_start_time_seconds %d", now.Add(-300*day).Unix())))
+	})
+	if d := run(t, old).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
+		t.Errorf("the pod before this one: %v, %v", d.Bytes, d.Problems)
+	}
+	// a start that is no time, or later than the reading (650/11 #5), or so
+	// late that a sample may be of the process before (650/18 #1), is said
+	for start, kind := range map[int64]string{0: "shape", now.Add(day).Unix(): "mismatch", now.Add(-90 * time.Second).Unix(): "mismatch"} {
+		w := vtAnswers(func() []byte {
+			return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAllString(vtText, fmt.Sprintf("process_start_time_seconds %d", start)))
+		})
+		if d := run(t, w).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", kind) {
+			t.Errorf("a start of %d: %v, %v", start, d.Bytes, d.Problems)
+		}
+	}
+	// nor is a size with no process to hold against the pod the store's
+	none := vtAnswers(func() []byte {
+		return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*\n`).ReplaceAllString(vtText, ""))
+	})
+	if d := run(t, none).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || len(d.Problems) == 0 {
+		t.Errorf("no process start: %v, %v", d.Bytes, d.Problems)
+	}
+	// a flag that is not there once, with a value, is said (Codex 650/4 #5)
+	flag := regexp.MustCompile(`(?m)^flag\{name="retentionPeriod".*\n`)
+	line := flag.FindString(vtText)
+	for what, with := range map[string]string{"no flag": "", "two flags": line + strings.Replace(line, `value="`, `value="9`, 1), "a flag of no name": line + strings.Replace(line, `name="retentionPeriod", `, "", 1)} {
+		w := vtAnswers(func() []byte { return scrapedVT(strings.Replace(vtText, line, with, 1)) })
+		if d := run(t, w).Datasets["obs.vt"]; line == "" || !d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "shape") {
+			t.Errorf("%s: %q, %v, %v", what, line, d.Bytes, d.Problems)
 		}
 	}
 	if d := run(t, vtAnswers(func() []byte { return vector() })).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "empty") {
@@ -1497,5 +1527,44 @@ func TestRowsOfAnyDay(t *testing.T) {
 	})}
 	if d := run(t, w).Datasets["db.orders"]; d.Oldest.Known() || !hasProblem(d, "sql:time-range", "shape") || len(factsOf(d, "time.future")) != 1 {
 		t.Errorf("a newest row of 6016 beside an unread oldest: oldest %v, facts %v, problems %v", d.Oldest, d.Facts, d.Problems)
+	}
+}
+
+// Both ends of a table are read or neither is there, and a table with rows
+// of this week has them (Codex review 650/4 #4).
+func TestRowBoundsAgree(t *testing.T) {
+	ends := func(last7 int, oldest, newest any) *snapshot.Dataset {
+		w := &world{edit: rewrite("sql time-range public.orders", func(x any) any {
+			m := x.([]any)[0].(map[string]any)
+			m["last7"], m["oldest"], m["newest"] = last7, oldest, newest
+			return x
+		})}
+		return run(t, w).Datasets["db.orders"]
+	}
+	day1 := ago(20 * day)
+	for name, d := range map[string]*snapshot.Dataset{
+		"no oldest":          ends(4, nil, day1),
+		"no newest":          ends(4, day1, nil),
+		"rows and no ends":   ends(4, nil, nil),
+		"an infinite oldest": ends(4, "-infinity", day1),
+		"an infinite newest": ends(4, day1, "infinity"),
+		"an oldest BC":       ends(4, "2026-12-23 00:00:00+00 BC", day1),
+	} {
+		if !hasProblem(d, "sql:time-range", "shape") || name != "an infinite newest" && d.RowsPerDay.Known() {
+			t.Errorf("%s: %v a day, problems %v", name, d.RowsPerDay, d.Problems)
+		}
+	}
+	// to_char has null for an infinite time and drops the era of a year
+	// before 1, so the query keeps their text
+	w := &world{}
+	run(t, w)
+	asked := strings.Join(w.asked["sql time-range public.orders"], " ")
+	for _, end := range []string{"min", "max"} {
+		if col := end + `("created_at")`; !strings.Contains(asked, "case when isfinite("+col+") and extract(year from "+col+") > 0 then to_char("+col) || !strings.Contains(asked, "else "+col+"::text end") {
+			t.Errorf("the %s of an infinite time is not kept: %s", end, asked)
+		}
+	}
+	if d := ends(0, nil, nil); len(d.Problems) != 0 || d.Oldest.State != value.NotApplicable {
+		t.Errorf("an empty table: %v, %v", d.Oldest, d.Problems)
 	}
 }

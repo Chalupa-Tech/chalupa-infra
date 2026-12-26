@@ -537,7 +537,8 @@ func (fs *Families) SumOrNone(name, by string, k value.Kind) value.Value {
 }
 
 // Label is the value of label key on the one sample of name whose labels
-// include match; ok is false when there is not exactly one.
+// include match; ok is false when there is not exactly one, or when a
+// sample of name does not say a label match names: it could be another.
 func (fs *Families) label(name string, match map[string]string, key string) (string, bool) {
 	if fs == nil {
 		return "", false
@@ -553,6 +554,11 @@ func (fs *Families) label(name string, match map[string]string, key string) (str
 	}
 	var hits []series
 	for _, m := range mf {
+		for l := range match {
+			if m.labels[strings.TrimSuffix(l, "~")] == "" {
+				return "", false
+			}
+		}
 		if labelsMatch(m.labels, match) {
 			hits = append(hits, m)
 		}

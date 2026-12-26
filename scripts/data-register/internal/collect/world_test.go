@@ -98,8 +98,8 @@ func routeOf(args []string) string {
 		return "vm-tsdb"
 	case strings.Contains(j, "/select/logsql/query"):
 		return "logsql"
-	case strings.Contains(j, "get endpointslices.discovery.k8s.io -l kubernetes.io/service-name="):
-		_, n, _ := strings.Cut(j, "service-name=")
+	case strings.Contains(j, " get endpoints "):
+		_, n, _ := strings.Cut(j, " get endpoints ")
 		n, _, _ = strings.Cut(n, " ")
 		return "endpoint " + n
 	case strings.HasPrefix(j, "-n observability get pods "):
@@ -494,7 +494,11 @@ func (w *world) answer(r string) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("no pod %s", r)
 	case strings.HasPrefix(r, "endpoint "):
-		return endpointSlice(strings.TrimPrefix(r, "endpoint ")), nil
+		b := endpointsOf(strings.TrimPrefix(r, "endpoint "))
+		if b == nil {
+			return nil, fmt.Errorf("not found")
+		}
+		return b, nil
 	case strings.HasPrefix(r, "varz "):
 		s := strings.TrimPrefix(r, "varz ")
 		return js(obj{"server_name": s, "server_id": "SRV" + s}), nil
@@ -633,7 +637,7 @@ func pod(ns, name, phase, owner string, containers []string, claims ...string) o
 	for _, c := range claims {
 		vols = append(vols, obj{"name": "data", "persistentVolumeClaim": obj{"claimName": c}})
 	}
-	md := obj{"namespace": ns, "name": name, "creationTimestamp": ago(5 * day)}
+	md := obj{"namespace": ns, "name": name, "creationTimestamp": ago(11 * day)}
 	if owner != "" {
 		k, n, _ := strings.Cut(owner, "/")
 		md["ownerReferences"] = arr{obj{"kind": k, "name": n}}
@@ -689,20 +693,17 @@ var endpoints = map[string]struct {
 	"victoria-logs-victoria-logs-single-server": {"victoria-logs-victoria-logs-single-server-0", 9428},
 }
 
-// endpointSlice is the list of a Service's endpoints as the API server
-// gives it, asked for by the Service's name.
-func endpointSlice(service string) []byte {
+// endpointsOf is a Service's Endpoints object, nil for no such Service.
+func endpointsOf(service string) []byte {
 	e, ok := endpoints[service]
 	if !ok {
-		return js(obj{"kind": "List", "apiVersion": "v1", "metadata": obj{"resourceVersion": ""}, "items": arr{}})
+		return nil
 	}
-	return js(obj{"kind": "List", "apiVersion": "v1", "metadata": obj{"resourceVersion": ""}, "items": arr{obj{
-		"kind": "EndpointSlice", "apiVersion": "discovery.k8s.io/v1",
-		"metadata": obj{"name": service + "-tbtww", "namespace": "observability", "uid": uidOf("EndpointSlice", "observability", service),
-			"resourceVersion": "158579647", "labels": obj{"kubernetes.io/service-name": service}},
-		"endpoints": arr{obj{"addresses": arr{podIP(e.pod)},
-			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": e.pod, "uid": uidOf("Pod", "observability", e.pod)}}},
-		"ports": arr{obj{"name": "http", "port": e.port}}}}})
+	return js(obj{"kind": "Endpoints", "apiVersion": "v1",
+		"metadata": obj{"name": service, "namespace": "observability", "uid": uidOf("Endpoints", "observability", service), "resourceVersion": "158579647"},
+		"subsets": arr{obj{
+			"addresses": arr{obj{"ip": podIP(e.pod), "targetRef": obj{"kind": "Pod", "namespace": "observability", "name": e.pod, "uid": uidOf("Pod", "observability", e.pod)}}},
+			"ports":     arr{obj{"name": "http", "port": e.port, "protocol": "TCP"}}}}})
 }
 
 // vtSeriesLine is one line of the traces store's own /metrics.
