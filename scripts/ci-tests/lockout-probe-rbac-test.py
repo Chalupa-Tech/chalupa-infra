@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The lockout probe's RBAC check, run against the session-access manifests:
 it passes on them as written, and fails on a ConfigMap write anywhere but the
-one rule of rig-trial.yaml. No cluster is called."""
+one rule of rig-trial.yaml. Its log check, against made-up answers: it fails
+when the store holds a line of a namespace kept out of it, and the probe and
+Vector name the same namespaces. No cluster is called."""
 import copy
 import os
 import unittest
@@ -148,6 +150,77 @@ class Rbac(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 self.assertIn(found, self.run_check(DOCS + added))
+
+
+VECTOR = ACCESS.parent / "vector/values.yaml"
+
+
+class KeptBackLogs(unittest.TestCase):
+    def run_check(self, shipped, unlabelled=()):
+        """The log check over a store holding lines of these namespaces, and
+        lines with no namespace from the log files of the unlabelled ones."""
+        probe = load_probe()
+        probe["MARKER"] = "marker"
+
+        def call(url, body=None, api=True):
+            parts = urllib.parse.urlsplit(url)
+            if parts.path.endswith("/field_names"):
+                return {"values": [{"value": "_msg", "hits": 1}]}
+            q = urllib.parse.parse_qs(parts.query)["query"][0]
+            self.queries.append(q)
+            if "CANARY" in q:
+                n = 0
+            elif 'namespace:="' in q:
+                n = int(q.split('namespace:="')[1].split('"')[0] in shipped)
+                if 'file:~"^/var/log/pods/' in q:
+                    n += q.split('file:~"^/var/log/pods/')[1].split('_"')[0] in unlabelled
+            else:
+                n = 1
+            return {"hits": [{"timestamps": ["t"], "values": [n], "total": n}] if n else []}
+
+        self.queries = []
+        probe["call"] = call
+        probe["logs"]()
+        return probe["bad"]
+
+    def test_a_store_without_them_passes(self):
+        self.assertEqual(self.run_check({"lockout-probe", "schwab-ddowell"}), [])
+
+    def test_a_line_of_a_kept_back_namespace_fails(self):
+        for ns in ("sharadar", "openbao"):
+            with self.subTest(ns=ns):
+                self.assertEqual(self.run_check({"lockout-probe", ns}),
+                                 [f"lines from namespace {ns} were shipped to VictoriaLogs"])
+
+    def test_a_line_with_no_namespace_is_known_by_its_file(self):
+        for ns in ("sharadar", "openbao"):
+            with self.subTest(ns=ns):
+                self.assertEqual(self.run_check({"lockout-probe"}, {ns}),
+                                 [f"lines from namespace {ns} were shipped to VictoriaLogs"])
+
+    def test_what_is_asked_of_the_store(self):
+        """openbao is judged from when it was left out, sharadar always."""
+        self.run_check({"lockout-probe"})
+        self.assertEqual(self.queries[-2:], [
+            '_time:>=2016-01-01T00:00:00Z (namespace:="sharadar" or file:~"^/var/log/pods/sharadar_")',
+            '_time:>=2026-12-29T00:00:00Z (namespace:="openbao" or file:~"^/var/log/pods/openbao_")'])
+
+    def test_the_weekly_run_makes_the_log_check(self):
+        cm = next(d for d in DOCS if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "lockout-probe")
+        self.assertIn('("logs", logs)', cm["data"]["probe.py"].partition("\n# This run's own marker")[2])
+
+    def test_vector_ships_the_path_the_probe_asks_for(self):
+        transforms = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["transforms"]
+        for name in ("drop_self", "remap_logs"):
+            self.assertNotIn("del(.file", transforms[name]["source"])
+
+    def test_vector_leaves_out_the_same_namespaces(self):
+        sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]
+        globs = sources["kubernetes_logs"]["exclude_paths_glob_patterns"]
+        # The whole list: another pattern could silence the pods it should not.
+        self.assertEqual(sorted(globs), ["**/*.gz", "**/*.tmp",
+                                         "/var/log/pods/openbao_*/**", "/var/log/pods/sharadar_*/**"])
+        self.assertEqual(sorted(load_probe()["KEPT_BACK"]), ["openbao", "sharadar"])
 
 
 if __name__ == "__main__":
