@@ -43,9 +43,10 @@ func PinTo(p Pod, port int) *Pin {
 // A pod's own path would say it by itself, and Claude sessions, which run
 // the collection, are refused it (data-estate phase 3zu).
 type Endpoint struct {
-	ns, service string
-	port        int
-	uid, at     string // the Endpoints object's uid and version
+	service string
+	port    int
+	pod     Pod
+	uid, at string // the Endpoints object's uid and version
 }
 
 // EndpointOf is the Service named, proven to lead to p's address and port
@@ -84,21 +85,18 @@ func (f *Fetcher) EndpointOf(read, service string, port int, p Pod) (Endpoint, *
 	case kind != "Pod" || uid != p.uid || ip != p.ip || n != int64(port):
 		return refuse(Mismatch, "its endpoint is not the store's pod and port")
 	}
-	return Endpoint{ns: p.ns, service: service, port: port, uid: o.uid, at: at}, nil
+	return Endpoint{service: service, port: port, pod: p, uid: o.uid, at: at}, nil
 }
 
-// Held is the flag "e's Endpoints object is the one it was, unchanged".
+// Held is the flag "e's Endpoints object is the one it was, unchanged, and
+// still leads to e's pod alone": the second read is held to all the first
+// was.
 func (f *Fetcher) Held(read string, e Endpoint) value.Value {
-	d, prob := f.KubeGet(read, Endpoints, e.ns, e.service)
+	now, prob := f.EndpointOf(read, e.service, e.port, e.pod)
 	if prob != nil {
 		return value.Unread(value.Flag, value.ReadFailed)
 	}
-	o, ok := readObject(d)
-	at, ok2 := d.str("metadata.resourceVersion")
-	if !ok || !ok2 {
-		return value.Unread(value.Flag, value.Missing)
-	}
-	return value.Bool(o.uid == e.uid && at == e.at)
+	return value.Bool(now == e)
 }
 
 // Proxy is the API server's path to the endpoint, or "" for none.
@@ -106,7 +104,7 @@ func (e Endpoint) Proxy() string {
 	if e.service == "" {
 		return "" // no endpoint: PromQL refuses it
 	}
-	return "/api/v1/namespaces/" + e.ns + "/services/" + e.service + ":" + strconv.Itoa(e.port) + "/proxy"
+	return "/api/v1/namespaces/" + e.pod.ns + "/services/" + e.service + ":" + strconv.Itoa(e.port) + "/proxy"
 }
 
 // Same is the flag "the pod of p's name is still p": no uid is used twice,

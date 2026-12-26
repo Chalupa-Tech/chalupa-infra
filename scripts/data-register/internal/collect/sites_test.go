@@ -484,6 +484,15 @@ func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
 	if d := run(t, old).Datasets["obs.vt"]; d.Bytes.Known() || d.RowsPerDay.Known() || !hasProblem(d, "promql:vt-store", "mismatch") {
 		t.Errorf("the pod before this one: %v, %v", d.Bytes, d.Problems)
 	}
+	// a start that is no time, or later than the reading, is said (650/11 #5)
+	for start, kind := range map[int64]string{0: "shape", now.Add(day).Unix(): "mismatch"} {
+		w := vtAnswers(func() []byte {
+			return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAllString(vtText, fmt.Sprintf("process_start_time_seconds %d", start)))
+		})
+		if d := run(t, w).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "promql:vt-store", kind) {
+			t.Errorf("a start of %d: %v, %v", start, d.Bytes, d.Problems)
+		}
+	}
 	// nor is a size with no process to hold against the pod the store's
 	none := vtAnswers(func() []byte {
 		return scrapedVT(regexp.MustCompile(`(?m)^process_start_time_seconds .*\n`).ReplaceAllString(vtText, ""))
@@ -494,7 +503,7 @@ func TestTracesAreTheScrapeOfTheirPod(t *testing.T) {
 	// a flag that is not there once, with a value, is said (Codex 650/4 #5)
 	flag := regexp.MustCompile(`(?m)^flag\{name="retentionPeriod".*\n`)
 	line := flag.FindString(vtText)
-	for what, with := range map[string]string{"no flag": "", "two flags": line + strings.Replace(line, `value="`, `value="9`, 1)} {
+	for what, with := range map[string]string{"no flag": "", "two flags": line + strings.Replace(line, `value="`, `value="9`, 1), "a flag of no name": line + strings.Replace(line, `name="retentionPeriod", `, "", 1)} {
 		w := vtAnswers(func() []byte { return scrapedVT(strings.Replace(vtText, line, with, 1)) })
 		if d := run(t, w).Datasets["obs.vt"]; line == "" || !d.Bytes.Known() || !hasProblem(d, "promql:vt-store", "shape") {
 			t.Errorf("%s: %q, %v, %v", what, line, d.Bytes, d.Problems)

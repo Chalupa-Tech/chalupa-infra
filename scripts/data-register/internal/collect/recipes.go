@@ -860,13 +860,17 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	// An address is used again, and a set's pod has its predecessor's name:
 	// samples of a process older than the pod are the pod's before it
 	// (Codex review 650/4 #2).
-	start := value.UnixTime(fs.Sum("process_start_time_seconds", "", "", value.Seconds))
+	since := fs.Sum("process_start_time_seconds", "", "", value.Seconds)
+	start := value.UnixTime(since)
 	began, ran := start.Time()
 	made, ok := c.inv.holders[vtStoreOf.claim][0].Time("metadata.creationTimestamp").Time()
 	switch {
-	case !ran:
+	case !since.Known():
 		return // the sum's own problem says why
-	case !ok || began.Before(made):
+	case !ran:
+		problem(d, "promql:vt-store", source.Shape) // a number that is no time
+		return
+	case !ok || began.Before(made) || began.Unix() > c.src.At:
 		problem(d, "promql:vt-store", source.Mismatch)
 		return
 	}

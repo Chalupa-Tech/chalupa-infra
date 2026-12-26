@@ -197,6 +197,8 @@ func TestEndpointHeld(t *testing.T) {
 		"another version": {strings.Replace(good, `"7"`, `"8"`, 1), no},
 		"made again":      {strings.Replace(good, `"e1"`, `"e2"`, 1), no},
 		"no version":      {strings.Replace(good, `,"resourceVersion":"7"`, "", 1), value.Unread(value.Flag, value.Missing)},
+		"another pod":     {strings.Replace(good, `"p1"`, `"p2"`, 1), value.Unread(value.Flag, value.ReadFailed)},
+		"no ready pod":    {strings.Replace(good, `"addresses"`, `"notReadyAddresses"`, 1), value.Unread(value.Flag, value.ReadFailed)},
 	} {
 		if got := (&Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}).Held("kube:ep", e); got.State != c.want.State || got.True() != c.want.True() {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
