@@ -46,9 +46,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [option_snapshots](timescaledb/option_snapshots.yaml) | Option chain snapshots of the watched underlyings, and of each S&P 500 stock once a day from a best-effort sweep that starts at 15:45 ET on days the market is open (go-schwab-feed 0.20.0 on), one row per contract per snapshot, kept as research history. | ~3,423,340 |
 | [order_status_history](timescaledb/order_status_history.yaml) | One row per change of a live order's status or filled quantity, keyed on the order's business key. | withheld |
 | [orders](timescaledb/orders.yaml) | Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes. | withheld |
-| [paper_cash](timescaledb/paper_cash.yaml) | Cash balance of each simulated paper book at each snapshot time, with the replay boundaries for fills and cash adjustments. | 1,730,117 |
+| [paper_cash](timescaledb/paper_cash.yaml) | Cash balance of each simulated paper book at each snapshot time, with the replay boundaries for fills and cash adjustments. | 1,730,227 |
 | [paper_cash_adjustments](timescaledb/paper_cash_adjustments.yaml) | Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits. | 0 |
-| [paper_equity](timescaledb/paper_equity.yaml) | Per-minute equity summary (cash, positions value, equity) of each simulated paper book, the read model behind every performance panel. | 1,733,259 |
+| [paper_equity](timescaledb/paper_equity.yaml) | Per-minute equity summary (cash, positions value, equity) of each simulated paper book, the read model behind every performance panel. | 1,733,369 |
 | [paper_fills](timescaledb/paper_fills.yaml) | Every execution of a simulated paper book; the source of truth the trader restores from. | ~107,474 |
 | [paper_order_events](timescaledb/paper_order_events.yaml) | Append-only log of every order state transition of a simulated paper book (Submitted, Acknowledged, Partial, Filled, Canceled, Rejected, Replaced). | ~1,124,331 |
 | [paper_order_terms](timescaledb/paper_order_terms.yaml) | What each filled order of a simulated paper book asked for: order type, time in force, limit and stop price, quantity and entry time. | 8,350 |

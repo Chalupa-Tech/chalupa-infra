@@ -34,26 +34,25 @@ func PinTo(p Pod, port int) *Pin {
 // Endpoint is a Service's path to the one pod proven to be behind it. The
 // API server resolves a Service again for every call, so the path alone
 // does not say which pod answered (Codex review 591/3 #4). What says it is
-// the list of the Service's endpoints: it held this pod and no other
-// (EndpointOf), and is the same object at the same version after the reads
-// (Held), so the list named no other pod between. The API server may route
-// by the Service's older Endpoints object, which another controller writes
-// from the same pods: a pod that one names moments before the other is not
-// seen here.
+// the Service's Endpoints object, from which the API server's proxy takes
+// the address it calls (the Service's EndpointSlices, written by another
+// controller, are not asked: Codex review 650/4 #1). It named this pod and
+// no other (EndpointOf), and is the same object at the same version after
+// the reads (Held), so it named no other pod between.
 //
 // A pod's own path would say it by itself, and Claude sessions, which run
 // the collection, are refused it (data-estate phase 3zu).
 type Endpoint struct {
 	ns, service string
 	port        int
-	uid, at     string // the endpoint list's uid and version
+	uid, at     string // the Endpoints object's uid and version
 }
 
-// EndpointOf is the Service named, proven to lead to p's port and nowhere
-// else.
+// EndpointOf is the Service named, proven to lead to p's address and port
+// and nowhere else.
 func (f *Fetcher) EndpointOf(read, service string, port int, p Pod) (Endpoint, *Problem) {
 	var none Endpoint
-	d, prob := f.KubeSelect(read, EndpointSlices, p.ns, map[string]string{"kubernetes.io/service-name": service})
+	d, prob := f.KubeGet(read, Endpoints, p.ns, service)
 	if prob != nil {
 		return none, prob
 	}
@@ -61,44 +60,41 @@ func (f *Fetcher) EndpointOf(read, service string, port int, p Pod) (Endpoint, *
 		f.logf("%s: Service %s: %s", read, service, why)
 		return none, f.failed(&Problem{Read: read, Kind: k})
 	}
-	lists := d.Items("items")
-	if len(lists) != 1 {
-		return refuse(Mismatch, "not exactly one list of endpoints")
+	o, ok := readObject(d)
+	at, ok2 := d.str("metadata.resourceVersion")
+	if !ok || !ok2 || at == "" {
+		return refuse(Shape, "its endpoints do not say which object they are")
 	}
-	l := lists[0]
-	o, ok := readObject(l)
-	at, ok2 := l.str("metadata.resourceVersion")
-	eps, ports := l.Items("endpoints"), l.Items("ports")
-	if !ok || !ok2 || at == "" || !l.OK() {
-		return refuse(Shape, "its list of endpoints does not say which it is")
+	// left out when the Service has no ready pod
+	subsets := d.OptItems("subsets")
+	if len(subsets) != 1 {
+		return refuse(Mismatch, "not exactly one set of endpoints")
 	}
-	if len(eps) != 1 || len(ports) != 1 {
-		return refuse(Mismatch, "not exactly one endpoint and one port")
+	addrs, ports := subsets[0].OptItems("addresses"), subsets[0].OptItems("ports")
+	if len(addrs) != 1 || len(ports) != 1 {
+		return refuse(Mismatch, "not exactly one address and one port")
 	}
-	kind, ok1 := eps[0].str("targetRef.kind")
-	uid, ok2 := eps[0].str("targetRef.uid")
+	ip, ok := addrs[0].str("ip")
+	kind, ok1 := addrs[0].str("targetRef.kind")
+	uid, ok2 := addrs[0].str("targetRef.uid")
 	n, ok3 := ports[0].integer("port")
 	switch {
-	case !ok1 || !ok2 || !ok3:
+	case !ok || !ok1 || !ok2 || !ok3 || !d.OK():
 		return refuse(Shape, "its endpoint does not say what it is")
-	case kind != "Pod" || uid != p.uid || n != int64(port):
+	case kind != "Pod" || uid != p.uid || ip != p.ip || n != int64(port):
 		return refuse(Mismatch, "its endpoint is not the store's pod and port")
 	}
 	return Endpoint{ns: p.ns, service: service, port: port, uid: o.uid, at: at}, nil
 }
 
-// Held is the flag "e's list of endpoints is the object it was, unchanged".
+// Held is the flag "e's Endpoints object is the one it was, unchanged".
 func (f *Fetcher) Held(read string, e Endpoint) value.Value {
-	d, prob := f.KubeSelect(read, EndpointSlices, e.ns, map[string]string{"kubernetes.io/service-name": e.service})
+	d, prob := f.KubeGet(read, Endpoints, e.ns, e.service)
 	if prob != nil {
 		return value.Unread(value.Flag, value.ReadFailed)
 	}
-	lists := d.Items("items")
-	if len(lists) != 1 {
-		return value.Bool(false)
-	}
-	o, ok := readObject(lists[0])
-	at, ok2 := lists[0].str("metadata.resourceVersion")
+	o, ok := readObject(d)
+	at, ok2 := d.str("metadata.resourceVersion")
 	if !ok || !ok2 {
 		return value.Unread(value.Flag, value.Missing)
 	}

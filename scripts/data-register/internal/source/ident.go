@@ -41,7 +41,7 @@ var (
 	CNPGClusters      = Res{Name: "clusters.postgresql.cnpg.io", Kind: "Cluster", Group: "postgresql.cnpg.io"}
 	CNPGBackups       = Res{Name: "backups.postgresql.cnpg.io", Kind: "Backup", Group: "postgresql.cnpg.io"}
 	CNPGScheduled     = Res{Name: "scheduledbackups.postgresql.cnpg.io", Kind: "ScheduledBackup", Group: "postgresql.cnpg.io"}
-	EndpointSlices    = Res{Name: "endpointslices.discovery.k8s.io", Kind: "EndpointSlice", Group: "discovery.k8s.io"}
+	Endpoints         = Res{Name: "endpoints", Kind: "Endpoints"}
 	EtcdSnapshotFiles = Res{Name: "etcdsnapshotfiles.k3s.cattle.io", Kind: "ETCDSnapshotFile", Group: "k3s.cattle.io", Cluster: true}
 )
 

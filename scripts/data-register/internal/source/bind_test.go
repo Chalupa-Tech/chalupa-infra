@@ -124,39 +124,43 @@ func TestStreamWithNoName(t *testing.T) {
 // storePodOf is the pod a Service's endpoint list is held against.
 var storePodOf = Pod{ns: "ns1", name: "store-0", uid: "p1", ip: "10.0.0.9"}
 
-// endpointList is one EndpointSlice of the Service "svc", as the API server
-// lists it.
-func endpointList(meta, endpoints, ports string) string {
-	return `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"namespace":"ns1","name":"svc-abc","labels":{"kubernetes.io/service-name":"svc"}` + meta + `},"endpoints":[` + endpoints + `],"ports":[` + ports + `]}`
+// endpointsOf is the Endpoints object of the Service "svc".
+func endpointsOf(meta, addresses, ports string) string {
+	return `{"apiVersion":"v1","kind":"Endpoints","metadata":{"namespace":"ns1","name":"svc"` + meta + `},"subsets":[{"addresses":[` + addresses + `],"ports":[` + ports + `]}]}`
 }
 
 const (
-	sliceMeta = `,"uid":"e1","resourceVersion":"7"`
-	slicePod  = `{"addresses":["10.0.0.9"],"targetRef":{"kind":"Pod","name":"store-0","uid":"p1"}}`
-	slicePort = `{"name":"http","port":8428}`
+	epMeta = `,"uid":"e1","resourceVersion":"7"`
+	epPod  = `{"ip":"10.0.0.9","targetRef":{"kind":"Pod","name":"store-0","uid":"p1"}}`
+	epPort = `{"name":"http","port":8428}`
 )
 
-// A Service's answer is the store's only while its list of endpoints holds
-// the store's pod and port and nothing else.
+// A Service's answer is the store's only while the Endpoints object the API
+// server routes it by holds the store's pod and port and nothing else.
 func TestEndpointIsTheStoresPodAlone(t *testing.T) {
-	good := endpointList(sliceMeta, slicePod, slicePort)
+	good := endpointsOf(epMeta, epPod, epPort)
+	pod := func(old, with string) string {
+		return endpointsOf(epMeta, strings.Replace(epPod, old, with, 1), epPort)
+	}
+	set := good[strings.Index(good, `[{"addresses"`)+1 : len(good)-2]
 	for name, c := range map[string]struct {
 		body string
 		want ProblemKind // "" for an endpoint
 	}{
-		"the store's pod alone": {list(good), ""},
-		"no list":               {list(), Mismatch},
-		"two lists":             {list(good, strings.NewReplacer("svc-abc", "svc-def", `"e1"`, `"e2"`).Replace(good)), Mismatch},
-		"no endpoint":           {list(endpointList(sliceMeta, "", slicePort)), Mismatch},
-		"a second endpoint":     {list(endpointList(sliceMeta, slicePod+","+strings.Replace(slicePod, "p1", "p2", 1), slicePort)), Mismatch},
-		"a second port":         {list(endpointList(sliceMeta, slicePod, slicePort+`,{"name":"x","port":9}`)), Mismatch},
-		"another pod":           {list(endpointList(sliceMeta, strings.Replace(slicePod, "p1", "p2", 1), slicePort)), Mismatch},
-		"another port":          {list(endpointList(sliceMeta, slicePod, `{"name":"http","port":8429}`)), Mismatch},
-		"not a pod":             {list(endpointList(sliceMeta, strings.Replace(slicePod, `"Pod"`, `"Node"`, 1), slicePort)), Mismatch},
-		"no target":             {list(endpointList(sliceMeta, `{"addresses":["10.0.0.9"]}`, slicePort)), Shape},
-		"no port number":        {list(endpointList(sliceMeta, slicePod, `{"name":"http"}`)), Shape},
-		"no version":            {list(endpointList(`,"uid":"e1"`, slicePod, slicePort)), Shape},
-		"an empty version":      {list(endpointList(`,"uid":"e1","resourceVersion":""`, slicePod, slicePort)), Shape},
+		"the store's pod alone": {good, ""},
+		"no ready pod":          {`{"apiVersion":"v1","kind":"Endpoints","metadata":{"namespace":"ns1","name":"svc"` + epMeta + `}}`, Mismatch},
+		"two sets":              {strings.Replace(good, set, set+","+set, 1), Mismatch},
+		"no address":            {endpointsOf(epMeta, "", epPort), Mismatch},
+		"a second address":      {endpointsOf(epMeta, epPod+","+strings.Replace(epPod, "p1", "p2", 1), epPort), Mismatch},
+		"a second port":         {endpointsOf(epMeta, epPod, epPort+`,{"name":"x","port":9}`), Mismatch},
+		"another pod":           {pod("p1", "p2"), Mismatch},
+		"another address":       {pod("10.0.0.9", "10.0.0.8"), Mismatch},
+		"another port":          {endpointsOf(epMeta, epPod, `{"name":"http","port":8429}`), Mismatch},
+		"not a pod":             {pod(`"Pod"`, `"Node"`), Mismatch},
+		"no target":             {endpointsOf(epMeta, `{"ip":"10.0.0.9"}`, epPort), Shape},
+		"no port number":        {endpointsOf(epMeta, epPod, `{"name":"http"}`), Shape},
+		"no version":            {endpointsOf(`,"uid":"e1"`, epPod, epPort), Shape},
+		"an empty version":      {endpointsOf(`,"uid":"e1","resourceVersion":""`, epPod, epPort), Shape},
 	} {
 		f := &Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}
 		m := f.Mark()
@@ -177,10 +181,10 @@ func TestEndpointIsTheStoresPodAlone(t *testing.T) {
 	}
 }
 
-// The list is held only as the same object at the same version.
+// The endpoints are held only as the same object at the same version.
 func TestEndpointHeld(t *testing.T) {
-	good := endpointList(sliceMeta, slicePod, slicePort)
-	e, p := (&Fetcher{R: on(&fakeRunner{body: []byte(list(good))})}).EndpointOf("kube:ep", "svc", 8428, storePodOf)
+	good := endpointsOf(epMeta, epPod, epPort)
+	e, p := (&Fetcher{R: on(&fakeRunner{body: []byte(good)})}).EndpointOf("kube:ep", "svc", 8428, storePodOf)
 	if p != nil {
 		t.Fatal(p)
 	}
@@ -189,12 +193,10 @@ func TestEndpointHeld(t *testing.T) {
 		body string
 		want value.Value
 	}{
-		"unchanged":       {list(good), yes},
-		"another version": {list(strings.Replace(good, `"7"`, `"8"`, 1)), no},
-		"made again":      {list(strings.Replace(good, `"e1"`, `"e2"`, 1)), no},
-		"gone":            {list(), no},
-		"a second list":   {list(good, strings.NewReplacer("svc-abc", "svc-def", `"e1"`, `"e2"`).Replace(good)), no},
-		"no version":      {list(strings.Replace(good, `,"resourceVersion":"7"`, "", 1)), value.Unread(value.Flag, value.Missing)},
+		"unchanged":       {good, yes},
+		"another version": {strings.Replace(good, `"7"`, `"8"`, 1), no},
+		"made again":      {strings.Replace(good, `"e1"`, `"e2"`, 1), no},
+		"no version":      {strings.Replace(good, `,"resourceVersion":"7"`, "", 1), value.Unread(value.Flag, value.Missing)},
 	} {
 		if got := (&Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}).Held("kube:ep", e); got.State != c.want.State || got.True() != c.want.True() {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
