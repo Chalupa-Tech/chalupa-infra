@@ -543,8 +543,8 @@ func (d *Doc) optTime0(path string) value.Value {
 	return d.timeOf(path, s)
 }
 
-// OptRowTime is the time at path of a table's rows; absent or null is
-// "never" (not applicable), and an empty text is no time. A row can be of any day a calendar has, so the
+// OptRowTime is the time at path of a table's rows; null is "never" (not
+// applicable), and an empty text or a column that is not there is no time. A row can be of any day a calendar has, so the
 // Unix epoch and the days before it are times here: prices go back to 1969.
 // Only the year of Go's zero time is still a time nobody set.
 func (d *Doc) OptRowTime(path string) value.Value { return d.state(d.optRowTime0(path)) }

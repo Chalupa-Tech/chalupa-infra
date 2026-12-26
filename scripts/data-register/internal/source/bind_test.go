@@ -121,7 +121,7 @@ func TestStreamWithNoName(t *testing.T) {
 	}
 }
 
-// storePodOf is the pod a Service's endpoint list is held against.
+// storePodOf is the pod a Service's Endpoints object is held against.
 var storePodOf = Pod{ns: "ns1", name: "store-0", uid: "p1", ip: "10.0.0.9"}
 
 // endpointsOf is the Endpoints object of the Service "svc".

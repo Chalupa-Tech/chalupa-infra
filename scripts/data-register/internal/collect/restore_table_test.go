@@ -605,6 +605,8 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", "!ok || began.Before(made) ||", "!ok || began.Before(made) && false ||")}},
 	{[]string{"3zu:traces-no-start"}, "the metrics of a process of no known start read as the store's", restoration{pkg: pCollect, run: "^TestTracesAreTheScrapeOfTheirPod$",
 		edits: one("internal/collect/recipes.go", "\tcase !since.Known():\n\t\treturn // the sum's own problem says why\n\tcase !ran:\n\t\tproblem(d, \"promql:vt-store\", source.Shape) // a number that is no time\n\t\treturn\n\tcase !ok || began.Before(made) ||", "\tcase !ok || ran && began.Before(made) || ran &&")}},
+	{[]string{"650/4#4", "3zu:row-infinite"}, "an infinite newest row read as no rows", restoration{pkg: pCollect, run: "^TestRowBoundsAgree$",
+		edits: one("internal/collect/recipes.go", "else max(%[2]s)::text end", "else null end")}},
 	{[]string{"650/11#2", "3zu:endpoint-reread"}, "a second read of a Service's endpoints that names another pod taken as held", restoration{pkg: pSource, run: "^TestEndpointHeld$",
 		edits: one("internal/source/bind.go", "	if prob != nil {\n\t\treturn value.Unread(value.Flag, value.ReadFailed)\n\t}\n\treturn value.Bool(now == e)", "	if prob != nil && prob.Kind != Mismatch {\n\t\treturn value.Unread(value.Flag, value.ReadFailed)\n\t}\n\treturn value.Bool(prob != nil || now == e)")}},
 	{[]string{"650/11#3", "3zu:row-blank"}, "a blank row time read as no rows", restoration{pkg: pSource, run: "^TestRowTimeIsAnyDay$",

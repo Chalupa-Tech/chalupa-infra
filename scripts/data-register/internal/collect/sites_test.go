@@ -1552,6 +1552,15 @@ func TestRowBoundsAgree(t *testing.T) {
 			t.Errorf("%s: %v a day, problems %v", name, d.RowsPerDay, d.Problems)
 		}
 	}
+	// to_char has null for an infinite time, so the query keeps its text
+	w := &world{}
+	run(t, w)
+	asked := strings.Join(w.asked["sql time-range public.orders"], " ")
+	for _, end := range []string{"min", "max"} {
+		if col := end + `("created_at")`; !strings.Contains(asked, "case when isfinite("+col+") then to_char("+col) || !strings.Contains(asked, "else "+col+"::text end") {
+			t.Errorf("the %s of an infinite time is not kept: %s", end, asked)
+		}
+	}
 	if d := ends(0, nil, nil); len(d.Problems) != 0 || d.Oldest.State != value.NotApplicable {
 		t.Errorf("an empty table: %v, %v", d.Oldest, d.Problems)
 	}
