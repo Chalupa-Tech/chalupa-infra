@@ -106,6 +106,27 @@ reconcile:
     limits:
       memory: 1Gi
 
+# The checks after each pull (data-estate phase 3zo; py-ranking-rig
+# scripts/sharadar_checks/recurring.py): counts to derived.sharadar_checks, names to this
+# namespace's database, by reconcile's two logins. `closeadj` also reads the pull files, the volume
+# read-only. It is last: it needs the most memory, and each check before it has written by then.
+recurring:
+  # v0.23.0 is the first release with all four checks.
+  tag: v0.23.0
+  checks: [invariants, pulls, identifiers, closeadj]
+  # 17:00 UTC (10:00 AM Mountain standard time): after the latest `update` (12:00) and `backup`
+  # (16:30) can end, so the volume is this Job's alone.
+  schedule: "0 17 * * *"
+  suspend: false
+  deadline: 14400
+  # Not measured: `closeadj` holds a few columns of a whole price table. The first run sets these.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1536Mi
+    limits:
+      memory: 4Gi
+
 # A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:

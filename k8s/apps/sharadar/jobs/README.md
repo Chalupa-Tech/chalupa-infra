@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update` and `backup`, every night, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -43,6 +43,14 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+
+## recurring: the checks after each pull
+
+`recurring` (py-ranking-rig `scripts/sharadar_checks/recurring.py`), at 17:00 UTC: the readiness invariants, the comparison of each new pull with the one before, the identifiers, and `closeadj` recomputed against the pull file's (data-estate phase 3zo; storage design, section 9).
+The script's docstring says what each counts.
+Counts go to `derived.sharadar_checks` and names to `sharadar_findings.check_findings`, by the logins of `reconcile` below.
+It mounts the pull files read-only, for `closeadj`.
+It fails only when a check could not run; to run it again, `kubectl -n sharadar create job --from=cronjob/recurring recurring-again`.
 
 ## reconcile: the weekly comparison with our own data
 
