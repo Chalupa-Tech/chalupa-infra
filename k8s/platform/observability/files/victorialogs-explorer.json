@@ -607,10 +607,6 @@
             "value": "namespace:external-secrets"
           },
           {
-            "text": "openbao",
-            "value": "namespace:openbao"
-          },
-          {
             "text": "tailscale-operator",
             "value": "namespace:tailscale-operator"
           }

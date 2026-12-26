@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The lockout probe's RBAC check, run against the session-access manifests:
 it passes on them as written, and fails on a ConfigMap write anywhere but the
-one rule of rig-trial.yaml. No cluster is called."""
+one rule of rig-trial.yaml. Its log check, against made-up answers: it fails
+when the store holds a line of a namespace kept out of it, and the probe and
+Vector name the same namespaces. No cluster is called."""
 import copy
 import os
 import unittest
@@ -148,6 +150,54 @@ class Rbac(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 self.assertIn(found, self.run_check(DOCS + added))
+
+
+VECTOR = ACCESS.parent / "vector/values.yaml"
+
+
+class KeptBackLogs(unittest.TestCase):
+    def run_check(self, shipped):
+        """The log check over a store holding lines of these namespaces."""
+        probe = load_probe()
+        probe["MARKER"] = "marker"
+
+        def call(url, body=None, api=True):
+            parts = urllib.parse.urlsplit(url)
+            if parts.path.endswith("/field_names"):
+                return {"values": [{"value": "_msg", "hits": 1}]}
+            q = urllib.parse.parse_qs(parts.query)["query"][0]
+            self.queries.append(q)
+            if "CANARY" in q:
+                n = 0
+            elif 'namespace:="' in q:
+                n = int(q.split('namespace:="')[1].split('"')[0] in shipped)
+            else:
+                n = 1
+            return {"hits": [{"timestamps": ["t"], "values": [n], "total": n}] if n else []}
+
+        self.queries = []
+        probe["call"] = call
+        probe["logs"]()
+        return probe["bad"]
+
+    def test_a_store_without_them_passes(self):
+        self.assertEqual(self.run_check({"lockout-probe", "schwab-ddowell"}), [])
+
+    def test_a_line_of_a_kept_back_namespace_fails(self):
+        for ns in ("sharadar", "openbao"):
+            with self.subTest(ns=ns):
+                self.assertEqual(self.run_check({"lockout-probe", ns}),
+                                 [f"lines from namespace {ns} were shipped to VictoriaLogs"])
+
+    def test_openbao_is_judged_only_from_when_it_was_left_out(self):
+        self.run_check({"lockout-probe"})
+        self.assertIn('_time:>=2026-12-28T00:00:00Z namespace:="openbao"', self.queries)
+
+    def test_vector_leaves_out_the_same_namespaces(self):
+        sources = yaml.safe_load(VECTOR.read_text())["vector"]["customConfig"]["sources"]
+        globs = sources["kubernetes_logs"]["exclude_paths_glob_patterns"]
+        self.assertEqual({g for g in globs if g.startswith("/")},
+                         {f"/var/log/pods/{ns}_*/**" for ns in load_probe()["KEPT_BACK"]})
 
 
 if __name__ == "__main__":

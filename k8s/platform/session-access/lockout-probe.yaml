@@ -2,9 +2,10 @@
 # 3e, L6; storage design section 8). It asks the API server what user
 # claude-session may do in namespace sharadar (SubjectAccessReview, so it
 # needs no session credential), checks the Pod Security label on the
-# namespaces sessions may create pods in, checks the canary exists, and
-# looks for the canary's form in VictoriaLogs and in VictoriaMetrics' label
-# values. Anything that gets through fails the Job, and CronJobFailed fires.
+# namespaces sessions may create pods in, checks the canary exists, looks for
+# the canary's form in VictoriaLogs and in VictoriaMetrics' label values, and
+# checks that VictoriaLogs holds no line of the namespaces kept out of it
+# (sharadar and openbao). Anything that gets through fails the Job, and CronJobFailed fires.
 # The machine half (the admin kubeconfig, the SSH key, the OpenBao token,
 # the transcripts) is chalupa-brain's scripts/sharadar_lockout_probe.py,
 # which has to run where sessions run.
@@ -331,6 +332,13 @@ data:
                     bad.append("a rolebinding gives the session a risky rule in a protected namespace")
 
 
+    # Namespaces whose logs Vector leaves out (exclude_paths_glob_patterns in
+    # k8s/platform/vector/values.yaml), and the time from which the store must
+    # hold no line of theirs. openbao's were shipped until late December 2026
+    # and age out of the store in 14 days.
+    KEPT_BACK = {"sharadar": "3650d", "openbao": ">=2026-12-28T00:00:00Z"}
+
+
     # ...and its form is in no log line, no field, no metric label.
     def whole(x):
         """A hits row whose buckets are all there and add up to its total."""
@@ -367,8 +375,9 @@ data:
                 continue
             if hits(f'_time:3650d {json.dumps(f["value"])}:~"{PATTERN}"'):
                 bad.append("the canary's form is in a VictoriaLogs field")
-        if hits('_time:3650d namespace:="sharadar"'):
-            bad.append("lines from namespace sharadar were shipped to VictoriaLogs")
+        for ns, when in KEPT_BACK.items():
+            if hits(f'_time:{when} namespace:="{ns}"'):
+                bad.append(f"lines from namespace {ns} were shipped to VictoriaLogs")
 
 
     def vm_list(url):
