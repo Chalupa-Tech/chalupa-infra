@@ -1,7 +1,9 @@
-# Cases for job-alert-rules-test.sh: which failed Jobs alert, and a held rollout.
+# Cases for job-alert-rules-test.sh: which failed Jobs and skipped CronJob runs alert, and a held rollout.
 rule_files:
   - rules.yaml
-evaluation_interval: 1m
+# Every 5m, not 1m: the CronJob rules read days of history at each
+# evaluation. So each eval_time is a multiple of 5m.
+evaluation_interval: 5m
 tests:
   - name: 'a scheduled Job fails: one alert'
     interval: 1m
@@ -866,3 +868,388 @@ tests:
       - eval_time: 90m
         alertname: CronJobFailed
         exp_alerts: []
+
+  - name: 'a run that does not start: told once it is an hour late'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x400'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '3600'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+      - eval_time: 5h
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '3600'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+
+  - name: 'a run that starts 30 minutes late: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x89 90000x200'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x290'
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'a run on time, the next one weeks away: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x60 2592000x400'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x461'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'a suspended CronJob: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x30 stale _x300'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x30 1x300'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'resumed after the slot passed while suspended: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x30 stale _x148 3600x200'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x30 1x149 0x200'
+    alert_rule_test:
+      - eval_time: 185m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'suspended since it was made, resumed with an old slot: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '_x180 3600x200'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '1x180 0x200'
+    alert_rule_test:
+      - eval_time: 185m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 6h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'a schedule edit moves the next run into the past: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '90000x120 3600x200'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x321'
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'suspended and resumed before the slot, then missed: told'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '14400x30 stale _x28 14400x300'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x30 1x29 0x300'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 305m
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '14400'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+
+  - name: 'a CronJob every 5 minutes stops starting: told'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '300x4 600x4 900x200'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x210'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: CronJobNotStarted
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '900'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+
+  - name: 'told until a later slot starts, and an hour more'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x200 90000x300'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x501'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '3600'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+      - eval_time: 4h
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '3600'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+      - eval_time: 5h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'a missed run stops being told after 3 days'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_next_schedule_time{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '3600x4800'
+      - series: 'kube_cronjob_spec_suspend{namespace="schwab-ddowell", cronjob="nightly"}'
+        values: '0x4800'
+    alert_rule_test:
+      - eval_time: 2d
+        alertname: CronJobNotStarted
+        exp_alerts:
+          - exp_labels:
+              due: '3600'
+              namespace: schwab-ddowell
+              cronjob: nightly
+              severity: warning
+      - eval_time: 75h
+        alertname: CronJobNotStarted
+        exp_alerts: []
+
+  - name: 'a failed run, then a run by hand works: cleared an hour later'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-retry", owner_kind="CronJob", owner_name="update"}'
+        values: '_x20 1x160'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-retry"}'
+        values: '_x20 1200x160'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-retry"}'
+        values: '_x30 1800x150'
+      - series: 'kube_job_complete{namespace="sharadar", job_name="update-retry", condition="true"}'
+        values: '_x20 1x160'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
+        values: '_x30 1800x150'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a failed run, then the next scheduled run works: cleared'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969640", owner_kind="CronJob", owner_name="update"}'
+        values: '_x60 1x120'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969640"}'
+        values: '_x60 3600x120'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-29969640"}'
+        values: '_x65 3900x115'
+      - series: 'kube_job_complete{namespace="sharadar", job_name="update-29969640", condition="true"}'
+        values: '_x60 1x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
+        values: '_x65 3900x115'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+      - eval_time: 170m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a later run by hand fails too: the first still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-retry", owner_kind="CronJob", owner_name="update"}'
+        values: '_x20 1x160'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-retry"}'
+        values: '_x20 1200x160'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-retry", condition="true"}'
+        values: '_x20 1x160'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+
+  - name: 'only an earlier run worked: still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '_x20 1x160'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '_x20 1200x160'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '_x20 1x160'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
+        values: '_x10 600x170'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+
+  - name: 'a later run of another CronJob works: still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '1x180'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
+        values: '_x30 1800x150'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+
+  - name: 'a CronJob of the same name in another namespace works: still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '1x180'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="openbao", cronjob="update"}'
+        values: '_x30 1800x150'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning
+
+  - name: 'a hand run made before the failed one finishes after it: still alerts'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-29969580", owner_kind="CronJob", owner_name="update"}'
+        values: '_x20 1x160'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-29969580"}'
+        values: '_x20 1200x160'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="update-29969580", condition="true"}'
+        values: '_x25 1x155'
+      - series: 'kube_job_owner{namespace="sharadar", job_name="update-early", owner_kind="CronJob", owner_name="update"}'
+        values: '_x10 1x170'
+      - series: 'kube_job_created{namespace="sharadar", job_name="update-early"}'
+        values: '_x10 600x170'
+      - series: 'kube_job_status_completion_time{namespace="sharadar", job_name="update-early"}'
+        values: '_x30 1800x150'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="update"}'
+        values: '_x30 1800x150'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: update-29969580
+              severity: warning

@@ -82,7 +82,8 @@ KUBECTL="sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config" scr
 
 Logs and Grafana are copied and compared by hash, and the old volume stays until you run the command it prints last; until then its size is still promised.
 The script takes that old volume out of its backup group, because the weekly trim fails on a detached volume; its backups stay.
-The new volume's first backup is that night's, so `LonghornBackupMissing` can fire for the claim until then.
+The new volume's first backup is that night's.
+`LonghornBackupMissing` leaves a volume under 28 hours old out, so it fires only if there is still no backup when the volume is about 30 hours old.
 Traces start empty, and the old volume goes at once.
 The store is down for some minutes, and the log lines of those minutes are lost.
 Between the merge and the run, the logs and traces apps can read `Unknown` with the `ComparisonError` described below.

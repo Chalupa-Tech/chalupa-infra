@@ -334,7 +334,7 @@ spec:
             severity: critical
           annotations:
             summary: "Certificate {{ "{{" }} $labels.name {{ "}}" }} expires in < 7 days"
-            description: "Namespace {{ "{{" }} $labels.namespace {{ "}}" }}, cert {{ "{{" }} $labels.name {{ "}}" }}."
+            description: "Namespace {{ "{{" }} $labels.namespace {{ "}}" }}, cert {{ "{{" }} $labels.name {{ "}}" }}. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe certificate {{ "{{" }} $labels.name {{ "}}" }}` says why it was not renewed. A certificate that was never issued also shows here."
 
         - alert: SchwabAuthDown
           expr: absent(up{job="go-schwab-auth"}) == 1 or up{job="go-schwab-auth"} == 0 or avg_over_time(up{job="go-schwab-auth"}[10m]) < 0.5
@@ -506,7 +506,7 @@ spec:
             severity: warning
           annotations:
             summary: "Certificate {{ "{{" }} $labels.name {{ "}}" }} expires in < 30 days"
-            description: "Namespace {{ "{{" }} $labels.namespace {{ "}}" }}, cert {{ "{{" }} $labels.name {{ "}}" }}."
+            description: "Namespace {{ "{{" }} $labels.namespace {{ "}}" }}, cert {{ "{{" }} $labels.name {{ "}}" }}. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe certificate {{ "{{" }} $labels.name {{ "}}" }}` says why it was not renewed. A certificate that was never issued also shows here."
 
         # Refresh tokens typically last days to weeks. 24h ahead of expiry
         # is a pre-emptive warning (human re-auth will be needed), not a
@@ -1576,6 +1576,135 @@ spec:
             summary: "There is an order go-notify could not tell you about"
             description: "An order on the account was seen about 5 minutes ago and its message is not confirmed as sent: look at the account at Schwab. go-notify keeps trying. Its log says why under 'orders not all told': 'sending' with status 404 or 401 means the channel's webhook is gone (OpenBao, schwab-ddowell/discord, then restart the subscriber); 'recording what was told' means the message went out and NATS refused the record, so it is repeated."
 
+    # ── Rules that cannot fire (alert-triage phase-30) ───────────────
+    # A rule that reads a metric with no series is quiet for ever: three of
+    # these did, and were found by an audit. AlertRuleHasNoSeries tells each
+    # listed metric that has had none for 3 days. It looks only at the current
+    # samples, every 5m, and vmalert keeps the 3 days across restarts.
+    # scripts/ci-tests/alert-series-test.py fails when a rule reads a metric
+    # that is neither listed here nor excused there with its reason.
+    #
+    # When it fires: find the rules that read the metric, then what should
+    # export it: a scrape that is missing or whose keep list drops it, a
+    # renamed metric, or a service that no longer runs. A metric that only
+    # appears after an event belongs in that file's EXCUSED. The message is
+    # kept short because all of these share one Discord message.
+    - name: rules-without-series
+      interval: 5m
+      rules:
+        {{- $watched := list
+              "alertmanager_notifications_failed_total"
+              "argocd_app_info"
+              "certmanager_certificate_expiration_timestamp_seconds"
+              "cnpg_collector_last_available_backup_timestamp"
+              "cnpg_collector_pg_wal_archive_status"
+              "cnpg_collector_sync_replicas"
+              "cnpg_forward_log_month_first_open"
+              "cnpg_forward_log_month_model_entries"
+              "cnpg_forward_log_month_month_start"
+              "cnpg_forward_log_month_period_number"
+              "cnpg_pg_replication_in_recovery"
+              "cnpg_pg_replication_lag"
+              "cnpg_pg_replication_slots_pg_wal_lsn_diff"
+              "cnpg_pg_replication_streaming_replicas"
+              "cnpg_replica_slot_lost"
+              "cnpg_sync_commit_wait_oldest_seconds"
+              "container_memory_working_set_bytes"
+              "eventfeed_feature_up"
+              "eventfeed_last_success_timestamp_seconds"
+              "eventfeed_listing_runs_total"
+              "eventfeed_poller_interval_seconds"
+              "externalsecret_status_condition"
+              "go_notify_orders_told_through_timestamp_seconds"
+              "go_notify_orders_unsent"
+              "headline_tagger_lag_seconds"
+              "k3s_etcd_snapshot_save_s3_duration_seconds_count"
+              "kube_cronjob_created"
+              "kube_cronjob_next_schedule_time"
+              "kube_cronjob_spec_suspend"
+              "kube_cronjob_status_last_successful_time"
+              "kube_deployment_spec_replicas"
+              "kube_deployment_status_replicas_available"
+              "kube_job_created"
+              "kube_job_owner"
+              "kube_job_status_active"
+              "kube_job_status_completion_time"
+              "kube_job_status_failed"
+              "kube_job_status_start_time"
+              "kube_node_info"
+              "kube_node_status_condition"
+              "kube_persistentvolume_created"
+              "kube_persistentvolumeclaim_info"
+              "kube_persistentvolumeclaim_status_phase"
+              "kube_pod_container_resource_limits"
+              "kube_pod_container_status_restarts_total"
+              "kube_pod_created"
+              "kube_statefulset_replicas"
+              "kube_statefulset_status_current_revision"
+              "kube_statefulset_status_replicas_updated"
+              "kube_statefulset_status_update_revision"
+              "longhorn_backup_state"
+              "longhorn_cr_disk_allow_scheduling"
+              "longhorn_cr_disk_available_bytes"
+              "longhorn_cr_disk_maximum_bytes"
+              "longhorn_cr_disk_reserved_bytes"
+              "longhorn_cr_disk_scheduled_bytes"
+              "longhorn_cr_node_allow_scheduling"
+              "longhorn_node_storage_capacity_bytes"
+              "longhorn_volume_robustness"
+              "marketstore_event_last_collision_timestamp_seconds"
+              "marketstore_last_event_timestamp"
+              "marketstore_listing_last_complete_run_timestamp_seconds"
+              "marketstore_listing_runs_total"
+              "nats_consumer_ack_floor_stream_seq"
+              "nats_consumer_delivered_consumer_seq"
+              "nats_consumer_num_ack_pending"
+              "nats_consumer_num_pending"
+              "nats_consumer_num_waiting"
+              "nats_stream_limit_bytes"
+              "nats_stream_total_bytes"
+              "nats_varz_jetstream_config_max_storage"
+              "nats_varz_jetstream_stats_reserved_storage"
+              "natsconn_consume_errors_total"
+              "natsconn_messages_settled_total"
+              "node_cpu_seconds_total"
+              "node_filesystem_avail_bytes"
+              "node_filesystem_size_bytes"
+              "node_memory_MemAvailable_bytes"
+              "node_memory_MemTotal_bytes"
+              "node_network_route_info"
+              "node_uname_info"
+              "paper_held_fills"
+              "paper_order_rejects_total"
+              "paper_reconcile_last_divergence_timestamp_seconds"
+              "paper_reconcile_last_run_timestamp_seconds"
+              "process_start_time_seconds"
+              "rollout_info_replicas_available"
+              "rollout_info_replicas_desired"
+              "schwab_auth_token_expiry_timestamp_seconds"
+              "schwab_feed_last_poll_timestamp"
+              "telemetry_mesh_probe_total"
+              "up"
+              "vector_pod_log_lines_total"
+              "vl_rows_ingested_total"
+              "vm_persistentqueue_bytes_pending"
+              "wireguard_check_last_run_timestamp_seconds"
+              "wireguard_peer_endpoint_as_configured"
+              "wireguard_peer_last_handshake_timestamp_seconds"
+              "wireguard_peer_last_repair_timestamp_seconds"
+        }}
+        - alert: AlertRuleHasNoSeries
+          expr: |
+            {{- range $i, $metric := $watched }}
+            {{ if $i }}or {{ end }}label_replace(absent({{ $metric }}), "metric", "{{ $metric }}", "", "")
+            {{- end }}
+          for: 3d
+          labels:
+            severity: warning
+          annotations:
+            summary: "No series for {{ "{{" }} $labels.metric {{ "}}" }} in 3 days: a rule that reads it may not fire"
+            description: "What to check: rule AlertRuleHasNoSeries in alert-rules.yaml (chalupa-infra)."
+
     # alert-triage phase-28. Failures in three separate 10-minute spans. The
     # spans start on the clock's tens, so 70m is read to hold any three within
     # an hour. A message refused at every send (5m apart at most) makes that,
@@ -1611,6 +1740,20 @@ spec:
         # A one-off Job alerts nobody: it stays listed until its TTL, and
         # whoever started it reads its result.
         #
+        # A CronJob's failed run stops counting once a Job of the same CronJob
+        # has completed since it was made, on schedule or by hand
+        # (alert-triage phase-30: sharadar/update stayed up for hours after
+        # its rerun worked). It reads the CronJob's lastSuccessfulTime, which
+        # a run started with `create job --from` moves too, and which outlives
+        # the Job that moved it. While that Job exists, it does not count if it
+        # was made before the failed one (a hand run that finished late).
+        #
+        # A completion is all this reads, not that the later run redid the
+        # failed one's work: a day's Schwab fundamentals, or a day's vendor
+        # revisions in sharadar/update, stay lost. The failure's message has
+        # gone out by then (no `for`); clearing only takes it off what is
+        # firing.
+        #
         # kube_job_failed is the Job's Failed condition, so a Job that passed
         # on a retry says nothing. This replaces the stock KubeJobFailed
         # (values.yaml). Price load and forward log Jobs have rules of their
@@ -1641,12 +1784,73 @@ spec:
               or
               kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-(log|prices)-.+"}
             )
+            {{- $owner := `max by (namespace, job_name, owner_name) (kube_job_owner{owner_kind="CronJob"})` }}
+            {{- $made := printf "(max by (namespace, job_name) (kube_job_created) * on (namespace, job_name) group_left (owner_name) %s)" $owner }}
+            {{- $worked := `max by (namespace, owner_name) (label_replace(kube_cronjob_status_last_successful_time, "owner_name", "$1", "cronjob", "(.+)"))` }}
+            unless on (namespace, job_name) (
+              (
+                {{ $made }}
+                < on (namespace, owner_name) group_left ()
+                {{ $worked }}
+              )
+              unless on (namespace, job_name) (
+                {{ $made }}
+                > on (namespace, owner_name) group_left ()
+                max by (namespace, owner_name) (
+                  {{ $made }}
+                  and on (namespace, job_name) (
+                    (max by (namespace, job_name) (kube_job_status_completion_time) * on (namespace, job_name) group_left (owner_name) {{ $owner }})
+                    == on (namespace, owner_name) group_left ()
+                    {{ $worked }}
+                  )
+                )
+              )
+            )
           keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not sent again."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, or a Job of the same CronJob made after it completes, and is not sent again."
+
+        # A scheduled run that did not start, for every CronJob that is not
+        # suspended (alert-triage phase-30). kube_cronjob_next_schedule_time
+        # is the first slot after the last one the CronJob started, so it
+        # falls into the past when a slot is skipped, and stays there until a
+        # later slot starts a Job (one started by hand does not move it).
+        #
+        # Being in the past is not enough: it also lands there when a schedule
+        # is edited (sharadar/backup, 2026-12-23) or a suspended CronJob is
+        # resumed (go-schwab-feed-prices, 2026-12-18). So the slot must be the
+        # last future value seen in 3 days, with a suspension in between
+        # counted as 0, which no slot equals. The subquery step is 1m: at 5m
+        # a CronJob that runs every 5 minutes is never seen ahead of its slot.
+        #
+        # A run is 1 hour late before it is told, so a slot skipped and followed
+        # by one that starts within the hour is not: the CronJob has run. The label "due" is the first
+        # slot skipped (seconds since 1970). It stays there until a run
+        # starts, so a CronJob that stops starting is one message, not one a
+        # slot (alertmanager-config.yaml). It fires for up to 3 days.
+        #
+        # Not seen: after a resume or a schedule edit that left the next slot
+        # in the past, a skipped run stays quiet until one run has started.
+        - alert: CronJobNotStarted
+          expr: |
+            count_values by (namespace, cronjob) ("due",
+              (max by (namespace, cronjob) (kube_cronjob_next_schedule_time) < time() - 3600)
+              == on (namespace, cronjob)
+              last_over_time((
+                (max by (namespace, cronjob) (kube_cronjob_next_schedule_time) > time())
+                or
+                (max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 1) * 0
+              )[3d:1m])
+            )
+          keep_firing_for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.cronjob {{ "}}" }} did not start on schedule"
+            description: "The run due at {{ "{{" }} $labels.due | humanizeTimestamp {{ "}}" }} had not started an hour later. `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} describe cronjob {{ "{{" }} $labels.cronjob {{ "}}" }}` shows why: an earlier run still active, a startingDeadlineSeconds that passed, or a controller that was down. If the work is still wanted, start it with `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} create job --from=cronjob/{{ "{{" }} $labels.cronjob {{ "}}" }} <name>`, after checking the job's own rules on when it may run. This stays firing until that run or a later one starts on schedule, or for 3 days."
 
         # The stock rule (switched off in values.yaml) without the Jobs
         # started by hand: a session's one-off may run for a day on purpose.
@@ -1738,7 +1942,12 @@ spec:
         # fires 30h after the newest backup first showed Completed. The PVC list is here, not taken
         # from the recurring-job labels, so a PVC that lost its labels (a
         # StatefulSet claim recreated from its template) still alerts, and so
-        # does a volume that has never had a backup. longhorn_backup_state 3 is
+        # does a volume that has never had a backup. A volume made less than 28h
+        # ago is left out (alert-triage phase-30: three replaced volumes alerted
+        # until their first night), so with `for: 2h` a new one with no backup
+        # fires at 30h of age, as a stale one does. The volume's age, not the
+        # claim's: a claim recreated on an old volume (a rollback) earns no
+        # new grace. longhorn_backup_state 3 is
         # Completed (longhorn-manager v1.7.2 metrics_collector/backup_collector.go).
         # "Completed 28h ago" reads the last state in the 6h before that, so a
         # metrics gap 28h back (a vmsingle restart) does not make every backup
@@ -1770,6 +1979,8 @@ spec:
                 last_over_time(kube_persistentvolumeclaim_info{namespace="ranking-rig", persistentvolumeclaim=~"ranking-rig-data"}[6h]),
               "volume", "$1", "volumename", "(.+)"), "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")
             )
+            unless on (volume)
+            label_replace(time() - last_over_time(kube_persistentvolume_created[6h]) < 28 * 3600, "volume", "$1", "persistentvolume", "(.+)")
             unless on (volume)
             count by (volume) (
               longhorn_backup_state == 3
