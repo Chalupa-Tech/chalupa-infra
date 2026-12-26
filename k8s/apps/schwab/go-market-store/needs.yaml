@@ -14,3 +14,5 @@ migrations:
   - "045_k1_issuers"
   # The tables that market-store-edgar writes.
   - "047_statement_values"
+  # The tables that market-store-kalshi writes.
+  - "060_kalshi_books"
