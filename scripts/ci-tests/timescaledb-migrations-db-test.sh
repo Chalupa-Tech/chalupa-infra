@@ -770,6 +770,12 @@ if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then f
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM orders" 2>&1)"; then fail "rig_reader can read orders"; fi
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM listing_snapshots_latest" 2>&1)"; then fail "rig_reader can read a _latest view"; fi
 if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM finra_short_interest_latest" 2>&1)"; then fail "rig_reader can read FINRA's _latest view (058)"; fi
+# 058 itself: the whole table, by its own grant and not PUBLIC's, that the rig cannot pass on. The list above is satisfied by one column.
+finra_acl() { sql "SELECT coalesce(string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END || ' ' || a.privilege_type || ' ' || a.is_grantable, ',' ORDER BY 1), 'none')
+  FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.finra_short_interest'::regclass AND a.grantee IN (0, 'rig_reader'::regrole)"; }
+[ "$(finra_acl)" = "rig_reader SELECT false" ] || fail "058: the grants on finra_short_interest: $(finra_acl)"
+[ "$(sql "SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.finra_short_interest'::regclass AND attacl IS NOT NULL")" = 0 ] \
+  || fail "058: a column of finra_short_interest has a grant of its own"
 # A lost ledger re-runs 015 over compressed chunks.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"
