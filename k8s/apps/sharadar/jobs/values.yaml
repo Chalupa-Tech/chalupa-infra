@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `update` and `backup` (nightly) and
-# `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
+# moved here from k8s/apps/schwab/sharadar. Only `update`, `backup` and `recurring`
+# (daily), `daily` (Saturdays) and `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
@@ -134,7 +134,7 @@ daily:
   tag: v0.24.0
   checks: [daily]
   # Saturday 14:00 UTC (7:00 AM Mountain standard time): after the latest `update` can end (12:00),
-  # since the check refuses an unfinished pull, and before `recurring`.
+  # since the check refuses an unfinished pull. It starts before `recurring` and may run beside it.
   schedule: "0 14 * * 6"
   suspend: false
   deadline: 14400
