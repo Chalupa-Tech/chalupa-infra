@@ -39,6 +39,13 @@ feed:
   # The feed also checks, before each date, that market-store-finra carries metadata
   # chalupa.finra.stores listing short_volume (v0.22.0 declares it), and pulls nothing until it does.
   finraShortVolume: true
+  # The order books of the open Kalshi company markets, every 5 minutes (poller kalshi_books, go-event-feed v0.20.0 and
+  # later; market-data phase 44). True only while go-market-store is v0.31.0 or later: an older one stores no book, and
+  # the stream KALSHI (64 MiB) then fills in most of a day and the poller fails.
+  kalshiBooks: true
+  # Requests a second to Kalshi, all of the feed's pollers together. What runs beside the feed adds to it: on 2026-12-26
+  # 2 here and 2 from a test drew seven refusals (429) in five minutes, where 2 alone draws about one a week.
+  kalshiRatePerSec: 2
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
