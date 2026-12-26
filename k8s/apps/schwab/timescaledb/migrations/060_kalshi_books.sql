@@ -7,7 +7,8 @@
 --   kalshi_book_sweeps  one look at every open market, whether or not a book was saved; without it a gap in
 --                       the polling would read as "nothing changed"
 --
--- For the operator's own Kalshi trading and nothing else (Kalshi's terms), so no model's role reads them.
+-- For the operator's own Kalshi trading and nothing else (Kalshi's terms), so neither a model's role nor the
+-- main Grafana reads them.
 -- About 210,000 rows and 85 MB a day before compression (estimated from 7,950 books on 2026-12-26).
 -- IF NOT EXISTS, so the file can run again (the migration suite replays migrations after clearing the ledger).
 -- Deploy go-market-store's phase-44 release after this file and go-event-feed's KALSHI_BOOKS=true after that.
@@ -51,11 +52,14 @@ BEGIN
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
   END IF;
-  -- The store's insert needs this key for its ON CONFLICT.
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                  WHERE conrelid = 'public.kalshi_books'::regclass AND contype = 'p'
-                    AND pg_get_constraintdef(oid) = 'PRIMARY KEY (market_ticker, observed_at)') THEN
-    RAISE EXCEPTION 'kalshi_books is there without the primary key (market_ticker, observed_at)';
+  -- The store's inserts need these keys for their ON CONFLICT.
+  SELECT string_agg(k.tbl || ' without ' || k.def, ', ') INTO bad
+    FROM (VALUES ('public.kalshi_books', 'PRIMARY KEY (market_ticker, observed_at)'),
+                 ('public.kalshi_book_sweeps', 'PRIMARY KEY (sweep_id)')) k(tbl, def)
+   WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c
+                      WHERE c.conrelid = k.tbl::regclass AND c.contype = 'p' AND pg_get_constraintdef(c.oid) = k.def);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'a table is there without its key: %', bad;
   END IF;
 END $$;
 
@@ -111,10 +115,11 @@ DROP FUNCTION migrations.add_policy_060(regclass);
 
 -- 020's default privileges give the store every write and grafana SELECT; the store only appends.
 REVOKE UPDATE, DELETE ON public.kalshi_books, public.kalshi_book_sweeps FROM marketstore;
+REVOKE ALL ON public.kalshi_books, public.kalshi_book_sweeps FROM grafana;
 
 COMMENT ON TABLE public.kalshi_books IS
 'Used for: judging the operator''s own Kalshi trades (what depth was there); no reader yet, and no other use is allowed by Kalshi''s terms.
-One order book of one open Kalshi company market, looked at every 5 minutes and saved when a best price moved, else hourly if anything in it changed. Append-only. Between two rows of a market its best prices did not move at any whole sweep (kalshi_book_sweeps); its deeper levels may have.';
+One order book of one open Kalshi company market, looked at every 5 minutes and saved when a best price moved, else hourly if anything in it changed. Append-only. Between two rows of a market its best prices did not move at any whole look (kalshi_book_sweeps) whose books all arrived: count the rows of its sweep_id against saved. Its deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old.';
 COMMENT ON COLUMN public.kalshi_books.market_ticker IS 'Kalshi''s market ticker (KXNVDAEPS-26Q4-1.25); the events table has its prices under the same ticker';
 COMMENT ON COLUMN public.kalshi_books.observed_at IS 'when go-event-feed received the book from Kalshi';
 COMMENT ON COLUMN public.kalshi_books.sweep_id IS 'the look it was read in (kalshi_book_sweeps)';
@@ -124,12 +129,12 @@ COMMENT ON COLUMN public.kalshi_books.no_dollars IS 'bids for no, in the same fo
 COMMENT ON COLUMN public.kalshi_books.received_at IS 'when go-market-store handled the message';
 COMMENT ON TABLE public.kalshi_book_sweeps IS
 'Used for: knowing whether a quiet stretch in kalshi_books was quiet or not looked at.
-One look at the books of every open Kalshi company market, about every 5 minutes. Append-only. No row for a time means nobody looked.';
+One look at the books of every open Kalshi company market, about every 5 minutes. Append-only. The counts are what go-event-feed sent, not what was stored. No row for a time means it is not known whether anybody looked.';
 COMMENT ON COLUMN public.kalshi_book_sweeps.sweep_id IS 'the look''s id';
 COMMENT ON COLUMN public.kalshi_book_sweeps.started_at IS 'when its first request was sent';
 COMMENT ON COLUMN public.kalshi_book_sweeps.ended_at IS 'when its last answer was handled';
 COMMENT ON COLUMN public.kalshi_book_sweeps.asked IS 'markets asked for';
 COMMENT ON COLUMN public.kalshi_book_sweeps.returned IS 'markets whose book came back';
-COMMENT ON COLUMN public.kalshi_book_sweeps.saved IS 'books saved from it';
+COMMENT ON COLUMN public.kalshi_book_sweeps.saved IS 'books go-event-feed sent from it; kalshi_books holds as many rows of this sweep_id unless one was refused';
 COMMENT ON COLUMN public.kalshi_book_sweeps.whole IS 'every open market we knew of was asked for and came back, and the list of open markets was itself whole';
 COMMENT ON COLUMN public.kalshi_book_sweeps.received_at IS 'when go-market-store handled the message';

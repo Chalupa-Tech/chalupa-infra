@@ -7,8 +7,8 @@ status: proposed
 domain: market-data
 description:
   purpose: "One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at"
-  usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): no model's role may read it."
-  limitations: "No row for a time means nobody looked. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
+  usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it."
+  limitations: "No row for a time means it is not known whether anybody looked. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -26,7 +26,7 @@ schema:
       - { name: ended_at, physicalType: timestamptz, required: true, description: "when its last answer was handled" }
       - { name: asked, physicalType: int4, required: true, description: "markets asked for" }
       - { name: returned, physicalType: int4, required: true, description: "markets whose book came back" }
-      - { name: saved, physicalType: int4, required: true, description: "books saved from it" }
+      - { name: saved, physicalType: int4, required: true, description: "books go-event-feed sent from it; kalshi_books holds as many rows of this sweep_id unless one was refused" }
       - { name: whole, physicalType: bool, required: true, description: "every open market we knew of was asked for and came back, and the list of open markets was itself whole" }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when go-market-store handled the message" }
 slaProperties:

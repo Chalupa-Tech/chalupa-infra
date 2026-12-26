@@ -1631,6 +1631,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|ranking|head|record)_v:' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v|record_v)|monthly_report_v):' | paste -sd ' ' -)"
+# 060 takes the Kalshi book tables away from the main grafana.
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -3715,7 +3717,7 @@ for write in "UPDATE kalshi_books SET reason = 'hourly'" "DELETE FROM kalshi_boo
   if out="$(st060 "$write" 2>&1)"; then fail "060: the store may run: $write"; fi
   grep -q 'permission denied' <<<"$out" || fail "060: $write failed for another reason: $out"
 done
-for role in rig_reader pricereader; do
+for role in rig_reader pricereader grafana; do
   [ "$(sql "SELECT has_table_privilege('$role', 'kalshi_books', 'SELECT') OR has_table_privilege('$role', 'kalshi_book_sweeps', 'SELECT')")" = f ] || fail "060: $role reads Kalshi's books"
 done
 [ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid IN ('public.kalshi_books'::regclass, 'public.kalshi_book_sweeps'::regclass)
@@ -3723,6 +3725,11 @@ done
 sql "DELETE FROM migrations.schema_migrations WHERE name = '060_kalshi_books.sql'"
 out="$(migrate 2>&1)" || fail "060 re-run over a compressed chunk: $out"
 [ "$(sql "SELECT count(*) FROM kalshi_books")" = 1 ] || fail "060 re-run changed the rows"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '060_kalshi_books.sql'; ALTER TABLE kalshi_book_sweeps DROP CONSTRAINT kalshi_book_sweeps_pkey"
+if out="$(migrate 2>&1)"; then fail "060: adopted a sweeps table without its key"; fi
+grep -q 'kalshi_book_sweeps without PRIMARY KEY' <<<"$out" || fail "060: refused a sweeps table without its key for another reason: $out"
+sql "ALTER TABLE kalshi_book_sweeps ADD PRIMARY KEY (sweep_id)"
+out="$(migrate 2>&1)" || fail "060 run again with the key back: $out"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

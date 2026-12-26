@@ -489,6 +489,7 @@ Not checked, because the value was not read, or is an estimate or provisional:
 
 Retention, compression and refresh the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs, and live jobs neither declares; intervals compared as PostgreSQL holds them, a month never as a number of days.
 
+- public.kalshi_books: compression compress_after 3 days declared in `data-contracts/schema-catalog.json`, no live job
 - public.paper_cash: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_equity: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_positions: a live compression job (compress_after 7 days), and the repository's SQL declares none
@@ -2493,8 +2494,8 @@ Limitations: Created by migration 043_instrument_snapshots.sql. snapshot_date is
 <a id="timescaledb-market-public-kalshi-book-sweeps"></a>`timescaledb.market.public.kalshi_book_sweeps` · `data-contracts/timescaledb/kalshi_book_sweeps.yaml` · proposed
 
 One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at
-Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): no model's role may read it.
-Limitations: No row for a time means nobody looked. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql.
+Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it.
+Limitations: No row for a time means it is not known whether anybody looked. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2529,8 +2530,8 @@ Limitations: No row for a time means nobody looked. whole says every open market
 <a id="timescaledb-market-public-kalshi-books"></a>`timescaledb.market.public.kalshi_books` · `data-contracts/timescaledb/kalshi_books.yaml` · proposed
 
 Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later
-Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): no model's role may read it.
-Limitations: Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: between two rows the best prices did not move at any whole look (kalshi_book_sweeps), but deeper levels may have. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql.
+Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it.
+Limitations: Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: between two rows the best prices did not move at any whole look (kalshi_book_sweeps) whose books all arrived (count the rows of its sweep_id against saved), but deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2544,7 +2545,7 @@ Limitations: Looked at every 5 minutes, saved when a best price moved, else hour
 | Clock | event: observed_at, when go-event-feed received the book; Kalshi sends no time, receipt: received_at, when go-market-store handled the message |
 | Policy | retention: (declared: none (migrations/060_kalshi_books.sql), live: not deployed yet), compression: after 3 days, by market_ticker |
 | Aging | tier: hot, until: 3 days; tier: compressed, until: forever; tier: deleted, after: never |
-| Quality | completeness: every open market of every followed series, as kalshi_book_sweeps counts them, timeliness: EventFeedPollerStale for poller kalshi_books, uniqueness: the primary key; a message delivered twice adds nothing, validity: a message with a bad level, ticker or time is terminated whole |
+| Quality | completeness: every open market of every followed series, as go-event-feed counts them in kalshi_book_sweeps; a refused message leaves fewer rows of a sweep_id than saved, timeliness: EventFeedPollerStale for poller kalshi_books, uniqueness: the primary key; a message delivered twice adds nothing, validity: a message with a bad level, ticker or time is terminated whole |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: the newest kalshi_book_sweeps row; marketstore_kalshi_messages_skipped_total{reason}, alert: EventFeedPollerStale; NatsConsumerTerminatedMessage |
 | Alerts | EventFeedPollerStale (alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml) |

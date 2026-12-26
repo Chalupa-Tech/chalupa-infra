@@ -7,8 +7,8 @@ status: proposed
 domain: market-data
 description:
   purpose: "Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later"
-  usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): no model's role may read it."
-  limitations: "Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: between two rows the best prices did not move at any whole look (kalshi_book_sweeps), but deeper levels may have. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql."
+  usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it."
+  limitations: "Looked at every 5 minutes, saved when a best price moved, else hourly if anything in the book changed: between two rows the best prices did not move at any whole look (kalshi_book_sweeps) whose books all arrived (count the rows of its sweep_id against saved), but deeper levels may have. A book with no bids can mean the market has closed: Kalshi then sends an empty book, and the list of open markets is up to an hour old. A restart of go-event-feed saves every open book once (reason first). Created by migration 060_kalshi_books.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "3 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every open market of every followed series, as kalshi_book_sweeps counts them", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "a message with a bad level, ticker or time is terminated whole" }
+    value: { completeness: "every open market of every followed series, as go-event-feed counts them in kalshi_book_sweeps; a refused message leaves fewer rows of a sweep_id than saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "a message with a bad level, ticker or time is terminated whole" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
