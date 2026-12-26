@@ -4,6 +4,8 @@ section 9): weekly, and after the migrations of each sync. files/restricted-gran
 the market chart's checks/, which CI keeps identical. It reads rights, never a row, in a READ ONLY
 transaction. A problem found fails the Job, as a check that could not run does: its log names the
 roles, and CronJobFailed is how anyone hears of it.
+The real database only: the scratch one (scripts/sharadar/ops.py) holds no login's data to guard.
+The ConfigMap is named by its content, so a run never mixes an older file with a newer one.
 To run it now: kubectl -n sharadar create job --from=cronjob/grants-check grants-check-1
 */}}
 {{- define "sharadar-db.grantsPod" -}}
@@ -18,15 +20,15 @@ securityContext:
     type: RuntimeDefault
 containers:
   - name: grants-check
-    image: {{ .Values.image.name }}
+    image: {{ .root.Values.image.name }}
     command: ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
     env:
       - name: PGHOST
-        value: {{ .Values.name }}-rw
+        value: {{ .root.Values.name }}-rw
       - name: PGDATABASE
-        value: {{ .Values.database | quote }}
+        value: {{ .root.Values.database | quote }}
       - name: EXPECT_DB
-        value: {{ .Values.database | quote }}
+        value: {{ .root.Values.database | quote }}
       - name: PGUSER
         value: postgres
       - name: PGSSLMODE
@@ -34,7 +36,7 @@ containers:
       - name: PGPASSWORD
         valueFrom:
           secretKeyRef:
-            name: {{ .Values.name }}-superuser
+            name: {{ .root.Values.name }}-superuser
             key: password
     securityContext:
       allowPrivilegeEscalation: false
@@ -55,15 +57,23 @@ containers:
 volumes:
   - name: check
     configMap:
-      name: {{ .Values.name }}-grants-check
+      name: {{ .cm }}
   - name: tmp
     emptyDir:
       sizeLimit: 16Mi
 {{- end }}
+{{- if eq .Values.name "sharadar-db" }}
+{{- $decl := .Files.Get "restricted-schemas.yaml" }}
+{{- if not (fromYaml $decl).restricted_sets }}
+{{- fail "restricted-schemas.yaml declares no set: the grants check would watch nothing" }}
+{{- end }}
+{{- $files := printf "%s%s%s" (.Files.Get "files/restricted-grants.sh") (.Files.Get "files/restricted-grants.sql") $decl }}
+{{- $cm := printf "%s-grants-check-%s" .Values.name (sha256sum $files | trunc 10) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Values.name }}-grants-check
+  name: {{ $cm }}
+immutable: true
 data:
   restricted-grants.sh: |
 {{ .Files.Get "files/restricted-grants.sh" | indent 4 }}
@@ -93,7 +103,7 @@ spec:
           labels:
             app.kubernetes.io/name: {{ .Values.name }}-grants-check
         spec:
-          {{- include "sharadar-db.grantsPod" . | nindent 10 }}
+          {{- include "sharadar-db.grantsPod" (dict "root" . "cm" $cm) | nindent 10 }}
 {{- if not .Values.grants.suspend }}
 ---
 # After the migration Job (wave 0 of PostSync), so it reads what that sync left.
@@ -113,5 +123,6 @@ spec:
       labels:
         app.kubernetes.io/name: {{ .Values.name }}-grants-check
     spec:
-      {{- include "sharadar-db.grantsPod" . | nindent 6 }}
+      {{- include "sharadar-db.grantsPod" (dict "root" . "cm" $cm) | nindent 6 }}
+{{- end }}
 {{- end }}

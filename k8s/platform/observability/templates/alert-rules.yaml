@@ -9,7 +9,7 @@ or
 or
 kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-[0-9]+"}
 or
-kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|canary-seed"}
+kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|sharadar-db-grants-after-migrate|canary-seed"}
 or
 kube_job_owner{owner_kind="",namespace="observability",job_name=~"grafana-private-org-schwab-ddowell|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint"}
 or

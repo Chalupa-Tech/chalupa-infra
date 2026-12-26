@@ -70,13 +70,18 @@ job, = [d for d in docs if d["kind"] == "Job"]
 # The grants check: what its pod mounts and runs, written out to run below.
 import json
 os.mkdir(f"{out}/grants")
-for name, text in cms["sharadar-db-grants-check"].items():
+gname, = [n for n in cms if n.startswith("sharadar-db-grants-check-")]
+for name, text in cms[gname].items():
     open(f"{out}/grants/{name}", "w").write(text)
-assert json.loads(cms["sharadar-db-grants-check"]["restricted-schemas.json"]) \
+assert json.loads(cms[gname]["restricted-schemas.json"]) \
     == yaml.safe_load(open(chart + "/restricted-schemas.yaml")), "Helm altered the declaration"
 cron, = [d for d in docs if d["kind"] == "CronJob"]
 gpod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 gc, = gpod["containers"]
+assert {m["name"]: m["mountPath"] for m in gc["volumeMounts"]} == {"check": "/check", "tmp": "/tmp"}
+assert gpod["volumes"][0] == {"name": "check", "configMap": {"name": gname}}, "the pod does not mount this version of the files"
+pw, = [e for e in gc["env"] if e["name"] == "PGPASSWORD"]
+assert pw["valueFrom"]["secretKeyRef"] == {"name": "sharadar-db-superuser", "key": "password"}
 assert gc["command"] == ["bash", "/check/restricted-grants.sh", "/check/restricted-schemas.json"]
 genv = {e["name"]: e.get("value") for e in gc["env"]}
 assert genv["PGDATABASE"] == genv["EXPECT_DB"] == "sharadar" and genv["PGHOST"] == "sharadar-db-rw"
@@ -297,4 +302,11 @@ if out="$(incluster)"; then fail "the Job's check missed an undeclared reader"; 
 grep -q "st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
 sql "REVOKE SELECT ON sharadar_findings.check_findings FROM st_outsider; REVOKE USAGE ON SCHEMA sharadar_findings FROM st_outsider"
 out="$(incluster)" || fail "the Job's check: $out"
+# It runs as the superuser, so its transaction must be one that cannot write.
+printf '#!/bin/sh\ncat >%s\necho "restricted-grants-complete | %s | "\n' "$work/sent.sql" "$db" >"$work/bin/record"
+chmod +x "$work/bin/record"
+out="$(PSQL="$work/bin/record" incluster)" || fail "the recorded run: $out"
+[ "$(head -n 1 "$work/sent.sql")" = "BEGIN READ ONLY;" ] && [ "$(tail -n 1 "$work/sent.sql")" = "ROLLBACK;" ] \
+  || fail "the check is not run read-only and rolled back"
+if out="$(PSQL=false incluster)"; then fail "the Job's check passed without a database"; fi
 echo "sharadar db: ok"
