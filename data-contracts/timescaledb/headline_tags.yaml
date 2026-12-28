@@ -38,6 +38,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the events table's headlines and view headline_tagger_names at tagging time; the name used is kept in company_name
+  - property: replay
+    value: "window 7d (stream EVENTS, read again by the headline tagger; a tag already there is not written again)"
   - property: producer
     value: go-event-feed cmd/headline-tagger
   - property: transport

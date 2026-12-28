@@ -23,6 +23,7 @@ slaProperties:
   - { property: retention, value: unlimited }
 customProperties:
   - { property: replaceability, value: irreplaceable }
+  - { property: replay, value: 'window 48h (stream X)' }
   - { property: producer, value: svc }
   - { property: transport, value: direct }
   - { property: readers, value: none }
@@ -67,6 +68,10 @@ func TestValidateCatches(t *testing.T) {
 		"missing label":       {"  - { property: backup, value: none }\n", "", "missing label backup"},
 		"empty label":         {"{ property: producer, value: svc }", "{ property: producer, value: '' }", "missing label producer"},
 		"bad replaceability":  {"value: irreplaceable }", "value: precious }", "replaceability"},
+		"no replay":           {"  - { property: replay, value: 'window 48h (stream X)' }\n", "", "missing label replay"},
+		"replay without why":  {"'window 48h (stream X)'", "none", "replay"},
+		"replay no window":    {"'window 48h (stream X)'", "'window (stream X)'", "replay"},
+		"replay on a volume":  {"kind: hypertable, target: public.t, timeColumn: time", "kind: pvc, target: ns/v", "only for a table"},
 		"flat loss signal":    {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
 		"unknown kind":        {"kind: hypertable,", "kind: lake,", "measure kind"},
 		"target not schema":   {"target: public.t,", "target: public.u,", "not a schema physicalName"},

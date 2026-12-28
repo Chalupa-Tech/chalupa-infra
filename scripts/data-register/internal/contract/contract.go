@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -16,11 +17,21 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
 )
 
-// Labels every contract must carry, in report order.
+// Labels every contract must carry, in report order; replay only where
+// needsReplay says so.
 var Labels = []string{
-	"replaceability", "producer", "transport", "readers", "clock", "policy",
+	"replaceability", "replay", "producer", "transport", "readers", "clock", "policy",
 	"aging", "quality", "backup", "lossSignal", "alerts", "sensitivity", "measure",
 }
+
+// needsReplay: the measure kinds that are a table, view or stream, whose rows
+// a recovery could try to get back from NATS.
+var needsReplay = map[string]bool{
+	"hypertable": true, "table": true, "cagg": true, "view": true, "nats-stream": true,
+}
+
+// replayForm: `none`, `full` or `window <N>h|d`, then the reason in brackets.
+var replayForm = regexp.MustCompile(`^(none|full|window [1-9][0-9]*[hd]) \(.*\S.*\)$`)
 
 // MeasureKinds the collector knows how to read.
 var MeasureKinds = map[string]bool{
@@ -278,6 +289,12 @@ func Validate(c *Contract) []string {
 	}
 	for _, l := range Labels {
 		v, ok := c.Label(l)
+		if l == "replay" && !needsReplay[c.Measure().Kind] {
+			if ok {
+				add("label replay is only for a table, view or stream")
+			}
+			continue
+		}
 		if !ok || Empty(v) {
 			add("missing label %s", l)
 		}
@@ -294,6 +311,21 @@ func Validate(c *Contract) []string {
 		for _, x := range vals {
 			if s, _ := x.(string); !validReplaceability(s) {
 				add("replaceability %q is not one of %v", Text(x), replaceabilityValues)
+			}
+		}
+	}
+	if v, ok := c.Label("replay"); ok && needsReplay[c.Measure().Kind] {
+		// One value, or a map of part -> value, as replaceability.
+		vals := []any{v}
+		if m, isMap := v.(map[string]any); isMap {
+			vals = vals[:0]
+			for _, x := range m {
+				vals = append(vals, x)
+			}
+		}
+		for _, x := range vals {
+			if s, _ := x.(string); !replayForm.MatchString(s) {
+				add("replay %q is not `none (why)`, `full (why)` or `window <N>h|d (why)`", Text(x))
 			}
 		}
 	}

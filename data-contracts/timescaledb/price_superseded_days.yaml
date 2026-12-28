@@ -32,6 +32,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # computed again from price_daily by the job, with the newer fetch's fingerprint
+  - property: replay
+    value: "none (computed inside the database: it follows price_daily and price_fetches, through the job price_fingerprints_fill)"
   - property: producer
     value: the TimescaleDB job price_fingerprints_fill, every 5 minutes, through price_fingerprint_store (migrations/049_price_fingerprints.sql)
   - property: transport

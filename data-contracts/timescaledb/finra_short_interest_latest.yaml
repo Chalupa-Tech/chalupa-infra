@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from finra_short_interest (migrations/013_finra_short_interest.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows finra_short_interest)"
   - property: producer
     value: none # a view over finra_short_interest
   - property: transport

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_rule_ids
 name: security_rule_ids
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The rule's securities after the last list that can no longer change, 31 days ago."
@@ -34,6 +34,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the listing runs (listing_snapshots, security_id_runs): point_security_ids() makes it again
+  - property: replay
+    value: "none (made inside the database by an hourly job: no stream carries it)"
   - property: producer
     value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
   - property: transport
@@ -45,7 +47,7 @@ customProperties:
     value: { event: "the listing date, by its number in security_rule_lists", receipt: "none: security_rule_runs says when a list was read" }
   - property: policy
     value:
-      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

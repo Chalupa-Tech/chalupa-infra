@@ -38,6 +38,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # both sides change; a past week's comparison cannot be made again
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: CronJobs reconcile (py-ranking-rig scripts/sharadar_reconcile/reconcile.py), recurring and daily (scripts/sharadar_checks/recurring.py) in namespace sharadar (k8s/apps/sharadar/jobs), as sharadar_compare
   - property: transport

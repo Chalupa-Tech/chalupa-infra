@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from price_fetches (migrations/015_price_history.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows price_fetches)"
   - property: producer
     value: none # a view
   - property: transport

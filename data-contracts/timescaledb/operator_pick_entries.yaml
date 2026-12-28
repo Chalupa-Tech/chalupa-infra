@@ -30,6 +30,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the account history, while it is kept
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: none yet # market-data phase 26's job, as pick_recorder
   - property: transport

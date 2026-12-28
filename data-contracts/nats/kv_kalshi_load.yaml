@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # losing it only makes a load ask again; the store drops the rows it holds unchanged
+  - property: replay
+    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
   - property: producer
     value: "go-event-feed kalshi-history, KalshiLoadState (internal/publisher/kalshiload.go)"
   - property: transport

@@ -31,6 +31,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "derived" # rebuild-projections rebuilds paper_cash from paper_fills and books.yaml starting cash; cmd/rebuild-projections/main.go:3, :20
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321-351; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35)"
   - property: transport

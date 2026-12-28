@@ -37,6 +37,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: refetchable-until FINRA's rolling window ends # the partitions list ran from 2017-12-29 to 2026-11-13 when read (session 371); FINRA says the catalogue holds five rolling years, so older dates may leave the source; received_at itself cannot be re-fetched
+  - property: replay
+    value: "none (stream FINRA is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.InsertFinraRow (internal/store/finra.go) from FinraConsumer.Handle (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_interest (internal/pollers/finra.go)
   - property: transport

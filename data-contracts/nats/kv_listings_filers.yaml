@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # read again from SEC's submissions
+  - property: replay
+    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
   - property: producer
     value: go-event-feed, ListingsState.PutFiler (internal/publisher/listings.go), from the listing snapshot (internal/pollers/listing_filers.go)
   - property: transport

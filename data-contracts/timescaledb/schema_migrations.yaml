@@ -30,6 +30,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: operational # rebuildable only by re-running the migrations, whose baseline-if checks differ by file (docs/timescaledb-migrations.md)
+  - property: replay
+    value: "none (written by the migration Job: no stream carries it)"
   - property: producer
     value: timescaledb-migrate Job (ArgoCD PostSync), k8s/apps/schwab/timescaledb/files/migrate.sh, which creates the schema and table and inserts one row per applied file
   - property: transport

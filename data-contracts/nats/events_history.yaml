@@ -49,6 +49,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store, and a load can be applied again (the store drops rows it already holds unchanged)
+  - property: replay
+    value: "none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-event-feed filings-history Job (cmd/filings-history, k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml, applied by hand and not part of the chart); it declares the stream with CreateStream when absent (internal/publisher/history.go)
   - property: transport

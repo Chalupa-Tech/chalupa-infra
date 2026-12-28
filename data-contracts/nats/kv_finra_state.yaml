@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # rebuilt by pulling every date again
+  - property: replay
+    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
   - property: producer
     value: go-event-feed, FinraState.MarkComplete (internal/publisher/finra.go)
   - property: transport

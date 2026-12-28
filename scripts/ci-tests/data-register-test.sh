@@ -82,6 +82,10 @@ echo '{}' >"$copy/data-contracts/measured.json"
 probe "an empty measured.json" "has no streams or no relations"
 
 keep "$copy/data-contracts/nats/events.yaml"
+sed -i.bak 's/- property: replay$/- property: replayy/' "$copy/data-contracts/nats/events.yaml" && rm -f "$copy/data-contracts/nats/events.yaml.bak"
+probe "a stream contract without a replay statement" "missing label replay"
+
+keep "$copy/data-contracts/nats/events.yaml"
 rm "$copy/data-contracts/nats/events.yaml"
 probe "stream EVENTS uncovered" "no contract: stream EVENTS"
 

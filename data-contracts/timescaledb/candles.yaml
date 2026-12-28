@@ -40,6 +40,12 @@ customProperties:
       source-schwab-30m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
       source-schwab-5m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
       source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote
+  - property: replay
+    value:
+      source-schwab-1d: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
+      source-schwab-30m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
+      source-schwab-5m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
+      source-quote-5m-1h-1d: "none (computed inside the database: it follows quotes, through the merge jobs)"
   - property: producer
     value:
       - go-market-store, Store.UpsertCandles (internal/store/store.go:28), for market.history events, which go-schwab-feed publishes from its live history polls and from the nightly backfill

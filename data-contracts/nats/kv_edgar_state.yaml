@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # statement_fetch_counts holds the same
+  - property: replay
+    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
   - property: producer
     value: "go-event-feed statements-history, RecordStatements (internal/publisher/history.go)"
   - property: transport

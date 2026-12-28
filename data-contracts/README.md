@@ -42,6 +42,7 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 | Label | What it holds |
 |---|---|
 | `replaceability` | `irreplaceable`, `refetchable-until <date or window>`, `derived`, `operational` (metrics, logs, traces) or `buffer` (a stream that holds data only until its consumer stores it); this is the label that should drive retention. A map of part to value when parts differ |
+| `replay` | tables, views and streams only: what NATS alone would put back if the rows or messages were lost: `none`, `window <N>h` or `window <N>d`, or `full`, each followed by why in brackets. A map of part to value when parts differ (see below) |
 | `producer` | the service and function that writes it |
 | `transport` | how it reaches the store: stream and subjects, durable, or `direct` |
 | `readers` | every reader with file, or `none` written out |
@@ -55,6 +56,11 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 | `sensitivity` | `public market data`, `licensed market data` (some or all of it may not be passed on or put to another use), `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
 | `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts"; a stream limit is claimed as a size or duration, or `unlimited` for no limit (`stream.config.maxAge`, `stream.config.maxBytes`); a claim about one consumer contradicts only when the stream's consumer list was read whole (every copy of the stream was read, each copy's own `consumer_count` equals the consumers it lists, and every copy lists the same consumers) and the consumer is not in it; a consumer row beside a list not read whole is unchecked |
+
+`replay` means reading again what a stream still holds, through the writer as it is; a producer publishing again is not a replay.
+A work-queue stream deletes a message once it is acknowledged, so it and every table fed only by it say `none`.
+A view or a table computed inside the database says `none` and names what it follows.
+A replayed row can differ from the lost one in an id or a receipt time the database or the consumer stamps.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

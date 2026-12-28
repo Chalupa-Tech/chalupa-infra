@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_id_pointers
 name: security_id_pointers
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Which security a published id means from a day on, so that a renamed stock keeps its id though the id it was first given is never changed."
@@ -37,6 +37,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # when each join was made and withdrawn; a second run would give the joins and not the times
+  - property: replay
+    value: "none (made inside the database by an hourly job: no stream carries it)"
   - property: producer
     value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
   - property: transport
@@ -49,7 +51,7 @@ customProperties:
     value: { event: "from_day", receipt: "recorded_at" }
   - property: policy
     value:
-      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

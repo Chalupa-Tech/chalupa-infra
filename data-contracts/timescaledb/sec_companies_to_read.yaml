@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.sec_companies_to_read
 name: sec_companies_to_read
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The companies whose SEC record can still say that a new share without a company number is an old one renamed."
@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the tables it reads)"
   - property: producer
     value: "none: a view"
   - property: transport
@@ -36,7 +38,7 @@ customProperties:
     value: { event: "read_until", receipt: "last_read_at" }
   - property: policy
     value:
-      retention: { declared: none, live: "not deployed yet" }
+      retention: { declared: none, live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]

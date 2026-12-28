@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_id_joins
 name: security_id_joins
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Every pointer as a person reads it: both tickers, both names, both company numbers and the SEC's page of the company."
@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the tables it reads)"
   - property: producer
     value: "none: a view"
   - property: transport
@@ -36,7 +38,7 @@ customProperties:
     value: { event: "from_day, inherited", receipt: "recorded_at, inherited" }
   - property: policy
     value:
-      retention: { declared: none, live: "not deployed yet" }
+      retention: { declared: none, live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]

@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: operational # lost, the last 7 days are listed again and nothing else is missing
+  - property: replay
+    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
   - property: producer
     value: "go-notify subscriber, OrderWatcher.save (internal/nats/orders.go)"
   - property: transport

@@ -348,7 +348,10 @@ func Render(in Input) string {
 			if l == "measure" {
 				continue
 			}
-			v, _ := c.Label(l)
+			v, ok := c.Label(l)
+			if l == "replay" && !ok {
+				continue
+			}
 			r.w("| %s | %s |\n", labelNames[l], r.claimed(contract.Text(v)))
 		}
 		r.w("| Retention | %s |\n", r.claimed(c.Retention()))
@@ -684,7 +687,7 @@ func rel(c *contract.Contract) string {
 }
 
 var labelNames = map[string]string{
-	"replaceability": "Replaceability", "producer": "Producer", "transport": "Transport",
+	"replaceability": "Replaceability", "replay": "Replay from NATS", "producer": "Producer", "transport": "Transport",
 	"readers": "Readers", "clock": "Clock", "policy": "Policy", "aging": "Aging",
 	"quality": "Quality", "backup": "Backup", "lossSignal": "Loss signal",
 	"alerts": "Alerts", "sensitivity": "Sensitivity",

@@ -39,6 +39,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # recomputed from candles on every read
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows candles)"
   - property: producer
     value: none, plain views defined by migration 001 (k8s/apps/schwab/timescaledb/migrations/001_candle_reconciliation_views.sql)
   - property: transport

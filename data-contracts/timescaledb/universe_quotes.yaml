@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.universe_quotes
 name: universe_quotes
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The best bid and ask of every listed stock through the regular session, which Schwab serves only for the present moment, so that what trading a stock costs can be measured by size of company and time of day (market-data phase 60)"
@@ -43,6 +43,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the present quote only
+  - property: replay
+    value: "none (stream QUOTES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.InsertUniverseQuotes (internal/store/universe_quotes.go) from the market-store-universe-quotes consumer (internal/consumer/universe_quotes.go); originates in go-schwab-feed (internal/feed/universe_quotes.go)
   - property: transport
@@ -53,7 +55,7 @@ customProperties:
     value: { event: "quote_time and trade_time, Schwab's clock; pass_at, the time the pass was due", receipt: "received_at, when go-schwab-feed had Schwab's answer" }
   - property: policy
     value:
-      retention: { declared: none (migrations/063_universe_quotes.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/063_universe_quotes.sql), live: none }
       compression: "after 3 days, by symbol"
   - property: aging
     value: [{ tier: hot, until: "3 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]

@@ -32,6 +32,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # a new run reads the prices and the stock list stored by then
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: Chalupa-Tech/py-ranking-rig rig/practice.py (rig preview, rig import-preview), as practice_ranking_writer
   - property: transport
