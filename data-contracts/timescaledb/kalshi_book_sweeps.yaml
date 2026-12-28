@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at"
   usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it."
-  limitations: "No row for a time means it is not known whether anybody looked: a look the feed stopped in leaves books in kalshi_books and no row here. whole is also false while the list of open markets is still being read after a restart, though every book asked for came back. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
+  limitations: "No row for a time means it is not known whether anybody looked: a look the feed stopped in, or whose closing message was not published, leaves books in kalshi_books and no row here. whole is false when the list of open markets was not whole (after a restart, though every book asked for came back), when a book did not come back, and when books could not be published; the row does not say which. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -24,7 +24,7 @@ schema:
       - { name: sweep_id, physicalType: uuid, required: true, primaryKey: true, description: "the look's id" }
       - { name: started_at, physicalType: timestamptz, required: true, description: "when its first request was sent" }
       - { name: ended_at, physicalType: timestamptz, required: true, description: "when its last answer was handled" }
-      - { name: asked, physicalType: int4, required: true, description: "open markets the look set out to ask for; one cut short (whole is false) did not ask for all of them" }
+      - { name: asked, physicalType: int4, required: true, description: "open markets the look set out to ask for; one cut short did not ask for all of them" }
       - { name: returned, physicalType: int4, required: true, description: "markets whose book came back" }
       - { name: saved, physicalType: int4, required: true, description: "books go-event-feed sent from it; kalshi_books holds as many rows of this sweep_id unless one was refused" }
       - { name: whole, physicalType: bool, required: true, description: "every open market we knew of was asked for and came back, and the list of open markets was itself whole" }
