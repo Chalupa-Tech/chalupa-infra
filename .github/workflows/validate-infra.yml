@@ -17,6 +17,7 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'scripts/ci/**'
+      - 'scripts/openbao/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
@@ -37,6 +38,7 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'scripts/ci/**'
+      - 'scripts/openbao/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
@@ -63,6 +65,7 @@ jobs:
       tailscale: ${{ steps.filter.outputs.tailscale }}
       sessioncert: ${{ steps.filter.outputs.sessioncert }}
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
+      openbaosecret: ${{ steps.filter.outputs.openbaosecret }}
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
       sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
       natslogins: ${{ steps.filter.outputs.natslogins }}
@@ -251,6 +254,14 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
               - '.github/workflows/validate-infra.yml'
+            openbaosecret:
+              - 'scripts/openbao/**'
+              - 'scripts/ci-tests/openbao_secret_test.py'
+              - 'scripts/ci-tests/openbao-secret-server-test.sh'
+              # The tests read which paths Ansible writes, and the server's version.
+              - 'ansible/roles/openbao_setup/tasks/**'
+              - 'k8s/platform/openbao/values.yaml'
+              - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
               - 'scripts/openbao-rehearsal/**'
               - 'scripts/ci-tests/openbao-rehearsal-test.sh'
@@ -292,6 +303,21 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/openbao-rehearsal-test.sh
+
+  openbao-secret-test:
+    name: OpenBao Secret Script Test
+    needs: changes
+    if: needs.changes.outputs.openbaosecret == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Save, copy and delete made-up values on a stand-in
+        run: python3 scripts/ci-tests/openbao_secret_test.py
+
+      - name: The same on a real OpenBao dev server
+        run: scripts/ci-tests/openbao-secret-server-test.sh
 
   release-workflow-test:
     name: Release Workflow Test
