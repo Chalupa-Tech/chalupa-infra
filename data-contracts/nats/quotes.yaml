@@ -1,0 +1,71 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.quotes
+name: QUOTES
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: Quotes of every listed stock read by go-schwab-feed through the regular session, held until go-market-store writes them to universe_quotes.
+  usage: One durable consumer, market-store-universe-quotes, writes universe_quotes and universe_quote_passes. Nothing else reads the stream. The watchlist's 10-second quotes are on SCHWAB_MARKET, not here.
+  limitations: Declared by go-schwab-feed (internal/feed/universe_quotes.go) before its first pass; go-platform's streams package does not name it, so its names are written in both services. Work-queue retention with no age limit. At the byte cap a publish is refused and that request's quotes are lost.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: QUOTES
+schema:
+  - name: quotes.universe
+    physicalName: quotes.universe
+    physicalType: subject
+    description: The quotes of one Schwab request, at most 500; published by go-schwab-feed (internal/feed/universe_quotes.go).
+  - name: quotes.universe_pass
+    physicalName: quotes.universe_pass
+    physicalType: subject
+    description: The end of one pass over every listed stock, with its counts, sent after its quotes; published by go-schwab-feed (internal/feed/universe_quotes.go).
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; universe_quotes is the store
+  - property: producer
+    value: go-schwab-feed, the live feed's universe quote passes (internal/feed/universe_quotes.go), which also declares the stream
+  - property: transport
+    value: stream QUOTES, subjects quotes.>, durable market-store-universe-quotes (filter quotes.>, DeliverAll, explicit ack; go-market-store internal/consumer/universe_quotes.go)
+  - property: readers
+    value:
+      - go-market-store universe quotes consumer, market-store-universe-quotes (go-market-store internal/consumer/universe_quotes.go)
+  - property: clock
+    value: { event: "qt and tt, Schwab's quote and trade times; passAt, the time the pass was due", receipt: "receivedAt, when go-schwab-feed had Schwab's answer" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/universe_quotes.go)", live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-universe-quotes" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "each pass ends with a message saying how many stocks were asked for, answered and sent", timeliness: "UniverseQuotesStopped", uniqueness: "Nats-Msg-Id is one a message and covers its publish retries; two feed pods in a rollout can both send a pass, which startedAt tells apart", validity: "none on the stream; the consumer terminates bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}", alert: "UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value:
+      - "UniverseQuotesStopped, UniverseQuotePassMissed, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"
+      - "NatsStreamAtByteCap (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Schwab's data for personal, non-business use, as quotes and price_daily
+  - property: measure
+    value: { kind: nats-stream, target: QUOTES }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["quotes.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: 256Mi }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store-universe-quotes, equals: durable }
+      - { measure: consumer.filters, subject: market-store-universe-quotes, equals: ["quotes.>"] }

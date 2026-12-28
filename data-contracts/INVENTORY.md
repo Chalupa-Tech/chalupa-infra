@@ -84,6 +84,8 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [security_rule_lists](timescaledb/security_rule_lists.yaml) | The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers. | - |
 | [security_rule_runs](timescaledb/security_rule_runs.yaml) | What each run of point_security_ids() read and wrote, and how many joins rest on each kind of proof. | - |
 | [security_rule_symbols](timescaledb/security_rule_symbols.yaml) | Which ticker each security of the rule held, after the last list that can no longer change. | - |
+| [universe_quote_passes](timescaledb/universe_quote_passes.yaml) | One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60) | - |
+| [universe_quotes](timescaledb/universe_quotes.yaml) | The best bid and ask of every listed stock through the regular session, which Schwab serves only for the present moment, so that what trading a stock costs can be measured by size of company and time of day (market-data phase 60) | - |
 
 ## Bought, and not in a database this register reads
 

@@ -1529,6 +1529,43 @@ spec:
             summary: "The 3:45 PM option run is missing or short"
             description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
+    # ── The quote of every listed stock (market-data phase 60) ────────
+    # Schwab serves no quote history, so a pass not taken is lost. Both rules
+    # are silent while go-schwab-feed's UNIVERSE_QUOTES_INTERVAL is off, and
+    # when the feed is down (OrdersNotPolled fires then).
+    # The due time comes from a loop of its own in the feed, so a pass that hangs
+    # does not stop it. Passes are at most 5 minutes apart (the chart checks),
+    # and a whole one ends about 35 s after it was due (our measurement,
+    # 2026-12-28), so 11 minutes without the latest due pass being whole is at least two lost in a row. A due time over 10
+    # minutes old means that the session is over: less than the 11, so that the
+    # day's last pass lost alone does not fire. VictoriaMetrics looks back less
+    # than 5 minutes by itself, so the windows carry a value over a restart.
+    # Tests: scripts/ci-tests/universe-quotes-alert-rules-test.sh.
+    - name: universe-quotes
+      rules:
+        - alert: UniverseQuotesStopped
+          expr: |
+            max(max_over_time(schwab_feed_universe_quote_pass_due_timestamp_seconds[5m])) > time() - 600
+            unless on () (
+              max(max_over_time(schwab_feed_universe_quote_pass_whole_timestamp_seconds[5m]))
+              >= on () max(max_over_time(schwab_feed_universe_quote_pass_due_timestamp_seconds[5m]))
+            )
+          for: 11m
+          labels:
+            severity: error
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The quotes of all listed stocks are not being kept"
+            description: "For 11 minutes of the regular session no pass over every listed stock was whole. Quotes cannot be fetched again for a time that is past. Check the go-schwab-feed log for 'universe quote pass' lines, schwab_feed_universe_quote_passes_total by outcome, and whether Schwab refuses requests (HTTP 429)."
+        - alert: UniverseQuotePassMissed
+          expr: sum(increase(schwab_feed_universe_quote_passes_total{outcome="missed"}[1h])) > 0
+          labels:
+            severity: warning
+            namespace: schwab-ddowell
+          annotations:
+            summary: "A pass over the quotes of all listed stocks was missed"
+            description: "go-schwab-feed did not take {{`{{ $value | printf \"%.0f\" }}`}} pass(es) in the last hour: it started more than 20 s late, the pass before still ran, or the list of stocks or the QUOTES stream could not be read. Those quotes are lost. The reason is in the go-schwab-feed log line 'universe quote pass not taken'."
+
     # ── Order alerts of the live account (notifications phase 5) ──────
     # go-notify tells every order on the account. These say, by another route,
     # that it cannot: silence there must not pass for "no orders". They name

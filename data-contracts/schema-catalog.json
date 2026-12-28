@@ -97,6 +97,13 @@
       "scheduled": true,
       "setting": "compress_after",
       "table": "public.statement_values"
+    },
+    {
+      "interval": "3 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.universe_quotes"
     }
   ],
   "relations": [
@@ -435,6 +442,14 @@
     {
       "kind": "hypertable",
       "name": "public.transactions"
+    },
+    {
+      "kind": "table",
+      "name": "public.universe_quote_passes"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.universe_quotes"
     }
   ],
   "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",
