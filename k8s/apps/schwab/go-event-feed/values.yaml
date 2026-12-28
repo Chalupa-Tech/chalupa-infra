@@ -87,8 +87,8 @@ listings:
   # The poller company_names (go-event-feed v0.22.0 and later): once a day, the present and former names, at the
   # SEC, of the about 40 companies the view sec_companies_to_read lists (timescaledb migration 064), for the rule
   # that joins a renamed stock to its id. It reads that view with newsWide's database login, so it needs newsWide
-  # on, and go-market-store v0.32.0 or later: an older one discards what it sends.
-  companyNames: false
+  # on, and go-market-store v0.33.0 or later: with an older one the poller sends nothing and fails.
+  companyNames: true
 
 # The wide headline rotation (poller news_wide, market-data phase 35, go-event-feed v0.6.0 and later):
 # Finnhub company news for the listing snapshot's common stocks outside the S&P 500 and the watchlist,
