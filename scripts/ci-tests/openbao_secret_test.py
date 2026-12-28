@@ -211,7 +211,7 @@ class Save(Case):
             self.assertIn("cannot hide", self.run_it("save", A, "api_key", code=1))
 
     def test_paths_and_fields_it_refuses_and_never_repeats(self):
-        for path in ("made-up-vendor", "secret/data/schwab-test/x", "gitea/db", "schwab-test/../sharadar/api", "schwab-test/a?b", "a/b/c/d/e", "SECRETVALUE"):
+        for path in ("made-up-vendor", "secret/data/schwab-test/x", "gitea/db", "schwab-test/../sharadar/made-up", "schwab-test/a?b", "a/b/c/d/e", "SECRETVALUE"):
             text = self.run_it("save", path, "api_key", code=1)
             self.assertNotIn(path, text)
         for field in ("api_key=SECRETVALUE", "x" * 33, "-"):
@@ -427,7 +427,8 @@ class Readers(unittest.TestCase):
         self.assertEqual(self.look("sharadar/made-up"), [[], ["template.yaml"]])
 
     def test_git_itself_reads_the_same_patterns(self):
-        """The fake above uses Python's patterns; git grep must agree on a path this repository does name."""
+        """The fake above uses Python's patterns; git grep must agree on a path this repository does name.
+        The real paths are put together here: written out, they would count as readers and stop a real delete."""
         real = subprocess.run
 
         def local(argv, **kw):
@@ -435,9 +436,9 @@ class Readers(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0)
             return real([a if a != "origin/main" else "HEAD" for a in argv], **kw)
         with mock.patch.object(subprocess, "run", local):
-            exact, _ = secret.named_in_repo("schwab-ddowell/finnhub")
-            none, maybe = secret.named_in_repo("sharadar/db-loader")
-            parent, _ = secret.named_in_repo("schwab-ddowell/finra")
+            exact, _ = secret.named_in_repo("/".join(("schwab-ddowell", "finnhub")))
+            none, maybe = secret.named_in_repo("/".join(("sharadar", "db-loader")))
+            parent, _ = secret.named_in_repo("/".join(("schwab-ddowell", "finra")))
         self.assertTrue(any("go-event-feed/values.yaml" in line for line in exact), exact)
         self.assertEqual((none, parent), ([], []))
         self.assertTrue(any("sharadar/db/templates/secrets.yaml" in line for line in maybe), maybe)
