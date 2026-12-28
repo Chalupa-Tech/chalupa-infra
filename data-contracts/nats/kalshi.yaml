@@ -45,9 +45,9 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-kalshi" }, { tier: deleted, after: "acknowledgement" }]
   - property: quality
-    value: { completeness: "each look at the markets ends with a message saying how many it set out to ask for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
+    value: { completeness: "each look at the markets ends with a message, which is missing when the feed stopped mid-look though its books may have arrived, saying how many it set out to ask for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
   - property: backup
-    value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+    value: "the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only"
   - property: lossSignal
     value: { signal: "eventfeed_last_success_timestamp_seconds{poller=\"kalshi_books\"}; marketstore_kalshi_messages_skipped_total{reason}", alert: "EventFeedPollerStale; NatsConsumerTerminatedMessage" }
   - property: alerts

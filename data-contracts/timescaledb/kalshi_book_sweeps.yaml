@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at"
   usage: "Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it."
-  limitations: "No row for a time means it is not known whether anybody looked. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
+  limitations: "No row for a time means it is not known whether anybody looked: a look the feed stopped in leaves books in kalshi_books and no row here. whole is also false while the list of open markets is still being read after a restart, though every book asked for came back. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql."
 servers:
   - server: timescaledb
     type: postgresql

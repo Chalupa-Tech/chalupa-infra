@@ -766,8 +766,8 @@ Limitations: Declared by go-event-feed (internal/kalshi/message.go); go-platform
 | Clock | event: received_at, when go-event-feed received the books from Kalshi, which sends no time of its own, receipt: the same |
 | Policy | retention: (declared: work-queue retention, no max_age, max_bytes 67108864, discard new (go-event-feed internal/kalshi/message.go, StreamConfig), live: workqueue, no max_age, max_bytes 67108864, discard new, file, R3 (NATS jsz stream config, read 2026-12-28)), compression: none |
 | Aging | tier: hot, until: acknowledged by market-store-kalshi; tier: deleted, after: acknowledgement |
-| Quality | completeness: each look at the markets ends with a message saying how many it set out to ask for, came back and were saved, timeliness: EventFeedPollerStale for poller kalshi_books, uniqueness: Nats-Msg-Id over the sweep and the place in it, validity: none on the stream; the consumer terminates bad messages by reason |
-| Backup | none |
+| Quality | completeness: each look at the markets ends with a message, which is missing when the feed stopped mid-look though its books may have arrived, saying how many it set out to ask for, came back and were saved, timeliness: EventFeedPollerStale for poller kalshi_books, uniqueness: Nats-Msg-Id over the sweep and the place in it, validity: none on the stream; the consumer terminates bad messages by reason |
+| Backup | the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only |
 | Loss signal | signal: eventfeed_last_success_timestamp_seconds{poller="kalshi_books"}; marketstore_kalshi_messages_skipped_total{reason}, alert: EventFeedPollerStale; NatsConsumerTerminatedMessage |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml); NatsStreamAtByteCap (alert-rules.yaml) |
 | Sensitivity | licensed market data |
@@ -1033,7 +1033,7 @@ Limitations: It says what the stream took, not what the table holds: the market_
 | Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/kalshiload.go), live: history 1, no max_age, no byte cap, limits retention, discard new, file, R3 (NATS jsz stream config, read 2026-12-28)), compression: none |
 | Aging | tier: hot, until: forever |
 | Quality | completeness: written after the stream has taken the market's last event, timeliness: none, uniqueness: one value per key, validity: none |
-| Backup | none |
+| Backup | the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. After a restore of either side: a record here whose market_loaded event is not in the events table is a market the next run would leave out, so delete those keys or load under a new name; a market in the table without a record is only asked for again |
 | Loss signal | signal: none: a lost record is loaded again, alert: none |
 | Alerts | none |
 | Sensitivity | operational |
@@ -2524,7 +2524,7 @@ Limitations: Created by migration 043_instrument_snapshots.sql. snapshot_date is
 
 One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at
 Written by go-market-store from stream KALSHI. For judging the operator's own Kalshi trades. No reader yet, and no other use is allowed by Kalshi's terms (data-estate data-licences brief): neither a model's role nor the main Grafana may read it.
-Limitations: No row for a time means it is not known whether anybody looked. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql.
+Limitations: No row for a time means it is not known whether anybody looked: a look the feed stopped in leaves books in kalshi_books and no row here. whole is also false while the list of open markets is still being read after a restart, though every book asked for came back. The counts are what go-event-feed sent, not what was stored. whole says every open market known was asked for and came back; a market opened since the last hourly listing is not known yet. Created by migration 060_kalshi_books.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

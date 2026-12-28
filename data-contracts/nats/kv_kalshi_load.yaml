@@ -43,7 +43,7 @@ customProperties:
   - property: quality
     value: { completeness: "written after the stream has taken the market's last event", timeliness: none, uniqueness: "one value per key", validity: none }
   - property: backup
-    value: none
+    value: "the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. After a restore of either side: a record here whose market_loaded event is not in the events table is a market the next run would leave out, so delete those keys or load under a new name; a market in the table without a record is only asked for again"
   - property: lossSignal
     value: { signal: "none: a lost record is loaded again", alert: "none" }
   - property: alerts
