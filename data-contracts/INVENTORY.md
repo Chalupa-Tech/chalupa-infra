@@ -78,7 +78,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | Table | Used for | Rows |
 |---|---|---:|
 | [sec_company_names](timescaledb/sec_company_names.yaml) | What the SEC's record of a company said its name and former names were, each time it was read, so that a renamed stock can be recognised as of a day. | - |
-| [security_id_pointers](timescaledb/security_id_pointers.yaml) | Which security a published id means from a day on, so that a renamed stock keeps its id though the id it was first given is never changed. | - |
+| [security_id_pointers](timescaledb/security_id_pointers.yaml) | following a renamed stock: from this day on, this id means that security. | - |
 | [security_rule_facts](timescaledb/security_rule_facts.yaml) | What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds. | - |
 | [security_rule_ids](timescaledb/security_rule_ids.yaml) | The rule's securities after the last list that can no longer change, 31 days ago. | - |
 | [security_rule_lists](timescaledb/security_rule_lists.yaml) | The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers. | - |

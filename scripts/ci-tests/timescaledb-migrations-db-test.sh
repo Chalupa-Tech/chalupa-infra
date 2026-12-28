@@ -3840,10 +3840,10 @@ is064 SWPA 2091-01-04 SWPB "" "two companies swapped tickers"
 is064 SWPA 2091-01-03 SWPA "" "before the swap"
 is064 OAKH 2091-01-10 OAKH "" "no number and no record read"
 
-# The SEC's record of the old company, read on the 10th, has the new name after the old one; the number comes only with the last list.
+# The SEC's record of the old company, read on the 10th, has the new name after the old one; its number never comes. A former name without an end proves nothing and stops nothing.
 sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES
        (60, '2091-01-10 22:00-05', 'OAK HILL BIO, INC. /DE/', '[{\"name\": \"RESEARCH ALLIANCE CORP\", \"from\": \"2088-01-01T05:00:00.000Z\", \"to\": \"2091-01-02T05:00:00.000Z\"}]'),
-       (20, '2091-01-10 22:00-05', 'Mistaken Inc', '[]')"
+       (20, '2091-01-10 22:00-05', 'Mistaken Inc', '[{\"name\": \"Mistake Corp\", \"from\": \"\", \"to\": \"\"}, {\"name\": \"Mistook Corp\", \"from\": null, \"to\": null}]')"
 unread="$(now064)"
 sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
 is064 OAKH 2091-01-04 RECD "" "the company's own record says it was renamed"

@@ -223,11 +223,11 @@ BEGIN
                                            coalesce(bool_or(a.words = listed.old AND b.words = listed.new), false) AS both_names
                                       FROM public.sec_company_names n
                                      CROSS JOIN (SELECT public.listed_company_words(o.name) AS old, public.listed_company_words(r.name) AS new) listed
-                                     CROSS JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, coalesce(left(e ->> 'to', 10)::date, '-infinity'::date) AS until
+                                     CROSS JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, coalesce(nullif(left(e ->> 'to', 10), '')::date, '-infinity'::date) AS until
                                                            FROM jsonb_array_elements(n.former_names) e) a
                                      CROSS JOIN LATERAL (SELECT public.sec_company_words(n.name) AS words, 'infinity'::date AS until
                                                          UNION ALL
-                                                         SELECT public.sec_company_words(e ->> 'name'), coalesce(left(e ->> 'to', 10)::date, '-infinity'::date)
+                                                         SELECT public.sec_company_words(e ->> 'name'), coalesce(nullif(left(e ->> 'to', 10), '')::date, '-infinity'::date)
                                                            FROM jsonb_array_elements(n.former_names) e) b
                                      WHERE n.cik = o.cik AND (n.read_at AT TIME ZONE 'America/New_York')::date <= least(t_date, r.from_date + 30)
                                      GROUP BY n.read_at) v) k ON k.read_at IS NOT NULL AND k.still
