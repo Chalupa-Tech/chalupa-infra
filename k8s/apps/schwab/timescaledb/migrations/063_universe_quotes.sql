@@ -1,11 +1,12 @@
--- The bid and ask of every listed stock through the regular session (market-data phase 60), written by
+-- The bid and ask of every listed stock through the regular session (market-data phase 60): the price universe
+-- (common stocks, closed-end funds, business development companies; no ADRs or preferred shares) and the watchlist. Written by
 -- go-market-store's market-store-universe-quotes from stream QUOTES, which go-schwab-feed fills while its
 -- UNIVERSE_QUOTES_INTERVAL is set. Schwab serves no quote history, so a pass not recorded is lost.
 -- Contract: chalupa-brain workstreams/market-data/briefs/2026-12-quotes-for-every-stock.md.
 --
 --   universe_quotes        one stock's quote in one pass
---   universe_quote_passes  one pass over every listed stock, with its counts: a stock without a row in a
---                          whole pass did not answer; without the pass nobody can say
+--   universe_quote_passes  one pass over every listed stock, with its counts. In a whole pass whose rows are as many as
+--                          its published, a stock without a row had no quote that could be read
 --
 -- A table of its own and not public.quotes: that one has no key, holds the watchlist's 10-second rows, and is
 -- read whole by the paper trader's start-up and the quote-to-candle jobs.
@@ -124,12 +125,12 @@ DROP FUNCTION migrations.make_hypertable_063(regclass);
 -- squawk-ignore ban-drop-function
 DROP FUNCTION migrations.add_policy_063(regclass);
 
--- 020's default privileges give the store every write; it only appends. grafana keeps its SELECT for the panel.
+-- 020's default privileges give the store every write; it only appends. grafana keeps its SELECT.
 REVOKE UPDATE, DELETE ON public.universe_quotes, public.universe_quote_passes FROM marketstore;
 
 COMMENT ON TABLE public.universe_quotes IS
 'Used for: what trading a stock costs (its bid-ask spread) by size of company and time of day; no reader yet.
-The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. A stock missing from a whole pass (universe_quote_passes) had no quote. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
+The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. The stocks are the price universe (no ADRs or preferred shares) and the watchlist. A stock missing from a whole pass (universe_quote_passes) had no quote that could be read, if that pass has as many rows here as published. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
 COMMENT ON COLUMN public.universe_quotes.symbol IS 'the stock, spelled as in listing_snapshots (BRK.B)';
 COMMENT ON COLUMN public.universe_quotes.pass_at IS 'the pass''s own time on the clock, the same for every stock; the quote itself was read up to a minute or so later (received_at)';
 COMMENT ON COLUMN public.universe_quotes.bid IS 'best bid across exchanges, dollars; 0 is no bid';
@@ -156,7 +157,7 @@ COMMENT ON COLUMN public.universe_quote_passes.ended_at IS 'when its last answer
 COMMENT ON COLUMN public.universe_quote_passes.asked IS 'stocks asked for';
 COMMENT ON COLUMN public.universe_quote_passes.answered IS 'stocks Schwab sent a quote for';
 COMMENT ON COLUMN public.universe_quote_passes.published IS 'quotes sent to the store';
-COMMENT ON COLUMN public.universe_quote_passes.requests IS 'requests made, a second try not counted';
-COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'requests given up after a second try';
+COMMENT ON COLUMN public.universe_quote_passes.requests IS 'requests the pass takes, a second try not counted';
+COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'of those, without a good answer: failed twice, answered for under half its stocks twice, or not sent before the next pass was due';
 COMMENT ON COLUMN public.universe_quote_passes.whole IS 'no request failed and every quote received was sent to the store; stocks without a quote do not make it false';
 COMMENT ON COLUMN public.universe_quote_passes.stored_at IS 'when go-market-store stored the row';

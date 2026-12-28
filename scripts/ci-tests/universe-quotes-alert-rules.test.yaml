@@ -84,13 +84,13 @@ tests:
           - exp_labels:
               severity: error
               namespace: schwab-ddowell
-      - eval_time: 124m
+      - eval_time: 119m
         alertname: UniverseQuotesStopped
         exp_alerts:
           - exp_labels:
               severity: error
               namespace: schwab-ddowell
-      - eval_time: 126m
+      - eval_time: 121m
         alertname: UniverseQuotesStopped
         exp_alerts: []
 
@@ -140,6 +140,98 @@ tests:
       - eval_time: 100m
         alertname: UniverseQuotesStopped
         exp_alerts: []
+
+  - name: "the day's last pass lost alone is quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300 6300'
+    alert_rule_test:
+      - eval_time: 110m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 115m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 119m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 121m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 122m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "the day's last two passes lost fire"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000 6000'
+    alert_rule_test:
+      - eval_time: 115m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 116m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 119m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 121m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "a restart during an outage does not end it"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200'
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="b"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+    alert_rule_test:
+      - eval_time: 91m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 93m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 95m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 100m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
 
   - name: "no series at all is quiet"
     interval: 1m

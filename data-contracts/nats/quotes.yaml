@@ -45,7 +45,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-universe-quotes" }, { tier: deleted, after: "acknowledgement" }]
   - property: quality
-    value: { completeness: "each pass ends with a message saying how many stocks were asked for, answered and sent", timeliness: "UniverseQuotesStopped", uniqueness: "Nats-Msg-Id over the pass and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
+    value: { completeness: "each pass ends with a message saying how many stocks were asked for, answered and sent", timeliness: "UniverseQuotesStopped", uniqueness: "Nats-Msg-Id is one a message and covers its publish retries; two feed pods in a rollout can both send a pass, which the tables' keys absorb", validity: "none on the stream; the consumer terminates bad messages by reason" }
   - property: backup
     value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal

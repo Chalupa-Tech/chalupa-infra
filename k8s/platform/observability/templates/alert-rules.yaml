@@ -1521,14 +1521,16 @@ spec:
     # when the feed is down (OrdersNotPolled fires then).
     # Passes are at most 5 minutes apart, and a whole one ends about 35 s after
     # it was due (our measurement, 2026-12-28), so 11 minutes without the latest
-    # due pass being whole is at least two lost in a row. A due time over 15
-    # minutes old means that the session is over.
+    # due pass being whole is at least two lost in a row. A due time over 10
+    # minutes old means that the session is over: less than the 11, so that the
+    # day's last pass lost alone does not fire. VictoriaMetrics looks back less
+    # than 5 minutes by itself, so the windows carry a value over a restart.
     # Tests: scripts/ci-tests/universe-quotes-alert-rules-test.sh.
     - name: universe-quotes
       rules:
         - alert: UniverseQuotesStopped
           expr: |
-            max(max_over_time(schwab_feed_universe_quote_pass_due_timestamp_seconds[5m])) > time() - 900
+            max(max_over_time(schwab_feed_universe_quote_pass_due_timestamp_seconds[5m])) > time() - 600
             unless on () (
               max(max_over_time(schwab_feed_universe_quote_pass_whole_timestamp_seconds[5m]))
               >= on () max(max_over_time(schwab_feed_universe_quote_pass_due_timestamp_seconds[5m]))

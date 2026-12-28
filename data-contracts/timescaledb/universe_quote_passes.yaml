@@ -28,8 +28,8 @@ schema:
       - { name: asked, physicalType: int4, required: true, description: "stocks asked for" }
       - { name: answered, physicalType: int4, required: true, description: "stocks Schwab sent a quote for" }
       - { name: published, physicalType: int4, required: true, description: "quotes sent to the store" }
-      - { name: requests, physicalType: int4, required: true, description: "requests made, a second try not counted" }
-      - { name: failed_requests, physicalType: int4, required: true, description: "requests given up after a second try" }
+      - { name: requests, physicalType: int4, required: true, description: "requests the pass takes, a second try not counted" }
+      - { name: failed_requests, physicalType: int4, required: true, description: "of those, without a good answer: failed twice, answered for under half its stocks twice, or not sent before the next pass was due" }
       - { name: whole, physicalType: bool, required: true, description: "no request failed and every quote received was sent to the store" }
       - { name: stored_at, physicalType: timestamptz, required: true, description: "when go-market-store stored the row" }
 slaProperties:

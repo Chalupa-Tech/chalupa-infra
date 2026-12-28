@@ -639,7 +639,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Partial: at least one request failed twice, so up to 500 stocks have no quote for that time. Missed: the pass was not taken.",
+      "description": "Partial: a request failed twice (500 stocks each) or its quotes could not be sent to the store. Missed: the pass was not taken. Passes due while the feed was down are not counted.",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,

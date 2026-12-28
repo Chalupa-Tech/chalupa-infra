@@ -87,6 +87,9 @@ spec:
               value: {{ .Values.feed.intradayInterval | quote }}
             {{- end }}
             {{- if .Values.feed.universeQuotesInterval }}
+            {{- if not .Values.prices.enabled }}
+            {{- fail "feed.universeQuotesInterval needs prices.enabled: prices-cronjob.yaml holds the ExternalSecret pricereader-db-secrets that it uses (prices.suspend stops the weekly run)" }}
+            {{- end }}
             # The quote of every listed stock (market-data phase 60). The list
             # of stocks is read with these; pgx takes the PG* variables, so the
             # password is never part of a URL.

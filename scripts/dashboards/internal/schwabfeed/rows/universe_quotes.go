@@ -28,7 +28,7 @@ func universePassesLost(y int) *stat.PanelBuilder {
 	return stat.NewPanelBuilder().
 		Id(301).
 		Title("Passes Lost / 24h").
-		Description("Partial: at least one request failed twice, so up to 500 stocks have no quote for that time. Missed: the pass was not taken.").
+		Description("Partial: a request failed twice (500 stocks each) or its quotes could not be sent to the store. Missed: the pass was not taken. Passes due while the feed was down are not counted.").
 		GridPos(layout.Pos(0, y, 6, 6)).
 		Datasource(datasources.Victoria()).
 		WithTarget(prometheus.NewDataqueryBuilder().
