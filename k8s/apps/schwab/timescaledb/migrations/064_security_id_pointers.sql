@@ -35,9 +35,13 @@
 -- companies; shares listed the day after a bankruptcy under a new ticker and the old number are joined to the cancelled
 -- ones. security_id_joins lists every pointer for a person to read, with the SEC's page.
 --
--- Names are Nasdaq Trader's (personal, non-commercial use; 014). A purge of them (031) also needs, in the same
--- transaction: UPDATE public.security_rule_facts SET name = NULL; UPDATE public.security_rule_ids SET name = NULL,
--- former_name = NULL; and this job paused.
+-- The lists are Nasdaq Trader's (personal, non-commercial use; 014). A purge of them (031) also needs, in the same
+-- transaction and with this job paused (it cannot run again without the lists):
+--   DELETE FROM public.security_rule_symbols; DELETE FROM public.security_rule_ids; DELETE FROM public.security_rule_facts;
+--   ALTER TABLE public.security_id_pointers DISABLE TRIGGER security_id_pointers_are_kept;
+--   UPDATE public.security_id_pointers SET symbol = '', means_symbol = NULL;
+--   ALTER TABLE public.security_id_pointers ENABLE TRIGGER security_id_pointers_are_kept;
+-- What stays says which number meant which, and the SEC's own names and numbers.
 --
 -- IF NOT EXISTS and OR REPLACE, ownership checked after the DDL, and names resolved in pg_catalog only, as 024.
 SET LOCAL search_path = pg_catalog, pg_temp;
@@ -58,16 +62,16 @@ BEGIN
   END IF;
 END $$;
 
--- When one of the SEC's former names ended; -infinity when it gives no end, which proves nothing. An end that is no date is an error.
+-- When one of the SEC's former names ended; NULL when it gives no end. An end that is no date is an error.
 CREATE OR REPLACE FUNCTION public.sec_name_until(former jsonb) RETURNS date
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $function$
-  SELECT coalesce(nullif(left($1 ->> 'to', 10), '')::date, '-infinity'::date)
+  SELECT nullif(left($1 ->> 'to', 10), '')::date
 $function$;
 
 -- Whether the rule can read a record's former names. The table takes no other, so one bad record never stops the rule for every company.
 CREATE OR REPLACE FUNCTION public.sec_former_names_ok(former_names jsonb) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $function$
-  SELECT coalesce(bool_and(jsonb_typeof(e) = 'object' AND btrim(coalesce(e ->> 'name', '')) <> '' AND public.sec_name_until(e) IS NOT NULL), true)
+  SELECT coalesce(bool_and(jsonb_typeof(e) = 'object' AND btrim(coalesce(e ->> 'name', '')) <> '' AND coalesce(public.sec_name_until(e), '-infinity'::date) < 'infinity'), true)
     FROM jsonb_array_elements($1) e
 $function$;
 REVOKE ALL ON FUNCTION public.sec_name_until(jsonb), public.sec_former_names_ok(jsonb) FROM PUBLIC;
@@ -231,17 +235,18 @@ BEGIN
                              WHERE f.to_no < r.from_no AND l.snapshot_date >= r.from_date - 30 AND f.cik IS NOT NULL
                                AND f.security_class IN ('common', 'adr', 'fund', 'bdc') AND NOT coalesce(f.is_etf, false)
                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = f.symbol AND g.from_no = f.to_no + 1)) o ON true
+              -- The first record that says so dates the join, and the newest must still say it. Every former name came before the
+              -- present one; which of two former names came first is known only when both have an end.
               JOIN LATERAL (SELECT min(v.read_at) FILTER (WHERE v.renamed) AS read_at,
-                                   (array_agg(v.both_names ORDER BY v.read_at DESC))[1] AS still
-                              FROM (SELECT n.read_at, coalesce(bool_or(a.words = listed.old AND b.words = listed.new AND a.until < b.until), false) AS renamed,
-                                           coalesce(bool_or(a.words = listed.old AND b.words = listed.new), false) AS both_names
+                                   (array_agg(v.renamed ORDER BY v.read_at DESC))[1] AS still
+                              FROM (SELECT n.read_at, coalesce(bool_or(a.words = listed.old AND b.words = listed.new AND (b.present OR a.until < b.until)), false) AS renamed
                                       FROM public.sec_company_names n
                                      CROSS JOIN (SELECT public.listed_company_words(o.name) AS old, public.listed_company_words(r.name) AS new) listed
                                       LEFT JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, public.sec_name_until(e) AS until
                                                            FROM jsonb_array_elements(n.former_names) e) a ON true   -- a record with no former names is a reading too: it can end a join
-                                     CROSS JOIN LATERAL (SELECT public.sec_company_words(n.name) AS words, 'infinity'::date AS until
+                                     CROSS JOIN LATERAL (SELECT public.sec_company_words(n.name) AS words, NULL::date AS until, true AS present
                                                          UNION ALL
-                                                         SELECT public.sec_company_words(e ->> 'name'), public.sec_name_until(e)
+                                                         SELECT public.sec_company_words(e ->> 'name'), public.sec_name_until(e), false
                                                            FROM jsonb_array_elements(n.former_names) e) b
                                      WHERE n.cik = o.cik AND (n.read_at AT TIME ZONE 'America/New_York')::date <= least(t_date, r.from_date + 30)
                                      GROUP BY n.read_at) v) k ON k.read_at IS NOT NULL AND k.still
@@ -390,6 +395,7 @@ CREATE OR REPLACE FUNCTION public.point_security_ids(job_id integer, config json
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
 DECLARE
   began timestamptz := clock_timestamp();
+  written timestamptz;
   lists int := coalesce((config ->> 'stand')::int, 5);
   allow int := coalesce((config ->> 'allow')::int, 100);
   r record;
@@ -430,6 +436,10 @@ BEGIN
        ORDER BY l.symbol, l.source;
     IF (SELECT count(*) FROM rule_list) <> (SELECT d.listed FROM public.security_id_runs d WHERE d.snapshot_date = r.snapshot_date) THEN
       RAISE EXCEPTION 'listing run % of % no longer holds the symbols assign_security_ids read', r.run_id, r.snapshot_date;
+    END IF;
+    IF (SELECT count(*) FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.source = 'sec_company_tickers')
+       <> (SELECT coalesce((x.row_counts ->> 'sec_company_tickers')::int, 0) FROM public.listing_snapshot_complete_runs x WHERE x.run_id = r.run_id) THEN
+      RAISE EXCEPTION 'listing run % of % no longer holds the SEC''s rows it completed with', r.run_id, r.snapshot_date;
     END IF;
     ANALYZE rule_list;
     UPDATE public.security_rule_facts f SET to_no = no - 1
@@ -501,7 +511,8 @@ BEGIN
        goes_by AS (SELECT DISTINCT ON (h.rule_id) h.rule_id, h.security_id FROM home h ORDER BY h.rule_id, h.from_no, h.security_id)
   UPDATE rule_piece p SET means_id = g.security_id FROM goes_by g WHERE g.rule_id = p.rule_id;
 
-  -- Where that differs from what the pointers in force say, a row.
+  -- Where that differs from what the pointers in force say, a row. One time for all of them: no as-of read sees half of a swap.
+  written := clock_timestamp();
   WITH want AS (   -- the days on which an id begins to mean something else than the day before
          SELECT w.* FROM (SELECT p.*, l.snapshot_date AS from_day, lag(p.means_id) OVER i AS before, row_number() OVER i AS n FROM rule_piece p
                             JOIN public.security_rule_lists l ON l.list_no = p.from_no WINDOW i AS (PARTITION BY p.security_id ORDER BY p.from_no)) w
@@ -521,9 +532,9 @@ BEGIN
            FROM says y LEFT JOIN have h ON h.security_id = y.security_id AND h.from_day = y.from_day
          WINDOW i AS (PARTITION BY y.security_id ORDER BY y.from_day)),
        put AS (
-  INSERT INTO public.security_id_pointers (security_id, from_day, means_id, because, symbol, means_symbol, cik, names_read_at, snapshot_date)
+  INSERT INTO public.security_id_pointers (security_id, from_day, means_id, because, symbol, means_symbol, cik, names_read_at, snapshot_date, recorded_at)
     SELECT b.security_id, b.from_day, b.want_id, CASE WHEN b.want_id = b.security_id THEN CASE WHEN b.had_row THEN 'withdrawn' ELSE 'itself_again' END ELSE coalesce(a.because, 'replay') END,
-           y.symbol, old.symbol, a.cik, a.names_read_at, t_date
+           y.symbol, old.symbol, a.cik, a.names_read_at, t_date, written
       FROM both_say b
       JOIN public.security_rule_lists l ON l.snapshot_date = b.from_day
       -- the ticker the id was published under that day (or last before it)
@@ -609,7 +620,8 @@ SELECT g.cik, max(c.from_date + 30) AS read_until,
  GROUP BY g.cik;
 
 
--- For SecurityIdsNotRead: how long the oldest listing date of the last week that a job has not read has been waiting, by job.
+-- For SecurityIdsNotRead: how long the oldest listing date of the last week that a job has not read has been waiting, by job;
+-- for the second job also a company's record not read.
 -- A date the first job passed over by hand has its row. A date whose list completes after a later one was read never gets one.
 CREATE OR REPLACE VIEW public.security_id_jobs AS
 SELECT 'assign_security_ids' AS database_job, coalesce(extract(epoch FROM now() - min(c.completed_at)), 0)::float AS waiting_seconds
@@ -617,10 +629,13 @@ SELECT 'assign_security_ids' AS database_job, coalesce(extract(epoch FROM now() 
  WHERE c.snapshot_date > (now() AT TIME ZONE 'America/New_York')::date - 7
    AND NOT EXISTS (SELECT 1 FROM public.security_id_runs d WHERE d.snapshot_date = c.snapshot_date)
 UNION ALL
-SELECT 'point_security_ids', coalesce(extract(epoch FROM now() - min(d.processed_at)), 0)::float
-  FROM public.security_id_runs d
- WHERE NOT d.skipped AND d.snapshot_date > (now() AT TIME ZONE 'America/New_York')::date - 7
-   AND NOT EXISTS (SELECT 1 FROM public.security_rule_lists l WHERE l.snapshot_date = d.snapshot_date);
+SELECT 'point_security_ids', coalesce(extract(epoch FROM now() - least(
+         (SELECT min(d.processed_at) FROM public.security_id_runs d
+           WHERE NOT d.skipped AND d.snapshot_date > (now() AT TIME ZONE 'America/New_York')::date - 7
+             AND NOT EXISTS (SELECT 1 FROM public.security_rule_lists l WHERE l.snapshot_date = d.snapshot_date)),
+         -- or a company's record that no run has seen: it can end a join
+         (SELECT min(n.recorded_at) FROM public.sec_company_names n
+           WHERE n.recorded_at > (SELECT coalesce(max(x.names_read_at), '-infinity') FROM public.security_rule_runs x)))), 0)::float;
 
 COMMENT ON TABLE public.sec_company_names IS
 'Used for: telling whether a company was renamed, as known on a day, when its new ticker has no SEC number yet.
@@ -695,7 +710,7 @@ COMMENT ON VIEW public.security_id_joins IS
 COMMENT ON VIEW public.sec_companies_to_read IS
 'Used for: go-event-feed''s daily reading of company names: the companies a new share without an SEC number could be, for 30 days after it came.';
 COMMENT ON VIEW public.security_id_jobs IS
-'Used for: the alert SecurityIdsNotRead: how long the oldest listing date of the last week that each of the two id jobs has not read has waited; 0 when none does.';
+'Used for: the alert SecurityIdsNotRead: how long the oldest listing date of the last week that each of the two id jobs has not read has waited, for point_security_ids also the oldest company record not read; 0 when none does.';
 COMMENT ON FUNCTION public.security_id_meant(bigint, date, timestamptz) IS 'which security an id meant on a day, by what was recorded at as_of; NULL: another than its own, without an id yet';
 COMMENT ON FUNCTION public.security_listings_as_of(timestamptz) IS 'every listing symbol and the days it named a security, the pointers followed, as believed at as_of';
 

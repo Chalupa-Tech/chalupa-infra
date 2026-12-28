@@ -3772,7 +3772,7 @@ sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.j
 sql "DELETE FROM security_symbols; DELETE FROM security_id_runs; DELETE FROM securities; SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots"
 sql "CREATE SCHEMA t064; CREATE TABLE t064.now (symbol text PRIMARY KEY, name text, class text, cik bigint)"
 # One evening: the list as t064.now has it, read by today's job and then by the rule. The first row is the other exchange list's.
-sql "CREATE FUNCTION t064.list(day date, done timestamptz DEFAULT now()) RETURNS void LANGUAGE plpgsql AS \$\$
+sql "CREATE FUNCTION t064.list(day date, done timestamptz DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS \$\$
 DECLARE run uuid := gen_random_uuid();
 BEGIN
   INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES (run, day, 'loading');
@@ -3780,8 +3780,12 @@ BEGIN
     SELECT run, day, CASE WHEN n.symbol = 'AAA' THEN 'otherlisted' ELSE 'nasdaqlisted' END, n.symbol, n.name, false, false, n.class, '{}', now() FROM t064.now n;
   INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, cik, security_class, raw, received_at)
     SELECT run, day, 'sec_company_tickers', replace(n.symbol, '.', '-'), n.name, n.cik, 'other', '{}', now() FROM t064.now n WHERE n.cik IS NOT NULL;
+  IF done IS NOT NULL THEN   -- 014's trigger gives a completed run the time of now
+    ALTER TABLE listing_snapshot_runs DISABLE TRIGGER listing_snapshot_runs_guard;
+  END IF;
   INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
-    SELECT run, day, (SELECT jsonb_object_agg(c.source, c.n) FROM (SELECT l.source, count(*) n FROM listing_snapshots l WHERE l.run_id = run GROUP BY 1) c), 'complete', done;
+    SELECT run, day, (SELECT jsonb_object_agg(c.source, c.n) FROM (SELECT l.source, count(*) n FROM listing_snapshots l WHERE l.run_id = run GROUP BY 1) c), 'complete', coalesce(done, now());
+  ALTER TABLE listing_snapshot_runs ENABLE TRIGGER listing_snapshot_runs_guard;
 END \$\$"
 day064() { sql "SELECT t064.list('$1'); SELECT assign_security_ids(NULL, '{\"first_min\": 1}')" >/dev/null; sql "SELECT point_security_ids(NULL, ${2:-NULL})" >/dev/null; }
 days064() { sql "SELECT to_char(d, 'YYYY-MM-DD') FROM generate_series(DATE '$1', DATE '$2', INTERVAL '1 day') d"; }
@@ -3796,7 +3800,7 @@ new064() { change064 "DELETE FROM t064.now WHERE symbol = '$1'; INSERT INTO t064
 change064 "INSERT INTO t064.now VALUES
   ('AAA', 'Quiet Inc', 'common', 1), ('LATE', 'Fulcrum Inc', 'common', 10), ('CORR', 'Mistaken Inc', 'common', 20), ('OTHR', 'Other Corp', 'common', 21),
   ('BRF', 'Target Inc', 'common', 25), ('BLNK', 'Blank Check Acquisition', 'common', 30), ('BLNKW', 'Blank Check Acquisition Warrants', 'warrant', NULL), ('BLNKZ', 'Blank Check Acquisition Series Z Warrants', 'warrant', 30),
-  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
+  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('UNDT', 'Undated Corp', 'common', 66), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
   ('SWPA', 'Falconara Inc', 'common', 80), ('SWPB', 'Lumenium Inc', 'common', 81)"
 through064 2091-01-01 2091-01-03
 [ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a quiet market has pointers"
@@ -3814,12 +3818,13 @@ new064 RECD OAKH "Oak Hill Bio Inc" common
 new064 RECDU OAKHU "Oak Hill Bio Inc Units" unit
 new064 RECDW OAKHW "Oak Hill Bio Inc Warrants" warrant        # soon given another company's number
 new064 REVK RVKD "Wrongly Linked Inc" common
+new064 UNDT UNDN "Undated New Inc" common                   # its record will not say which of two former names came first
 new064 PREF PAYR "Payer Renamed Inc" common
 new064 'PREF$A' 'PAYR$B' "Payer Renamed Inc Series B Preferred" preferred   # series A ends and series B begins: not the same security
 change064 "UPDATE t064.now SET name = CASE symbol WHEN 'SWPA' THEN 'Lumenium Inc' ELSE 'Falconara Inc' END WHERE symbol IN ('SWPA', 'SWPB')"   # the numbers follow two days later
 through064 2091-01-04 2091-01-05
 is064 SLTE 2091-01-04 SLTE "" "no number yet, so a stock of its own"
-[ "$(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")" = "10,20,25,30,40,50,60,65,70" ] || fail "064: the companies to read are $(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")"
+[ "$(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")" = "10,20,25,30,40,50,60,65,66,70" ] || fail "064: the companies to read are $(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")"
 early="$(now064)"
 change064 "UPDATE t064.now SET cik = CASE symbol WHEN 'SLTE' THEN 10 WHEN 'WRNG' THEN 20 WHEN 'BUYR' THEN 25 WHEN 'OAKHW' THEN 99 WHEN 'TWO' THEN 40 WHEN 'PAYR' THEN 70 WHEN 'SWPA' THEN 81 WHEN 'SWPB' THEN 80 END WHERE symbol IN ('SLTE', 'WRNG', 'BUYR', 'OAKHW', 'TWO', 'PAYR', 'SWPA', 'SWPB')"
 through064 2091-01-06 2091-01-08
@@ -3849,6 +3854,7 @@ is064 OAKH 2091-01-10 OAKH "" "no number and no record read"
 # The SEC's record of the old company, read on the 10th, has the new name after the old one; its number never comes. A former name without an end proves nothing and stops nothing.
 sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES
        (60, '2091-01-10 22:00-05', 'OAK HILL BIO, INC. /DE/', '[{\"name\": \"RESEARCH ALLIANCE CORP\", \"from\": \"2088-01-01T05:00:00.000Z\", \"to\": \"2091-01-02T05:00:00.000Z\"}]'),
+       (66, '2091-01-10 22:00-05', 'Undated Third Inc', '[{\"name\": \"Undated Corp\", \"to\": \"\"}, {\"name\": \"Undated New Inc\", \"to\": \"2091-01-05\"}]'),
        (65, '2091-01-10 22:00-05', 'Wrongly Linked Inc', '[{\"name\": \"Revoked Corp\", \"from\": \"2088-01-01\", \"to\": \"2091-01-02\"}]'),
        (20, '2091-01-10 22:00-05', 'Mistaken Inc', '[{\"name\": \"Mistake Corp\", \"from\": \"\", \"to\": \"\"}, {\"name\": \"Mistook Corp\", \"from\": null, \"to\": null}]')"
 unread="$(now064)"
@@ -3858,11 +3864,12 @@ is064 OAKH 2091-01-04 OAKH "$unread" "not known before the record was read"
 is064 OAKHU 2091-01-04 RECDU "" "its units follow by the same ending"
 is064 OAKHW 2091-01-04 OAKHW "" "a warrant with another company's number does not"
 is064 RVKD 2091-01-04 REVK "" "joined by a record that the SEC will correct"
+is064 UNDN 2091-01-04 UNDN "" "a former name without an end does not say that it came first"
 [ "$(sql "SELECT listed_company_words('Preferred Bank Common Stock') || ',' || listed_company_words('Oak Hill, Inc. - Class A')")" = "preferred bank,oak hill inc" ] || fail "064: a company called Preferred"
 [ "$(sql "SELECT because || ' ' || old_symbol || ' ' || old_cik || ' ' || in_force || ' ' || right(sec_page, 14) FROM security_id_joins WHERE new_symbol = 'OAKH'")" = "company_record RECD 60 true CIK=0000000060" ] \
   || fail "064: the readable row of OAKH: $(sql "SELECT * FROM security_id_joins WHERE new_symbol = 'OAKH'")"
 if out="$(sql "SET ROLE marketstore; UPDATE sec_company_names SET name = 'x'" 2>&1)"; then fail "064: the store changed a company's record"; fi
-for bad in '{}' 'null' '[null]' '[{}]' '[{"name": " ", "to": ""}]' '[{"name": "A", "to": "0000-01-01T00:00:00Z"}]' '[{"name": "A", "to": "soon"}]' '[{"name": "A", "to": "2090-02-30"}]'; do
+for bad in '{}' 'null' '[null]' '[{}]' '[{"name": " ", "to": ""}]' '[{"name": "A", "to": "0000-01-01T00:00:00Z"}]' '[{"name": "A", "to": "infinity"}]' '[{"name": "A", "to": "soon"}]' '[{"name": "A", "to": "2090-02-30"}]'; do
   if out="$(sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES (99, '2091-01-10 22:00-05', 'Bad Corp', '$bad')" 2>&1)"; then fail "064: a record the rule cannot read was stored: $bad"; fi
 done
 if out="$(sql "DELETE FROM security_id_pointers" 2>&1)"; then fail "064: a pointer was deleted"; fi
@@ -3955,6 +3962,13 @@ sql "SELECT t064.list('$today', now() - INTERVAL '3 hours')" >/dev/null
 sql "INSERT INTO security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous, processed_at)
        SELECT c.snapshot_date, c.run_id, 0, 0, 0, 0, 0, 0, 0, 0, now() - INTERVAL '3 hours' FROM listing_snapshot_complete_runs c WHERE c.snapshot_date = '$today'"
 [ "$(jobs064)" = "assign_security_ids false,point_security_ids true" ] || fail "064: a list point_security_ids never read: $(jobs064)"
+sql "UPDATE security_id_runs SET processed_at = now() WHERE snapshot_date = '$today'; INSERT INTO sec_company_names (cik, read_at, name, former_names, recorded_at) VALUES (98, now() - INTERVAL '3 hours', 'Unread Corp', '[]', now() - INTERVAL '3 hours')"
+sql "UPDATE security_rule_runs SET names_read_at = now() - INTERVAL '4 hours'; INSERT INTO security_rule_lists SELECT max(list_no) + 1, '$today', gen_random_uuid() FROM security_rule_lists"
+[ "$(jobs064)" = "assign_security_ids false,point_security_ids true" ] || fail "064: a company's record that no run saw: $(jobs064)"
+# The purge as the migration's header gives it: no ticker, name or class of the lists stays in this migration's tables.
+purge="$(sed -n '/^-- transaction and with this job paused/,/^-- What stays says/p' "$chart/migrations/064_security_id_pointers.sql" | sed '1d;$d;s/^-- *//')"
+[ "$(sql "BEGIN; $purge SELECT (SELECT count(*) FROM security_rule_symbols) + (SELECT count(*) FROM security_rule_ids) + (SELECT count(*) FROM security_rule_facts)
+          + (SELECT count(*) FROM security_id_pointers WHERE symbol <> '' OR means_symbol IS NOT NULL) || ' ' || (SELECT count(*) > 0 FROM security_id_pointers); ROLLBACK" | grep ' ')" = "0 true" ] || fail "064: the purge leaves something"
 sql "DROP SCHEMA t064 CASCADE"
 
 echo "== the statement contracts say of each column what the database says (047)"
