@@ -16,17 +16,20 @@ OpenBao itself. It says which login it uses and why, and asks before it uses the
 Procedure, and the table of credentials: chalupa-brain docs/secret-storage.md.
 """
 import argparse
-import getpass
+import functools
 import hmac
 import http.client
 import json
+import os
 import re
 import secrets
+import select
+import ssl
 import subprocess
 import sys
+import termios
 import time
 import urllib.request
-import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -45,8 +48,7 @@ MACHINE = re.compile(
     r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy)")
 # A terminal hands over at most 1024 bytes of one line (macOS), so a longer paste arrives cut.
 LONGEST = 1000
-LOG_IN = (f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again. "
-          "If BAO_TOKEN or VAULT_TOKEN is set in this shell, unset it first: it is used in place of a login")
+LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
 class Refused(Exception):
@@ -70,12 +72,20 @@ class AnyStatus(urllib.request.HTTPErrorProcessor):
     https_response = http_response
 
 
+@functools.cache
+def tls() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.keylog_filename = None      # SSLKEYLOGFILE in the environment would save the keys to this traffic
+    return context
+
+
 class Bao:
-    again = ""      # what to do when it is not known whether a write arrived; main() and save() set it
+    again = ""      # what to do when it is not known whether a write arrived; main() sets it
 
     def __init__(self, token: str, login: str):
+        need(re.fullmatch(r"[A-Za-z0-9._-]+", token), f"{login} is not a token OpenBao gives")
         self._token, self.login = token, login
-        self._open = urllib.request.build_opener(AnyStatus).open
+        self._open = urllib.request.build_opener(AnyStatus, urllib.request.HTTPSHandler(context=tls())).open
 
     def call(self, method: str, api: str, body: dict | None = None) -> tuple[int, dict]:
         """The status and the answer. The server's own error text is never shown: it could repeat a value."""
@@ -101,6 +111,7 @@ class Bao:
         if status == 404:
             return version, None
         need(status == 200 and version and isinstance(data.get("data"), dict), f"reading {path} answered {status}")
+        need(all(isinstance(v, str) for v in data["data"].values()), f"{path} holds a value that is not text, which this script does not handle")
         return version, data["data"]
 
     def write(self, path: str, fields: dict, over: int) -> int:
@@ -142,10 +153,16 @@ def ask(question: str) -> str:
     return sys.stdin.readline().strip()
 
 
-def run_quiet(*argv: str, cwd: Path | None = None) -> str | None:
+def child(*argv: str, **how) -> subprocess.CompletedProcess:
+    """Run a program without a token this shell may have exported."""
+    env = {k: v for k, v in os.environ.items() if k not in ("BAO_TOKEN", "VAULT_TOKEN")}
+    return subprocess.run(argv, env=env, stdout=subprocess.PIPE, text=True, check=False, **how)
+
+
+def run_quiet(*argv: str, **how) -> str | None:
     """A program's output, or None if it failed. Its output holds a credential: no error may show it."""
     try:
-        done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, text=True, check=False)
+        done = child(*argv, **how)
     except FileNotFoundError:
         raise Refused(f"{argv[0]} is not installed, or not on this shell's PATH") from None
     return done.stdout if done.returncode == 0 else None
@@ -153,15 +170,16 @@ def run_quiet(*argv: str, cwd: Path | None = None) -> str | None:
 
 def own_login(why: str) -> Bao:
     print(f"Login: your own OpenBao login, because {why}.")
-    token = (run_quiet("bao", "print", "token") or "").strip()
+    token = (run_quiet("bao", "print", "token", stderr=subprocess.DEVNULL) or "").strip()
     need(token, f"you are not logged in to OpenBao: {LOG_IN}")
     bao = Bao(token, "your own login")
     try:
         status, answer = bao.call("GET", "auth/token/lookup-self")
     except Refused as e:
         raise Refused(f"your OpenBao login has ended: {LOG_IN}" if "(403)" in str(e) else str(e)) from None
-    need(status == 200, f"asking OpenBao about your login answered {status}")
-    need("root" not in (answer.get("data") or {}).get("policies", []), f"the login saved on this machine is the admin token, not yours: {LOG_IN}")
+    policies = (answer.get("data") or {}).get("policies")
+    need(status == 200 and policies, f"OpenBao did not say what your login may do ({status})")
+    need("root" not in policies, f"the login saved on this machine is the admin token, not yours: {LOG_IN}")
     return bao
 
 
@@ -198,15 +216,30 @@ def writable(path: str) -> str:
     return path
 
 
+def hidden(prompt: str) -> str:
+    """One line, not shown. getpass would take the first line of a longer paste and drop the rest unsaid."""
+    fd = sys.stdin.fileno()
+    shown = termios.tcgetattr(fd)
+    silent = [*shown[:3], shown[3] & ~termios.ECHO, *shown[4:]]
+    try:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, silent)
+        need(not termios.tcgetattr(fd)[3] & termios.ECHO, "this terminal cannot hide what is typed")
+        print(prompt, end=" ", flush=True)
+        line = os.read(fd, 4096)
+        more = line and select.select([fd], [], [], 0.3)[0]
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, shown)     # drops what was not read, so none of it reaches the shell
+        print(flush=True)
+    need(line.endswith(b"\n"), "no whole line was given: nothing was written")
+    need(not more, "more than one line was pasted: nothing was written")
+    try:
+        return line[:-1].decode()
+    except UnicodeDecodeError:
+        raise Refused("what was pasted is not text: nothing was written") from None
+
+
 def value_for(field: str) -> str:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            value = getpass.getpass(f"{field} (hidden; paste it and press Enter): ")
-        except getpass.GetPassWarning:
-            raise Refused("this terminal cannot hide what is typed") from None
-        except EOFError:
-            raise Refused(f"{field} was not given: nothing was written") from None
+    value = hidden(f"{field} (hidden; paste it and press Enter):")
     need(value, f"{field} is empty: nothing was written")
     need(value.isprintable() and value == value.strip(), f"{field} has a space at an end, or a character that does not print: copy it again. Nothing was written")
     need(len(value.encode()) <= LONGEST, f"{field} is longer than {LONGEST} bytes, which a terminal cuts off: nothing was written")
@@ -214,7 +247,7 @@ def value_for(field: str) -> str:
 
 
 def size(fields: dict, names=None) -> str:
-    return ", ".join(f"{n} ({len(str(fields[n]))} characters)" for n in sorted(names or fields))
+    return ", ".join(f"{n} ({len(fields[n])} characters)" for n in sorted(names or fields))
 
 
 # ---------------------------------------------------------------- the three operations
@@ -225,8 +258,6 @@ def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None
     need(all(FIELD.fullmatch(f) for f in fields), "a field is a short name such as api_key. The value is asked for, never given on the command line")
     need(len(set(fields)) == len(fields), "a field is named twice")
     need(not generate or len(fields) == 1, "--generate makes one password, for one field")
-    if generate and replace:
-        Bao.again = "Run it again WITHOUT --replace: it shows the version and changes nothing. With --replace it would make another password"
     bao = login_for(path)
     version, now = bao.read(path)
     now = now or {}
@@ -249,11 +280,11 @@ def copy(source: str, target: str, *, replace: bool) -> None:
     writable(target)
     need(source != target, "the two paths are the same")
     bao = login_for(source, target)
-    _, fields = bao.read(source)
+    source_version, fields = bao.read(source)
     need(fields, f"{MOUNT}/{source} holds nothing to copy")
     version, now = bao.read(target)
     if same(now, fields):
-        print(f"Already there: {MOUNT}/{target} version {version} matches {MOUNT}/{source}. Nothing was written.")
+        print(f"Already there: {MOUNT}/{target} version {version} matches {MOUNT}/{source} version {source_version}. Nothing was written.")
         return
     if now:
         print(f"{MOUNT}/{target} is at version {version}: {size(now)}.")
@@ -261,16 +292,17 @@ def copy(source: str, target: str, *, replace: bool) -> None:
         lost = sorted(set(now) - set(fields))
         need(not lost, f"{MOUNT}/{target} has fields that {MOUNT}/{source} lacks ({', '.join(lost)}), and a copy would drop them")
     version = bao.write(target, fields, version)
-    print(f"Copied to {MOUNT}/{target} version {version}: {size(fields)}. The two match.")
+    need(bao.read(source) == (source_version, fields), f"{MOUNT}/{source} changed while it was copied, so {MOUNT}/{target} holds the older value. Copy again with --replace")
+    print(f"Copied {MOUNT}/{source} version {source_version} to {MOUNT}/{target} version {version}: {size(fields)}. The two match.")
 
 
 def named_in_repo(path: str) -> tuple[list[str], list[str]]:
     """Where chalupa-infra's main names the path, and the templated paths that could stand for it."""
     git = ("git", "-C", str(REPO))
-    need(subprocess.run([*git, "fetch", "--quiet", "origin", "main"], check=False).returncode == 0, "chalupa-infra's main could not be fetched, so its readers are unknown")
+    need(child(*git, "fetch", "--quiet", "origin", "main").returncode == 0, "chalupa-infra's main could not be fetched, so its readers are unknown")
 
     def grep(pattern: str) -> list[str]:
-        done = subprocess.run([*git, "grep", "-nIE", pattern, "origin/main"], stdout=subprocess.PIPE, text=True, check=False)
+        done = child(*git, "grep", "-nIE", pattern, "origin/main")
         need(done.returncode in (0, 1), "git grep failed, so the path's readers are unknown")
         return [line.removeprefix("origin/main:") for line in done.stdout.splitlines()]
 
@@ -293,6 +325,7 @@ def delete(old: str, new: str) -> None:
     bao = admin_login("no personal login may delete every version of a secret")
     version, gone = bao.read(old)
     if not version:
+        need(bao.call("GET", f"{MOUNT}/metadata/{old}")[0] == 404, f"{MOUNT}/{old} never held a value, but its settings are there. This script leaves them alone")
         print(f"Nothing to delete: nothing is at {MOUNT}/{old}. It was deleted earlier, or the path is mistyped.")
         return
     need(gone is not None, f"the newest version of {MOUNT}/{old} is itself deleted, so it cannot be compared with the replacement")
@@ -302,8 +335,9 @@ def delete(old: str, new: str) -> None:
     need(not differ, f"{MOUNT}/{new} does not hold the same {', '.join(differ)} as {MOUNT}/{old}")
     print(f"{MOUNT}/{new} version {kept_version} holds the same {size(gone)}.")
     if maybe:
-        print("These lines of chalupa-infra build a path from a template that could be this one. Look before you go on:")
-        print("\n".join(f"  {line[:160]}" for line in maybe[:10]))
+        print(f"These lines of chalupa-infra build a path from a template, and it could be {MOUNT}/{old}:")
+        print("\n".join(f"  {line[:160]}" for line in maybe))
+        need(ask("Look at what each one fills in. Type none if none of them reads it:") == "none", "stopped: something may still read it, and nothing was deleted")
     print("Has every reader of the new path synced (`kubectl -n <namespace> get externalsecret` says SecretSynced)?")
     print(f"This deletes every version of {MOUNT}/{old} and cannot be undone.")
     need(ask("Type the path to delete it:") in (old, f"{MOUNT}/{old}"), "stopped: that is not the path, and nothing was deleted")
@@ -337,6 +371,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--replacement", required=True, metavar="NEW")
     a = parser.parse_args(argv)
     Bao.again = "Run the same command again: it says what is there"
+    if getattr(a, "replace", False):        # a repeat would replace what someone saved since
+        Bao.again = "Run it again WITHOUT --replace: it says what is there, and replaces nothing"
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":

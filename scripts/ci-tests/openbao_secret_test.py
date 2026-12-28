@@ -10,18 +10,21 @@ Every value here is made up. The real OpenBao, Ansible Vault and git are never c
 """
 import contextlib
 import email.message
-import getpass
 import importlib.util
 import io
 import json
 import os
+import pty
 import re
+import select
 import ssl
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
 import urllib.request
 import urllib.response
-import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -44,6 +47,8 @@ LICENSED = "sharadar/made-up"
 
 class StandIn(urllib.request.HTTPSHandler):
     """OpenBao's KV version 2, as far as the script uses it."""
+
+    handler_order = 100         # before the script's own HTTPS handler, so nothing leaves this process
 
     def __init__(self):
         super().__init__(context=TLS)
@@ -76,7 +81,10 @@ class StandIn(urllib.request.HTTPSHandler):
             if method == "DELETE":
                 self.kv.pop(path, None)
                 return 204, None
-            return (200, {"data": {"current_version": len(versions)}}) if versions else (404, {"errors": []})
+            if method == "POST":
+                self.kv.setdefault(path, [])
+                return 204, None
+            return (404, {"errors": []}) if versions is None else (200, {"data": {"current_version": len(versions)}})
         if method == "POST":
             if body["options"]["cas"] != len(versions or []):
                 return 400, {"errors": ["check-and-set parameter did not match the current version"]}
@@ -96,7 +104,7 @@ class Case(unittest.TestCase):
         self.vault_reads, self.token, self.main_names = 0, MINE, ([], [])
         self.typed: list[str] = []
         for target, name, new in ((secret, "run_quiet", self.run_quiet), (secret, "named_in_repo", self.named_in_repo),
-                                  (secret.time, "sleep", lambda s: None), (getpass, "getpass", self.hidden)):
+                                  (secret.time, "sleep", lambda s: None), (secret, "hidden", self.hidden)):
             self.patch(mock.patch.object(target, name, new))
         if DEV:
             self.patch(mock.patch.object(secret, "ADDR", DEV))
@@ -113,7 +121,7 @@ class Case(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def run_quiet(self, *argv, cwd=None):
+    def run_quiet(self, *argv, cwd=None, stderr=None):
         if argv == ("bao", "print", "token"):
             return self.token + "\n"
         assert argv == ("ansible-vault", "view", "inventory/group_vars/all/vault.yml") and cwd == REPO / "ansible", argv
@@ -216,16 +224,9 @@ class Save(Case):
     def test_ctrl_c_says_how_to_go_on(self):
         def stop(prompt):
             raise KeyboardInterrupt
-        with mock.patch.object(getpass, "getpass", stop):
+        with mock.patch.object(secret, "hidden", stop):
             self.assertIn("STOPPED. Run the same command again", self.run_it("save", A, "api_key", code=130))
         self.assertEqual(self.there(A), (0, None))
-
-    def test_a_terminal_that_would_show_the_value_is_refused(self):
-        def shows(prompt):
-            warnings.warn("echo", getpass.GetPassWarning, stacklevel=2)
-            raise AssertionError("went on")
-        with mock.patch.object(getpass, "getpass", shows):
-            self.assertIn("cannot hide", self.run_it("save", A, "api_key", code=1))
 
     def test_paths_and_fields_it_refuses_and_never_repeats(self):
         for path in ("made-up-vendor", "secret/data/schwab-test/x", "gitea/db", "schwab-test/../sharadar/made-up", "schwab-test/a?b", "a/b/c/d/e", "SECRETVALUE"):
@@ -267,6 +268,10 @@ class Logins(Case):
     def test_an_admin_token_saved_as_ones_own_login_is_refused(self):
         self.token = ROOT
         self.assertIn("is the admin token", self.run_it("save", A, "api_key", code=1))
+
+    def test_a_login_that_is_not_a_token_is_not_sent_or_shown(self):
+        self.token = "made-up-first-line\nmade-up-second-line"
+        self.assertNotIn("made-up", self.run_it("save", A, "api_key", code=1))
 
     def test_a_vault_without_the_token_shows_nothing_of_it(self):
         with mock.patch.dict(globals(), VAULT="vault_other: made-up-other\n"):
@@ -320,8 +325,9 @@ class Delete(Case):
         self.seed(A, {"api_key": "v-1"})
         self.seed(LICENSED, {"api_key": "v-1", "more": "m-1"})
 
-    def go(self, *answers, code=0, new=LICENSED):
-        return self.run_it("delete", f"secret/{A}", "--replacement", new, answers=answers, code=code)
+    def go(self, *answers, code=0, new=LICENSED, quiet=True):
+        with contextlib.nullcontext() if quiet else mock.patch.object(Case, "values", lambda self: []):
+            return self.run_it("delete", f"secret/{A}", "--replacement", new, answers=answers, code=code)
 
     def test_every_version_goes_and_a_second_run_says_so(self):
         text = self.go("yes", A)
@@ -356,7 +362,20 @@ class Delete(Case):
 
     def test_a_template_that_could_be_the_path_is_shown(self):
         self.main_names = ([], ["k8s/y.yaml:9: templated"])
-        self.assertIn("k8s/y.yaml:9", self.go("yes", A))
+        self.assertIn("k8s/y.yaml:9", self.go("yes", "", code=1))
+        self.assertEqual(self.there(A), (2, {"api_key": "v-1"}))
+        self.go("yes", "none", A)
+        self.assertEqual(self.there(A), (0, None))
+
+    def test_settings_without_a_value_are_not_called_gone(self):
+        self.api("DELETE", f"secret/metadata/{A}")
+        self.api("POST", f"secret/metadata/{A}", {"max_versions": 5})
+        self.assertIn("its settings are there", self.go("yes", code=1))
+
+    def test_a_value_that_is_not_text_is_refused(self):
+        self.api("POST", f"secret/data/{A}", {"data": {"n": 0.1}, "options": {"cas": 2}})
+        self.assertIn("not text", self.go("yes", code=1, quiet=False))
+        self.api("DELETE", f"secret/metadata/{A}")
 
 
 @unittest.skipIf(DEV, "needs the stand-in's hook")
@@ -398,13 +417,25 @@ class Between(Case):
         self.assertIn("Already there", self.run_it("save", A, "api_key", hidden=["v-1"]))
         self.assertEqual(self.there(A)[0], 1)
 
-    def test_a_lost_answer_to_a_new_password_does_not_advise_making_another(self):
+    def test_a_lost_answer_to_a_replacement_does_not_advise_replacing_again(self):
         self.seed(A, {"password": "p-1"})
+        self.seed(B, {"password": "p-2"})
         self.bao.before = lambda method, api: (500, {}) if method == "POST" else None
-        text = self.run_it("save", A, "password", "--generate", "--replace", code=1)
-        self.assertIn("WITHOUT --replace", text)
-        self.assertNotIn("same command", text)
-        self.assertIn("same command", self.run_it("save", A, "password", "--replace", hidden=["p-2"], code=1))
+        for argv, hidden in ((("save", A, "password", "--generate"), []), (("save", A, "password"), ["p-3"]), (("copy", B, A), [])):
+            text = self.run_it(*argv, "--replace", hidden=hidden, code=1)
+            self.assertIn("WITHOUT --replace", text)
+            self.assertNotIn("same command", text)
+
+    def test_a_source_that_changes_during_the_copy_is_noticed(self):
+        self.seed(A, {"api_key": "v-1"})
+
+        def rotate(method, api):
+            if method == "POST":
+                self.bao.kv[A].append({"api_key": "v-2"})
+        self.bao.before = rotate
+        text = self.run_it("copy", A, B, code=1)
+        self.assertIn("changed while it was copied", text)
+        self.assertNotIn("The two match", text)
 
     def test_a_value_that_reads_back_differently_is_not_called_stored(self):
         def garble(method, api):
@@ -508,13 +539,26 @@ class Readers(unittest.TestCase):
 
 class Outside(unittest.TestCase):
     def test_programs_get_no_token_and_their_failure_shows_nothing(self):
-        self.assertIsNone(secret.run_quiet("python3", "-c", "print('made-up-other'); raise SystemExit(1)"))
+        show = "import os; print(sorted(k for k in os.environ if k.endswith('_TOKEN')))"
+        with mock.patch.dict(os.environ, BAO_TOKEN=ROOT, VAULT_TOKEN=ROOT):
+            self.assertNotIn("BAO_TOKEN", secret.run_quiet(sys.executable, "-c", show))
+            self.assertNotIn("VAULT_TOKEN", secret.run_quiet(sys.executable, "-c", show))
+        self.assertIsNone(secret.run_quiet(sys.executable, "-c", "print('made-up-other'); raise SystemExit(1)"))
         with self.assertRaises(secret.Refused):
             secret.run_quiet("no-such-program-here")
         source = (REPO / "scripts/openbao/secret.py").read_text()
-        for passes_it_on in ("import os", "environ[", "env="):
-            self.assertNotIn(passes_it_on, source)
+        self.assertEqual(source.count("subprocess.run("), 1, "every program goes through child()")
         self.assertEqual(source.count("self._token"), 2, "the token is used in one more place: is it still only a request header?")
+
+    def test_the_keys_to_the_traffic_are_not_saved(self):
+        self.addCleanup(secret.tls.cache_clear)
+        secret.tls.cache_clear()
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, SSLKEYLOGFILE=f"{d}/keys"), \
+                mock.patch.object(urllib.request, "HTTPSHandler") as handler, mock.patch.object(urllib.request, "build_opener"):
+            secret.Bao(ROOT, "the test")
+        context = handler.call_args.kwargs["context"]
+        self.assertIsNone(context.keylog_filename)
+        self.assertTrue(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED)
 
     def test_the_paths_ansible_writes_are_refused(self):
         """A path a role writes to, or generates, is in MACHINE (gitea/ is no prefix this script takes)."""
@@ -530,5 +574,71 @@ class Outside(unittest.TestCase):
             self.assertRegex(path, secret.MACHINE)
 
 
+def in_a_terminal():
+    """The program Terminal runs: the real command line and the real hidden(), over the stand-in."""
+    bao, real = StandIn(), urllib.request.build_opener
+    programs = {"bao": MINE, "ansible-vault": VAULT}
+    with mock.patch.object(urllib.request, "build_opener", lambda *h: real(*h, bao)), \
+            mock.patch.object(secret, "run_quiet", lambda *argv, **_: programs[argv[0]]):
+        code = secret.main(sys.argv[2:])
+    print("exit", code, "holds", {path: [len(v) for v in versions[-1].values()] for path, versions in bao.kv.items()})
+
+
+def terminals():
+    try:
+        for fd in pty.openpty():
+            os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
+@unittest.skipUnless(terminals() or os.environ.get("CI"), "a session's sandbox has no terminals; CI has")
+class Terminal(unittest.TestCase):
+    """What a person sees, in a real terminal, with the output also going to a log as the operator's commands do."""
+
+    def see(self, path, *typed):
+        with tempfile.TemporaryDirectory() as d:
+            pid, fd = pty.fork()
+            if pid == 0:
+                os.environ["PYTHONUNBUFFERED"] = "1"
+                os.execvp("bash", ["bash", "-c", '"$0" "$1" --in-a-terminal save "$2" api_key 2>&1 | tee "$3"', sys.executable, __file__, path, f"{d}/log"])
+            seen, typed, end = b"", list(typed), time.monotonic() + 30
+            while time.monotonic() < end:
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        got = os.read(fd, 4096)
+                    except OSError:
+                        got = b""
+                    if not got:
+                        break
+                    seen += got
+                if typed and typed[0][0] in seen:
+                    os.write(fd, typed.pop(0)[1])
+            os.close(fd)
+            os.waitpid(pid, 0)
+            self.assertEqual(typed, [], seen)
+            return seen.decode(), Path(f"{d}/log").read_text()
+
+    def test_a_pasted_value_is_stored_and_never_shown(self):
+        for path, first in ((A, []), (LICENSED, [(b"Type yes:", b"yes\n")])):
+            for text in self.see(f"secret/{path}", *first, (b"press Enter", b"PASTED-VALUE-1\n")):
+                self.assertNotIn("PASTED", text)
+                self.assertIn(f"exit 0 holds {{'{path}': [14]}}", text)
+
+    def test_a_paste_of_several_lines_is_refused_and_never_shown(self):
+        for text in self.see(A, (b"press Enter", b"PASTED-1\nPASTED-2\nPASTED-3\n")):
+            self.assertNotIn("PASTED", text)
+            self.assertIn("more than one line", text)
+            self.assertIn("exit 1 holds {}", text)
+
+    def test_a_line_without_an_end_writes_nothing(self):
+        for typed in (b"\x04", b"PASTED-HALF\x04"):
+            for text in self.see(A, (b"press Enter", typed)):
+                self.assertNotIn("PASTED", text)
+                self.assertIn("no whole line", text)
+                self.assertIn("exit 1 holds {}", text)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    in_a_terminal() if sys.argv[1:2] == ["--in-a-terminal"] else unittest.main()
