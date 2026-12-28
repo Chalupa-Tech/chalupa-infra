@@ -55,15 +55,15 @@ After `deploy-infra` has run, log in as Grafana's own admin, open the user under
 ## First seed (or a rebuilt OpenBao)
 
 Write the value **before** the change reaches `main`: until it exists the timescaledb application's sync stops at the missing Secret, and nothing after it (the database, its logins, its migrations) is applied.
-It prints nothing but the version:
+From a checkout of this repository, with your own `bao login`; it prints the length and the version, never the value:
 
 ```bash
-bash -c 'set -o pipefail; export BAO_ADDR=https://openbao.chalupatech.com; openssl rand -hex 24 | tr -d "\n" | bao kv put secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell password=- >/dev/null && bao kv metadata get secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell | grep -E "current_version|updated_time"'
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell password --generate
 ```
 
 ## Rotate
 
-1. Run the seed command again.
+1. Run the seed command again with `--replace` added.
 2. Refresh the database's copy (otherwise within the hour):
 
    ```bash

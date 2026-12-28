@@ -246,7 +246,7 @@ rotate `platform/*` quarterly.
 | Mint Job 401 from Grafana | Admin password drift between Helm secret and SQLite | Pod restarted since `adminPassword` change? `GF_SECURITY_ADMIN_PASSWORD` env var present? See Appendix A. |
 | ExternalSecret `SecretSyncedError` | Policy doesn't grant read on path | `bao policy read <policy>`; compare to ExternalSecret `remoteRef.key` |
 | Consumer uses old token after rotation | Env-var mounts don't auto-reload | `kubectl rollout restart`; or deploy Reloader |
-| `vault kv get` returns 403 for operator | OIDC-derived user policies don't include `platform/*` | Use `bao login -method=userpass` for break-glass; fix `ansible/roles/openbao_setup/templates/policy-user.hcl.j2` |
+| `bao kv get` returns 403 for operator | No personal login, OIDC or userpass, may open `platform/*`: both carry the same policy | On purpose. The admin token in Ansible Vault opens it; `scripts/openbao/secret.py` uses that token after asking |
 
 ---
 
