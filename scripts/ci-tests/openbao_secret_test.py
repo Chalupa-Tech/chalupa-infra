@@ -95,7 +95,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.vault_reads, self.token, self.main_names = 0, MINE, ([], [])
         self.typed: list[str] = []
-        for target, name, new in ((secret, "run_quiet", self.run_quiet), (secret, "named_in_repo", lambda path: self.main_names),
+        for target, name, new in ((secret, "run_quiet", self.run_quiet), (secret, "named_in_repo", self.named_in_repo),
                                   (secret.time, "sleep", lambda s: None), (getpass, "getpass", self.hidden)):
             self.patch(mock.patch.object(target, name, new))
         if DEV:
@@ -116,9 +116,13 @@ class Case(unittest.TestCase):
     def run_quiet(self, *argv, cwd=None):
         if argv == ("bao", "print", "token"):
             return self.token + "\n"
-        assert argv[:2] == ("ansible-vault", "view") and cwd == REPO / "ansible", argv
+        assert argv == ("ansible-vault", "view", "inventory/group_vars/all/vault.yml") and cwd == REPO / "ansible", argv
         self.vault_reads += 1
         return VAULT
+
+    def named_in_repo(self, path):
+        assert path == A, "it must look for the path to delete"
+        return self.main_names
 
     def hidden(self, prompt):
         return self.typed.pop(0)
@@ -202,6 +206,19 @@ class Save(Case):
         for bad in ("", " v-1", "v-1\t", "v\x1b[Dx", "x" * 1001):
             self.run_it("save", A, "api_key", hidden=[bad], code=1)
         self.assertEqual(self.there(A), (0, None))
+        self.run_it("save", A, "api_key", hidden=["x" * 1000])
+
+    def test_the_order_of_the_fields_does_not_matter(self):
+        self.seed(A, {"client_id": "id-1", "client_secret": "se-2"})
+        self.seed(B, {"client_secret": "se-2", "client_id": "id-1"})
+        self.assertIn("Already there", self.run_it("copy", A, B))
+
+    def test_ctrl_c_says_how_to_go_on(self):
+        def stop(prompt):
+            raise KeyboardInterrupt
+        with mock.patch.object(getpass, "getpass", stop):
+            self.assertIn("STOPPED. Run the same command again", self.run_it("save", A, "api_key", code=130))
+        self.assertEqual(self.there(A), (0, None))
 
     def test_a_terminal_that_would_show_the_value_is_refused(self):
         def shows(prompt):
@@ -274,6 +291,11 @@ class Copy(Case):
         self.seed(A, {"api_key": "v-1"})
         self.run_it("copy", A, B)
         self.assertEqual((self.vault_reads, self.there(B)), (0, (1, {"api_key": "v-1"})))
+
+    def test_from_a_closed_path_to_ones_own_needs_the_admin_token(self):
+        self.seed(LICENSED, {"api_key": "v-1"})
+        self.assertIn("no personal login may open secret/sharadar/", self.run_it("copy", LICENSED, A, answers=["yes"]))
+        self.assertEqual(self.there(A), (1, {"api_key": "v-1"}))
 
     def test_a_target_in_use_needs_replace_and_loses_no_field(self):
         self.seed(A, {"api_key": "v-1"})
@@ -383,6 +405,34 @@ class Between(Case):
         self.assertIn("WITHOUT --replace", text)
         self.assertNotIn("same command", text)
         self.assertIn("same command", self.run_it("save", A, "password", "--replace", hidden=["p-2"], code=1))
+
+    def test_a_value_that_reads_back_differently_is_not_called_stored(self):
+        def garble(method, api):
+            if method == "GET" and self.bao.kv.get(A):
+                return 200, {"data": {"data": {"api_key": "v-"}, "metadata": {"version": 1}}}
+        self.bao.before = garble
+        text = self.run_it("save", A, "api_key", hidden=["v-1"], code=1)
+        self.assertIn("does NOT read back as written", text)
+        self.assertNotIn("Stored", text)
+
+    def test_a_version_written_on_top_at_once_is_noticed(self):
+        def other(method, api):
+            if method == "GET" and len(self.bao.kv.get(A, [])) == 1:
+                self.bao.kv[A].append({"api_key": "v-1"})
+        self.bao.before = other
+        self.assertIn("does NOT read back", self.run_it("save", A, "api_key", hidden=["v-1"], code=1))
+
+    def test_a_write_that_never_shows_is_not_called_stored(self):
+        self.bao.before = lambda method, api: (200, {"data": {"version": 1}}) if method == "POST" else None
+        self.assertIn("does not show yet", self.run_it("save", A, "api_key", hidden=["v-1"], code=1))
+
+    def test_a_delete_that_did_not_take_is_not_called_deleted(self):
+        self.seed(A, {"api_key": "v-1"})
+        self.seed(LICENSED, {"api_key": "v-1"})
+        self.bao.before = lambda method, api: (204, None) if method == "DELETE" else None
+        text = self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", A], code=1)
+        self.assertIn("still there after the delete", text)
+        self.assertNotIn("Deleted:", text)
 
     def test_a_standby_a_moment_behind_is_waited_for(self):
         stale = [2]
