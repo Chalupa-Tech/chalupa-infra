@@ -3764,6 +3764,88 @@ done
 sql "SELECT decompress_chunk(c) FROM show_chunks('events', newer_than => '2101-04-15'::timestamptz) c" >/dev/null
 sql "DELETE FROM events WHERE source_event_id = 'KXT-061'"
 
+echo "== the practice runner adds what its rules allow, once, and at most 500 figures a day (062)"
+w062="SET ROLE practice_run_writer"
+sha062="$(printf 'a%.0s' {1..40})"
+run062() {  # request [outcome] [reason] [criteria]
+  local c="${4-criteria/monthly/live-check.md}"
+  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code_sha, outcome, reason, criteria, criteria_sha, run_number, runs_allowed)
+    SELECT '$1', '$sha062', '$sha062', '$sha062', '${2:-started}', NULLIF('${3:-}', ''), NULLIF('$c', ''), CASE WHEN '$c' <> '' THEN '$sha062' END,
+           CASE WHEN '$c' <> '' THEN n END, CASE WHEN '$c' <> '' THEN ${allowed062:-240} END
+      FROM (SELECT ${number062:-count(*) + 1} AS n FROM derived.practice_runs WHERE outcome = 'started') u"; }
+end062() { echo "INSERT INTO derived.practice_ends (request, outcome, held_back) VALUES ('$1', '${2:-finished}', ${3:-0})"; }
+fig062() {  # request name value under_ten
+  echo "INSERT INTO derived.practice_figures (request, treatment, name, value, under_ten) VALUES ('$1', 'rig_rule', '$2', $3, ${4:-false})"; }
+bad062() {  # what, expected text, statements
+  if out="$(sql "BEGIN; $w062; $3; COMMIT" 2>&1)"; then fail "062: took $1"; fi
+  grep -q "$2" <<<"$out" || fail "062: $1 refused for another reason: $out"
+}
+[ "$(sql "SELECT string_agg(n.nspname || '.' || c.relname || ':' || p, ' ' ORDER BY c.relname, p) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN (VALUES ('INSERT'), ('SELECT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname !~ '^_?timescaledb' AND has_any_column_privilege('practice_run_writer', c.oid, p)")" \
+  = "derived.practice_ends:INSERT derived.practice_ends:SELECT derived.practice_figures:INSERT derived.practice_figures:SELECT derived.practice_runs:INSERT derived.practice_runs:SELECT" ] \
+  || fail "062: practice_run_writer reaches other tables"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('practice_run_writer', oid, 'CREATE')")" = 0 ] || fail "062: practice_run_writer can create in a schema"
+sql "BEGIN; $w062; $(run062 2026-12-28-a); COMMIT; BEGIN; $w062; $(end062 2026-12-28-a finished 2); $(fig062 2026-12-28-a mean_ic 0.021); $(fig062 2026-12-28-a worst_cohort NULL true); $(fig062 2026-12-28-a deflated_sharpe NULL); COMMIT"
+sql "BEGIN; $w062; $(run062 2026-12-28-r refused counted ''); $(run062 2026-12-28-b); COMMIT"
+[ "$(sql "$w062; SELECT count(*) || ' ' || count(value) FROM derived.practice_figures" | tail -n 1)" = "3 1" ] || fail "062: the figures as stored"
+[ "$(sql "SELECT string_agg(request || ' ' || coalesce(run_number::text, '-') || '/' || runs_used, ', ' ORDER BY request) FROM (SELECT DISTINCT request, run_number, runs_used FROM derived.practice_results) r")" \
+  = "2026-12-28-a 1/2, 2026-12-28-b 2/2, 2026-12-28-r -/2" ] || fail "062: the results beside their numbers"
+bad062 "a number already used" "the number after the last" "$(number062=2 run062 2026-12-28-c)"
+bad062 "a number skipped" "the number after the last" "$(number062=4 run062 2026-12-28-c)"
+bad062 "a start that counts by an old snapshot" "read committed" "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; $(run062 2026-12-28-c)"
+bad062 "figures that count by an old snapshot" "read committed" "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; $(end062 2026-12-28-b); $(fig062 2026-12-28-b mean_ic 0.021)"
+bad062 "a run past what is allowed" "practice_runs_outcome" "$(allowed062=2 run062 2026-12-28-c)"
+bad062 "one request twice" "practice_runs_pkey" "$(run062 2026-12-28-a)"
+bad062 "a request of another name" "practice_runs_request" "$(run062 AAPL)"
+bad062 "a refusal in other words" "practice_runs_outcome" "$(run062 2026-12-28-c refused AAPL '')"
+bad062 "a refusal with no reason" "practice_runs_outcome" "$(run062 2026-12-28-c refused '' '')"
+bad062 "a start with no criteria" "the number after the last" "$(run062 2026-12-28-c started '' '')"
+bad062 "a criteria file elsewhere" "practice_runs_criteria" "$(run062 2026-12-28-c started '' 'criteria/monthly/../AAPL.md')"
+bad062 "the end of a refused run" "only a started practice run ends" "$(end062 2026-12-28-r)"
+bad062 "the end of no run" "only a started practice run ends" "$(end062 2026-12-28-none)"
+bad062 "a second end" "practice_ends_pkey" "$(end062 2026-12-28-a)"
+bad062 "an end in other words" "practice_ends_outcome" "$(end062 2026-12-28-b AAPL)"
+bad062 "a failure with no error" "practice_ends_outcome" "$(end062 2026-12-28-b failed NULL)"
+bad062 "an error's message" "practice_ends_error" "INSERT INTO derived.practice_ends (request, outcome, error) VALUES ('2026-12-28-b', 'failed', 'no price for AAPL')"
+bad062 "figures after the end" "written with the end of a finished run" "$(fig062 2026-12-28-a ic_t_stat 1.2)"
+bad062 "figures of a failed run" "written with the end of a finished run" "INSERT INTO derived.practice_ends (request, outcome, error) VALUES ('2026-12-28-b', 'failed', 'KeyError'); $(fig062 2026-12-28-b ic_t_stat 1.2)"
+bad062 "a figure of another name" "practice_figures_name" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b price_of_aapl 1.2)"
+bad062 "a figure too fine" "practice_figures_value" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b mean_ic 0.02134)"
+bad062 "a figure too fine by its last digit" "practice_figures_value" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b mean_ic 0.02100000000000001)"
+bad062 "a figure that is no number" "practice_figures_value" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b mean_ic "'NaN'")"
+bad062 "a small count with its value" "practice_figures_value" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b cohort 7 true)"
+bad062 "a small count of what is no count" "practice_figures_under_ten" "$(end062 2026-12-28-b); $(fig062 2026-12-28-b mean_ic NULL true)"
+bad062 "a time of its own" "permission denied" "INSERT INTO derived.practice_ends (request, outcome, ended_at) VALUES ('2026-12-28-b', 'lost', '2020-01-01')"
+for t in runs ends figures; do
+  bad062 "a change of practice_$t" "permission denied" "UPDATE derived.practice_$t SET request = request"
+  bad062 "a deletion from practice_$t" "permission denied" "DELETE FROM derived.practice_$t"
+  for s in "UPDATE derived.practice_$t SET request = request" "DELETE FROM derived.practice_$t" "TRUNCATE derived.practice_$t CASCADE"; do
+    if out="$(sql "$s" 2>&1)"; then fail "062: the owner's $s was taken"; fi
+    grep -q 'keeps what it was given' <<<"$out" || fail "062: $s refused for another reason: $out"
+  done
+done
+bad062 "a large object" "permission denied" "SELECT lo_from_bytea(0, 'x')"
+bad062 "a read of prices" "permission denied" "SELECT count(*) FROM price_daily"
+# 497 more reach the limit: 18 names fit one run and treatment, so 20 runs hold 720.
+names062="$(sql "SELECT string_agg(quote_literal(p || n), ',') FROM unnest(ARRAY['', 'survivors_', 'worst_']) p, unnest(ARRAY['cohort', 'n_months', 'mean_ic', 'ic_t_stat', 'top_decile_excess_mean', 'top_decile_excess_t_stat']) n")"
+fill062() {  # number of figures
+  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code_sha, outcome, criteria, criteria_sha, run_number, runs_allowed)
+      SELECT '2026-12-29-n' || g, '$sha062', '$sha062', '$sha062', 'started', 'criteria/monthly/live-check.md', '$sha062', 2 + g, 240 FROM generate_series(1, 20) g;
+    INSERT INTO derived.practice_ends (request, outcome, held_back) SELECT '2026-12-29-n' || g, 'finished', 0 FROM generate_series(1, 20) g;
+    INSERT INTO derived.practice_figures (request, treatment, name, value, under_ten)
+      SELECT '2026-12-29-n' || g, t, n, 1, false FROM generate_series(1, 20) g, unnest(ARRAY['rig_rule', 'last_price']) t, unnest(ARRAY[$names062]) n LIMIT $1"; }
+bad062 "the 501st figure of a day" "more than 500 practice figures" "$(fill062 498)"
+sql "BEGIN; $w062; $(fill062 497); ROLLBACK" >/dev/null || fail "062: refused the 500th figure of a day"
+out="$(migrate 2>&1)" || fail "062 beside its own tables: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '062'"
+out="$(migrate 2>&1)" || fail "062 run again over its own tables: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '062'; ALTER TABLE derived.practice_figures DROP CONSTRAINT practice_figures_name"
+if out="$(migrate 2>&1)"; then fail "062: adopted a table without its rules"; fi
+grep -q 'without the rules' <<<"$out" || fail "062: refused a table without its rules for another reason: $out"
+sql "DROP VIEW derived.practice_results; DROP TABLE derived.practice_figures, derived.practice_ends, derived.practice_runs"
+out="$(migrate 2>&1)" || fail "062 on no tables: $out"
+
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
   table="$(basename "$f" .yaml)"

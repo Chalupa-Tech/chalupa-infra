@@ -199,6 +199,15 @@ spec:
         connectionLimit: {{ .Values.database.sharadarCompareConnectionLimit }}
         passwordSecret:
           name: timescaledb-sharadar-compare-secret
+      # The practice runner's results (data-estate phase 3zj). Grants and session
+      # settings are in migration 062, which also creates the role if this
+      # reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.practiceRunWriterUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.practiceRunWriterConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-practice-run-writer-secret
       # The forward log's writer and the monthly message's reader (data-estate
       # phase 1z). Grants and session settings are in migration 018, which
       # also creates both roles if this reconcile has not yet; no inRoles.

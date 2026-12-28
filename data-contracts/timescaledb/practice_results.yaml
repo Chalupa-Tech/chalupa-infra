@@ -1,0 +1,75 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.derived.practice_results
+name: practice_results
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What to read for a practice trial on Sharadar's development years: each request, how it ended and its rounded figures, beside the run's number and how many runs there have been (data-estate phase 3zj)."
+  usage: "One row per figure; a request with no figures has one row with an empty name. Quote run_number, runs_used and runs_allowed with any figure taken from here (operator, 2026-12-27): of many tries on the same years, some look good by luck alone. At runs_allowed nothing more starts until the operator raises practice.runsAllowed (k8s/apps/sharadar/jobs/values.yaml)."
+  limitations: "Created by migration 062_practice_runs.sql. PRACTICE ONLY: never evidence of a counted trial. runs_used is counted when the view is read, so it grows for old results too; run_number and runs_allowed are as they stood when the run started."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: derived
+schema:
+  - name: practice_results
+    physicalName: derived.practice_results
+    physicalType: view # over practice_runs, practice_ends and practice_figures
+    properties:
+      - { name: request, physicalType: text, description: "the request file, without .yaml" }
+      - { name: run_number, physicalType: int4, description: "which run it is of all that started; empty when refused" }
+      - { name: runs_used, physicalType: int4, description: "how many runs have started up to now" }
+      - { name: runs_allowed, physicalType: int4, description: "how many the operator allowed when it started; empty when refused" }
+      - { name: started_at, physicalType: timestamptz, description: "when the request was taken" }
+      - { name: criteria, physicalType: text, description: "the criteria file it ran" }
+      - { name: criteria_sha, physicalType: text, description: "that file's Git blob" }
+      - { name: code_sha, physicalType: text, description: "the commit of the release that ran it" }
+      - { name: taken, physicalType: text, description: "started or refused" }
+      - { name: reason, physicalType: text, description: "why it was refused, or why its figures were withheld" }
+      - { name: outcome, physicalType: text, description: "how it ended; empty while it runs, or when refused" }
+      - { name: ended_at, physicalType: timestamptz, description: "when it ended" }
+      - { name: treatment, physicalType: text, description: "how a failed company's last return was taken" }
+      - { name: name, physicalType: text, description: "the figure" }
+      - { name: value, physicalType: float8, description: "the rounded figure; empty when under_ten" }
+      - { name: under_ten, physicalType: bool, description: "a count of 1 to 9" }
+      - { name: error, physicalType: text, description: "a failed run's exception class" }
+      - { name: error_in, physicalType: text, description: "the rig file it came from" }
+      - { name: error_line, physicalType: int4, description: "the line there" }
+      - { name: held_back, physicalType: int2, description: "how many figures had no rounding rule and stayed inside" }
+slaProperties:
+  - { property: retention, value: unlimited, description: stores nothing; follows its three tables }
+customProperties:
+  - property: replaceability
+    value: derived # recomputed on every read
+  - property: producer
+    value: none, a plain view defined by migration 062 (k8s/apps/schwab/timescaledb/migrations/062_practice_runs.sql)
+  - property: transport
+    value: direct, a query over the three practice tables
+  - property: readers
+    value: "a session or the operator by hand; no dashboard"
+  - property: clock
+    value: { event: "started_at and ended_at, from the tables", receipt: none }
+  - property: policy
+    value:
+      retention: none
+      compression: none
+  - property: aging
+    value: none # stores nothing
+  - property: quality
+    value: { completeness: "every request has a row, refused and lost ones too", timeliness: "as its tables", uniqueness: "request, treatment and name together", validity: "as its tables" }
+  - property: backup
+    value: none # a view stores nothing; the definition is in migration 062 in git
+  - property: lossSignal
+    value: { signal: "none of its own; a failed practice Job leaves its tables without a row", alert: "none" }
+  - property: alerts
+    value:
+      - none on the view
+  - property: sensitivity
+    value: public market data # figures derived from licensed data; the derived-data brief lets results leave
+  - property: measure
+    value: { kind: view, target: derived.practice_results }

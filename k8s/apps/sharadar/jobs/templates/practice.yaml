@@ -1,0 +1,200 @@
+{{- /*
+The practice runner (data-estate phase 3zj; design: chalupa-brain data-estate brief 2026-12-practice-runner-design). Its steps
+are py-ranking-rig's scripts/practice/runner.py, one container each and one after the other, so that no step has more than it
+needs: `fetch` a key that reads one repository, `choose` and `report` the login that adds results, `read` the login that only
+reads the licensed rows, and `sealed`, which runs the trial, nothing.
+
+Every step runs the release's code (operator, 2026-12-27). `sealed` works on the rows for up to two hours at a session's
+request, so it holds nothing it could send them with. What keeps them in, beside the filter that seal.py sets:
+- terminationMessagePath: any session reads a container's exit message in the pod's status, so it is where this user cannot
+  reach it, and terminationMessagePolicy never falls back to the log;
+- a read-only root, and every folder of another step read-only: seal.py does not start where it finds one it could write;
+- its command is runner.py itself, no shell: the seal must be the container's first process.
+*/}}
+{{- $v := .Values }}
+{{- $p := .Values.practice }}
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: sharadar-practice-db
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: sharadar-practice-db
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ $p.market.secretPath }}
+        property: password
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: sharadar-practice-key
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: sharadar-practice-key
+    creationPolicy: Owner
+  data:
+    - secretKey: id
+      remoteRef:
+        key: {{ $p.deployKeyPath }}
+        property: private_key
+---
+{{- define "practice.step" }}
+{{- $v := .root.Values }}
+{{- $p := $v.practice }}
+- name: {{ .step }}
+  image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $p.tag }}"
+  imagePullPolicy: IfNotPresent
+  command: ["python", "/app/scripts/practice/runner.py", {{ .step | quote }}]
+  terminationMessagePath: /root/exit
+  terminationMessagePolicy: File
+  env:
+    - name: TMPDIR
+      value: /work
+    - name: EXIT_MESSAGE
+      value: /root/exit
+    {{- if eq .step "choose" }}
+    - name: PRACTICE_RUNS_ALLOWED
+      value: {{ $p.runsAllowed | quote }}
+    {{- end }}
+    {{- if has .step (list "choose" "report") }}
+    - name: PRACTICE_PGHOST
+      value: {{ $p.market.host }}
+    - name: PRACTICE_PGDATABASE
+      value: {{ $p.market.database }}
+    - name: PRACTICE_PGUSER
+      value: {{ $p.market.user }}
+    - name: PRACTICE_PGPASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: sharadar-practice-db
+          key: password
+    {{- end }}
+    {{- if eq .step "read" }}
+    - name: SHARADAR_PGHOST
+      value: {{ $v.database.host }}
+    - name: SHARADAR_PGPORT
+      value: "5432"
+    - name: SHARADAR_PGDATABASE
+      value: {{ $v.database.name }}
+    {{- range $name, $key := dict "SHARADAR_PGUSER" "username" "SHARADAR_PGPASSWORD" "password" }}
+    - name: {{ $name }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ $v.rig.loginSecret }}
+          key: {{ $key }}
+    {{- end }}
+    {{- end }}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  resources:
+    {{- if has .step (list "read" "sealed") }}
+    {{- toYaml $p.resources | nindent 4 }}
+    {{- else }}
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+    {{- end }}
+  volumeMounts:
+    {{- $step := .step }}
+    # Each folder is written by one step and seen by those that need it: `report` holds a password, so it sees no row.
+    {{- range $folder, $steps := dict "main" (list "fetch" "choose") "run" (list "choose" "read" "sealed" "report") "rows" (list "read" "sealed") "out" (list "sealed" "report") }}
+    {{- if has $step $steps }}
+    - name: {{ $folder }}
+      mountPath: /{{ $folder }}
+      readOnly: {{ ne (first $steps) $step }}
+    {{- end }}
+    {{- end }}
+    # Each step's own scratch: what one leaves there no other trusts.
+    - name: work
+      mountPath: /work
+      subPath: {{ .step }}
+    {{- if eq .step "fetch" }}
+    - name: key
+      mountPath: /key
+      readOnly: true
+    {{- end }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: practice
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $p.suspend }}
+  schedule: {{ $p.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      # One request, one attempt: a second pod would be a second look.
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $p.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: practice
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            # The deploy key is root's and readable by this group alone.
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            {{- range $step := list "fetch" "choose" "read" "sealed" }}
+            {{- include "practice.step" (dict "root" $ "step" $step) | nindent 12 }}
+            {{- end }}
+          containers:
+            {{- include "practice.step" (dict "root" $ "step" "report") | nindent 12 }}
+          volumes:
+            - name: main
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: run
+              emptyDir:
+                sizeLimit: 1Mi
+            - name: rows
+              emptyDir:
+                sizeLimit: {{ $p.rowsSizeLimit }}
+            - name: out
+              emptyDir:
+                sizeLimit: 16Mi
+            - name: work
+              emptyDir:
+                sizeLimit: {{ $p.workSizeLimit }}
+            - name: key
+              secret:
+                secretName: sharadar-practice-key
+                defaultMode: 0440

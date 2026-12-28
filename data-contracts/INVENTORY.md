@@ -77,6 +77,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 |---|---|---:|
 | [kalshi_book_sweeps](timescaledb/kalshi_book_sweeps.yaml) | One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at | - |
 | [kalshi_books](timescaledb/kalshi_books.yaml) | Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later | - |
+| [practice_ends](timescaledb/practice_ends.yaml) | How each started practice trial on Sharadar's development years ended (data-estate phase 3zj). | - |
+| [practice_figures](timescaledb/practice_figures.yaml) | The rounded figures of the practice trials that finished on Sharadar's development years (data-estate phase 3zj). | - |
+| [practice_runs](timescaledb/practice_runs.yaml) | One row for each practice trial a session asked for on Sharadar's development years: what it asked for, and that it was started or refused (data-estate phase 3zj). | - |
 
 ## Bought, and not in a database this register reads
 

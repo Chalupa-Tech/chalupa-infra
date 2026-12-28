@@ -102,6 +102,22 @@
   "relations": [
     {
       "kind": "table",
+      "name": "derived.practice_ends"
+    },
+    {
+      "kind": "table",
+      "name": "derived.practice_figures"
+    },
+    {
+      "kind": "view",
+      "name": "derived.practice_results"
+    },
+    {
+      "kind": "table",
+      "name": "derived.practice_runs"
+    },
+    {
+      "kind": "table",
       "name": "derived.sharadar_checks"
     },
     {
