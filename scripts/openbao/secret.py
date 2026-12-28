@@ -50,7 +50,7 @@ MACHINE = re.compile(
 # A terminal holds about 1024 bytes that no one has read yet (macOS), so a much longer paste could arrive cut.
 LONGEST = 1000
 LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"        # sees every namespace; the operator runs it
-KINDS = "externalsecret,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
+KINDS = "externalsecret,pod,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
 COLUMNS = ("NS:.metadata.namespace,NAME:.metadata.name,GEN:.metadata.generation,SYNCED:.status.syncedResourceVersion,"
            "WHY:.status.conditions[0].reason,PATHS:.spec.data[*].remoteRef.key")
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
