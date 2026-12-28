@@ -53,7 +53,7 @@ A log line that starts `held:` names the pull, and the newest `update` Job's log
 It also fails when it could not look (no database, or another Job holding the volume on another node until its 10 minutes ran out), which its log or its events say: nothing is to be accepted or rejected then.
 A run started by hand that is still loading a weekly pull at 12:05 is reported as waiting too.
 The alert clears at the next run that succeeds; start one at once with `kubectl -n sharadar create job --from=cronjob/weekly-held weekly-held-now`.
-`SharadarWeeklyCheckNotRunning` fires when the CronJob is gone, or has not succeeded in 26 hours and has no failed Job of that time: suspended, never started, or its Job deleted before it ended.
+`SharadarWeeklyCheckNotPassed` fires when the CronJob is gone or has not succeeded in 50 hours: a pull held that long, or a check that is suspended, never started, or had its Job deleted before it ended.
 
 ## recurring: the checks after each pull
 

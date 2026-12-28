@@ -2060,31 +2060,23 @@ spec:
 
         # `update` exits 0 while a weekly pull is held (data-estate phase 3zt): CronJob
         # sharadar/weekly-held fails instead, which is CronJobFailed's. This one is for
-        # the check not passing with no failed Job to say so: suspended, gone, not
-        # started, or a Job deleted before it ended. A run started is not a run finished,
-        # so it reads the last success.
-        - alert: SharadarWeeklyCheckNotRunning
+        # the check itself: suspended, gone, not started, or a Job deleted before it
+        # ended. A run started is not a run finished, so it reads the last success; 50h,
+        # as SharadarBackupMissing's, so a pull held for two days is told here too.
+        - alert: SharadarWeeklyCheckNotPassed
           expr: |
-            (
-              (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"}) > 26 * 3600)
-              or (
-                (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}) > 26 * 3600)
-                unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"})
-              )
-              or absent(kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"})
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"}) > 50 * 3600)
+            or (
+              (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}) > 50 * 3600)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"})
             )
-            unless on (namespace) (
-              max by (namespace) (
-                (kube_job_created{namespace="sharadar",job_name=~"weekly-held-.+"} > time() - 26 * 3600)
-                and on (namespace, job_name) (kube_job_failed{namespace="sharadar",condition="true"} > 0)
-              )
-            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"})
           for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "The check for a held weekly Sharadar pull has not passed, and no failed run says why"
-            description: "CronJob sharadar/weekly-held has not succeeded in 26 hours, or is gone, and has no failed Job of that time. While this fires, a weekly pull that waits to be loaded or rejected may be reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
+            summary: "The check for a held weekly Sharadar pull has not passed in 50h"
+            description: "CronJob sharadar/weekly-held has not succeeded in 50 hours, never has, or is gone. Either a weekly pull has waited all that time (CronJobFailed names the failed run) or the check is not running, and then a waiting one may be reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

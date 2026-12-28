@@ -1,4 +1,4 @@
-# SharadarUpdateMissing and (at the end) SharadarWeeklyCheckNotRunning.
+# SharadarUpdateMissing and (at the end) SharadarWeeklyCheckNotPassed.
 # Time 0 is 00:00 UTC on day 0 and the cases run on day 1, so a value of 108000 is 06:00 that day.
 rule_files: [rules.yaml]
 evaluation_interval: 5m
@@ -64,8 +64,8 @@ tests:
         alertname: SharadarUpdateMissing
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
-  # SharadarWeeklyCheckNotRunning: 26 hours without a success and no failed Job of that time, or no CronJob.
-  - name: the weekly check passed a day ago is quiet
+  # SharadarWeeklyCheckNotPassed: 50 hours without a success, never one, or no CronJob.
+  - name: the weekly check passed two days ago is quiet
     interval: 5m
     input_series:
       - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"}'
@@ -73,54 +73,20 @@ tests:
       - series: 'kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}'
         values: '-777600x864'
     alert_rule_test:
-      - {eval_time: 38h, alertname: SharadarWeeklyCheckNotRunning, exp_alerts: []}
-      - eval_time: 39h
-        alertname: SharadarWeeklyCheckNotRunning
-        exp_alerts:
-          - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
-  - name: a held pull's failed run is left to CronJobFailed
-    interval: 5m
-    input_series:
-      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"}'
-        values: '43800x864'
-      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}'
-        values: '-777600x864'
-      - series: 'kube_job_created{namespace="sharadar",job_name="weekly-held-29900000"}'
-        values: '130200x864'
-      - series: 'kube_job_failed{namespace="sharadar",job_name="weekly-held-29900000",condition="true"}'
-        values: '1x864'
-    alert_rule_test:
-      - {eval_time: 39h, alertname: SharadarWeeklyCheckNotRunning, exp_alerts: []}
-      - {eval_time: 61h, alertname: SharadarWeeklyCheckNotRunning, exp_alerts: []}
+      - {eval_time: 62h, alertname: SharadarWeeklyCheckNotPassed, exp_alerts: []}
       - eval_time: 63h
-        alertname: SharadarWeeklyCheckNotRunning
+        alertname: SharadarWeeklyCheckNotPassed
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
-  - name: a run that was started and left no success and no failed Job fires
-    interval: 5m
-    input_series:
-      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"}'
-        values: '43800x864'
-      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}'
-        values: '-777600x864'
-      - series: 'kube_job_created{namespace="sharadar",job_name="weekly-held-29900000"}'
-        values: '130200x864'
-      - series: 'kube_job_failed{namespace="sharadar",job_name="weekly-held-29900000",condition="true"}'
-        values: '0x864'
-    alert_rule_test:
-      - eval_time: 39h
-        alertname: SharadarWeeklyCheckNotRunning
-        exp_alerts:
-          - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
-  - name: a new weekly check is quiet for a day, then fires with no success
+  - name: a new weekly check is quiet for two days, then fires with no success
     interval: 5m
     input_series:
       - series: 'kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}'
         values: '0x864'
     alert_rule_test:
-      - {eval_time: 26h, alertname: SharadarWeeklyCheckNotRunning, exp_alerts: []}
-      - eval_time: 27h
-        alertname: SharadarWeeklyCheckNotRunning
+      - {eval_time: 50h, alertname: SharadarWeeklyCheckNotPassed, exp_alerts: []}
+      - eval_time: 51h
+        alertname: SharadarWeeklyCheckNotPassed
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
   - name: there is no weekly check
@@ -130,6 +96,6 @@ tests:
         values: '1x864'
     alert_rule_test:
       - eval_time: 1h
-        alertname: SharadarWeeklyCheckNotRunning
+        alertname: SharadarWeeklyCheckNotPassed
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
