@@ -12,7 +12,7 @@
 -- are each one of a few words. A request's name, a criteria file's, `error` and `error_in` are held to a shape only: that they
 -- are a merged file's, a Python exception's class and a module of ours is the runner's to see to. Nothing is updated or deleted, and an end and its figures are one transaction's.
 --
--- practice_run_writer (LOGIN, a CloudNativePG managed role): SELECT and INSERT on these three tables, nothing else.
+-- practice_run_writer (LOGIN, a CloudNativePG managed role): SELECT and INSERT on these three tables, and no other table.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS derived.practice_runs (
   -- Which run this is of all there have been, and how many the operator allowed by then (2026-12-27).
   run_number   integer     CONSTRAINT practice_runs_number UNIQUE,
   runs_allowed integer,
-  started_at   timestamptz NOT NULL DEFAULT now(),
+  started_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT practice_runs_outcome CHECK (
     (outcome = 'started' AND reason IS NULL AND num_nulls(criteria, criteria_sha, run_number, runs_allowed) = 0 AND run_number BETWEEN 1 AND runs_allowed)
     OR (outcome = 'refused' AND num_nonnulls(criteria, criteria_sha, run_number, runs_allowed) = 0 AND reason IS NOT NULL AND reason IN (
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS derived.practice_ends (
   error_in   text        CONSTRAINT practice_ends_error_in CHECK (error_in ~ '^[a-z_0-9]{1,40}$'),
   error_line integer     CONSTRAINT practice_ends_error_line CHECK (error_line BETWEEN 1 AND 99999),
   held_back  smallint    CONSTRAINT practice_ends_held_back CHECK (held_back BETWEEN 0 AND 999),
-  ended_at   timestamptz NOT NULL DEFAULT now(),
+  ended_at   timestamptz NOT NULL DEFAULT clock_timestamp(),   -- now() is when the transaction began
   CONSTRAINT practice_ends_outcome CHECK (
     (outcome = 'finished' AND held_back IS NOT NULL AND num_nonnulls(reason, error, error_in, error_line) = 0)
     OR (outcome = 'failed' AND error IS NOT NULL AND num_nonnulls(reason, held_back) = 0 AND num_nonnulls(error_in, error_line) IN (0, 2))
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS derived.practice_figures (
   -- py-ranking-rig scripts/practice/coarse.py's names: a new one is a migration.
   CONSTRAINT practice_figures_name CHECK (name IN ('cohort_months', 'delisted_rows', 'inconclusive', 'lag_flag', 'lag_ic', 'deflated_sharpe') OR name ~
     '^(survivors_|worst_)?(cohort|n_months|mean_ic|ic_t_stat|top_decile_excess_mean|top_decile_excess_t_stat)$'),
-  CONSTRAINT practice_figures_value CHECK (value IS NULL OR (NOT under_ten AND value > '-Infinity' AND value < 'Infinity' AND value::numeric = round(value::numeric, 4))),
+  CONSTRAINT practice_figures_value CHECK (value IS NULL OR (NOT under_ten AND value > '-Infinity' AND value < 'Infinity' AND value = round(value::numeric, 4)::double precision)),
   CONSTRAINT practice_figures_under_ten CHECK (NOT under_ten OR name ~ '^(delisted_rows|(survivors_|worst_)?cohort)$')
 );
 COMMENT ON COLUMN derived.practice_figures.value IS 'rounded before it left; null where there is no such figure, or where under_ten is true. A flag is 1 or 0';
@@ -87,6 +87,10 @@ COMMENT ON COLUMN derived.practice_figures.value IS 'rounded before it left; nul
 CREATE OR REPLACE FUNCTION derived.practice_run_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  -- A repeatable read counts what stood when it began, whatever another run added since.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'practice rows are added in a read committed transaction' USING ERRCODE = 'check_violation';
+  END IF;
   IF NEW.outcome = 'started' AND NEW.run_number IS DISTINCT FROM (SELECT count(*) + 1 FROM derived.practice_runs r WHERE r.outcome = 'started') THEN
     RAISE EXCEPTION 'a practice run has the number after the last one''s' USING ERRCODE = 'check_violation';
   END IF;
@@ -111,6 +115,10 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   made record;
 BEGIN
+  -- A repeatable read counts what stood when it began, whatever another run added since.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'practice rows are added in a read committed transaction' USING ERRCODE = 'check_violation';
+  END IF;
   SELECT e.xmin::text::bigint AS made_by, e.outcome INTO made FROM derived.practice_ends e WHERE e.request = NEW.request;
   IF made.outcome IS DISTINCT FROM 'finished' OR made.made_by IS DISTINCT FROM (pg_current_xact_id()::text::numeric % 4294967296)::bigint THEN
     RAISE EXCEPTION 'figures are written with the end of a finished run' USING ERRCODE = 'check_violation';
@@ -122,7 +130,7 @@ $$;
 CREATE OR REPLACE FUNCTION derived.practice_figure_limit() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  IF (SELECT count(*) FROM derived.practice_figures f JOIN derived.practice_ends e USING (request) WHERE e.ended_at > now() - INTERVAL '24 hours') > 500 THEN
+  IF (SELECT count(*) FROM derived.practice_figures f JOIN derived.practice_ends e USING (request) WHERE e.ended_at > clock_timestamp() - INTERVAL '24 hours') > 500 THEN
     RAISE EXCEPTION 'more than 500 practice figures in 24 hours' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;

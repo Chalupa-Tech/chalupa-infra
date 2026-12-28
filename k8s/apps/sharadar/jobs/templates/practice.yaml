@@ -112,10 +112,13 @@ spec:
     {{- end }}
   volumeMounts:
     {{- $step := .step }}
-    {{- range $folder, $writer := dict "main" "fetch" "run" "choose" "rows" "read" "out" "sealed" }}
+    # Each folder is written by one step and seen by those that need it: `report` holds a password, so it sees no row.
+    {{- range $folder, $steps := dict "main" (list "fetch" "choose") "run" (list "choose" "read" "sealed" "report") "rows" (list "read" "sealed") "out" (list "sealed" "report") }}
+    {{- if has $step $steps }}
     - name: {{ $folder }}
       mountPath: /{{ $folder }}
-      readOnly: {{ ne $writer $step }}
+      readOnly: {{ ne (first $steps) $step }}
+    {{- end }}
     {{- end }}
     # Each step's own scratch: what one leaves there no other trusts.
     - name: work

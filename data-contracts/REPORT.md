@@ -3658,7 +3658,7 @@ Limitations: Created by migration 062_practice_runs.sql. No message of an error 
 | Producer | CronJob practice in namespace sharadar (k8s/apps/sharadar/jobs; py-ranking-rig scripts/practice/runner.py), as practice_run_writer |
 | Transport | direct |
 | Readers | the runner itself, for its limits; a session or the operator by hand; no dashboard |
-| Clock | event: ended_at, when the result was written, receipt: ended_at, the insert's transaction time |
+| Clock | event: ended_at, when the result was written, receipt: ended_at, the time of the insert |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: outcome and reason are each one of a few words, by constraints; error and error_in have a shape only, and the runner checks them against Python's and the rig's names; never updated or deleted (triggers) |
@@ -3694,7 +3694,7 @@ Limitations: Created by migration 062_practice_runs.sql. PRACTICE ONLY. Rounded 
 | Producer | CronJob practice in namespace sharadar (k8s/apps/sharadar/jobs; py-ranking-rig scripts/practice/runner.py), as practice_run_writer |
 | Transport | direct |
 | Readers | the runner itself, for its limits; a session or the operator by hand; no dashboard |
-| Clock | event: none: its run's ended_at, receipt: practice_ends.ended_at, the insert's transaction time |
+| Clock | event: none: its run's ended_at, receipt: practice_ends.ended_at, the time of the insert |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key (request, treatment, name), validity: name and treatment are each on a fixed list and a value has at most four decimals, by constraints; never updated or deleted (triggers) |
@@ -3918,7 +3918,7 @@ Limitations: Created by migration 062_practice_runs.sql. PRACTICE ONLY: never ev
 | Producer | CronJob practice in namespace sharadar (k8s/apps/sharadar/jobs; py-ranking-rig scripts/practice/runner.py), as practice_run_writer |
 | Transport | direct |
 | Readers | the runner itself, for its limits; a session or the operator by hand; no dashboard |
-| Clock | event: started_at, when the request was taken, receipt: started_at, the insert's transaction time |
+| Clock | event: started_at, when the request was taken, receipt: started_at, the time of the insert |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: outcome and reason are each one of a few words and the ids and names have a shape, by constraints; never updated or deleted (triggers) |

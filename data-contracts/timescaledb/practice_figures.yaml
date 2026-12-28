@@ -38,7 +38,7 @@ customProperties:
   - property: readers
     value: "the runner itself, for its limits; a session or the operator by hand; no dashboard"
   - property: clock
-    value: { event: "none: its run's ended_at", receipt: "practice_ends.ended_at, the insert's transaction time" }
+    value: { event: "none: its run's ended_at", receipt: "practice_ends.ended_at, the time of the insert" }
   - property: policy
     value:
       retention: { declared: none (migrations/062_practice_runs.sql), live: "not deployed yet" }
