@@ -2058,6 +2058,24 @@ spec:
             summary: "No Sharadar pull has been loaded today"
             description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
+        # `update` exits 0 while a weekly pull is held (data-estate phase 3zt): CronJob
+        # sharadar/weekly-held fails instead, which is CronJobFailed's. This is the check
+        # itself stopping: suspended, gone, or no longer scheduled.
+        - alert: SharadarWeeklyCheckNotRunning
+          expr: |
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{namespace="sharadar",cronjob="weekly-held"}) > 26 * 3600)
+            or (
+              (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}) > 26 * 3600)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{namespace="sharadar",cronjob="weekly-held"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The check for a held weekly Sharadar pull is not running"
+            description: "CronJob sharadar/weekly-held has started no run in 26 hours, or is gone. While it does not run, a weekly pull that waits to be loaded or rejected is reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
+
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on
         # it. Longhorn refuses a replica larger than this, and a trim does not

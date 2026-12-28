@@ -1,16 +1,16 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
 `update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified and rejected pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
 
-It fails when a download or a load fails. After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
+It fails when a download or a load fails, a held weekly pull apart (`weekly-held`, below). After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
 A table that would retire more than 1% of its rows stops the pull: nothing of it is loaded, and the log says which tables, with counts.
 A stopped **weekly** pull does not hold back the nightly ones or price reads, but no new weekly pull is downloaded until it is loaded or rejected.
-A stopped or failed **nightly** pull holds back every later pull.
-While a weekly pull is held, `update` still fails every night, so `SharadarUpdateMissing` fires and cannot tell you about a second fault: resolve it soon.
+A stopped or failed **nightly** pull holds back every later pull, and price reads as of after its download are refused from the moment it was downloaded.
+Deleting its folder does not undo that: `reject` it (below).
 
 After finding out why, either accept the pull or reject it for good.
 Set `ARGS` with **one** of these two lines.
@@ -43,6 +43,14 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+
+## weekly-held: a weekly pull that waits
+
+`weekly-held` (py-ranking-rig `scripts/sharadar_load/daily.py --held`), at 12:10 UTC: fails while a weekly pull on the volume is neither loaded nor rejected, and `CronJobFailed` names it.
+`update` exits 0 when that is its only trouble, so `SharadarUpdateMissing` keeps meaning that the night's pull was not loaded.
+Its log names the pull, and the newest `update` Job's log says why it waits: then accept or reject it as above.
+The alert clears at the next run that succeeds; start one at once with `kubectl -n sharadar create job --from=cronjob/weekly-held weekly-held-now`.
+`SharadarWeeklyCheckNotRunning` fires when the CronJob is gone or has started no run in 26 hours.
 
 ## recurring: the checks after each pull
 

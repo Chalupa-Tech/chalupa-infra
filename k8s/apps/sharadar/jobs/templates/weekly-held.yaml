@@ -1,0 +1,95 @@
+{{- /*
+Fails while a weekly pull waits to be loaded or rejected (data-estate phase 3zt; py-ranking-rig
+scripts/sharadar_load/daily.py --held), and CronJobFailed names it. `update` exits 0 for that, so
+SharadarUpdateMissing means that nothing was loaded. It reads the volume and the `pulls` table with the
+checks' login, and writes nothing. README: "weekly-held".
+*/}}
+{{- $v := .Values }}
+{{- $h := .Values.weeklyHeld }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weekly-held
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $h.suspend }}
+  schedule: {{ $h.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $h.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: weekly-held
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: weekly-held
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $h.tag }}"
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/app/scripts/sharadar_load/daily.py", "--held"]
+              env:
+                - name: TMPDIR
+                  value: /tmp
+                - name: SHARADAR_DATA_DIR
+                  value: {{ $v.storage.mountPath | quote }}
+                - name: PGHOST
+                  value: {{ $v.database.host }}
+                - name: PGDATABASE
+                  value: {{ $v.database.name }}
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.reconcile.checksSecret }}
+                      key: username
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.reconcile.checksSecret }}
+                      key: password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $h.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: {{ $v.storage.mountPath }}
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: sharadar-data
+                readOnly: true
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
