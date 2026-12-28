@@ -274,7 +274,10 @@ BEGIN
                -- its own company's share, not a shorter ticker: BARAW belongs to BARA where that is listed, not to BAR
                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g
                                 WHERE g.from_no <= r.from_no AND coalesce(g.to_no, t_no) >= r.from_no AND g.security_class IN ('common', 'adr', 'fund', 'bdc')
-                                  AND length(g.symbol) > length(h.symbol) AND g.symbol <> r.symbol AND starts_with(r.symbol, g.symbol))) m
+                                  AND length(g.symbol) > length(h.symbol) AND g.symbol <> r.symbol AND starts_with(r.symbol, g.symbol))
+               AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g   -- and the same of the old ticker, the day before
+                                WHERE g.from_no < r.from_no AND coalesce(g.to_no, t_no) >= r.from_no - 1 AND g.security_class IN ('common', 'adr', 'fund', 'bdc')
+                                  AND length(g.symbol) > length(o.symbol) AND starts_with(o.symbol || substr(r.symbol, length(h.symbol) + 1), g.symbol))) m
      GROUP BY m.symbol, m.from_no, m.to_no, m.cls
     HAVING count(*) = 1
        AND EXISTS (SELECT 1 FROM public.security_rule_facts t WHERE t.symbol = min(m.old_symbol) AND t.to_no = m.from_no - 1 AND t.security_class = m.cls
