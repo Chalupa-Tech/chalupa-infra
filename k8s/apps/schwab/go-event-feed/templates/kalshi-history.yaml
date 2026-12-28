@@ -18,7 +18,8 @@
 # the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
 # goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left
 # but markets that ended in the last three hours. The rates of the feed and of a run make no more than 2 together here,
-# but a Job keeps the rate it started with: let it end before a change that raises the feed's.
+# but a Job keeps the rate it started with: let it end before a change that raises the feed's, and after a change start
+# none until the running feed's KALSHI_RATE_PER_SEC and this CronJob's -per-sec in the cluster are both the new ones.
 #
 # A market arrived whole when its market_settled and market_loaded events are stored, with as many trades and candles as
 # market_loaded says; that event also says whether they add up to the market's volume, which Kalshi's own lists do not for a few. The

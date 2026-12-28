@@ -24,7 +24,7 @@ schema:
       - { name: sweep_id, physicalType: uuid, required: true, primaryKey: true, description: "the look's id" }
       - { name: started_at, physicalType: timestamptz, required: true, description: "when its first request was sent" }
       - { name: ended_at, physicalType: timestamptz, required: true, description: "when its last answer was handled" }
-      - { name: asked, physicalType: int4, required: true, description: "markets asked for" }
+      - { name: asked, physicalType: int4, required: true, description: "open markets the look set out to ask for; one cut short (whole is false) did not ask for all of them" }
       - { name: returned, physicalType: int4, required: true, description: "markets whose book came back" }
       - { name: saved, physicalType: int4, required: true, description: "books go-event-feed sent from it; kalshi_books holds as many rows of this sweep_id unless one was refused" }
       - { name: whole, physicalType: bool, required: true, description: "every open market we knew of was asked for and came back, and the list of open markets was itself whole" }

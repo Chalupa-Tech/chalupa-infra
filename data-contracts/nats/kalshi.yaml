@@ -45,7 +45,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-kalshi" }, { tier: deleted, after: "acknowledgement" }]
   - property: quality
-    value: { completeness: "each look at the markets ends with a message saying how many were asked for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
+    value: { completeness: "each look at the markets ends with a message saying how many it set out to ask for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
   - property: backup
     value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
