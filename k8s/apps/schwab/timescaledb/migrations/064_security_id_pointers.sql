@@ -237,11 +237,11 @@ BEGIN
                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = f.symbol AND g.from_no = f.to_no + 1)) o ON true
               -- The first record that says so dates the join, and a newer one ends it when it lacks a name or gives the other order.
               -- Every former name came before the present one; which of two former names came first is known only when both have
-              -- an end, and a record that leaves it open (NULL) neither makes a join nor ends one.
+              -- an end and not the same one, and a record that leaves it open (NULL) neither makes a join nor ends one.
               JOIN LATERAL (SELECT min(v.read_at) FILTER (WHERE v.renamed) AS read_at,
                                    (array_agg(v.renamed ORDER BY v.read_at DESC) FILTER (WHERE v.renamed IS NOT NULL))[1] AS still
                               FROM (SELECT n.read_at, CASE WHEN count(*) FILTER (WHERE a.words = listed.old AND b.words = listed.new) = 0 THEN false
-                                                ELSE bool_or(b.present OR a.until < b.until) FILTER (WHERE a.words = listed.old AND b.words = listed.new) END AS renamed
+                                                ELSE bool_or(b.present OR nullif(a.until, b.until) < b.until) FILTER (WHERE a.words = listed.old AND b.words = listed.new) END AS renamed
                                       FROM public.sec_company_names n
                                      CROSS JOIN (SELECT public.listed_company_words(o.name) AS old, public.listed_company_words(r.name) AS new) listed
                                       LEFT JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, public.sec_name_until(e) AS until
@@ -255,7 +255,7 @@ BEGIN
              WHERE r.share AND NOT r.was_listed AND coalesce(r.stood, 0) < stand AND (r.cik IS NULL OR r.cik = o.cik)) c
      GROUP BY c.symbol, c.from_no, c.to_no HAVING count(DISTINCT c.cik) = 1;
 
-  -- 3. Any other kind of security, beside its company's share: one new share it is named after, one old share of the
+  -- 3. A preferred, warrant, unit or right, beside its company's share: one new share it is named after, one old share of the
   -- company gone that day, and the old share's ticker with the same ending, of the same kind, gone with it.
   INSERT INTO rule_late (symbol, from_no, to_no, cik, because, means_symbol)
     SELECT m.symbol, m.from_no, m.to_no, min(m.cik), 'same_ending', min(m.old_symbol)
@@ -270,7 +270,7 @@ BEGIN
                                  OR (h.because = 'company_record' AND r.cls NOT IN ('common', 'adr', 'fund', 'bdc') AND r.cik IS NULL)
               JOIN public.security_rule_facts o ON o.to_no = r.from_no - 1 AND o.cik = h.cik AND o.security_class IN ('common', 'adr', 'fund', 'bdc')
                                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = o.symbol AND g.from_no = r.from_no)
-             WHERE NOT r.share AND NOT r.was_listed) m
+             WHERE r.cls IN ('preferred', 'warrant', 'unit', 'right') AND NOT r.was_listed) m   -- not a fund or a note: its ticker can end alike by chance
      GROUP BY m.symbol, m.from_no, m.to_no, m.cls
     HAVING count(*) = 1
        AND EXISTS (SELECT 1 FROM public.security_rule_facts t WHERE t.symbol = min(m.old_symbol) AND t.to_no = m.from_no - 1 AND t.security_class = m.cls

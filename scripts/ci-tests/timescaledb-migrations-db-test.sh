@@ -2670,7 +2670,7 @@ echo "== security ids (031): kept through renames and new numbers, minted for an
 sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null
 sql "DELETE FROM security_symbols; DELETE FROM security_id_runs; DELETE FROM securities"
 [ "$(sql "SELECT count(*) FROM listing_snapshot_complete_runs WHERE snapshot_date >= DATE '2090-01-01'")" = 0 ] || fail "031 fixture: listing runs after 2090 are there already"
-sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots; RESET session_replication_role"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots"
 listing031() {  # date, then each row as symbol|name|class|cik ("" for none); T_ is a test issue
   local day="$1" run p symbol name class cik test src; shift
   run="$(sql "SELECT gen_random_uuid()")"
@@ -3801,7 +3801,7 @@ new064() { change064 "DELETE FROM t064.now WHERE symbol = '$1'; INSERT INTO t064
 change064 "INSERT INTO t064.now VALUES
   ('AAA', 'Quiet Inc', 'common', 1), ('LATE', 'Fulcrum Inc', 'common', 10), ('CORR', 'Mistaken Inc', 'common', 20), ('OTHR', 'Other Corp', 'common', 21),
   ('BRF', 'Target Inc', 'common', 25), ('BLNK', 'Blank Check Acquisition', 'common', 30), ('BLNKW', 'Blank Check Acquisition Warrants', 'warrant', NULL), ('BLNKZ', 'Blank Check Acquisition Series Z Warrants', 'warrant', 30),
-  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('UNDT', 'Undated Corp', 'common', 66), ('TWCE', 'Twice Renamed Corp', 'common', 67), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
+  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('RECDX', 'Quality Bond Fund', 'other', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('UNDT', 'Undated Corp', 'common', 66), ('TWCE', 'Twice Renamed Corp', 'common', 67), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
   ('SWPA', 'Falconara Inc', 'common', 80), ('SWPB', 'Lumenium Inc', 'common', 81)"
 through064 2091-01-01 2091-01-03
 [ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a quiet market has pointers"
@@ -3818,6 +3818,7 @@ change064 "DELETE FROM t064.now WHERE symbol = 'AWAY'"
 new064 RECD OAKH "Oak Hill Bio Inc" common
 new064 RECDU OAKHU "Oak Hill Bio Inc Units" unit
 new064 RECDW OAKHW "Oak Hill Bio Inc Warrants" warrant        # soon given another company's number
+new064 RECDX OAKHX "Daily Oil Fund" other                      # two funds whose tickers end alike by chance
 new064 REVK RVKD "Wrongly Linked Inc" common
 new064 TWCE TWCF "Twice Second Inc" common                   # renamed again later, on a record without dates
 new064 UNDT UNDN "Undated New Inc" common                   # its record will not say which of two former names came first
@@ -3866,6 +3867,7 @@ is064 OAKH 2091-01-04 RECD "" "the company's own record says it was renamed"
 is064 OAKH 2091-01-04 OAKH "$unread" "not known before the record was read"
 is064 OAKHU 2091-01-04 RECDU "" "its units follow by the same ending"
 is064 OAKHW 2091-01-04 OAKHW "" "a warrant with another company's number does not"
+is064 OAKHX 2091-01-04 OAKHX "" "a fund does not follow a company it has nothing to do with"
 is064 RVKD 2091-01-04 REVK "" "joined by a record that the SEC will correct"
 is064 UNDN 2091-01-04 UNDN "" "a former name without an end does not say that it came first"
 [ "$(sql "SELECT listed_company_words('Preferred Bank Common Stock') || ',' || listed_company_words('Oak Hill, Inc. - Class A')")" = "preferred bank,oak hill inc" ] || fail "064: a company called Preferred"
@@ -3881,6 +3883,7 @@ grep -q "rows are added and never changed" <<<"$out" || fail "064: wrong refusal
 # The SEC corrects WRNG's number: the pointer is withdrawn, and a reader of the evening between still gets it. TWO is renamed again.
 joined="$(now064)"
 sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES (65, '2091-01-11 22:00-05', 'Revoked Corp', '[]'),
+  (67, '2091-01-11 23:00-05', 'Twice Third Inc', '[{\"name\": \"Twice Second Inc\", \"to\": \"2091-01-11\"}, {\"name\": \"Twice Renamed Corp\", \"to\": \"2091-01-11\"}]'),
   (67, '2091-01-11 22:00-05', 'Twice Third Inc', '[{\"name\": \"Twice Second Inc\", \"to\": \"2091-01-11\"}, {\"name\": \"Twice Renamed Corp\", \"to\": \"\"}]')"   # the former name is gone
 change064 "UPDATE t064.now SET cik = 22 WHERE symbol = 'WRNG'"
 new064 TWO THRE "Third Name Inc" common
