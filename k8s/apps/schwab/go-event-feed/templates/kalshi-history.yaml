@@ -1,5 +1,8 @@
 {{- with .Values.kalshiHistory }}
 {{- if .enabled }}
+{{- if gt (addf .perSec $.Values.feed.kalshiRatePerSec) 2.0 }}
+{{- fail "feed.kalshiRatePerSec and kalshiHistory.perSec may not make more than 2 requests a second together" }}
+{{- end }}
 # The load of Kalshi's settled company markets: final record, every trade and candles, once each (market-data
 # phase 44, chalupa-brain workstreams/market-data/briefs/2026-12-phase-44-kalshi-books-and-history.md). Suspended: it
 # never runs on its own, and each run is started by hand, with the operator's yes:
@@ -11,11 +14,12 @@
 #
 # It needs migration 061 recorded in migrations.schema_migrations (until then the main Grafana login reads what it
 # stores), go-event-feed v0.20.0 and a go-market-store whose EVENTS_HISTORY_SOURCES lists kalshi_history (its chart).
-# About 31 hours at 0.75 requests a second for some 25,000 markets, beside the feed's 1.25. It ends, failed, on
+# The first load took about 31 hours at 0.75 requests a second. It ends, failed, on
 # the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
 # goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left
-# but markets that ended in the last three hours. Before a run, check that kalshiHistory.perSec and the running feed's
-# KALSHI_RATE_PER_SEC make no more than 2 together.
+# but markets that ended in the last three hours. The rates of the feed and of a run make no more than 2 together here,
+# but a Job keeps the rate it started with: let it end before a change that raises the feed's, and after a change start
+# none until the running feed's KALSHI_RATE_PER_SEC and this CronJob's -per-sec in the cluster are both the new ones.
 #
 # A market arrived whole when its market_settled and market_loaded events are stored, with as many trades and candles as
 # market_loaded says; that event also says whether they add up to the market's volume, which Kalshi's own lists do not for a few. The

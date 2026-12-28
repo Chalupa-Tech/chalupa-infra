@@ -48,6 +48,6 @@ customProperties:
   - property: alerts
     value: none
   - property: sensitivity
-    value: public market data
+    value: licensed market data # mixed: rows of sources kalshi and kalshi_history are for the operator's own Kalshi trading only, not to be passed on; Finnhub's rows are for our own use under its terms (data-licences brief); SEC filings are public
   - property: measure
     value: { kind: view, target: public.events_current }

@@ -76,7 +76,7 @@ customProperties:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-events-history; CronJobFailed (warning) fires once for a failed earnings load, which ArgoCD applies; a load applied by hand raises nothing (alert-rules.yaml)"
       - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the Job's log (alert-rules.yaml)"
   - property: sensitivity
-    value: public # SEC filing records
+    value: licensed market data # mixed: events_history.kalshi_history.* is for the operator's own Kalshi trading only, not to be passed on; Finnhub's rows are for our own use under its terms (data-licences brief); SEC filing records are public
   - property: measure
     value: { kind: nats-stream, target: EVENTS_HISTORY }
   - property: claims # each checked against the collection; values from the declarations cited in transport and policy

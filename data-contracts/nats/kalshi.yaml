@@ -2,8 +2,8 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.kalshi
 name: KALSHI
-version: 0.1.0
-status: proposed
+version: 1.0.0
+status: active
 domain: market-data
 description:
   purpose: Order books of open Kalshi company markets read by go-event-feed, held until go-market-store writes them to kalshi_books.
@@ -40,14 +40,14 @@ customProperties:
     value: { event: "received_at, when go-event-feed received the books from Kalshi, which sends no time of its own", receipt: "the same" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 67108864, discard new (go-event-feed internal/kalshi/message.go, StreamConfig)", live: "not deployed yet" }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 67108864, discard new (go-event-feed internal/kalshi/message.go, StreamConfig)", live: "workqueue, no max_age, max_bytes 67108864, discard new, file, R3 (NATS jsz stream config, read 2026-12-28)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-kalshi" }, { tier: deleted, after: "acknowledgement" }]
   - property: quality
-    value: { completeness: "each look at the markets ends with a message saying how many were asked for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
+    value: { completeness: "each look at the markets tries to end with a message, which can be missing though its books arrived (the feed stopped, or the publish failed), saying how many it set out to ask for, came back and were saved", timeliness: "EventFeedPollerStale for poller kalshi_books", uniqueness: "Nats-Msg-Id over the sweep and the place in it", validity: "none on the stream; the consumer terminates bad messages by reason" }
   - property: backup
-    value: none # the NATS volume is a Longhorn PVC; BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+    value: "the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only"
   - property: lossSignal
     value: { signal: "eventfeed_last_success_timestamp_seconds{poller=\"kalshi_books\"}; marketstore_kalshi_messages_skipped_total{reason}", alert: "EventFeedPollerStale; NatsConsumerTerminatedMessage" }
   - property: alerts
