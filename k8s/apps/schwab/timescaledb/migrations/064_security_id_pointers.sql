@@ -270,7 +270,11 @@ BEGIN
                                  OR (h.because = 'company_record' AND r.cls NOT IN ('common', 'adr', 'fund', 'bdc') AND r.cik IS NULL)
               JOIN public.security_rule_facts o ON o.to_no = r.from_no - 1 AND o.cik = h.cik AND o.security_class IN ('common', 'adr', 'fund', 'bdc')
                                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = o.symbol AND g.from_no = r.from_no)
-             WHERE r.cls IN ('preferred', 'warrant', 'unit', 'right') AND NOT r.was_listed) m   -- not a fund or a note: its ticker can end alike by chance
+             WHERE r.cls IN ('preferred', 'warrant', 'unit', 'right') AND NOT r.was_listed   -- not a fund or a note: its ticker can end alike by chance
+               -- its own company's share, not a shorter ticker: BARAW belongs to BARA where that is listed, not to BAR
+               AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g
+                                WHERE g.from_no <= r.from_no AND coalesce(g.to_no, t_no) >= r.from_no AND g.security_class IN ('common', 'adr', 'fund', 'bdc')
+                                  AND length(g.symbol) > length(h.symbol) AND g.symbol <> r.symbol AND starts_with(r.symbol, g.symbol))) m
      GROUP BY m.symbol, m.from_no, m.to_no, m.cls
     HAVING count(*) = 1
        AND EXISTS (SELECT 1 FROM public.security_rule_facts t WHERE t.symbol = min(m.old_symbol) AND t.to_no = m.from_no - 1 AND t.security_class = m.cls

@@ -3801,7 +3801,7 @@ new064() { change064 "DELETE FROM t064.now WHERE symbol = '$1'; INSERT INTO t064
 change064 "INSERT INTO t064.now VALUES
   ('AAA', 'Quiet Inc', 'common', 1), ('LATE', 'Fulcrum Inc', 'common', 10), ('CORR', 'Mistaken Inc', 'common', 20), ('OTHR', 'Other Corp', 'common', 21),
   ('BRF', 'Target Inc', 'common', 25), ('BLNK', 'Blank Check Acquisition', 'common', 30), ('BLNKW', 'Blank Check Acquisition Warrants', 'warrant', NULL), ('BLNKZ', 'Blank Check Acquisition Series Z Warrants', 'warrant', 30),
-  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('RECDX', 'Quality Bond Fund', 'other', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('UNDT', 'Undated Corp', 'common', 66), ('TWCE', 'Twice Renamed Corp', 'common', 67), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
+  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('RECDX', 'Quality Bond Fund', 'other', NULL), ('RECDAW', 'Recda Corp Warrants', 'warrant', NULL), ('OAKHA', 'Oakhurst Adams Corp', 'common', 91), ('REVK', 'Revoked Corp', 'common', 65), ('UNDT', 'Undated Corp', 'common', 66), ('TWCE', 'Twice Renamed Corp', 'common', 67), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
   ('SWPA', 'Falconara Inc', 'common', 80), ('SWPB', 'Lumenium Inc', 'common', 81)"
 through064 2091-01-01 2091-01-03
 [ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a quiet market has pointers"
@@ -3818,6 +3818,7 @@ change064 "DELETE FROM t064.now WHERE symbol = 'AWAY'"
 new064 RECD OAKH "Oak Hill Bio Inc" common
 new064 RECDU OAKHU "Oak Hill Bio Inc Units" unit
 new064 RECDW OAKHW "Oak Hill Bio Inc Warrants" warrant        # soon given another company's number
+new064 RECDAW OAKHAW "Oakhurst Adams Corp Warrants" warrant  # OAKHA's, whose ticker only begins like OAKH
 new064 RECDX OAKHX "Daily Oil Fund" other                      # two funds whose tickers end alike by chance
 new064 REVK RVKD "Wrongly Linked Inc" common
 new064 TWCE TWCF "Twice Second Inc" common                   # renamed again later, on a record without dates
@@ -3867,6 +3868,7 @@ is064 OAKH 2091-01-04 RECD "" "the company's own record says it was renamed"
 is064 OAKH 2091-01-04 OAKH "$unread" "not known before the record was read"
 is064 OAKHU 2091-01-04 RECDU "" "its units follow by the same ending"
 is064 OAKHW 2091-01-04 OAKHW "" "a warrant with another company's number does not"
+is064 OAKHAW 2091-01-04 OAKHAW "" "a warrant follows its own company, not a shorter ticker"
 is064 OAKHX 2091-01-04 OAKHX "" "a fund does not follow a company it has nothing to do with"
 is064 RVKD 2091-01-04 REVK "" "joined by a record that the SEC will correct"
 is064 UNDN 2091-01-04 UNDN "" "a former name without an end does not say that it came first"
