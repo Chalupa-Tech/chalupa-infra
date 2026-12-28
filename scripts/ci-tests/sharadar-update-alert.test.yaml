@@ -1,4 +1,5 @@
-# SharadarUpdateMissing, and at the end SharadarWeeklyCheckNotRunning. Time 0 is 00:00 UTC on day 0 and the cases run on day 1, so a value of 108000 is 06:00 that day.
+# SharadarUpdateMissing and (at the end) SharadarWeeklyCheckNotRunning.
+# Time 0 is 00:00 UTC on day 0 and the cases run on day 1, so a value of 108000 is 06:00 that day.
 rule_files: [rules.yaml]
 evaluation_interval: 5m
 tests:
