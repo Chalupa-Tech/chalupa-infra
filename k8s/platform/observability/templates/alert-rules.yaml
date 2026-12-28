@@ -1622,6 +1622,7 @@ spec:
               "kube_cronjob_created"
               "kube_cronjob_next_schedule_time"
               "kube_cronjob_spec_suspend"
+              "kube_cronjob_status_last_schedule_time"
               "kube_cronjob_status_last_successful_time"
               "kube_deployment_spec_replicas"
               "kube_deployment_status_replicas_available"

@@ -9,7 +9,8 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 It fails when a download or a load fails, a held weekly pull apart (`weekly-held`, below). After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
 A table that would retire more than 1% of its rows stops the pull: nothing of it is loaded, and the log says which tables, with counts.
 A stopped **weekly** pull does not hold back the nightly ones or price reads, but no new weekly pull is downloaded until it is loaded or rejected.
-A stopped or failed **nightly** pull holds back every later pull, and price reads as of after its download are refused from the moment it was downloaded.
+A stopped or failed **nightly** pull holds back every later pull.
+Price reads as of after its download are refused from the moment it is downloaded, unless an older pull has to go in first: then from that pull's turn.
 Deleting its folder does not undo that: `reject` it (below).
 
 After finding out why, either accept the pull or reject it for good.
@@ -48,7 +49,9 @@ If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, be
 
 `weekly-held` (py-ranking-rig `scripts/sharadar_load/daily.py --held`), at 12:10 UTC: fails while a weekly pull on the volume is neither loaded nor rejected, and `CronJobFailed` names it.
 `update` exits 0 when that is its only trouble, so `SharadarUpdateMissing` keeps meaning that the night's pull was not loaded.
-Its log names the pull, and the newest `update` Job's log says why it waits: then accept or reject it as above.
+A log line that starts `held:` names the pull, and the newest `update` Job's log says why it waits: then accept or reject it as above.
+It also fails when it could not look (no database, or another Job holding the volume on another node until its 15 minutes ran out), which its log or its events say: nothing is to be accepted or rejected then.
+A run started by hand that is still loading a weekly pull at 12:10 is reported as waiting too.
 The alert clears at the next run that succeeds; start one at once with `kubectl -n sharadar create job --from=cronjob/weekly-held weekly-held-now`.
 `SharadarWeeklyCheckNotRunning` fires when the CronJob is gone or has started no run in 26 hours.
 
