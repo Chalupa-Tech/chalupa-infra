@@ -104,7 +104,8 @@ class Case(unittest.TestCase):
         self.vault_reads, self.token, self.main_names = 0, MINE, ([], [])
         self.typed: list[str] = []
         for target, name, new in ((secret, "run_quiet", self.run_quiet), (secret, "named_in_repo", self.named_in_repo),
-                                  (secret.time, "sleep", lambda s: None), (secret, "hidden", self.hidden)):
+                                  (secret.time, "sleep", lambda s: None), (secret, "hidden", self.hidden),
+                                  (secret, "unseen", contextlib.nullcontext), (secret, "echoes", lambda: True)):
             self.patch(mock.patch.object(target, name, new))
         if DEV:
             self.patch(mock.patch.object(secret, "ADDR", DEV))
@@ -564,6 +565,25 @@ class Readers(unittest.TestCase):
 
 
 class Outside(unittest.TestCase):
+    def test_no_proxy_is_used(self):
+        with mock.patch.dict(os.environ, HTTPS_PROXY="http://proxy.invalid:1", https_proxy="http://proxy.invalid:1"):
+            handlers = secret.Bao(ROOT, "the test")._open.__self__.handlers
+        self.assertEqual([h.proxies for h in handlers if isinstance(h, urllib.request.ProxyHandler)], [])
+
+    def test_the_cluster_commands_fail_loudly(self):
+        """The first of the two printed commands, with a kubectl that fails, and with one that lists a reader."""
+        out = io.StringIO()
+        reads = iter([(1, {"k": "v"}), (1, {"k": "v"})])
+        bao = mock.Mock(read=lambda path: next(reads))
+        with mock.patch.object(secret, "admin_login", lambda why: bao), mock.patch.object(secret, "named_in_repo", lambda path: ([], [])), \
+                mock.patch.object(secret, "ask", lambda q: ""), contextlib.redirect_stdout(out), self.assertRaises(secret.Refused):
+            secret.delete(A, LICENSED)
+        command = next(line for line in out.getvalue().splitlines() if line.startswith("  all="))
+        self.assertIn(secret.LIVE, command)
+        for listing, expected in (("false", ""), (f"echo key: secret/data/{A}", "1"), (f"echo key: secret/data/{A}/deeper", "0")):
+            fake = f"listing() {{ {listing}; }}; " + command.replace(secret.LIVE, "listing")
+            self.assertEqual(subprocess.run(["bash", "-c", fake], stdout=subprocess.PIPE, text=True, check=False).stdout.strip(), expected)
+
     def test_programs_get_no_token_and_their_failure_shows_nothing(self):
         exported = dict.fromkeys(("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "GIT_CONFIG_VALUE_0", "GH_PAT", "DATABASE_URL"), ROOT)
         with mock.patch.dict(os.environ, exported), mock.patch.object(subprocess, "run") as run:
@@ -670,6 +690,7 @@ class Terminal(unittest.TestCase):
     def test_what_was_pasted_before_the_question_is_refused(self):
         for early in (b"yes\nPASTED-EARLY\n", b"yes\nPASTED-EA"):
             for text in self.see(LICENSED, (b"Type yes:", early)):
+                self.assertNotIn("PASTED", text)
                 self.assertIn("before the question", text)
                 self.assertIn("exit 1 holds {}", text)
 

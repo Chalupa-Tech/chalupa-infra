@@ -16,6 +16,7 @@ OpenBao itself. It says which login it uses and why, and asks before it uses the
 Procedure, and the table of credentials: chalupa-brain docs/secret-storage.md.
 """
 import argparse
+import contextlib
 import functools
 import hmac
 import http.client
@@ -50,6 +51,8 @@ MACHINE = re.compile(
 LONGEST = 1000
 LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"        # sees every namespace; the operator runs it
 KINDS = "externalsecret,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
+COLUMNS = ("NS:.metadata.namespace,NAME:.metadata.name,GEN:.metadata.generation,SYNCED:.status.syncedResourceVersion,"
+           "WHY:.status.conditions[0].reason,PATHS:.spec.data[*].remoteRef.key")
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
@@ -87,7 +90,8 @@ class Bao:
     def __init__(self, token: str, login: str):
         need(re.fullmatch(r"[A-Za-z0-9._-]+", token), f"{login} is not a token OpenBao gives")
         self._token, self.login = token, login
-        self._open = urllib.request.build_opener(AnyStatus, urllib.request.HTTPSHandler(context=tls())).open
+        # No proxy from the environment: one that opens the traffic would see the token.
+        self._open = urllib.request.build_opener(AnyStatus, urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls())).open
 
     def call(self, method: str, api: str, body: dict | None = None) -> tuple[int, dict]:
         """The status and the answer. The server's own error text is never shown: it could repeat a value."""
@@ -150,9 +154,29 @@ def same(a: dict | None, b: dict | None) -> bool:
 # ---------------------------------------------------------------- logins
 
 
+def echoes() -> bool:
+    return bool(termios.tcgetattr(sys.stdin.fileno())[3] & termios.ECHO)
+
+
+@contextlib.contextmanager
+def unseen():
+    """Nothing typed is shown, from the first question to the end: a value may be pasted a question too early."""
+    fd = sys.stdin.fileno()
+    before = termios.tcgetattr(fd)
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, [*before[:3], before[3] & ~termios.ECHO, *before[4:]])
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, before)
+
+
 def ask(question: str) -> str:
-    print(question, end=" ", flush=True)
-    return sys.stdin.readline().strip()
+    shown = echoes()
+    print(question if shown else f"{question} (not shown)", end=" ", flush=True)
+    answer = sys.stdin.readline().strip()
+    if not shown:
+        print(flush=True)
+    return answer
 
 
 def child(*argv: str, **how) -> subprocess.CompletedProcess:
@@ -367,8 +391,10 @@ def delete(old: str, new: str) -> None:
         print(f"These lines of chalupa-infra build a path from a template, and it could be {MOUNT}/{old}:")
         print("\n".join(f"  {line}" for line in maybe))
         need(ask("Look at what each one fills in. Type none if none of them reads it:") == "none", "stopped: something may still read it, and nothing was deleted")
-    print(f"The cluster may still run what main no longer says. This must print 0:\n  {LIVE} get {KINDS} -A -o yaml | grep -cE '{old}([^A-Za-z0-9_/-]|$)'")
-    print(f"And every reader of {MOUNT}/{new} must say SecretSynced:\n  {LIVE} get externalsecret -A")
+    print(f"The cluster may still run what main no longer says. This must print 0, and no error:\n"
+          f"  all=$({LIVE} get {KINDS} -A -o yaml) && printf %s \"$all\" | grep -cE '{old}([^A-Za-z0-9_/-]|$)'")
+    print(f"Every reader of {MOUNT}/{new} must be listed here with SecretSynced, and with SYNCED starting with the number under GEN "
+          f"(else it synced the old path):\n  {LIVE} get externalsecret -A -o custom-columns='{COLUMNS}' | grep -E 'GEN|{new}'")
     need(ask("Type synced if both hold:") == "synced", "stopped: something in the cluster may still read it, and nothing was deleted")
     print(f"This deletes every version of {MOUNT}/{old} and cannot be undone.")
     need(ask("Type the path to delete it:") in (old, f"{MOUNT}/{old}"), "stopped: that is not the path, and nothing was deleted")
@@ -407,7 +433,8 @@ def main(argv: list[str]) -> int:
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
-            save(path_of(a.path), a.fields, generate=a.generate, replace=a.replace)
+            with unseen():
+                save(path_of(a.path), a.fields, generate=a.generate, replace=a.replace)
         elif a.command == "copy":
             copy(path_of(a.source), path_of(a.target), replace=a.replace)
         else:
