@@ -397,8 +397,9 @@ REVOKE ALL ON FUNCTION public.security_rule_day(integer) FROM PUBLIC;
 -- A TimescaleDB job passes (job_id, config); by hand: SELECT public.point_security_ids(NULL, NULL).
 -- config: stand (on how many lists a late number has to have stood, 5; only in the job's own config), allow (how many pointer rows one call may add,
 -- 100: more would be a broken file, not that many renames), again (true: run though nothing is new).
+-- jit off: it runs many small queries on temporary tables, and compiling one takes longer than running it.
 CREATE OR REPLACE FUNCTION public.point_security_ids(job_id integer, config jsonb) RETURNS void
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET jit = off SET client_min_messages = warning AS $function$
 DECLARE
   began timestamptz := clock_timestamp();
   written timestamptz;

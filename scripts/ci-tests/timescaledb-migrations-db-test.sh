@@ -3957,6 +3957,10 @@ for f in "point_security_ids(integer, jsonb)" "security_rule_day(integer)" "secu
   [ "$(sql "SELECT has_function_privilege('marketstore', 'public.$f', 'EXECUTE')")" = f ] || fail "064: the store can run $f"
 done
 
+# On these few tickers a run is a fraction of a second; seconds would be a plan or a compiler that the live lists pay for 400 times over.
+echo "   a run of the rule: $(sql "SELECT count(*) || ' runs, ' || to_char(avg(took), 'SS.MS') || ' s on average, ' || to_char(max(took), 'SS.MS') || ' s at most' FROM security_rule_runs")"
+[ "$(sql "SELECT avg(took) < INTERVAL '2 seconds' FROM security_rule_runs")" = t ] || fail "064: a run of the rule takes seconds on thirty tickers"
+
 # The exporter's query for SecurityIdsNotRead, as it runs. The dates above are not of the last week, so nothing waits until one is.
 jobs_query="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
