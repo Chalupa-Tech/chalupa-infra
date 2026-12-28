@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.20.1
+  tag: v0.21.0
 
 metrics:
   port: 9090
@@ -45,9 +45,9 @@ feed:
   kalshiBooks: true
   # Requests a second to Kalshi, all of the feed's pollers together. What runs beside the feed adds to it: on 2026-12-26
   # 2 here and 2 from a test drew seven refusals (429) in five minutes, where 2 alone draws about one a week. So 2 is
-  # shared with kalshiHistory.perSec below while its load runs: put this back to 2 once the load is done. The hourly
-  # sweep may take 45 minutes, so not below 1.25 while the books run too.
-  kalshiRatePerSec: 1.25
+  # shared for good with kalshiHistory.perSec below, and a load can run at any time without a change here. The hourly
+  # sweep may take 45 minutes and took 30 at 1.25 with the books running (2026-12-27), so not below that.
+  kalshiRatePerSec: 1.5
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
@@ -163,7 +163,7 @@ kalshiHistory:
   # quiet time begins. Move it on once that ranking is recorded.
   stopAt: "2026-12-31T00:30:00Z"
   # Requests a second, at most 1; with feed.kalshiRatePerSec no more than 2 together.
-  perSec: 0.75
+  perSec: 0.5
   # Empty loads every company series; a comma-separated list only those.
   series: ""
 

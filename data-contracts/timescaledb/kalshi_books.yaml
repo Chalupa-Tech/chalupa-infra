@@ -2,8 +2,8 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.kalshi_books
 name: kalshi_books
-version: 0.1.0
-status: proposed
+version: 1.0.0
+status: active
 domain: market-data
 description:
   purpose: "Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later"
@@ -43,8 +43,8 @@ customProperties:
     value: { event: "observed_at, when go-event-feed received the book; Kalshi sends no time", receipt: "received_at, when go-market-store handled the message" }
   - property: policy
     value:
-      retention: { declared: none (migrations/060_kalshi_books.sql), live: "not deployed yet" }
-      compression: "after 3 days, by market_ticker"
+      retention: { declared: none (migrations/060_kalshi_books.sql), live: none }
+      compression: { declared: "after 3 days, segmentby market_ticker (migrations/060_kalshi_books.sql)", live: "3 days, job 1037 (read 2026-12-28; no chunk is old enough to have been compressed yet)" }
   - property: aging
     value: [{ tier: hot, until: "3 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
   - property: quality

@@ -7,7 +7,7 @@
       "required": ["kalshiBooks", "kalshiRatePerSec"],
       "properties": {
         "kalshiBooks": { "type": "boolean" },
-        "kalshiRatePerSec": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }
+        "kalshiRatePerSec": { "type": "number", "minimum": 1.25, "maximum": 2 }
       }
     },
     "kalshiHistory": {
