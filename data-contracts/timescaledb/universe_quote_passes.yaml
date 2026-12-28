@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60)"
   usage: "Written by go-market-store from stream QUOTES. Read beside universe_quotes by pass_at. No reader yet."
-  limitations: "Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes holds the first quote of each stock from either. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one."
+  limitations: "Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes holds the first quote of each stock from either, so its rows cannot be checked against either count. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one."
 servers:
   - server: timescaledb
     type: postgresql

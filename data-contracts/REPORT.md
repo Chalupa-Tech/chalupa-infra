@@ -4685,7 +4685,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 
 One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60)
 Written by go-market-store from stream QUOTES. Read beside universe_quotes by pass_at. No reader yet.
-Limitations: Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes holds the first quote of each stock from either. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one.
+Limitations: Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes holds the first quote of each stock from either, so its rows cannot be checked against either count. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -4721,7 +4721,7 @@ Limitations: Created by migration 063_universe_quotes.sql. No row for a time mea
 
 The best bid and ask of every listed stock through the regular session, which Schwab serves only for the present moment, so that what trading a stock costs can be measured by size of company and time of day (market-data phase 60)
 Written by go-market-store from stream QUOTES while go-schwab-feed's UNIVERSE_QUOTES_INTERVAL is set. The spread is ask - bid only where both are above 0 and ask is not below bid. No reader yet; meant for the ranking rig's trading costs.
-Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, one look a pass: nothing says what the quote was between two passes. The stocks are the price universe (common stocks, closed-end funds, business development companies; no ADRs or preferred shares) and the watchlist. A stock missing from a pass that is whole (universe_quote_passes) had no quote that could be read, if the pass has as many rows here as published. A quote can be old, above all of a stock that trades little: compare quote_time with received_at. Values are Schwab's as sent: null is not sent and a bid, ask or size of 0 is its own 0. The watchlist's 10-second quotes are in quotes, another table.
+Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, one look a pass: nothing says what the quote was between two passes. The stocks are the price universe (common stocks, closed-end funds, business development companies; no ADRs or preferred shares) and the watchlist. A stock missing from a pass that is whole (universe_quote_passes) had no quote that could be read, if the pass has one record and as many rows here as its published. A quote can be old, above all of a stock that trades little: compare quote_time with received_at. Values are Schwab's as sent: null is not sent and a bid, ask or size of 0 is its own 0. The watchlist's 10-second quotes are in quotes, another table.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

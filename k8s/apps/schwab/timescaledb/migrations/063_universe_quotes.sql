@@ -5,8 +5,9 @@
 -- Contract: chalupa-brain workstreams/market-data/briefs/2026-12-quotes-for-every-stock.md.
 --
 --   universe_quotes        one stock's quote in one pass
---   universe_quote_passes  one pass over every listed stock, with its counts. In a whole pass whose rows are as many as
---                          its published, a stock without a row had no quote that could be read
+--   universe_quote_passes  one pass over every listed stock, with its counts. Where a pass has one record, a
+--                          whole one, and as many rows as its published, a stock without a row had no
+--                          quote that could be read
 --
 -- A table of its own and not public.quotes: that one has no key, holds the watchlist's 10-second rows, and is
 -- read whole by the paper trader's start-up and the quote-to-candle jobs.
@@ -131,7 +132,7 @@ REVOKE UPDATE, DELETE ON public.universe_quotes, public.universe_quote_passes FR
 
 COMMENT ON TABLE public.universe_quotes IS
 'Used for: what trading a stock costs (its bid-ask spread) by size of company and time of day; no reader yet.
-The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. The stocks are the price universe (no ADRs or preferred shares) and the watchlist. A stock missing from a whole pass (universe_quote_passes) had no quote that could be read, if that pass has as many rows here as published. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
+The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. The stocks are the price universe (no ADRs or preferred shares) and the watchlist. A stock missing from a whole pass (universe_quote_passes) had no quote that could be read, if that pass has one record and as many rows here as its published. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
 COMMENT ON COLUMN public.universe_quotes.symbol IS 'the stock, spelled as in listing_snapshots (BRK.B)';
 COMMENT ON COLUMN public.universe_quotes.pass_at IS 'the pass''s own time on the clock, the same for every stock; the quote itself was read up to a minute or so later (received_at)';
 COMMENT ON COLUMN public.universe_quotes.bid IS 'best bid across exchanges, dollars; 0 is no bid';
@@ -150,7 +151,7 @@ COMMENT ON COLUMN public.universe_quotes.received_at IS 'when go-schwab-feed had
 COMMENT ON COLUMN public.universe_quotes.source IS 'the Schwab registration it was read under';
 COMMENT ON TABLE public.universe_quote_passes IS
 'Used for: telling a stock that did not answer from a pass that did not run.
-One pass over every listed stock. Append-only. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes then holds the first quote of each stock from either. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes. No row for a time means nobody looked, or its message was lost.';
+One pass over every listed stock. Append-only. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes then holds the first quote of each stock from either, so its rows cannot be checked against either count. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes. No row for a time means nobody looked, or its message was lost.';
 COMMENT ON COLUMN public.universe_quote_passes.pass_at IS 'the pass''s own time on the clock';
 COMMENT ON COLUMN public.universe_quote_passes.source IS 'the Schwab registration it ran under';
 COMMENT ON COLUMN public.universe_quote_passes.started_at IS 'when its first request was sent';
