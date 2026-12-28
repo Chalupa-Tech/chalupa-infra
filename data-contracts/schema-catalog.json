@@ -353,12 +353,52 @@
       "name": "public.schwab_asset_types"
     },
     {
+      "kind": "view",
+      "name": "public.sec_companies_to_read"
+    },
+    {
+      "kind": "table",
+      "name": "public.sec_company_names"
+    },
+    {
       "kind": "table",
       "name": "public.securities"
     },
     {
+      "kind": "view",
+      "name": "public.security_id_jobs"
+    },
+    {
+      "kind": "view",
+      "name": "public.security_id_joins"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_id_pointers"
+    },
+    {
       "kind": "table",
       "name": "public.security_id_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_facts"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_ids"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_lists"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_symbols"
     },
     {
       "kind": "table",

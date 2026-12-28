@@ -84,6 +84,11 @@ listings:
   # companies at secMaxPerSec 5, so 6000 lets the time limit decide. SEC's file names about 8,000 companies, and one is read again only once its
   # facts are old (market-data phase 54a).
   filerLookups: "6000"
+  # The poller company_names (go-event-feed v0.22.0 and later): once a day, the present and former names, at the
+  # SEC, of the about 40 companies the view sec_companies_to_read lists (timescaledb migration 064), for the rule
+  # that joins a renamed stock to its id. It reads that view with newsWide's database login, so it needs newsWide
+  # on, and go-market-store v0.32.0 or later: an older one discards what it sends.
+  companyNames: false
 
 # The wide headline rotation (poller news_wide, market-data phase 35, go-event-feed v0.6.0 and later):
 # Finnhub company news for the listing snapshot's common stocks outside the S&P 500 and the watchlist,

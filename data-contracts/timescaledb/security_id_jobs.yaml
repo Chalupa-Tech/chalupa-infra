@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_id_jobs
+name: security_id_jobs
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How long the oldest listing date of the last week has waited for each of the two jobs that give stocks their ids."
+  usage: "The exporter reads it as pg_monitor."
+  limitations: "A date older than a week no longer counts."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_id_jobs
+    physicalName: public.security_id_jobs
+    physicalType: view # two rows
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "CloudNativePG's exporter: cnpg_security_id_jobs_waiting_seconds (templates/configmap-metrics.yaml)"
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: { declared: none, live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "none", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["none"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.security_id_jobs }

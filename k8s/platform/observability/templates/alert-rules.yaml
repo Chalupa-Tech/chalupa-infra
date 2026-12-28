@@ -1480,6 +1480,20 @@ spec:
             summary: "Nothing says whether the month's ranking is recorded"
             description: "The market database exports no cnpg_forward_log_month_model_entries, so MonthlyRankingNotRecorded cannot fire. The query is in ConfigMap timescaledb-metrics (schwab-ddowell) and reads as pg_monitor, by the grants of migration 034; the postgres container's log names its error."
 
+        # Two hourly jobs inside the database give each listed stock its id:
+        # assign_security_ids, and point_security_ids after it, which joins a
+        # renamed stock to its old id (data-estate phase 3zzi). Each refuses a
+        # list that looks broken, and then fails every hour. Three hours are
+        # two tries more than a list needs.
+        - alert: SecurityIdsNotRead
+          expr: max by (namespace, database_job) (cnpg_security_id_jobs_waiting_seconds{namespace="schwab-ddowell"}) > 3 * 3600
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.database_job {{ "}}" }} has not read a listing for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
+            description: "Until it has, stocks listed or renamed that day have no id, or the wrong one. The job's error is in timescaledb_information.job_errors (database market) and the postgres container's log. A list refused as cut short: the header of migration 031 says how to allow it or pass over it. 'more than 100 pointer rows': look at the list before anything else, then migration 064's point_security_ids. No error at all: the list completed after a later day's had been read, so it is never read, and this alert ends when that day is a week old; stocks that left or came on it are judged by the next list."
+
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to
     # midnight New York, Monday to Friday, unless a run of today's slot
@@ -1608,6 +1622,7 @@ spec:
               "cnpg_pg_replication_slots_pg_wal_lsn_diff"
               "cnpg_pg_replication_streaming_replicas"
               "cnpg_replica_slot_lost"
+              "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"
               "container_memory_working_set_bytes"
               "eventfeed_feature_up"

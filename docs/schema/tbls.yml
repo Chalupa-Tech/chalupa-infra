@@ -27,6 +27,7 @@ include:
   - public.price_fetches_complete
   - public.price_superseded_days
   - public.securities
+  - public.security_id_pointers
   - public.security_id_runs
   - public.security_symbols
   - public.statement_facts
