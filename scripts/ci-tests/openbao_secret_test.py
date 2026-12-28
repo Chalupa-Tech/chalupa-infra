@@ -297,10 +297,10 @@ class Copy(Case):
         self.run_it("copy", A, B)
         self.assertEqual((self.vault_reads, self.there(B)), (0, (1, {"api_key": "v-1"})))
 
-    def test_from_a_closed_path_to_ones_own_needs_the_admin_token(self):
+    def test_a_copy_does_not_open_a_closed_credential(self):
         self.seed(LICENSED, {"api_key": "v-1"})
-        self.assertIn("no personal login may open secret/sharadar/", self.run_it("copy", LICENSED, A, answers=["yes"]))
-        self.assertEqual(self.there(A), (1, {"api_key": "v-1"}))
+        self.assertIn("every pod in schwab-test could then read", self.run_it("copy", LICENSED, A, code=1))
+        self.assertEqual((self.vault_reads, self.there(A)), (0, (0, None)))
 
     def test_a_target_in_use_needs_replace_and_loses_no_field(self):
         self.seed(A, {"api_key": "v-1"})
@@ -330,14 +330,14 @@ class Delete(Case):
             return self.run_it("delete", f"secret/{A}", "--replacement", new, answers=answers, code=code)
 
     def test_every_version_goes_and_a_second_run_says_so(self):
-        text = self.go("yes", A)
+        text = self.go("yes", "synced", A)
         self.assertIn("cannot be undone", text)
         self.assertEqual(self.api("GET", f"secret/metadata/{A}")[0], 404)
         self.assertEqual(self.there(LICENSED), (1, {"api_key": "v-1", "more": "m-1"}))
         self.assertIn("deleted earlier, or the path is mistyped", self.go("yes"))
 
     def test_the_wrong_path_typed_or_no_yes_deletes_nothing(self):
-        for answers in (("no",), ("yes", "yes"), ("yes", ""), ("yes", LICENSED)):
+        for answers in (("no",), ("yes", ""), ("yes", "yes"), ("yes", "synced", "yes"), ("yes", "synced", ""), ("yes", "synced", LICENSED)):
             self.assertIn("stopped", self.go(*answers, code=1))
         self.assertEqual(self.there(A), (2, {"api_key": "v-1"}))
 
@@ -364,7 +364,7 @@ class Delete(Case):
         self.main_names = ([], ["k8s/y.yaml:9: templated"])
         self.assertIn("k8s/y.yaml:9", self.go("yes", "", code=1))
         self.assertEqual(self.there(A), (2, {"api_key": "v-1"}))
-        self.go("yes", "none", A)
+        self.go("yes", "none", "synced", A)
         self.assertEqual(self.there(A), (0, None))
 
     def test_settings_without_a_value_are_not_called_gone(self):
@@ -403,7 +403,7 @@ class Between(Case):
                 self.bao.kv[A].append({"api_key": "someone-else"})
             return real(question)
         with mock.patch.object(secret, "ask", slow):
-            self.assertIn("changed meanwhile", self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", A], code=1))
+            self.assertIn("changed meanwhile", self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", "synced", A], code=1))
         self.assertIn(A, self.bao.kv)
 
     def test_a_lost_answer_is_finished_by_running_it_again(self):
@@ -461,7 +461,7 @@ class Between(Case):
         self.seed(A, {"api_key": "v-1"})
         self.seed(LICENSED, {"api_key": "v-1"})
         self.bao.before = lambda method, api: (204, None) if method == "DELETE" else None
-        text = self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", A], code=1)
+        text = self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", "synced", A], code=1)
         self.assertIn("still there after the delete", text)
         self.assertNotIn("Deleted:", text)
 
@@ -497,11 +497,18 @@ class Readers(unittest.TestCase):
         "template.yaml": "key: secret/data/{{ .Release.Namespace }}/discord\nkey: secret/data/sharadar/{{ .path }}\nkey: {{ .Values.secretPath }}\nkey: secret/data/{{ item.path }}\n",
     }
 
+    FETCHED = "0123456789" * 4
+
+    def git(self, argv, origin="git@github.com:Chalupa-Tech/chalupa-infra.git"):
+        answers = {"get-url": origin, "rev-parse": self.FETCHED}
+        return subprocess.CompletedProcess(argv, 0, next((answers[a] for a in argv if a in answers), "") + "\n")
+
     def look(self, path):
         def fake(argv, **_):
-            if "fetch" in argv:
-                return subprocess.CompletedProcess(argv, 0)
-            hits = [f"origin/main:{f}:{n}:{line}" for f, text in self.LINES.items() for n, line in enumerate(text.splitlines(), 1)
+            if "grep" not in argv:
+                return self.git(argv)
+            assert argv[-1] == self.FETCHED, "it must search the commit it fetched"
+            hits = [f"{self.FETCHED}:{f}:{n}:{line}" for f, text in self.LINES.items() for n, line in enumerate(text.splitlines(), 1)
                     if re.search(argv[-2], line)]
             return subprocess.CompletedProcess(argv, 0 if hits else 1, "\n".join(hits))
         with mock.patch.object(subprocess, "run", fake):
@@ -521,9 +528,9 @@ class Readers(unittest.TestCase):
         real = subprocess.run
 
         def local(argv, **kw):
-            if "fetch" in argv:
-                return subprocess.CompletedProcess(argv, 0)
-            return real([a if a != "origin/main" else "HEAD" for a in argv], **kw)
+            if "grep" not in argv:
+                return self.git(argv)
+            return real([a if a != self.FETCHED else "HEAD" for a in argv], **kw)
         with mock.patch.object(subprocess, "run", local):
             exact, _ = secret.named_in_repo("/".join(("schwab-ddowell", "timescaledb", "rig_reader")))
             none, maybe = secret.named_in_repo("made-up/tailscale-operator".replace("made-up", "somebody"))
@@ -532,17 +539,24 @@ class Readers(unittest.TestCase):
         self.assertEqual((none, parent), ([], []))
         self.assertTrue(any("openbao_setup/templates/policy-user-tailscale.hcl.j2" in line for line in maybe), maybe)
 
-    def test_an_unreachable_origin_stops_it(self):
-        with mock.patch.object(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1)), self.assertRaises(secret.Refused):
-            secret.named_in_repo(A)
+    def test_an_unknown_main_stops_it(self):
+        def fails(word):
+            return lambda argv, **_: subprocess.CompletedProcess(argv, 1, "") if word in argv else self.git(argv)
+        other = [lambda argv, origin=o, **_: self.git(argv, origin) for o in ("git@github.com:someone/chalupa-infra.git", "")]
+        for run in (fails("fetch"), fails("rev-parse"), *other):
+            with mock.patch.object(subprocess, "run", run), self.assertRaisesRegex(secret.Refused, "readers are unknown"):
+                secret.named_in_repo(A)
 
 
 class Outside(unittest.TestCase):
     def test_programs_get_no_token_and_their_failure_shows_nothing(self):
-        show = "import os; print(sorted(k for k in os.environ if k.endswith('_TOKEN')))"
-        with mock.patch.dict(os.environ, BAO_TOKEN=ROOT, VAULT_TOKEN=ROOT):
-            self.assertNotIn("BAO_TOKEN", secret.run_quiet(sys.executable, "-c", show))
-            self.assertNotIn("VAULT_TOKEN", secret.run_quiet(sys.executable, "-c", show))
+        exported = dict.fromkeys(("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "AWS_SECRET_ACCESS_KEY", "some_api_key"), ROOT)
+        with mock.patch.dict(os.environ, exported), mock.patch.object(subprocess, "run") as run:
+            for program, gets in (("bao", set()), ("git", set()), ("ansible-vault", {"ANSIBLE_VAULT_PASSWORD"})):
+                secret.child(program)
+                env = run.call_args.kwargs["env"]
+                self.assertEqual({k for k, v in env.items() if v == ROOT}, gets, program)
+                self.assertIn("PATH", env)
         self.assertIsNone(secret.run_quiet(sys.executable, "-c", "print('made-up-other'); raise SystemExit(1)"))
         with self.assertRaises(secret.Refused):
             secret.run_quiet("no-such-program-here")
@@ -627,10 +641,11 @@ class Terminal(unittest.TestCase):
                 self.assertIn(f"exit 0 holds {{'{path}': [14]}}", text)
 
     def test_a_paste_of_several_lines_is_refused_and_never_shown(self):
-        for text in self.see(A, (b"press Enter", b"PASTED-1\nPASTED-2\nPASTED-3\n")):
-            self.assertNotIn("PASTED", text)
-            self.assertIn("more than one line", text)
-            self.assertIn("exit 1 holds {}", text)
+        for paste in (b"PASTED-1\nPASTED-2\nPASTED-3\n", b"PASTED-1\nPASTED-UNFINISHED", b"PASTED-1\r\nPASTED-2"):
+            for text in self.see(A, (b"press Enter", paste)):
+                self.assertNotIn("PASTED", text)
+                self.assertIn("more than one line", text)
+                self.assertIn("exit 1 holds {}", text)
 
     def test_a_line_without_an_end_writes_nothing(self):
         for typed in (b"\x04", b"PASTED-HALF\x04"):

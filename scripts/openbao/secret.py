@@ -46,8 +46,9 @@ ADMIN = re.compile(r"(sharadar|platform|observability)/.+")
 MACHINE = re.compile(
     r"schwab-[a-z0-9]+/(tokens|nats)(/.+)?|schwab-[a-z0-9]+/timescaledb/backup|sharadar/backup"
     r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy)")
-# A terminal hands over at most 1024 bytes of one line (macOS), so a longer paste arrives cut.
+# A terminal holds about 1024 bytes that no one has read yet (macOS), so a much longer paste could arrive cut.
 LONGEST = 1000
+LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"        # sees every namespace; the operator runs it
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
@@ -154,8 +155,9 @@ def ask(question: str) -> str:
 
 
 def child(*argv: str, **how) -> subprocess.CompletedProcess:
-    """Run a program without a token this shell may have exported."""
-    env = {k: v for k, v in os.environ.items() if k not in ("BAO_TOKEN", "VAULT_TOKEN")}
+    """Run a program without the credentials this shell may have exported. Only ansible-vault gets its own password."""
+    own = "ANSIBLE_VAULT_PASSWORD" if argv[0] == "ansible-vault" else None
+    env = {k: v for k, v in os.environ.items() if k == own or k.startswith("GIT_CONFIG_") or not re.search("TOKEN|PASSW|SECRET|KEY", k.upper())}
     return subprocess.run(argv, env=env, stdout=subprocess.PIPE, text=True, check=False, **how)
 
 
@@ -220,20 +222,27 @@ def hidden(prompt: str) -> str:
     """One line, not shown. getpass would take the first line of a longer paste and drop the rest unsaid."""
     fd = sys.stdin.fileno()
     shown = termios.tcgetattr(fd)
-    silent = [*shown[:3], shown[3] & ~termios.ECHO, *shown[4:]]
+    silent = [*shown[:3], shown[3] & ~(termios.ECHO | termios.ICANON), *shown[4:]]     # not by the line: an unfinished one shows too
+    silent[6] = [*shown[6]]
+    silent[6][termios.VMIN], silent[6][termios.VTIME] = 1, 0
+    typed = b""
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, silent)
         need(not termios.tcgetattr(fd)[3] & termios.ECHO, "this terminal cannot hide what is typed")
         print(prompt, end=" ", flush=True)
-        line = os.read(fd, 4096)
-        more = line and select.select([fd], [], [], 0.3)[0]
+        while not re.search(b"[\n\x04]", typed) or select.select([fd], [], [], 0.3)[0]:
+            got = os.read(fd, 4096)
+            typed += got
+            if not got:
+                break
     finally:
         termios.tcsetattr(fd, termios.TCSAFLUSH, shown)     # drops what was not read, so none of it reaches the shell
         print(flush=True)
-    need(line.endswith(b"\n"), "no whole line was given: nothing was written")
+    line, _, more = typed.partition(b"\n")
     need(not more, "more than one line was pasted: nothing was written")
+    need(typed.endswith(b"\n"), "no whole line was given: nothing was written")
     try:
-        return line[:-1].decode()
+        return line.decode()
     except UnicodeDecodeError:
         raise Refused("what was pasted is not text: nothing was written") from None
 
@@ -242,7 +251,7 @@ def value_for(field: str) -> str:
     value = hidden(f"{field} (hidden; paste it and press Enter):")
     need(value, f"{field} is empty: nothing was written")
     need(value.isprintable() and value == value.strip(), f"{field} has a space at an end, or a character that does not print: copy it again. Nothing was written")
-    need(len(value.encode()) <= LONGEST, f"{field} is longer than {LONGEST} bytes, which a terminal cuts off: nothing was written")
+    need(len(value.encode()) <= LONGEST, f"{field} is longer than {LONGEST} bytes, which a terminal may cut off: nothing was written")
     return value
 
 
@@ -279,6 +288,8 @@ def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None
 def copy(source: str, target: str, *, replace: bool) -> None:
     writable(target)
     need(source != target, "the two paths are the same")
+    need(OWN.fullmatch(source) or not OWN.fullmatch(target), f"every pod in {target.split('/')[0]} could then read {MOUNT}/{source}, which only {source.split('/')[0]} may. "
+         "Give the second reader a policy for that one path instead")
     bao = login_for(source, target)
     source_version, fields = bao.read(source)
     need(fields, f"{MOUNT}/{source} holds nothing to copy")
@@ -292,19 +303,23 @@ def copy(source: str, target: str, *, replace: bool) -> None:
         lost = sorted(set(now) - set(fields))
         need(not lost, f"{MOUNT}/{target} has fields that {MOUNT}/{source} lacks ({', '.join(lost)}), and a copy would drop them")
     version = bao.write(target, fields, version)
-    need(bao.read(source) == (source_version, fields), f"{MOUNT}/{source} changed while it was copied, so {MOUNT}/{target} holds the older value. Copy again with --replace")
+    need(bao.read(source) == (source_version, fields), f"{MOUNT}/{source} changed while it was copied, so {MOUNT}/{target} holds the older value. {bao.again}")
     print(f"Copied {MOUNT}/{source} version {source_version} to {MOUNT}/{target} version {version}: {size(fields)}. The two match.")
 
 
 def named_in_repo(path: str) -> tuple[list[str], list[str]]:
     """Where chalupa-infra's main names the path, and the templated paths that could stand for it."""
     git = ("git", "-C", str(REPO))
-    need(child(*git, "fetch", "--quiet", "origin", "main").returncode == 0, "chalupa-infra's main could not be fetched, so its readers are unknown")
+    origin = child(*git, "remote", "get-url", "origin").stdout.strip()
+    need(re.search(r"[:/]Chalupa-Tech/chalupa-infra(\.git)?/?$", origin), "this checkout's origin is not Chalupa-Tech/chalupa-infra, so the path's readers are unknown")
+    need(child(*git, "fetch", "--quiet", "origin", "main").returncode == 0, "chalupa-infra's main could not be fetched, so the path's readers are unknown")
+    main_now = child(*git, "rev-parse", "--verify", "FETCH_HEAD^{commit}").stdout.strip()       # origin/main itself may not have moved
+    need(re.fullmatch("[0-9a-f]{40,64}", main_now), "the fetched commit is not known, so the path's readers are unknown")
 
     def grep(pattern: str) -> list[str]:
-        done = child(*git, "grep", "-nIE", pattern, "origin/main")
+        done = child(*git, "grep", "-nIE", pattern, main_now)
         need(done.returncode in (0, 1), "git grep failed, so the path's readers are unknown")
-        return [line.removeprefix("origin/main:") for line in done.stdout.splitlines()]
+        return [line.removeprefix(f"{main_now}:") for line in done.stdout.splitlines()]
 
     exact = grep(rf"(^|[^A-Za-z0-9_-]){path}($|[^A-Za-z0-9_/-]|/($|[^A-Za-z0-9_{{-]))")
     maybe = []
@@ -338,7 +353,9 @@ def delete(old: str, new: str) -> None:
         print(f"These lines of chalupa-infra build a path from a template, and it could be {MOUNT}/{old}:")
         print("\n".join(f"  {line[:160]}" for line in maybe))
         need(ask("Look at what each one fills in. Type none if none of them reads it:") == "none", "stopped: something may still read it, and nothing was deleted")
-    print("Has every reader of the new path synced (`kubectl -n <namespace> get externalsecret` says SecretSynced)?")
+    print(f"The cluster may still run what main no longer says. This must print 0:\n  {LIVE} get externalsecret -A -o yaml | grep -c '{old}$'")
+    print(f"And every reader of {MOUNT}/{new} must say SecretSynced:\n  {LIVE} get externalsecret -A")
+    need(ask("Type synced if both hold:") == "synced", "stopped: something in the cluster may still read it, and nothing was deleted")
     print(f"This deletes every version of {MOUNT}/{old} and cannot be undone.")
     need(ask("Type the path to delete it:") in (old, f"{MOUNT}/{old}"), "stopped: that is not the path, and nothing was deleted")
     need(bao.read(old) == (version, gone) and bao.read(new) == (kept_version, kept), "one of the two changed meanwhile, and nothing was deleted. Run the same command again")
@@ -372,7 +389,7 @@ def main(argv: list[str]) -> int:
     a = parser.parse_args(argv)
     Bao.again = "Run the same command again: it says what is there"
     if getattr(a, "replace", False):        # a repeat would replace what someone saved since
-        Bao.again = "Run it again WITHOUT --replace: it says what is there, and replaces nothing"
+        Bao.again = "Run it again WITHOUT --replace: it says what is there, and writes only where nothing is"
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
