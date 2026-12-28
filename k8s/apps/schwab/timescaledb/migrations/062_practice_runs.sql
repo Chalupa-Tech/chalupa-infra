@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS derived.practice_ends (
   CONSTRAINT practice_ends_outcome CHECK (
     (outcome = 'finished' AND held_back IS NOT NULL AND num_nonnulls(reason, error, error_in, error_line) = 0)
     OR (outcome = 'failed' AND error IS NOT NULL AND num_nonnulls(reason, held_back) = 0 AND num_nonnulls(error_in, error_line) IN (0, 2))
-    OR (outcome = 'withheld' AND reason IS NOT NULL AND reason IN ('too_few_stocks', 'too_few_periods', 'days_figures_used')
+    OR (outcome = 'withheld' AND reason IS NOT NULL AND reason IN ('too_few_stocks', 'too_few_periods', 'mostly_one_score', 'days_figures_used')
         AND num_nonnulls(error, error_in, error_line, held_back) = 0)
     OR (outcome = 'lost' AND num_nonnulls(reason, error, error_in, error_line, held_back) = 0))
 );
