@@ -39,7 +39,7 @@ MOUNT = "secret"
 
 SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_-]*"
 PATH = re.compile(rf"(?:{MOUNT}/)?({SEGMENT}(?:/{SEGMENT}){{1,3}})")
-FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+FIELD = re.compile(r"(?=.{1,32}$)([a-z]+([_-][a-z]+)*|[A-Z]+([_-][A-Z]+)*)")      # words only, so a key put here by mistake is refused
 OWN = re.compile(r"schwab-[a-z0-9]+/.+")          # what policy-user.hcl.j2 lets a person's own login write
 ADMIN = re.compile(r"(sharadar|platform|observability)/.+")
 # Written by Ansible, a Job or a service: a value put there by hand is overwritten, or breaks its writer.
@@ -49,6 +49,7 @@ MACHINE = re.compile(
 # A terminal holds about 1024 bytes that no one has read yet (macOS), so a much longer paste could arrive cut.
 LONGEST = 1000
 LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"        # sees every namespace; the operator runs it
+KINDS = "externalsecret,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
@@ -155,9 +156,9 @@ def ask(question: str) -> str:
 
 
 def child(*argv: str, **how) -> subprocess.CompletedProcess:
-    """Run a program without the credentials this shell may have exported. Only ansible-vault gets its own password."""
-    own = "ANSIBLE_VAULT_PASSWORD" if argv[0] == "ansible-vault" else None
-    env = {k: v for k, v in os.environ.items() if k == own or k.startswith("GIT_CONFIG_") or not re.search("TOKEN|PASSW|SECRET|KEY", k.upper())}
+    """Run a program without what else this shell has exported, which may be a credential."""
+    own = {"git": "|(GIT|SSH)_.*|(?i:(https?|all|no)_proxy)", "ansible-vault": "|ANSIBLE_.*"}.get(argv[0], "")
+    env = {k: v for k, v in os.environ.items() if re.fullmatch(f"PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_.*{own}", k)}
     return subprocess.run(argv, env=env, stdout=subprocess.PIPE, text=True, check=False, **how)
 
 
@@ -227,10 +228,11 @@ def hidden(prompt: str) -> str:
     silent[6][termios.VMIN], silent[6][termios.VTIME] = 1, 0
     typed = b""
     try:
-        termios.tcsetattr(fd, termios.TCSAFLUSH, silent)
+        termios.tcsetattr(fd, termios.TCSANOW, silent)
+        need(not select.select([fd], [], [], 0)[0], "something was typed or pasted before the question: nothing was written")
         need(not termios.tcgetattr(fd)[3] & termios.ECHO, "this terminal cannot hide what is typed")
         print(prompt, end=" ", flush=True)
-        while not re.search(b"[\n\x04]", typed) or select.select([fd], [], [], 0.3)[0]:
+        while not re.search(b"[\n\x04]", typed) or select.select([fd], [], [], 1)[0]:
             got = os.read(fd, 4096)
             typed += got
             if not got:
@@ -288,8 +290,11 @@ def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None
 def copy(source: str, target: str, *, replace: bool) -> None:
     writable(target)
     need(source != target, "the two paths are the same")
-    need(OWN.fullmatch(source) or not OWN.fullmatch(target), f"every pod in {target.split('/')[0]} could then read {MOUNT}/{source}, which only {source.split('/')[0]} may. "
-         "Give the second reader a policy for that one path instead")
+    here, there = source.split("/")[0], target.split("/")[0]
+    need(here == there or there in ("sharadar", "platform"), f"every pod in {there} could then read {MOUNT}/{source}. Give the second reader a policy for that one path instead")
+    if target in granted():
+        print(f"chalupa-infra gives another namespace, or one service, its own policy for {MOUNT}/{target} (ansible/roles/openbao_setup). It could then read this credential.")
+        need(ask("Copy it there? Type yes:") == "yes", "stopped: nothing was copied")
     bao = login_for(source, target)
     source_version, fields = bao.read(source)
     need(fields, f"{MOUNT}/{source} holds nothing to copy")
@@ -307,14 +312,20 @@ def copy(source: str, target: str, *, replace: bool) -> None:
     print(f"Copied {MOUNT}/{source} version {source_version} to {MOUNT}/{target} version {version}: {size(fields)}. The two match.")
 
 
+def granted() -> set[str]:
+    """The paths that have a policy of their own, so readers besides their namespace."""
+    tasks = (REPO / "ansible/roles/openbao_setup/tasks").glob("*.yml")
+    return {p for f in tasks for p in re.findall(rf'path "{MOUNT}/data/([A-Za-z0-9_/-]+)"', f.read_text())}
+
+
 def named_in_repo(path: str) -> tuple[list[str], list[str]]:
     """Where chalupa-infra's main names the path, and the templated paths that could stand for it."""
     git = ("git", "-C", str(REPO))
     origin = child(*git, "remote", "get-url", "origin").stdout.strip()
     need(re.search(r"[:/]Chalupa-Tech/chalupa-infra(\.git)?/?$", origin), "this checkout's origin is not Chalupa-Tech/chalupa-infra, so the path's readers are unknown")
-    need(child(*git, "fetch", "--quiet", "origin", "main").returncode == 0, "chalupa-infra's main could not be fetched, so the path's readers are unknown")
-    main_now = child(*git, "rev-parse", "--verify", "FETCH_HEAD^{commit}").stdout.strip()       # origin/main itself may not have moved
-    need(re.fullmatch("[0-9a-f]{40,64}", main_now), "the fetched commit is not known, so the path's readers are unknown")
+    main_now = child(*git, "ls-remote", "origin", "refs/heads/main").stdout.partition("\t")[0]      # a local name for it may be old
+    need(re.fullmatch("[0-9a-f]{40,64}", main_now) and child(*git, "fetch", "--quiet", "origin", "main").returncode == 0,
+         "chalupa-infra's main could not be fetched, so the path's readers are unknown")
 
     def grep(pattern: str) -> list[str]:
         done = child(*git, "grep", "-nIE", pattern, main_now)
@@ -323,11 +334,14 @@ def named_in_repo(path: str) -> tuple[list[str], list[str]]:
 
     exact = grep(rf"(^|[^A-Za-z0-9_-]){path}($|[^A-Za-z0-9_/-]|/($|[^A-Za-z0-9_{{-]))")
     maybe = []
-    for line in grep(rf"{MOUNT}/(data/)?[^ ]*\{{\{{"):
-        for m in re.finditer(rf"{MOUNT}/(?:data/)?((?:\{{\{{.*?\}}\}}|[A-Za-z0-9_/-])+)", line):
-            literal = [re.escape(p) for p in re.split(r"\{\{.*?\}\}", m[1])]
-            if any(literal) and re.fullmatch(".+".join(literal), path):
+    filled_in = r"\{\{.*?\}\}|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"        # by Helm, Ansible or a shell
+    for line in grep(r"(\{\{|\$).*/|/.*(\{\{|\$)"):
+        for m in re.finditer(rf"(?:{filled_in}|[A-Za-z0-9_/-])+", line.split(":", 2)[2]):
+            literal = [re.escape(p) for p in re.split(filled_in, re.split(rf"(?:^|/){MOUNT}/(?:data/)?", m[0])[-1])]
+            # One that is all template says nothing here: what fills it in is a literal somewhere else.
+            if len(literal) > 1 and re.search("[A-Za-z0-9]", "".join(literal)) and re.fullmatch(".+".join(literal), path):
                 maybe.append(line)
+                break
     return exact, maybe
 
 
@@ -343,7 +357,7 @@ def delete(old: str, new: str) -> None:
         need(bao.call("GET", f"{MOUNT}/metadata/{old}")[0] == 404, f"{MOUNT}/{old} never held a value, but its settings are there. This script leaves them alone")
         print(f"Nothing to delete: nothing is at {MOUNT}/{old}. It was deleted earlier, or the path is mistyped.")
         return
-    need(gone is not None, f"the newest version of {MOUNT}/{old} is itself deleted, so it cannot be compared with the replacement")
+    need(gone, f"the newest version of {MOUNT}/{old} is deleted or empty, so it cannot be compared with the replacement")
     kept_version, kept = bao.read(new)
     need(kept is not None, f"{MOUNT}/{new} holds nothing: it does not replace {MOUNT}/{old}")
     differ = sorted(f for f in gone if f not in kept or not same({f: gone[f]}, {f: kept[f]}))
@@ -351,9 +365,9 @@ def delete(old: str, new: str) -> None:
     print(f"{MOUNT}/{new} version {kept_version} holds the same {size(gone)}.")
     if maybe:
         print(f"These lines of chalupa-infra build a path from a template, and it could be {MOUNT}/{old}:")
-        print("\n".join(f"  {line[:160]}" for line in maybe))
+        print("\n".join(f"  {line}" for line in maybe))
         need(ask("Look at what each one fills in. Type none if none of them reads it:") == "none", "stopped: something may still read it, and nothing was deleted")
-    print(f"The cluster may still run what main no longer says. This must print 0:\n  {LIVE} get externalsecret -A -o yaml | grep -c '{old}$'")
+    print(f"The cluster may still run what main no longer says. This must print 0:\n  {LIVE} get {KINDS} -A -o yaml | grep -cE '{old}([^A-Za-z0-9_/-]|$)'")
     print(f"And every reader of {MOUNT}/{new} must say SecretSynced:\n  {LIVE} get externalsecret -A")
     need(ask("Type synced if both hold:") == "synced", "stopped: something in the cluster may still read it, and nothing was deleted")
     print(f"This deletes every version of {MOUNT}/{old} and cannot be undone.")

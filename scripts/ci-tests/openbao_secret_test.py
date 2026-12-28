@@ -232,7 +232,7 @@ class Save(Case):
         for path in ("made-up-vendor", "secret/data/schwab-test/x", "gitea/db", "schwab-test/../sharadar/made-up", "schwab-test/a?b", "a/b/c/d/e", "SECRETVALUE"):
             text = self.run_it("save", path, "api_key", code=1)
             self.assertNotIn(path, text)
-        for field in ("api_key=SECRETVALUE", "x" * 33, "-"):
+        for field in ("api_key=SECRETVALUE", "SECRETVALUEab", "SECRETVALUE7", "x" * 33, "-"):
             self.assertNotIn("SECRETVALUE", self.run_it("save", A, field, code=1))
         self.run_it("save", A, "a", "a", code=1)
         self.run_it("save", A, "a", "b", "--generate", code=1)
@@ -300,7 +300,16 @@ class Copy(Case):
     def test_a_copy_does_not_open_a_closed_credential(self):
         self.seed(LICENSED, {"api_key": "v-1"})
         self.assertIn("every pod in schwab-test could then read", self.run_it("copy", LICENSED, A, code=1))
+        self.assertIn("every pod in observability", self.run_it("copy", LICENSED, "observability/made-up", code=1))
         self.assertEqual((self.vault_reads, self.there(A)), (0, (0, None)))
+
+    def test_a_copy_to_a_path_with_other_readers_asks(self):
+        self.seed(A, {"api_key": "v-1"})
+        with mock.patch.object(secret, "granted", lambda: {B}):
+            self.assertIn("another namespace", self.run_it("copy", A, B, answers=["no"], code=1))
+            self.assertEqual(self.there(B), (0, None))
+            self.run_it("copy", A, B, answers=["yes"])
+        self.assertEqual(self.there(B), (1, {"api_key": "v-1"}))
 
     def test_a_target_in_use_needs_replace_and_loses_no_field(self):
         self.seed(A, {"api_key": "v-1"})
@@ -352,6 +361,8 @@ class Delete(Case):
 
     def test_a_deleted_newest_version_cannot_be_compared(self):
         self.api("DELETE", f"secret/data/{A}")
+        self.assertIn("cannot be compared", self.go("yes", code=1))
+        self.seed(A, {})
         self.assertIn("cannot be compared", self.go("yes", code=1))
         self.assertEqual(self.api("GET", f"secret/metadata/{A}")[0], 200)
 
@@ -495,12 +506,14 @@ class Readers(unittest.TestCase):
         "policy.yml": 'path "secret/data/schwab-test/tree/*" {\n',
         "longer.yaml": "a: secret/schwab-test/prefix/deeper\nb: secret/schwab-test/prefix_two\nc: x-schwab-test/prefix\n",
         "template.yaml": "key: secret/data/{{ .Release.Namespace }}/discord\nkey: secret/data/sharadar/{{ .path }}\nkey: {{ .Values.secretPath }}\nkey: secret/data/{{ item.path }}\n",
+        "bare-template.yaml": "key: {{ .Release.Namespace }}/webhook\n",
+        "script.sh": 'curl "$BAO_ADDR/v1/secret/data/${NS}/token"\n',
     }
 
     FETCHED = "0123456789" * 4
 
     def git(self, argv, origin="git@github.com:Chalupa-Tech/chalupa-infra.git"):
-        answers = {"get-url": origin, "rev-parse": self.FETCHED}
+        answers = {"get-url": origin, "ls-remote": self.FETCHED + "\trefs/heads/main"}
         return subprocess.CompletedProcess(argv, 0, next((answers[a] for a in argv if a in answers), "") + "\n")
 
     def look(self, path):
@@ -521,6 +534,8 @@ class Readers(unittest.TestCase):
         self.assertEqual(self.look("schwab-test/prefix"), [[], []])
         self.assertEqual(self.look("schwab-test/discord"), [[], ["template.yaml"]])
         self.assertEqual(self.look("sharadar/made-up"), [[], ["template.yaml"]])
+        self.assertEqual(self.look("schwab-test/webhook"), [[], ["bare-template.yaml"]])
+        self.assertEqual(self.look("schwab-test/token"), [[], ["script.sh"]])
 
     def test_git_itself_reads_the_same_patterns(self):
         """The fake above uses Python's patterns; git grep must agree on a path this repository does name.
@@ -543,16 +558,16 @@ class Readers(unittest.TestCase):
         def fails(word):
             return lambda argv, **_: subprocess.CompletedProcess(argv, 1, "") if word in argv else self.git(argv)
         other = [lambda argv, origin=o, **_: self.git(argv, origin) for o in ("git@github.com:someone/chalupa-infra.git", "")]
-        for run in (fails("fetch"), fails("rev-parse"), *other):
+        for run in (fails("fetch"), fails("ls-remote"), *other):
             with mock.patch.object(subprocess, "run", run), self.assertRaisesRegex(secret.Refused, "readers are unknown"):
                 secret.named_in_repo(A)
 
 
 class Outside(unittest.TestCase):
     def test_programs_get_no_token_and_their_failure_shows_nothing(self):
-        exported = dict.fromkeys(("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "AWS_SECRET_ACCESS_KEY", "some_api_key"), ROOT)
+        exported = dict.fromkeys(("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "GIT_CONFIG_VALUE_0", "GH_PAT", "DATABASE_URL"), ROOT)
         with mock.patch.dict(os.environ, exported), mock.patch.object(subprocess, "run") as run:
-            for program, gets in (("bao", set()), ("git", set()), ("ansible-vault", {"ANSIBLE_VAULT_PASSWORD"})):
+            for program, gets in (("bao", set()), ("git", {"GIT_CONFIG_VALUE_0"}), ("ansible-vault", {"ANSIBLE_VAULT_PASSWORD"})):
                 secret.child(program)
                 env = run.call_args.kwargs["env"]
                 self.assertEqual({k for k, v in env.items() if v == ROOT}, gets, program)
@@ -573,6 +588,11 @@ class Outside(unittest.TestCase):
         context = handler.call_args.kwargs["context"]
         self.assertIsNone(context.keylog_filename)
         self.assertTrue(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED)
+
+    def test_the_paths_with_their_own_policy_are_known(self):
+        found = secret.granted()
+        self.assertIn("/".join(("schwab-ddowell", "timescaledb", "rig_reader")), found)
+        self.assertNotIn(A, found)
 
     def test_the_paths_ansible_writes_are_refused(self):
         """A path a role writes to, or generates, is in MACHINE (gitea/ is no prefix this script takes)."""
@@ -645,6 +665,12 @@ class Terminal(unittest.TestCase):
             for text in self.see(A, (b"press Enter", paste)):
                 self.assertNotIn("PASTED", text)
                 self.assertIn("more than one line", text)
+                self.assertIn("exit 1 holds {}", text)
+
+    def test_what_was_pasted_before_the_question_is_refused(self):
+        for early in (b"yes\nPASTED-EARLY\n", b"yes\nPASTED-EA"):
+            for text in self.see(LICENSED, (b"Type yes:", early)):
+                self.assertIn("before the question", text)
                 self.assertIn("exit 1 holds {}", text)
 
     def test_a_line_without_an_end_writes_nothing(self):
