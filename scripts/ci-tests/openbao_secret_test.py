@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("secret", REPO / "scripts/openbao/secret.py")
+spec = importlib.util.spec_from_file_location("scripts.openbao.secret", REPO / "scripts/openbao/secret.py")
 secret = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(secret)
 
@@ -156,7 +156,7 @@ class Save(Case):
     def test_a_new_value_is_stored_with_ones_own_login_and_no_question(self):
         text = self.run_it("save", f"secret/{A}", "api_key", hidden=["k-1234567=="])
         self.assertEqual(self.there(A), (1, {"api_key": "k-1234567=="}))
-        self.assertIn("your own OpenBao login, because it may write secret/schwab-test/", text)
+        self.assertIn("your own OpenBao login, because secret/schwab-<name>/ is what personal logins are for", text)
         self.assertIn("api_key (11 characters). Read back: matches", text)
         self.assertEqual(self.vault_reads, 0)
 
@@ -243,7 +243,7 @@ class Logins(Case):
 
     def test_an_ended_login_says_how_to_log_in(self):
         self.token = "made-up-ended-token"
-        self.assertIn("bao login -method=oidc -no-print", self.run_it("save", A, "api_key", code=1))
+        self.assertIn("bao login -address=https://openbao.chalupatech.com -method=oidc -no-print", self.run_it("save", A, "api_key", code=1))
         self.token = ""
         self.assertIn("not logged in", self.run_it("save", A, "api_key", code=1))
 
@@ -306,7 +306,7 @@ class Delete(Case):
         self.assertIn("cannot be undone", text)
         self.assertEqual(self.api("GET", f"secret/metadata/{A}")[0], 404)
         self.assertEqual(self.there(LICENSED), (1, {"api_key": "v-1", "more": "m-1"}))
-        self.assertIn("Already deleted", self.go("yes"))
+        self.assertIn("deleted earlier, or the path is mistyped", self.go("yes"))
 
     def test_the_wrong_path_typed_or_no_yes_deletes_nothing(self):
         for answers in (("no",), ("yes", "yes"), ("yes", ""), ("yes", LICENSED)):
@@ -376,6 +376,14 @@ class Between(Case):
         self.assertIn("Already there", self.run_it("save", A, "api_key", hidden=["v-1"]))
         self.assertEqual(self.there(A)[0], 1)
 
+    def test_a_lost_answer_to_a_new_password_does_not_advise_making_another(self):
+        self.seed(A, {"password": "p-1"})
+        self.bao.before = lambda method, api: (500, {}) if method == "POST" else None
+        text = self.run_it("save", A, "password", "--generate", "--replace", code=1)
+        self.assertIn("WITHOUT --replace", text)
+        self.assertNotIn("same command", text)
+        self.assertIn("same command", self.run_it("save", A, "password", "--replace", hidden=["p-2"], code=1))
+
     def test_a_standby_a_moment_behind_is_waited_for(self):
         stale = [2]
 
@@ -436,12 +444,12 @@ class Readers(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0)
             return real([a if a != "origin/main" else "HEAD" for a in argv], **kw)
         with mock.patch.object(subprocess, "run", local):
-            exact, _ = secret.named_in_repo("/".join(("schwab-ddowell", "finnhub")))
-            none, maybe = secret.named_in_repo("/".join(("sharadar", "db-loader")))
-            parent, _ = secret.named_in_repo("/".join(("schwab-ddowell", "finra")))
-        self.assertTrue(any("go-event-feed/values.yaml" in line for line in exact), exact)
+            exact, _ = secret.named_in_repo("/".join(("schwab-ddowell", "timescaledb", "rig_reader")))
+            none, maybe = secret.named_in_repo("made-up/tailscale-operator".replace("made-up", "somebody"))
+            parent, _ = secret.named_in_repo("/".join(("schwab-ddowell", "timescaledb", "rig")))
+        self.assertTrue(any("openbao_setup/tasks/platform_setup.yml" in line for line in exact), exact)
         self.assertEqual((none, parent), ([], []))
-        self.assertTrue(any("sharadar/db/templates/secrets.yaml" in line for line in maybe), maybe)
+        self.assertTrue(any("openbao_setup/templates/policy-user-tailscale.hcl.j2" in line for line in maybe), maybe)
 
     def test_an_unreachable_origin_stops_it(self):
         with mock.patch.object(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1)), self.assertRaises(secret.Refused):
@@ -454,7 +462,7 @@ class Outside(unittest.TestCase):
         with self.assertRaises(secret.Refused):
             secret.run_quiet("no-such-program-here")
         source = (REPO / "scripts/openbao/secret.py").read_text()
-        for passes_it_on in ("BAO_TOKEN", "VAULT_TOKEN", "import os", "env="):
+        for passes_it_on in ("import os", "environ[", "env="):
             self.assertNotIn(passes_it_on, source)
         self.assertEqual(source.count("self._token"), 2, "the token is used in one more place: is it still only a request header?")
 
@@ -462,7 +470,11 @@ class Outside(unittest.TestCase):
         """A path a role writes to, or generates, is in MACHINE (gitea/ is no prefix this script takes)."""
         roles = REPO / "ansible/roles/openbao_setup/tasks"
         text = "\n".join(p.read_text() for p in roles.glob("*.yml"))
-        written = set(re.findall(r'url: "\{\{ openbao_url \}\}/v1/secret/data/([a-z/-]+)"', text)) | set(re.findall(r"path: ([a-z]+[a-z-]*/nats/[a-z-]+) \}", text))
+        written = set(re.findall(r'url: "\{\{ openbao_url \}\}/v1/secret/data/([A-Za-z0-9_/-]+)"', text)) | set(re.findall(r"path: ([A-Za-z0-9_-]+/nats/[A-Za-z0-9_-]+) \}", text))
+        apps = (REPO / "ansible/inventory/group_vars/all/vars.yml").read_text().split("\nmanaged_apps:")[1].split("\n\n")[0]
+        seeded = re.findall(r"- path: (\S+)", apps)
+        self.assertTrue(seeded)
+        written |= set(seeded)
         self.assertGreater(len(written), 8)
         for path in written:
             self.assertRegex(path, secret.MACHINE)

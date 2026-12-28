@@ -7,8 +7,9 @@
     secret.py delete OLD --replacement NEW    delete every version of OLD, once NEW holds the same
 
 PATH is secret/<namespace that reads it>/<vendor or service>, one credential per path.
-Each command can be run again: what is already done is said and left alone. A different
-value is replaced only with --replace.
+Each command can be run again: what is already done is said and left alone. The exception is
+--generate --replace, which makes another password each time. A different value is replaced
+only with --replace.
 
 No value and no token is printed, logged, or given to another program: the script talks to
 OpenBao itself. It says which login it uses and why, and asks before it uses the admin token.
@@ -44,6 +45,8 @@ MACHINE = re.compile(
     r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy)")
 # A terminal hands over at most 1024 bytes of one line (macOS), so a longer paste arrives cut.
 LONGEST = 1000
+LOG_IN = (f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again. "
+          "If BAO_TOKEN or VAULT_TOKEN is set in this shell, unset it first: it is used in place of a login")
 
 
 class Refused(Exception):
@@ -68,6 +71,8 @@ class AnyStatus(urllib.request.HTTPErrorProcessor):
 
 
 class Bao:
+    again = ""      # what to do when it is not known whether a write arrived; main() and save() set it
+
     def __init__(self, token: str, login: str):
         self._token, self.login = token, login
         self._open = urllib.request.build_opener(AnyStatus).open
@@ -80,7 +85,7 @@ class Bao:
             with self._open(req, timeout=30) as r:
                 status, raw = r.status, r.read()
         except (OSError, http.client.HTTPException) as e:
-            raise Refused(f"no answer from {ADDR} ({type(e).__name__}). Is Tailscale on? Run the same command again: it goes on from what is there") from None
+            raise Refused(f"no answer from {ADDR} ({type(e).__name__}). Is Tailscale on? {self.again}") from None
         if status == 403:
             raise Refused(f"{self.login} may not {method} {api} (403)")
         try:
@@ -101,18 +106,18 @@ class Bao:
     def write(self, path: str, fields: dict, over: int) -> int:
         """Write only if the path is still at version `over`, and read it back."""
         status, answer = self.call("POST", f"{MOUNT}/data/{path}", {"data": fields, "options": {"cas": over}})
-        need(status != 400, f"{path} was not written: it changed since it was read. Run the same command again")
-        need(status == 200, f"writing {path} answered {status}. Run the same command again: it says what is there")
+        need(status != 400, f"{path} was not written: it changed since it was read. {self.again}")
+        need(status == 200, f"writing {path} answered {status}. {self.again}")
         written = answer["data"]["version"]
-        need(settles(lambda: self.read(path)[0] >= written), f"{path} version {written} was written and does not show yet. Run the same command again")
+        need(settles(lambda: self.read(path)[0] >= written), f"{path} version {written} was written and does not show yet. {self.again}")
         version, stored = self.read(path)
-        need(version == written and same(stored, fields), f"{path} does NOT read back as written. Run the same command again")
+        need(version == written and same(stored, fields), f"{path} does NOT read back as written. {self.again}")
         return version
 
     def delete(self, path: str) -> None:
         status, _ = self.call("DELETE", f"{MOUNT}/metadata/{path}")
         need(status == 204, f"deleting {path} answered {status}")
-        need(settles(lambda: self.call("GET", f"{MOUNT}/metadata/{path}")[0] == 404), f"{path} is still there after the delete. Run the same command again")
+        need(settles(lambda: self.call("GET", f"{MOUNT}/metadata/{path}")[0] == 404), f"{path} is still there after the delete. {self.again}")
 
 
 def settles(ready) -> bool:
@@ -148,16 +153,15 @@ def run_quiet(*argv: str, cwd: Path | None = None) -> str | None:
 
 def own_login(why: str) -> Bao:
     print(f"Login: your own OpenBao login, because {why}.")
-    again = "run `bao login -method=oidc -no-print`, then this command again"
     token = (run_quiet("bao", "print", "token") or "").strip()
-    need(token, f"you are not logged in to OpenBao: {again}")
+    need(token, f"you are not logged in to OpenBao: {LOG_IN}")
     bao = Bao(token, "your own login")
     try:
         status, answer = bao.call("GET", "auth/token/lookup-self")
     except Refused as e:
-        raise Refused(f"your OpenBao login has ended: {again}" if "(403)" in str(e) else str(e)) from None
+        raise Refused(f"your OpenBao login has ended: {LOG_IN}" if "(403)" in str(e) else str(e)) from None
     need(status == 200, f"asking OpenBao about your login answered {status}")
-    need("root" not in (answer.get("data") or {}).get("policies", []), f"the login saved on this machine is the admin token, not yours: {again}")
+    need("root" not in (answer.get("data") or {}).get("policies", []), f"the login saved on this machine is the admin token, not yours: {LOG_IN}")
     return bao
 
 
@@ -175,7 +179,7 @@ def login_for(*paths: str) -> Bao:
     closed = sorted({p.split("/")[0] for p in paths if not OWN.fullmatch(p)})
     if closed:
         return admin_login(f"no personal login may open {MOUNT}/{closed[0]}/")
-    return own_login(f"it may write {MOUNT}/{paths[0].split('/')[0]}/")
+    return own_login(f"{MOUNT}/schwab-<name>/ is what personal logins are for")
 
 
 # ---------------------------------------------------------------- what is asked for
@@ -221,6 +225,8 @@ def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None
     need(all(FIELD.fullmatch(f) for f in fields), "a field is a short name such as api_key. The value is asked for, never given on the command line")
     need(len(set(fields)) == len(fields), "a field is named twice")
     need(not generate or len(fields) == 1, "--generate makes one password, for one field")
+    if generate and replace:
+        Bao.again = "Run it again WITHOUT --replace: it shows the version and changes nothing. With --replace it would make another password"
     bao = login_for(path)
     version, now = bao.read(path)
     now = now or {}
@@ -287,7 +293,7 @@ def delete(old: str, new: str) -> None:
     bao = admin_login("no personal login may delete every version of a secret")
     version, gone = bao.read(old)
     if not version:
-        print(f"Already deleted: {MOUNT}/{old} is not there.")
+        print(f"Nothing to delete: nothing is at {MOUNT}/{old}. It was deleted earlier, or the path is mistyped.")
         return
     need(gone is not None, f"the newest version of {MOUNT}/{old} is itself deleted, so it cannot be compared with the replacement")
     kept_version, kept = bao.read(new)
@@ -330,6 +336,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("old")
     p.add_argument("--replacement", required=True, metavar="NEW")
     a = parser.parse_args(argv)
+    Bao.again = "Run the same command again: it says what is there"
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
@@ -342,7 +349,7 @@ def main(argv: list[str]) -> int:
         print(f"REFUSED: {e}")
         return 1
     except KeyboardInterrupt:
-        print("\nSTOPPED. Run the same command again: it says what is there.")
+        print(f"\nSTOPPED. {Bao.again}.")
         return 130
     return 0
 

@@ -259,7 +259,8 @@ jobs:
               - 'scripts/ci-tests/openbao_secret_test.py'
               - 'scripts/ci-tests/openbao-secret-server-test.sh'
               # The tests read which paths Ansible writes, and the server's version.
-              - 'ansible/roles/openbao_setup/tasks/**'
+              - 'ansible/roles/openbao_setup/**'
+              - 'ansible/inventory/group_vars/all/vars.yml'
               - 'k8s/platform/openbao/values.yaml'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
