@@ -7,9 +7,10 @@
 --   derived.practice_results  (a view) all of it, each result beside its run's number and how many runs there have been
 -- `derived` is what has been released from a licensed set (038): it may be read here.
 --
--- The runner's code decides what is kept. The rules below hold whatever it does: every text is one of a few words, an id of
--- ours or a name of Python's, a figure has a name on the list and at most four decimals, and no more than 500 of them are
--- added in 24 hours (operator, 2026-12-27). Nothing is updated or deleted, and an end and its figures are one transaction's.
+-- The runner's code decides what is kept. The rules below hold whatever it does: a figure has a name on the list and at most
+-- four decimals, no more than 500 of them are added in 24 hours (operator, 2026-12-27), and an outcome, a reason and a treatment
+-- are each one of a few words. A request's name, a criteria file's, `error` and `error_in` are held to a shape only: that they
+-- are a merged file's, a Python exception's class and a module of ours is the runner's to see to. Nothing is updated or deleted, and an end and its figures are one transaction's.
 --
 -- practice_run_writer (LOGIN, a CloudNativePG managed role): SELECT and INSERT on these three tables, nothing else.
 SET LOCAL search_path = pg_catalog, pg_temp;

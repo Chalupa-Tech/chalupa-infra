@@ -3661,7 +3661,7 @@ Limitations: Created by migration 062_practice_runs.sql. No message of an error 
 | Clock | event: ended_at, when the result was written, receipt: ended_at, the insert's transaction time |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: every text is one of a few words, an id of ours or a name of Python's, by constraints; never updated or deleted (triggers) |
+| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: outcome and reason are each one of a few words, by constraints; error and error_in have a shape only, and the runner checks them against Python's and the rig's names; never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed practice Job, alert: CronJobFailed |
 | Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); CronJobNotStarted: a scheduled run that had not started an hour after its time |
@@ -3697,7 +3697,7 @@ Limitations: Created by migration 062_practice_runs.sql. PRACTICE ONLY. Rounded 
 | Clock | event: none: its run's ended_at, receipt: practice_ends.ended_at, the insert's transaction time |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key (request, treatment, name), validity: every text is one of a few words, an id of ours or a name of Python's, by constraints; never updated or deleted (triggers) |
+| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key (request, treatment, name), validity: name and treatment are each on a fixed list and a value has at most four decimals, by constraints; never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed practice Job, alert: CronJobFailed |
 | Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); CronJobNotStarted: a scheduled run that had not started an hour after its time |
@@ -3921,7 +3921,7 @@ Limitations: Created by migration 062_practice_runs.sql. PRACTICE ONLY: never ev
 | Clock | event: started_at, when the request was taken, receipt: started_at, the insert's transaction time |
 | Policy | retention: (declared: none (migrations/062_practice_runs.sql), live: not deployed yet), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: every text is one of a few words, an id of ours or a name of Python's, by constraints; never updated or deleted (triggers) |
+| Quality | completeness: an end and its figures are written in one transaction, timeliness: on request: one run an hour at most, 19:00 to 02:00 UTC, uniqueness: primary key request, validity: outcome and reason are each one of a few words and the ids and names have a shape, by constraints; never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed practice Job, alert: CronJobFailed |
 | Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); CronJobNotStarted: a scheduled run that had not started an hour after its time |
