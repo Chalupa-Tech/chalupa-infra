@@ -1378,7 +1378,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/universe_quotes.go) befor
 | Backup | none |
 | Loss signal | signal: schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}, alert: UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage |
 | Alerts | UniverseQuotesStopped, UniverseQuotePassMissed, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml); NatsStreamAtByteCap (alert-rules.yaml) |
-| Sensitivity | licensed market data |
+| Sensitivity | public market data |
 | Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)
@@ -4685,7 +4685,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 
 One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60)
 Written by go-market-store from stream QUOTES. Read beside universe_quotes by pass_at. No reader yet.
-Limitations: Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one.
+Limitations: Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes holds the first quote of each stock from either. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -4703,7 +4703,7 @@ Limitations: Created by migration 063_universe_quotes.sql. No row for a time mea
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}, alert: UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage |
 | Alerts | UniverseQuotesStopped, UniverseQuotePassMissed (alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml) |
-| Sensitivity | licensed market data |
+| Sensitivity | public market data |
 | Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)
@@ -4739,7 +4739,7 @@ Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, o
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}, alert: UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage |
 | Alerts | UniverseQuotesStopped, UniverseQuotePassMissed (alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml) |
-| Sensitivity | licensed market data |
+| Sensitivity | public market data |
 | Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)

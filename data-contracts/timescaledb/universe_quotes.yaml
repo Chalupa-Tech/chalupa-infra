@@ -67,6 +67,6 @@ customProperties:
       - "UniverseQuotesStopped, UniverseQuotePassMissed (alert-rules.yaml)"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"
   - property: sensitivity
-    value: licensed market data # from the operator's own Schwab login; not to be passed on
+    value: public market data # Schwab's data for personal, non-business use, as quotes and price_daily
   - property: measure
     value: { kind: hypertable, target: public.universe_quotes, timeColumn: pass_at }

@@ -1519,9 +1519,10 @@ spec:
     # Schwab serves no quote history, so a pass not taken is lost. Both rules
     # are silent while go-schwab-feed's UNIVERSE_QUOTES_INTERVAL is off, and
     # when the feed is down (OrdersNotPolled fires then).
-    # Passes are at most 5 minutes apart, and a whole one ends about 35 s after
-    # it was due (our measurement, 2026-12-28), so 11 minutes without the latest
-    # due pass being whole is at least two lost in a row. A due time over 10
+    # The due time comes from a loop of its own in the feed, so a pass that hangs
+    # does not stop it. Passes are at most 5 minutes apart (the chart checks),
+    # and a whole one ends about 35 s after it was due (our measurement,
+    # 2026-12-28), so 11 minutes without the latest due pass being whole is at least two lost in a row. A due time over 10
     # minutes old means that the session is over: less than the 11, so that the
     # day's last pass lost alone does not fire. VictoriaMetrics looks back less
     # than 5 minutes by itself, so the windows carry a value over a restart.

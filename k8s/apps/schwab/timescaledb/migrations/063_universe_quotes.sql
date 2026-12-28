@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS public.universe_quotes (
 );
 
 CREATE TABLE IF NOT EXISTS public.universe_quote_passes (
-  pass_at         timestamptz PRIMARY KEY,
+  pass_at         timestamptz NOT NULL,
   source          text        NOT NULL,
   started_at      timestamptz NOT NULL,
   ended_at        timestamptz NOT NULL,
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS public.universe_quote_passes (
   failed_requests integer     NOT NULL,
   whole           boolean     NOT NULL,
   stored_at       timestamptz NOT NULL,
+  PRIMARY KEY (pass_at, started_at),
   CHECK (ended_at >= started_at),
   CHECK (published >= 0 AND answered >= published AND asked >= answered),
   CHECK (failed_requests >= 0 AND requests >= failed_requests),
@@ -67,7 +68,7 @@ BEGIN
   -- The store's inserts need these keys for their ON CONFLICT.
   SELECT string_agg(k.tbl || ' without ' || k.def, ', ') INTO bad
     FROM (VALUES ('public.universe_quotes', 'PRIMARY KEY (symbol, pass_at)'),
-                 ('public.universe_quote_passes', 'PRIMARY KEY (pass_at)')) k(tbl, def)
+                 ('public.universe_quote_passes', 'PRIMARY KEY (pass_at, started_at)')) k(tbl, def)
    WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c
                       WHERE c.conrelid = k.tbl::regclass AND c.contype = 'p' AND pg_get_constraintdef(c.oid) = k.def);
   IF bad IS NOT NULL THEN
@@ -149,7 +150,7 @@ COMMENT ON COLUMN public.universe_quotes.received_at IS 'when go-schwab-feed had
 COMMENT ON COLUMN public.universe_quotes.source IS 'the Schwab registration it was read under';
 COMMENT ON TABLE public.universe_quote_passes IS
 'Used for: telling a stock that did not answer from a pass that did not run.
-One pass over every listed stock. Append-only. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes. No row for a time means nobody looked, or its message was lost.';
+One pass over every listed stock. Append-only. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes then holds the first quote of each stock from either. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes. No row for a time means nobody looked, or its message was lost.';
 COMMENT ON COLUMN public.universe_quote_passes.pass_at IS 'the pass''s own time on the clock';
 COMMENT ON COLUMN public.universe_quote_passes.source IS 'the Schwab registration it ran under';
 COMMENT ON COLUMN public.universe_quote_passes.started_at IS 'when its first request was sent';
@@ -158,6 +159,6 @@ COMMENT ON COLUMN public.universe_quote_passes.asked IS 'stocks asked for';
 COMMENT ON COLUMN public.universe_quote_passes.answered IS 'stocks Schwab sent a quote for';
 COMMENT ON COLUMN public.universe_quote_passes.published IS 'quotes sent to the store';
 COMMENT ON COLUMN public.universe_quote_passes.requests IS 'requests the pass takes, a second try not counted';
-COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'of those, without a good answer: failed twice, answered for under half its stocks twice, or not sent before the next pass was due';
+COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'of those, without a good answer: failed twice, answered for under 90% of its stocks twice, or not sent before the next pass was due';
 COMMENT ON COLUMN public.universe_quote_passes.whole IS 'no request failed and every quote received was sent to the store; stocks without a quote do not make it false';
 COMMENT ON COLUMN public.universe_quote_passes.stored_at IS 'when go-market-store stored the row';
