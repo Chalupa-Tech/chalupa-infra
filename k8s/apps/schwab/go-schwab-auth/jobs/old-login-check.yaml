@@ -2,8 +2,8 @@
 # The result is in docs/runbooks/schwab-login-cut-off.md.
 #
 # Not part of the chart (Helm renders templates/ only, so Argo CD never applies
-# it). Apply it by hand BEFORE the weekly login, with markets closed: the login
-# replaces the stored token, and this Job must already hold the old one.
+# it). Apply it by hand with markets closed, and for MODE watch BEFORE the
+# weekly login: that login replaces the stored token.
 #
 #   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml
 #   kubectl -n schwab-ddowell logs -f job/schwab-old-login-check
@@ -15,6 +15,11 @@
 # minute for an hour and every 15 minutes for 6 more. It ends early once the
 # old login has been refused three times in a row, and once the old access token has
 # been refused or run out.
+#
+# MODE previous: for after a login. OpenBao keeps earlier versions of a secret:
+# try the login stored before the current one three times, a minute apart, beside
+# the current one. It cannot say when an old login ended, only whether it has.
+# Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
 # in its memory. It prints fixed words, an HTTP status, Schwab's short error
@@ -107,20 +112,27 @@ spec:
                   print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), text, flush=True)
 
 
-              def read_store(path):
-                  """The secret's fields, or None when OpenBao gave none."""
+              def read_secret(path):
+                  """The secret's fields and its version; ({}, 0) when OpenBao gave none."""
                   try:
                       with open(JWT) as f:
                           body = json.dumps({"role": os.environ["VAULT_KUBE_ROLE"], "jwt": f.read()})
                       base = os.environ["VAULT_ADDR"] + "/v1/"
                       status, answer = send(base + "auth/kubernetes/login", data=body.encode())
                       if status != 200:
-                          return None
+                          return {}, 0
                       token = json.loads(answer)["auth"]["client_token"]
                       status, answer = send(base + path, {"X-Vault-Token": token})
-                      return json.loads(answer)["data"]["data"] if status == 200 else None
+                      if status != 200:
+                          return {}, 0
+                      answer = json.loads(answer)["data"]
+                      return answer["data"] or {}, int(answer["metadata"]["version"])
                   except Exception:
-                      return None
+                      return {}, 0
+
+
+              def read_store(path):
+                  return read_secret(path)[0]
 
 
               def error_code(body):
@@ -157,8 +169,46 @@ spec:
                   return verdict, str(status or "no answer")
 
 
+              def previous(key):
+                  """Try the login stored before the current one, beside the current one."""
+                  path = os.environ["TOKEN_PATH"]
+                  current, version = read_secret(path)
+                  new = current.get("refresh_token")
+                  if not key or not new:
+                      say("STOP: OpenBao gave no login")
+                      return 1
+                  old = None
+                  while version > 1 and not old:
+                      version -= 1
+                      fields, _ = read_secret(f"{path}?version={version}")
+                      if fields.get("refresh_token") not in (None, "", new):
+                          old, ends = fields["refresh_token"], str(fields.get("expires_at"))
+                  if not old:
+                      say("STOP: OpenBao holds no earlier login")
+                      return 1
+                  if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z", ends):
+                      ends = "not known"
+                  elif ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
+                      say(f"STOP: the earlier login ran out by itself at {ends}")
+                      return 1
+                  say(f"the earlier login, version {version}, would run out by itself at {ends}")
+                  for attempt in range(3):
+                      if attempt:
+                          time.sleep(FAST)
+                      say("old login {} ({})".format(*try_login(key, old)[:2]))
+                      verdict, detail, _, _ = try_login(key, new)
+                      say(f"new login {verdict} ({detail})")
+                      if verdict == REFUSED:
+                          say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
+                          return 2
+                  say("DONE")
+                  return 0
+
+
               def main():
                   key = read_store(os.environ["KEY_PATH"])
+                  if os.environ["MODE"] == "previous":
+                      return previous(key)
                   stored = read_store(os.environ["TOKEN_PATH"])
                   if not key or not stored or not stored.get("refresh_token"):
                       say("STOP: OpenBao gave no login")
@@ -178,7 +228,7 @@ spec:
                   began = renewed = time.time()
                   while True:
                       stored = read_store(os.environ["TOKEN_PATH"])
-                      new = (stored or {}).get("refresh_token")
+                      new = stored.get("refresh_token")
                       if new and new != old:
                           break
                       if new and stored.get("expires_at") != old_end:

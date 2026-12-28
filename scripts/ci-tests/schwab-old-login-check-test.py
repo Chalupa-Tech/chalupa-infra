@@ -24,12 +24,14 @@ class World:
     seconds after it (None: never)."""
 
     def __init__(self, login_at=700, old_dies=None, old_access_dies=None, new_dies=None,
-                 new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=()):
+                 new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=(),
+                 versions=None):
         self.now, self.start = 1_000_000.0, 1_000_000.0
         self.login_at, self.old_dies, self.old_access_dies = login_at, old_dies, old_access_dies
         self.new_dies, self.new_refresh, self.outage = new_dies, new_refresh, outage
         self.refresh_status, self.store_down = refresh_status, store_down
         self.access, self.calls = {}, []
+        self.versions = versions  # {number: (refresh token, its end)}, the highest current
 
     def since_login(self):
         return self.now - self.start - self.login_at
@@ -70,13 +72,22 @@ class World:
             assert json.loads(data) == {"role": ENV["VAULT_KUBE_ROLE"], "jwt": "POD-JWT"}
             return 200, b'{"auth": {"client_token": "VAULT-TOKEN"}}'
         assert headers["X-Vault-Token"] == "VAULT-TOKEN"
+        version = 1
         if url.endswith(ENV["KEY_PATH"]):
             fields = {"api_key": "APP-KEY", "api_secret": "APP-SECRET"}
+        elif self.versions:
+            path, _, asked = url.partition("?version=")
+            assert path.endswith(ENV["TOKEN_PATH"])
+            version = int(asked or max(self.versions))
+            if version not in self.versions:
+                return 404, b'{"data": {"data": null, "metadata": {"version": 1}}}'
+            token, ends = self.versions[version]
+            fields = {"refresh_token": token, "expires_at": ends}
         else:
             assert url.endswith(ENV["TOKEN_PATH"])
             done = self.since_login() >= 0
             fields = {"refresh_token": self.new_refresh if done else "OLD-REFRESH", "expires_at": str(done)}
-        return 200, json.dumps({"data": {"data": fields}}).encode()
+        return 200, json.dumps({"data": {"data": fields, "metadata": {"version": version}}}).encode()
 
 
 def run(world, mode="watch"):
@@ -175,6 +186,48 @@ class OldLoginCheck(unittest.TestCase):
         asked = [at for at, url in world.calls if "schwabapi" in url]
         for at in asked:
             self.assertLessEqual(sum(at <= other < at + 60 for other in asked), 4)
+
+    LATER, GONE = "2027-01-04T16:20:01Z", "1970-01-02T00:00:00Z"
+
+    def after_login(self, versions=None, **kw):
+        versions = versions or {6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
+        return run(World(login_at=0, versions=versions, **kw), "previous")
+
+    def test_previous_says_that_the_old_login_still_works(self):
+        code, text = self.after_login()
+        self.assertEqual(code, 0)
+        self.assertIn("version 6", text)
+        self.assertEqual(text.count("old login accepted (200)"), 3)
+        self.assertEqual(text.count("new login accepted (200)"), 3)
+
+    def test_previous_says_that_the_old_login_has_ended(self):
+        code, text = self.after_login(old_dies=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("old login REFUSED (400 invalid_grant)"), 3)
+        self.assertNotIn("old login accepted", text)
+
+    def test_previous_goes_past_a_version_with_the_same_login(self):
+        code, text = self.after_login({5: ("OLD-REFRESH", self.LATER), 6: ("NEW-REFRESH", self.LATER),
+                                       7: ("NEW-REFRESH", self.LATER)})
+        self.assertEqual(code, 0)
+        self.assertIn("version 5", text)
+
+    def test_previous_does_not_blame_the_new_login_for_an_old_one_past_its_end(self):
+        code, text = self.after_login({6: ("OLD-REFRESH", self.GONE), 7: ("NEW-REFRESH", self.LATER)})
+        self.assertEqual(code, 1)
+        self.assertIn("ran out by itself", text)
+        self.assertNotIn("REFUSED", text)
+
+    def test_previous_with_no_earlier_version_says_so(self):
+        code, text = self.after_login({7: ("NEW-REFRESH", self.LATER)})
+        self.assertEqual(code, 1)
+        self.assertIn("no earlier login", text)
+
+    def test_previous_stops_at_once_when_the_new_login_is_refused(self):
+        code, text = self.after_login(new_dies=0)
+        self.assertEqual(code, 2)
+        self.assertEqual(text.count("old login"), 1)
+        self.assertIn("STOP: THE NEW LOGIN IS REFUSED", text)
 
 
 if __name__ == "__main__":
