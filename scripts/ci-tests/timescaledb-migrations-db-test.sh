@@ -1626,6 +1626,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^practice_ranking_(runs|lis
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(statement_(fetches|submissions|concepts|values|filing_counts|fetch_counts):(UPDATE|DELETE)|statement_facts:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 060 takes UPDATE and DELETE on the Kalshi book tables away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^kalshi_book(s|_sweeps):(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 064 leaves the store SELECT and INSERT on sec_company_names, and no write on the rest of the renamed stocks' tables and views.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(sec_company_names:(UPDATE|DELETE)|(sec_companies_to_read|security_id_(jobs|joins|pointers)|security_rule_(lists|facts|ids|symbols|runs)):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -3794,7 +3796,7 @@ new064() { change064 "DELETE FROM t064.now WHERE symbol = '$1'; INSERT INTO t064
 change064 "INSERT INTO t064.now VALUES
   ('AAA', 'Quiet Inc', 'common', 1), ('LATE', 'Fulcrum Inc', 'common', 10), ('CORR', 'Mistaken Inc', 'common', 20), ('OTHR', 'Other Corp', 'common', 21),
   ('BRF', 'Target Inc', 'common', 25), ('BLNK', 'Blank Check Acquisition', 'common', 30), ('BLNKW', 'Blank Check Acquisition Warrants', 'warrant', NULL), ('BLNKZ', 'Blank Check Acquisition Series Z Warrants', 'warrant', 30),
-  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
+  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('RECDU', 'Research Alliance Corp Units', 'unit', NULL), ('RECDW', 'Research Alliance Corp Warrants', 'warrant', NULL), ('REVK', 'Revoked Corp', 'common', 65), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
   ('SWPA', 'Falconara Inc', 'common', 80), ('SWPB', 'Lumenium Inc', 'common', 81)"
 through064 2091-01-01 2091-01-03
 [ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a quiet market has pointers"
@@ -3802,24 +3804,27 @@ through064 2091-01-01 2091-01-03
 # January 4: names and tickers change on one day and the SEC has no number yet.
 new064 LATE SLTE "Slate Medicines Inc" common
 new064 CORR WRNG "Someone Else Inc" common
-new064 BRF BUYR "Buyer Holdings Inc" common 25                # the buyer, shown under its target's number, for three lists
+new064 BRF BUYR "Buyer Holdings Inc" common                   # the buyer, soon shown under its target's number for three lists
 new064 BLNK MRGD "Merged Robotics Inc" common 30
 new064 BLNKW MRGDW "Merged Robotics Inc Warrants" warrant 30   # the old warrant had no number, and another warrant that ended the same day has the company's
 change064 "DELETE FROM t064.now WHERE symbol = 'BLNKZ'"
 new064 TWIC TWO "Second Name Inc" common
 change064 "DELETE FROM t064.now WHERE symbol = 'AWAY'"
 new064 RECD OAKH "Oak Hill Bio Inc" common
+new064 RECDU OAKHU "Oak Hill Bio Inc Units" unit
+new064 RECDW OAKHW "Oak Hill Bio Inc Warrants" warrant        # soon given another company's number
+new064 REVK RVKD "Wrongly Linked Inc" common
 new064 PREF PAYR "Payer Renamed Inc" common
 new064 'PREF$A' 'PAYR$B' "Payer Renamed Inc Series B Preferred" preferred   # series A ends and series B begins: not the same security
 change064 "UPDATE t064.now SET name = CASE symbol WHEN 'SWPA' THEN 'Lumenium Inc' ELSE 'Falconara Inc' END WHERE symbol IN ('SWPA', 'SWPB')"   # the numbers follow two days later
 through064 2091-01-04 2091-01-05
 is064 SLTE 2091-01-04 SLTE "" "no number yet, so a stock of its own"
-[ "$(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")" = "10,20,25,30,40,50,60,70" ] || fail "064: the companies to read are $(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")"
+[ "$(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")" = "10,20,25,30,40,50,60,65,70" ] || fail "064: the companies to read are $(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")"
 early="$(now064)"
-change064 "UPDATE t064.now SET cik = CASE symbol WHEN 'SLTE' THEN 10 WHEN 'WRNG' THEN 20 WHEN 'TWO' THEN 40 WHEN 'PAYR' THEN 70 WHEN 'SWPA' THEN 81 WHEN 'SWPB' THEN 80 END WHERE symbol IN ('SLTE', 'WRNG', 'TWO', 'PAYR', 'SWPA', 'SWPB')"
-day064 2091-01-06
+change064 "UPDATE t064.now SET cik = CASE symbol WHEN 'SLTE' THEN 10 WHEN 'WRNG' THEN 20 WHEN 'BUYR' THEN 25 WHEN 'OAKHW' THEN 99 WHEN 'TWO' THEN 40 WHEN 'PAYR' THEN 70 WHEN 'SWPA' THEN 81 WHEN 'SWPB' THEN 80 END WHERE symbol IN ('SLTE', 'WRNG', 'BUYR', 'OAKHW', 'TWO', 'PAYR', 'SWPA', 'SWPB')"
+through064 2091-01-06 2091-01-08
 change064 "UPDATE t064.now SET cik = 26 WHERE symbol = 'BUYR'"   # the SEC corrects it
-through064 2091-01-07 2091-01-09
+day064 2091-01-09
 is064 SLTE 2091-01-06 SLTE "" "its number has stood for four lists, not five"
 between="$(now064)"
 day064 2091-01-10
@@ -3829,7 +3834,8 @@ is064 LATE 2091-01-03 LATE "" "the old ticker as before"
 is064 SLTE 2091-01-04 SLTE "$between" "asked as of the evening before the fifth list"
 is064 SLTE 2091-01-04 SLTE "$early" "asked as of two days after the rename"
 is064 WRNG 2091-01-04 CORR "" "joined by a number that will be corrected"
-is064 BUYR 2091-01-10 BUYR "" "a number that stood for three lists joins nothing late"
+is064 BUYR 2091-01-04 BUYR "" "a number that stood for three lists joins nothing late"
+[ "$(sql "SELECT count(*) FROM security_id_pointers WHERE symbol = 'BUYR'")" = 0 ] || fail "064: BUYR was joined by a number that stood for three lists"
 is064 TWO 2091-01-04 TWIC "" "the first of two renames"
 is064 'PAYR$B' 2091-01-04 'PAYR$B' "" "another series is another security"
 is064 PAYR 2091-01-04 PREF "" "the company it belongs to"
@@ -3843,19 +3849,28 @@ is064 OAKH 2091-01-10 OAKH "" "no number and no record read"
 # The SEC's record of the old company, read on the 10th, has the new name after the old one; its number never comes. A former name without an end proves nothing and stops nothing.
 sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES
        (60, '2091-01-10 22:00-05', 'OAK HILL BIO, INC. /DE/', '[{\"name\": \"RESEARCH ALLIANCE CORP\", \"from\": \"2088-01-01T05:00:00.000Z\", \"to\": \"2091-01-02T05:00:00.000Z\"}]'),
+       (65, '2091-01-10 22:00-05', 'Wrongly Linked Inc', '[{\"name\": \"Revoked Corp\", \"from\": \"2088-01-01\", \"to\": \"2091-01-02\"}]'),
        (20, '2091-01-10 22:00-05', 'Mistaken Inc', '[{\"name\": \"Mistake Corp\", \"from\": \"\", \"to\": \"\"}, {\"name\": \"Mistook Corp\", \"from\": null, \"to\": null}]')"
 unread="$(now064)"
 sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
 is064 OAKH 2091-01-04 RECD "" "the company's own record says it was renamed"
 is064 OAKH 2091-01-04 OAKH "$unread" "not known before the record was read"
+is064 OAKHU 2091-01-04 RECDU "" "its units follow by the same ending"
+is064 OAKHW 2091-01-04 OAKHW "" "a warrant with another company's number does not"
+is064 RVKD 2091-01-04 REVK "" "joined by a record that the SEC will correct"
+[ "$(sql "SELECT listed_company_words('Preferred Bank Common Stock') || ',' || listed_company_words('Oak Hill, Inc. - Class A')")" = "preferred bank,oak hill inc" ] || fail "064: a company called Preferred"
 [ "$(sql "SELECT because || ' ' || old_symbol || ' ' || old_cik || ' ' || in_force || ' ' || right(sec_page, 14) FROM security_id_joins WHERE new_symbol = 'OAKH'")" = "company_record RECD 60 true CIK=0000000060" ] \
   || fail "064: the readable row of OAKH: $(sql "SELECT * FROM security_id_joins WHERE new_symbol = 'OAKH'")"
 if out="$(sql "SET ROLE marketstore; UPDATE sec_company_names SET name = 'x'" 2>&1)"; then fail "064: the store changed a company's record"; fi
+for bad in '{}' 'null' '[null]' '[{}]' '[{"name": " ", "to": ""}]' '[{"name": "A", "to": "0000-01-01T00:00:00Z"}]' '[{"name": "A", "to": "soon"}]' '[{"name": "A", "to": "2090-02-30"}]'; do
+  if out="$(sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES (99, '2091-01-10 22:00-05', 'Bad Corp', '$bad')" 2>&1)"; then fail "064: a record the rule cannot read was stored: $bad"; fi
+done
 if out="$(sql "DELETE FROM security_id_pointers" 2>&1)"; then fail "064: a pointer was deleted"; fi
 grep -q "rows are added and never changed" <<<"$out" || fail "064: wrong refusal of a deleted pointer: $out"
 
 # The SEC corrects WRNG's number: the pointer is withdrawn, and a reader of the evening between still gets it. TWO is renamed again.
 joined="$(now064)"
+sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES (65, '2091-01-11 22:00-05', 'Revoked Corp', '[]')"   # the former name is gone
 change064 "UPDATE t064.now SET cik = 22 WHERE symbol = 'WRNG'"
 new064 TWO THRE "Third Name Inc" common
 through064 2091-01-11 2091-01-13
@@ -3869,6 +3884,8 @@ is064 WRNG 2091-01-04 WRNG "$early" "and what was before it"
 is064 THRE 2091-01-11 TWIC "" "renamed twice in eight days: one stock"
 is064 TWO 2091-01-05 TWIC "" "the first rename stands after the second"
 is064 OAKH 2091-01-19 RECD "" "a join by the record stands while no number has come"
+is064 RVKD 2091-01-04 RVKD "" "the SEC's record no longer has the former name"
+is064 RVKD 2091-01-04 REVK "$joined" "and did when it was joined"
 [ "$(sql "SELECT count(*) FROM security_id_pointers q WHERE q.security_id <> q.means_id AND EXISTS (SELECT 1 FROM security_id_pointers z WHERE z.security_id = q.means_id AND z.from_day <= q.from_day AND z.means_id <> z.security_id) AND q.symbol NOT IN ('SWPA', 'SWPB')")" = 0 ] \
   || fail "064: a pointer leads to an id that itself points on"
 
@@ -3879,6 +3896,7 @@ was="$(rows064)"; sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
 sql "SELECT point_security_ids(NULL, '{\"again\": true}')" >/dev/null
 [ "$(rows064 | cut -d' ' -f1)" = "${was% *}" ] || fail "064: reading it all again added pointers"
 if out="$(sql "SELECT point_security_ids(NULL, '{\"stnad\": 3}')" 2>&1)"; then fail "064: a mistyped option was taken"; fi
+if out="$(sql "SELECT point_security_ids(NULL, '{\"stand\": 1}')" 2>&1)"; then fail "064: a run by hand under another rule was taken"; fi
 # More pointers at once than allowed is a broken file: none is written.
 new064 AAA AAB "Quiet Renamed Inc" common; new064 OTHR OTHS "Other Renamed Corp" common
 change064 "INSERT INTO t064.now VALUES ('AAA', 'Stand In Inc', 'common', 2)"
@@ -3900,6 +3918,13 @@ through064 2091-04-14 2091-04-15
 is064 AWAY 2091-04-14 AWAY "" "back after 100 days"
 [ "$(sql "SELECT count(DISTINCT security_id) FROM security_symbols WHERE symbol = 'AWAY' AND source = 'listing'")" = 1 ] || fail "064: AWAY has two published ids"
 [ "$(sql "SELECT count(*) FROM security_id_pointers WHERE symbol = 'AWAY'")" = 0 ] || fail "064: AWAY has a pointer"
+# Its second stretch is settled a month later: the rule itself gave it the security it had.
+through064 2091-05-20 2091-05-21
+[ "$(sql "SELECT count(*) || ' ' || count(DISTINCT rule_id) FROM security_rule_symbols WHERE symbol = 'AWAY'")" = "2 1" ] || fail "064: the rule's own AWAY: $(sql "SELECT * FROM security_rule_symbols WHERE symbol = 'AWAY'")"
+# The rule's state made again from the first list says the same.
+was="$(rows064 | cut -d' ' -f1) $(sql "SELECT md5(string_agg(y.symbol || y.from_no || coalesce(y.to_no, 0) || i.name, ',' ORDER BY y.symbol, y.from_no)) FROM security_rule_symbols y JOIN security_rule_ids i USING (rule_id)")"
+sql "DELETE FROM security_rule_symbols; DELETE FROM security_rule_ids; DELETE FROM security_rule_facts; DELETE FROM security_rule_lists; SELECT point_security_ids(NULL, '{\"again\": true}')" >/dev/null
+[ "$(rows064 | cut -d' ' -f1) $(sql "SELECT md5(string_agg(y.symbol || y.from_no || coalesce(y.to_no, 0) || i.name, ',' ORDER BY y.symbol, y.from_no)) FROM security_rule_symbols y JOIN security_rule_ids i USING (rule_id)")" = "$was" ] || fail "064: the state made again differs"
 is064 SLTE 2091-04-15 LATE "" "a join made months ago"
 is064 OAKH 2091-04-15 RECD "" "a join by the record, its number never given"
 is064 WRNG 2091-01-05 CORR "$joined" "what was published in January, asked in April"

@@ -1492,7 +1492,7 @@ spec:
             severity: warning
           annotations:
             summary: "{{ "{{" }} $labels.database_job {{ "}}" }} has not read a listing for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
-            description: "Until it has, stocks listed or renamed that day have no id, or the wrong one. The job's error is in timescaledb_information.job_errors (database market) and the postgres container's log. A list refused as cut short: the header of migration 031 says how to allow it or pass over it. 'more than 100 pointer rows': look at the list before anything else, then migration 064's point_security_ids."
+            description: "Until it has, stocks listed or renamed that day have no id, or the wrong one. The job's error is in timescaledb_information.job_errors (database market) and the postgres container's log. A list refused as cut short: the header of migration 031 says how to allow it or pass over it. 'more than 100 pointer rows': look at the list before anything else, then migration 064's point_security_ids. No error at all: the list completed after a later day's had been read, so it is never read, and this alert ends when that day is a week old; stocks that left or came on it are judged by the next list."
 
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to

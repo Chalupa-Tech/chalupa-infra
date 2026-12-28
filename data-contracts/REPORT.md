@@ -4414,7 +4414,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 <a id="timescaledb-market-public-security-rule-facts"></a>`timescaledb.market.public.security_rule_facts` · `data-contracts/timescaledb/security_rule_facts.yaml` · proposed
 
 What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds.
-The rule's own state; read security_id_pointers instead.
+The rule's own state; read security_id_pointers instead. To have it made again, empty security_rule_symbols, _ids, _facts and _lists together and run point_security_ids(NULL, {again: true}).
 Limitations: It holds names from Nasdaq Trader's lists; a purge of that source sets them NULL (header of migration 064).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -4450,7 +4450,7 @@ Limitations: It holds names from Nasdaq Trader's lists; a purge of that source s
 <a id="timescaledb-market-public-security-rule-ids"></a>`timescaledb.market.public.security_rule_ids` · `data-contracts/timescaledb/security_rule_ids.yaml` · proposed
 
 The rule's securities after the last list that can no longer change, 31 days ago.
-The rule's own state; read security_id_pointers instead.
+The rule's own state; read security_id_pointers instead. To have it made again, empty security_rule_symbols, _ids, _facts and _lists together and run point_security_ids(NULL, {again: true}).
 Limitations: rule_id is no published id and joins to nothing outside these tables. Names as in security_rule_facts.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -4486,7 +4486,7 @@ Limitations: rule_id is no published id and joins to nothing outside these table
 <a id="timescaledb-market-public-security-rule-lists"></a>`timescaledb.market.public.security_rule_lists` · `data-contracts/timescaledb/security_rule_lists.yaml` · proposed
 
 The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers.
-The rule's own state; read security_id_pointers instead.
+The rule's own state; read security_id_pointers instead. To have it made again, empty security_rule_symbols, _ids, _facts and _lists together and run point_security_ids(NULL, {again: true}).
 Limitations: A date assign_security_ids() passed over by hand is not here.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -4558,7 +4558,7 @@ Limitations: The three counts are of the last 30 days as that run saw them, not 
 <a id="timescaledb-market-public-security-rule-symbols"></a>`timescaledb.market.public.security_rule_symbols` · `data-contracts/timescaledb/security_rule_symbols.yaml` · proposed
 
 Which ticker each security of the rule held, after the last list that can no longer change.
-The rule's own state; read security_id_pointers instead.
+The rule's own state; read security_id_pointers instead. To have it made again, empty security_rule_symbols, _ids, _facts and _lists together and run point_security_ids(NULL, {again: true}).
 Limitations: Counts in list numbers, not dates.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)

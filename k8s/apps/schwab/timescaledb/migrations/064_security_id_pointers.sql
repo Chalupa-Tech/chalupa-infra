@@ -51,18 +51,32 @@ BEGIN
   SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
     FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
    WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
-     AND p.proname IN ('sec_company_words', 'listed_company_words', 'security_rows_are_kept', 'security_rule_numbers',
+     AND p.proname IN ('sec_name_until', 'sec_former_names_ok', 'sec_company_words', 'listed_company_words', 'security_rows_are_kept', 'security_rule_numbers',
                        'security_rule_day', 'point_security_ids', 'security_id_meant', 'security_listings_as_of');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '064: refusing to replace functions not owned by %: %', current_user, bad;
   END IF;
 END $$;
 
+-- When one of the SEC's former names ended; -infinity when it gives no end, which proves nothing. An end that is no date is an error.
+CREATE OR REPLACE FUNCTION public.sec_name_until(former jsonb) RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $function$
+  SELECT coalesce(nullif(left($1 ->> 'to', 10), '')::date, '-infinity'::date)
+$function$;
+
+-- Whether the rule can read a record's former names. The table takes no other, so one bad record never stops the rule for every company.
+CREATE OR REPLACE FUNCTION public.sec_former_names_ok(former_names jsonb) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $function$
+  SELECT coalesce(bool_and(jsonb_typeof(e) = 'object' AND btrim(coalesce(e ->> 'name', '')) <> '' AND public.sec_name_until(e) IS NOT NULL), true)
+    FROM jsonb_array_elements($1) e
+$function$;
+REVOKE ALL ON FUNCTION public.sec_name_until(jsonb), public.sec_former_names_ok(jsonb) FROM PUBLIC;
+
 CREATE TABLE IF NOT EXISTS public.sec_company_names (
   cik          bigint      NOT NULL CHECK (cik > 0),
   read_at      timestamptz NOT NULL,
   name         text        NOT NULL CHECK (name <> ''),
-  former_names jsonb       NOT NULL CHECK (jsonb_typeof(former_names) = 'array'),
+  former_names jsonb       NOT NULL CHECK (public.sec_former_names_ok(former_names)),
   recorded_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (cik, read_at)
 );
@@ -165,7 +179,7 @@ CREATE OR REPLACE FUNCTION public.listed_company_words(name text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS $function$
   SELECT public.sec_company_words(CASE WHEN strpos($1, ' - ') > 0 THEN split_part($1, ' - ', 1)
                                        WHEN p.at > 1 THEN left($1, p.at - 1) ELSE $1 END)
-    FROM (SELECT regexp_instr($1, '\y(class [a-z]\y|common s(tock|hares?)|ordinary shares?|american depositary|depositary (shares?|receipts?)|preferred|warrants?|units?\y|rights?\y|series [a-z0-9]+\y|shares of|each representing|beneficial interest|notes due|senior notes|subordinate voting|capital stock)', 1, 1, 0, 'i') AS at) p
+    FROM (SELECT regexp_instr($1, '\y(class [a-z]\y|common s(tock|hares?)|ordinary shares?|american depositary|depositary (shares?|receipts?)|preferred|warrants?|units?\y|rights?\y|series [a-z0-9]+\y|shares of|each representing|beneficial interest|notes due|senior notes|subordinate voting|capital stock)', 2, 1, 0, 'i') AS at) p   -- from the second letter: a company can be called Preferred Bank
 $function$;
 REVOKE ALL ON FUNCTION public.sec_company_words(text), public.listed_company_words(text) FROM PUBLIC;
 
@@ -223,11 +237,11 @@ BEGIN
                                            coalesce(bool_or(a.words = listed.old AND b.words = listed.new), false) AS both_names
                                       FROM public.sec_company_names n
                                      CROSS JOIN (SELECT public.listed_company_words(o.name) AS old, public.listed_company_words(r.name) AS new) listed
-                                     CROSS JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, coalesce(nullif(left(e ->> 'to', 10), '')::date, '-infinity'::date) AS until
-                                                           FROM jsonb_array_elements(n.former_names) e) a
+                                      LEFT JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, public.sec_name_until(e) AS until
+                                                           FROM jsonb_array_elements(n.former_names) e) a ON true   -- a record with no former names is a reading too: it can end a join
                                      CROSS JOIN LATERAL (SELECT public.sec_company_words(n.name) AS words, 'infinity'::date AS until
                                                          UNION ALL
-                                                         SELECT public.sec_company_words(e ->> 'name'), coalesce(nullif(left(e ->> 'to', 10), '')::date, '-infinity'::date)
+                                                         SELECT public.sec_company_words(e ->> 'name'), public.sec_name_until(e)
                                                            FROM jsonb_array_elements(n.former_names) e) b
                                      WHERE n.cik = o.cik AND (n.read_at AT TIME ZONE 'America/New_York')::date <= least(t_date, r.from_date + 30)
                                      GROUP BY n.read_at) v) k ON k.read_at IS NOT NULL AND k.still
@@ -246,8 +260,7 @@ BEGIN
                               LEFT JOIN rule_late a ON a.symbol = q.symbol AND a.from_no = q.from_no
                              WHERE q.from_no = r.from_no AND NOT q.was_listed AND q.symbol <> r.symbol AND starts_with(r.symbol, q.symbol)
                                AND q.cls IN ('common', 'adr', 'fund', 'bdc')) h ON h.cik = r.cik
-                                 OR (h.because = 'company_record' AND r.cls NOT IN ('common', 'adr', 'fund', 'bdc')
-                                     AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts f WHERE f.symbol = r.symbol AND f.from_no = r.from_no AND f.cik IS NOT NULL))
+                                 OR (h.because = 'company_record' AND r.cls NOT IN ('common', 'adr', 'fund', 'bdc') AND r.cik IS NULL)
               JOIN public.security_rule_facts o ON o.to_no = r.from_no - 1 AND o.cik = h.cik AND o.security_class IN ('common', 'adr', 'fund', 'bdc')
                                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = o.symbol AND g.from_no = r.from_no)
              WHERE NOT r.share AND NOT r.was_listed) m
@@ -371,7 +384,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.security_rule_day(integer) FROM PUBLIC;
 
 -- A TimescaleDB job passes (job_id, config); by hand: SELECT public.point_security_ids(NULL, NULL).
--- config: stand (on how many lists a late number has to have stood, 5), allow (how many pointer rows one call may add,
+-- config: stand (on how many lists a late number has to have stood, 5; only in the job's own config), allow (how many pointer rows one call may add,
 -- 100: more would be a broken file, not that many renames), again (true: run though nothing is new).
 CREATE OR REPLACE FUNCTION public.point_security_ids(job_id integer, config jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
@@ -388,6 +401,9 @@ DECLARE
 BEGIN
   IF config - ARRAY['stand', 'allow', 'again'] <> '{}' THEN
     RAISE EXCEPTION 'unknown option in %: stand, allow and again are known', config;
+  END IF;
+  IF job_id IS NULL AND config ? 'stand' THEN
+    RAISE EXCEPTION 'stand is the job''s: a run by hand would settle lists by another rule than the runs after it';
   END IF;
   IF lists < 1 THEN
     RAISE EXCEPTION 'stand is %: a number stands on one list at least', lists;
@@ -449,7 +465,8 @@ BEGIN
   INSERT INTO rule_symbol SELECT y.rule_id, y.symbol, y.from_no, y.to_no FROM public.security_rule_symbols y;
   ANALYZE rule_id; ANALYZE rule_symbol;
 
-  SELECT coalesce(max(x.settled_no), 0) INTO settled FROM public.security_rule_runs x;
+  -- Emptied together, the four tables of the rule's state are made again from the first list.
+  SELECT coalesce(max(x.settled_no), 0) INTO settled FROM public.security_rule_runs x WHERE EXISTS (SELECT 1 FROM public.security_rule_ids);
   PERFORM public.security_rule_numbers(t_no, (SELECT l.snapshot_date FROM public.security_rule_lists l WHERE l.list_no = settled + 1), lists);
   ANALYZE rule_late;
 
@@ -523,7 +540,7 @@ BEGIN
   END IF;
   SELECT count(*) FILTER (WHERE a.because = 'late_number'), count(*) FILTER (WHERE a.because = 'company_record'), count(*) FILTER (WHERE a.because = 'same_ending')
     INTO n_late, n_record, n_ending FROM rule_late a JOIN public.security_rule_facts f ON f.symbol = a.symbol AND f.from_no = a.from_no
-   WHERE f.cik IS DISTINCT FROM a.cik;
+   JOIN public.security_rule_lists l ON l.list_no = a.from_no WHERE f.cik IS DISTINCT FROM a.cik AND l.snapshot_date >= t_date - 30;
   INSERT INTO public.security_rule_runs (snapshot_date, settled_no, stand, names_read_at, late_numbers, by_record, by_ending, pointed, withdrawn, took)
     VALUES (t_date, settle_to, lists, read_to, n_late, n_record, n_ending, n_rows - n_withdrawn, n_withdrawn, clock_timestamp() - began);
 END;
@@ -565,11 +582,12 @@ CREATE OR REPLACE VIEW public.security_id_joins AS
 SELECT q.pointer_id, q.recorded_at, q.snapshot_date, q.from_day, q.because,
        NOT EXISTS (SELECT 1 FROM public.security_id_pointers z WHERE z.security_id = q.security_id AND z.from_day = q.from_day AND z.pointer_id > q.pointer_id) AS in_force,
        q.means_symbol AS old_symbol, q.symbol AS new_symbol, o.name AS old_name, n.name AS new_name,
-       o.cik AS old_cik, coalesce(n.cik, q.cik) AS new_cik, n.security_class, q.means_id AS old_id, q.security_id AS new_id, q.names_read_at,
+       o.cik AS old_cik, coalesce(q.cik, n.cik) AS new_cik, n.security_class, q.means_id AS old_id, q.security_id AS new_id, q.names_read_at,
        'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=' || lpad(coalesce(q.cik, n.cik, o.cik)::text, 10, '0') AS sec_page
   FROM public.security_id_pointers q
   JOIN public.security_rule_lists l ON l.snapshot_date = q.from_day
-  LEFT JOIN LATERAL (SELECT f.name, f.security_class, (SELECT g.cik FROM public.security_rule_facts g WHERE g.symbol = q.symbol AND g.from_no >= f.from_no AND g.cik IS NOT NULL ORDER BY g.from_no LIMIT 1) AS cik
+  LEFT JOIN LATERAL (SELECT f.name, f.security_class, (SELECT g.cik FROM public.security_rule_facts g JOIN public.security_rule_lists b ON b.list_no = g.from_no
+                                                         WHERE g.symbol = q.symbol AND g.from_no >= f.from_no AND b.snapshot_date <= q.from_day + 30 AND g.cik IS NOT NULL ORDER BY g.from_no LIMIT 1) AS cik
                        FROM public.security_rule_facts f WHERE f.symbol = q.symbol AND f.from_no <= l.list_no ORDER BY f.from_no DESC LIMIT 1) n ON true
   LEFT JOIN LATERAL (SELECT f.name, f.cik FROM public.security_rule_facts f
                       WHERE f.symbol = q.means_symbol AND f.from_no < l.list_no ORDER BY f.from_no DESC LIMIT 1) o ON true;
@@ -695,7 +713,7 @@ BEGIN
     RAISE EXCEPTION '064: refusing to adopt relations not owned by %: %', current_user, bad;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
-               AND p.proname IN ('sec_company_words', 'listed_company_words', 'security_rows_are_kept', 'security_rule_numbers',
+               AND p.proname IN ('sec_name_until', 'sec_former_names_ok', 'sec_company_words', 'listed_company_words', 'security_rows_are_kept', 'security_rule_numbers',
                                  'security_rule_day', 'point_security_ids', 'security_id_meant', 'security_listings_as_of')) THEN
     RAISE EXCEPTION '064: refusing to adopt functions not owned by %', current_user;   -- one made since the check at the top
   END IF;
@@ -719,6 +737,7 @@ REVOKE INSERT, UPDATE, DELETE ON public.security_rule_lists, public.security_rul
   public.security_id_jobs FROM marketstore;
 REVOKE UPDATE, DELETE ON public.sec_company_names FROM marketstore;
 GRANT SELECT, INSERT ON public.sec_company_names TO marketstore;
+GRANT EXECUTE ON FUNCTION public.sec_name_until(jsonb), public.sec_former_names_ok(jsonb) TO marketstore;   -- the table's check runs as the writer
 GRANT SELECT ON public.sec_companies_to_read TO pricereader;   -- go-event-feed's login
 GRANT SELECT ON public.security_id_jobs TO pg_monitor;          -- CloudNativePG's exporter
 GRANT SELECT ON public.security_id_pointers TO rig_reader;
