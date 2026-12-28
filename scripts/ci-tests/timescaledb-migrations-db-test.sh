@@ -751,10 +751,10 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031, 047, 049, 058) reads exactly the rig's fourteen relations: every relation in the database,
+# The rig's role (016, 031, 047, 049, 058, 064) reads exactly the rig's fifteen relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-[ "$(rig_reads)" = "public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
-  || fail "rig_reader reads other relations than the rig's fourteen: $(rig_reads)"
+[ "$(rig_reads)" = "public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_pointers public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
+  || fail "rig_reader reads other relations than the rig's fifteen: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -3763,6 +3763,174 @@ for t in events events_current; do
 done
 sql "SELECT decompress_chunk(c) FROM show_chunks('events', newer_than => '2101-04-15'::timestamptz) c" >/dev/null
 sql "DELETE FROM events WHERE source_event_id = 'KXT-061'"
+
+echo "== a renamed stock keeps its id: pointers from lists read again, withdrawn when a fact changes, read as of any evening (064)"
+[ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a section before this one left pointers"
+sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name IN ('assign_security_ids', 'point_security_ids')" >/dev/null
+sql "DELETE FROM security_symbols; DELETE FROM security_id_runs; DELETE FROM securities; SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots"
+sql "CREATE SCHEMA t064; CREATE TABLE t064.now (symbol text PRIMARY KEY, name text, class text, cik bigint)"
+# One evening: the list as t064.now has it, read by today's job and then by the rule. The first row is the other exchange list's.
+sql "CREATE FUNCTION t064.list(day date, done timestamptz DEFAULT now()) RETURNS void LANGUAGE plpgsql AS \$\$
+DECLARE run uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES (run, day, 'loading');
+  INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, is_etf, is_test_issue, security_class, raw, received_at)
+    SELECT run, day, CASE WHEN n.symbol = 'AAA' THEN 'otherlisted' ELSE 'nasdaqlisted' END, n.symbol, n.name, false, false, n.class, '{}', now() FROM t064.now n;
+  INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, cik, security_class, raw, received_at)
+    SELECT run, day, 'sec_company_tickers', replace(n.symbol, '.', '-'), n.name, n.cik, 'other', '{}', now() FROM t064.now n WHERE n.cik IS NOT NULL;
+  INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
+    SELECT run, day, (SELECT jsonb_object_agg(c.source, c.n) FROM (SELECT l.source, count(*) n FROM listing_snapshots l WHERE l.run_id = run GROUP BY 1) c), 'complete', done;
+END \$\$"
+day064() { sql "SELECT t064.list('$1'); SELECT assign_security_ids(NULL, '{\"first_min\": 1}')" >/dev/null; sql "SELECT point_security_ids(NULL, ${2:-NULL})" >/dev/null; }
+days064() { sql "SELECT to_char(d, 'YYYY-MM-DD') FROM generate_series(DATE '$1', DATE '$2', INTERVAL '1 day') d"; }
+through064() { local d; for d in $(days064 "$1" "$2"); do day064 "$d"; done; }
+now064() { sql "SELECT clock_timestamp()"; }
+# The security a ticker named on a day, by what was recorded at a moment (default now), as the first ticker published for it.
+who064() { local at="now()"; [ -z "${3:-}" ] || at="'$3'"; sql "SELECT coalesce((SELECT y.symbol FROM security_symbols y WHERE y.security_id = l.security_id AND y.source = 'listing' ORDER BY y.valid_from LIMIT 1), 'none')
+                  FROM security_listings_as_of($at) l WHERE l.symbol = '$1' AND l.valid_from <= '$2' AND (l.valid_to IS NULL OR l.valid_to >= '$2')" | paste -sd, -; }
+is064() { local got; got="$(who064 "$1" "$2" "${4:-}")"; [ "$got" = "$3" ] || fail "064: $1 on $2 is ${got:-nothing}, not $3: $5"; }
+change064() { sql "$1" >/dev/null; }
+new064() { change064 "DELETE FROM t064.now WHERE symbol = '$1'; INSERT INTO t064.now VALUES ('$2', '$3', '$4', ${5:-NULL})"; }   # OLD NEW name class number
+change064 "INSERT INTO t064.now VALUES
+  ('AAA', 'Quiet Inc', 'common', 1), ('LATE', 'Fulcrum Inc', 'common', 10), ('CORR', 'Mistaken Inc', 'common', 20), ('OTHR', 'Other Corp', 'common', 21),
+  ('BRF', 'Target Inc', 'common', 25), ('BLNK', 'Blank Check Acquisition', 'common', 30), ('BLNKW', 'Blank Check Acquisition Warrants', 'warrant', NULL), ('BLNKZ', 'Blank Check Acquisition Series Z Warrants', 'warrant', 30),
+  ('TWIC', 'First Name Inc', 'common', 40), ('AWAY', 'Away Inc', 'common', 50), ('RECD', 'Research Alliance Corp', 'common', 60), ('PREF', 'Preferred Payer Inc', 'common', 70), ('PREF\$A', 'Preferred Payer Inc Series A Preferred', 'preferred', NULL),
+  ('SWPA', 'Falconara Inc', 'common', 80), ('SWPB', 'Lumenium Inc', 'common', 81)"
+through064 2091-01-01 2091-01-03
+[ "$(sql "SELECT count(*) FROM security_id_pointers")" = 0 ] || fail "064: a quiet market has pointers"
+
+# January 4: names and tickers change on one day and the SEC has no number yet.
+new064 LATE SLTE "Slate Medicines Inc" common
+new064 CORR WRNG "Someone Else Inc" common
+new064 BRF BUYR "Buyer Holdings Inc" common 25                # the buyer, shown under its target's number, for three lists
+new064 BLNK MRGD "Merged Robotics Inc" common 30
+new064 BLNKW MRGDW "Merged Robotics Inc Warrants" warrant 30   # the old warrant had no number, and another warrant that ended the same day has the company's
+change064 "DELETE FROM t064.now WHERE symbol = 'BLNKZ'"
+new064 TWIC TWO "Second Name Inc" common
+change064 "DELETE FROM t064.now WHERE symbol = 'AWAY'"
+new064 RECD OAKH "Oak Hill Bio Inc" common
+new064 PREF PAYR "Payer Renamed Inc" common
+new064 'PREF$A' 'PAYR$B' "Payer Renamed Inc Series B Preferred" preferred   # series A ends and series B begins: not the same security
+change064 "UPDATE t064.now SET name = CASE symbol WHEN 'SWPA' THEN 'Lumenium Inc' ELSE 'Falconara Inc' END WHERE symbol IN ('SWPA', 'SWPB')"   # the numbers follow two days later
+through064 2091-01-04 2091-01-05
+is064 SLTE 2091-01-04 SLTE "" "no number yet, so a stock of its own"
+[ "$(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")" = "10,20,25,30,40,50,60,70" ] || fail "064: the companies to read are $(sql "SELECT string_agg(cik::text, ',' ORDER BY cik) FROM sec_companies_to_read")"
+early="$(now064)"
+change064 "UPDATE t064.now SET cik = CASE symbol WHEN 'SLTE' THEN 10 WHEN 'WRNG' THEN 20 WHEN 'TWO' THEN 40 WHEN 'PAYR' THEN 70 WHEN 'SWPA' THEN 81 WHEN 'SWPB' THEN 80 END WHERE symbol IN ('SLTE', 'WRNG', 'TWO', 'PAYR', 'SWPA', 'SWPB')"
+day064 2091-01-06
+change064 "UPDATE t064.now SET cik = 26 WHERE symbol = 'BUYR'"   # the SEC corrects it
+through064 2091-01-07 2091-01-09
+is064 SLTE 2091-01-06 SLTE "" "its number has stood for four lists, not five"
+between="$(now064)"
+day064 2091-01-10
+is064 SLTE 2091-01-04 LATE "" "the number stood for five lists: the same stock from its first day"
+is064 SLTE 2091-01-10 LATE "" "and on every day after"
+is064 LATE 2091-01-03 LATE "" "the old ticker as before"
+is064 SLTE 2091-01-04 SLTE "$between" "asked as of the evening before the fifth list"
+is064 SLTE 2091-01-04 SLTE "$early" "asked as of two days after the rename"
+is064 WRNG 2091-01-04 CORR "" "joined by a number that will be corrected"
+is064 BUYR 2091-01-10 BUYR "" "a number that stood for three lists joins nothing late"
+is064 TWO 2091-01-04 TWIC "" "the first of two renames"
+is064 'PAYR$B' 2091-01-04 'PAYR$B' "" "another series is another security"
+is064 PAYR 2091-01-04 PREF "" "the company it belongs to"
+is064 MRGD 2091-01-04 BLNK "" "a rename with its number at once"
+is064 MRGDW 2091-01-04 BLNKW "" "the warrant with the same ending, though another retired one carries the number"
+is064 SWPB 2091-01-04 SWPA "" "two companies swapped tickers"
+is064 SWPA 2091-01-04 SWPB "" "two companies swapped tickers"
+is064 SWPA 2091-01-03 SWPA "" "before the swap"
+is064 OAKH 2091-01-10 OAKH "" "no number and no record read"
+
+# The SEC's record of the old company, read on the 10th, has the new name after the old one; the number comes only with the last list.
+sql "SET ROLE marketstore; INSERT INTO sec_company_names (cik, read_at, name, former_names) VALUES
+       (60, '2091-01-10 22:00-05', 'OAK HILL BIO, INC. /DE/', '[{\"name\": \"RESEARCH ALLIANCE CORP\", \"from\": \"2088-01-01T05:00:00.000Z\", \"to\": \"2091-01-02T05:00:00.000Z\"}]'),
+       (20, '2091-01-10 22:00-05', 'Mistaken Inc', '[]')"
+unread="$(now064)"
+sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
+is064 OAKH 2091-01-04 RECD "" "the company's own record says it was renamed"
+is064 OAKH 2091-01-04 OAKH "$unread" "not known before the record was read"
+[ "$(sql "SELECT because || ' ' || old_symbol || ' ' || old_cik || ' ' || in_force || ' ' || right(sec_page, 14) FROM security_id_joins WHERE new_symbol = 'OAKH'")" = "company_record RECD 60 true CIK=0000000060" ] \
+  || fail "064: the readable row of OAKH: $(sql "SELECT * FROM security_id_joins WHERE new_symbol = 'OAKH'")"
+if out="$(sql "SET ROLE marketstore; UPDATE sec_company_names SET name = 'x'" 2>&1)"; then fail "064: the store changed a company's record"; fi
+if out="$(sql "DELETE FROM security_id_pointers" 2>&1)"; then fail "064: a pointer was deleted"; fi
+grep -q "rows are added and never changed" <<<"$out" || fail "064: wrong refusal of a deleted pointer: $out"
+
+# The SEC corrects WRNG's number: the pointer is withdrawn, and a reader of the evening between still gets it. TWO is renamed again.
+joined="$(now064)"
+change064 "UPDATE t064.now SET cik = 22 WHERE symbol = 'WRNG'"
+new064 TWO THRE "Third Name Inc" common
+through064 2091-01-11 2091-01-13
+change064 "UPDATE t064.now SET cik = 40 WHERE symbol = 'THRE'"
+through064 2091-01-14 2091-01-19
+is064 WRNG 2091-01-04 WRNG "" "the number it was joined by was wrong"
+is064 WRNG 2091-01-19 WRNG "" "and is on every day after"
+is064 WRNG 2091-01-04 CORR "$joined" "what was published in between stays readable"
+is064 WRNG 2091-01-04 WRNG "$early" "and what was before it"
+[ "$(sql "SELECT string_agg(because, ',' ORDER BY pointer_id) FROM security_id_pointers WHERE symbol = 'WRNG'")" = "late_number,withdrawn" ] || fail "064: WRNG's rows"
+is064 THRE 2091-01-11 TWIC "" "renamed twice in eight days: one stock"
+is064 TWO 2091-01-05 TWIC "" "the first rename stands after the second"
+is064 OAKH 2091-01-19 RECD "" "a join by the record stands while no number has come"
+[ "$(sql "SELECT count(*) FROM security_id_pointers q WHERE q.security_id <> q.means_id AND EXISTS (SELECT 1 FROM security_id_pointers z WHERE z.security_id = q.means_id AND z.from_day <= q.from_day AND z.means_id <> z.security_id) AND q.symbol NOT IN ('SWPA', 'SWPB')")" = 0 ] \
+  || fail "064: a pointer leads to an id that itself points on"
+
+# Nothing new: nothing is written, also when the rule reads everything again.
+rows064() { sql "SELECT count(*) || ' ' || (SELECT count(*) FROM security_rule_runs) FROM security_id_pointers"; }
+was="$(rows064)"; sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
+[ "$(rows064)" = "$was" ] || fail "064: a second reading wrote something: $was, then $(rows064)"
+sql "SELECT point_security_ids(NULL, '{\"again\": true}')" >/dev/null
+[ "$(rows064 | cut -d' ' -f1)" = "${was% *}" ] || fail "064: reading it all again added pointers"
+if out="$(sql "SELECT point_security_ids(NULL, '{\"stnad\": 3}')" 2>&1)"; then fail "064: a mistyped option was taken"; fi
+# More pointers at once than allowed is a broken file: none is written.
+new064 AAA AAB "Quiet Renamed Inc" common; new064 OTHR OTHS "Other Renamed Corp" common
+change064 "INSERT INTO t064.now VALUES ('AAA', 'Stand In Inc', 'common', 2)"
+day064 2091-01-20
+change064 "UPDATE t064.now SET cik = CASE symbol WHEN 'AAB' THEN 1 WHEN 'OTHS' THEN 21 END WHERE symbol IN ('AAB', 'OTHS')"
+through064 2091-01-21 2091-01-24
+sql "SELECT t064.list('2091-01-25'); SELECT assign_security_ids(NULL, NULL)" >/dev/null; was="$(rows064)"
+if out="$(sql "SELECT point_security_ids(NULL, '{\"allow\": 1}')" 2>&1)"; then fail "064: two pointers were written where one is allowed"; fi
+grep -q "2 pointer rows" <<<"$out" || fail "064: wrong refusal of two pointers: $out"
+[ "$(rows064)" = "$was" ] || fail "064: a refused run left something"
+sql "SELECT point_security_ids(NULL, NULL)" >/dev/null
+is064 AAB 2091-01-20 AAA "" "the old ticker is another company's from that very day"
+is064 OTHS 2091-01-20 OTHR "" "the rest of the refused run"
+
+# A ticker comes back after 100 days under its old name and number, long after its last list was settled.
+for d in 2091-02-10 2091-03-01 2091-03-20 2091-04-10; do day064 "$d"; done
+change064 "INSERT INTO t064.now VALUES ('AWAY', 'Away Inc', 'common', 50)"
+through064 2091-04-14 2091-04-15
+is064 AWAY 2091-04-14 AWAY "" "back after 100 days"
+[ "$(sql "SELECT count(DISTINCT security_id) FROM security_symbols WHERE symbol = 'AWAY' AND source = 'listing'")" = 1 ] || fail "064: AWAY has two published ids"
+[ "$(sql "SELECT count(*) FROM security_id_pointers WHERE symbol = 'AWAY'")" = 0 ] || fail "064: AWAY has a pointer"
+is064 SLTE 2091-04-15 LATE "" "a join made months ago"
+is064 OAKH 2091-04-15 RECD "" "a join by the record, its number never given"
+is064 WRNG 2091-01-05 CORR "$joined" "what was published in January, asked in April"
+[ "$(sql "SELECT security_id_meant(p.security_id, '2091-04-15') = p.means_id AND security_id_meant(p.security_id, '2091-01-03') = p.security_id FROM security_id_pointers p WHERE p.symbol = 'SLTE'")" = t ] || fail "064: security_id_meant on SLTE"
+
+# Who may read and write what.
+sql "SET ROLE rig_reader; SELECT count(*) FROM security_listings_as_of(); SELECT security_id_meant(1, CURRENT_DATE)" >/dev/null || fail "064: rig_reader cannot follow a pointer"
+sql "SET ROLE pricereader; SELECT count(*) FROM sec_companies_to_read" >/dev/null || fail "064: the feed's login cannot read which companies to ask for"
+for t in security_id_pointers security_rule_facts security_rule_lists security_rule_ids security_rule_symbols security_rule_runs; do
+  [ "$(sql "SELECT has_table_privilege('marketstore', 'public.$t', 'INSERT, UPDATE, DELETE') OR has_table_privilege('pricereader', 'public.$t', 'SELECT')")" = f ] || fail "064: a login has more on $t than it needs"
+done
+for f in "point_security_ids(integer, jsonb)" "security_rule_day(integer)" "security_rule_numbers(integer, date, integer)"; do
+  [ "$(sql "SELECT has_function_privilege('marketstore', 'public.$f', 'EXECUTE')")" = f ] || fail "064: the store can run $f"
+done
+
+# The exporter's query for SecurityIdsNotRead, as it runs. The dates above are not of the last week, so nothing waits until one is.
+jobs_query="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["security_id_jobs"]["query"])')"
+jobs064() { sql "SELECT string_agg(database_job || ' ' || (waiting_seconds > 7200), ',' ORDER BY database_job) FROM security_id_jobs"; }
+sql "SET ROLE pg_monitor; $jobs_query" >/dev/null || fail "064: the query as exported"
+[ "$(jobs064)" = "assign_security_ids false,point_security_ids false" ] || fail "064: the jobs wait for something: $(jobs064)"
+# A list of today completed three hours ago: no job reads a date before the last it read, so it waits for the first, and once that has it, for the second.
+today="$(sql "SELECT (now() AT TIME ZONE 'America/New_York')::date")"
+sql "SELECT t064.list('$today', now() - INTERVAL '3 hours')" >/dev/null
+[ "$(jobs064)" = "assign_security_ids true,point_security_ids false" ] || fail "064: a list assign_security_ids never read: $(jobs064)"
+sql "INSERT INTO security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous, processed_at)
+       SELECT c.snapshot_date, c.run_id, 0, 0, 0, 0, 0, 0, 0, 0, now() - INTERVAL '3 hours' FROM listing_snapshot_complete_runs c WHERE c.snapshot_date = '$today'"
+[ "$(jobs064)" = "assign_security_ids false,point_security_ids true" ] || fail "064: a list point_security_ids never read: $(jobs064)"
+sql "DROP SCHEMA t064 CASCADE"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

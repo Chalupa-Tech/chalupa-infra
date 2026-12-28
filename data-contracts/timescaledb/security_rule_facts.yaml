@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_rule_facts
+name: security_rule_facts
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds."
+  usage: "The rule's own state; read security_id_pointers instead."
+  limitations: "It holds names from Nasdaq Trader's lists; a purge of that source sets them NULL (header of migration 064)."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_rule_facts
+    physicalName: public.security_rule_facts
+    physicalType: table # about 13,000 rows at first and a few hundred a day
+    properties:
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "the symbol as Nasdaq Trader writes it" }
+      - { name: from_no, physicalType: int4, required: true, primaryKey: true, description: "the first list that said so (security_rule_lists)" }
+      - { name: to_no, physicalType: int4, required: false, description: "the last list that did; NULL while the newest does" }
+      - { name: name, physicalType: text, required: false, description: "the security's name in the list; NULL when it gave none, or after a purge of that source" }
+      - { name: security_class, physicalType: text, required: true, description: "as in listing_snapshots" }
+      - { name: is_etf, physicalType: bool, required: false, description: "the exchange list's fund flag" }
+      - { name: cik, physicalType: int8, required: false, description: "the company number the SEC's ticker file gave the symbol that day; NULL when it gave none or more than one" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: derived # from the listing runs (listing_snapshots, security_id_runs): point_security_ids() makes it again
+  - property: producer
+    value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "public.point_security_ids(), as its own state"
+  - property: clock
+    value: { event: "the listing date, by its number in security_rule_lists", receipt: "none: security_rule_runs says when a list was read" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every list assign_security_ids() read", timeliness: "within two hours of a complete list", uniqueness: "the primary key", validity: "point_security_ids() stops when a listing run no longer holds the symbols it was read with" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "security_id_jobs.waiting_seconds", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["SecurityIdsNotRead (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.security_rule_facts }
