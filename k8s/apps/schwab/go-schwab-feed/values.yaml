@@ -55,7 +55,8 @@ feed:
   # UniverseQuotesStopped does not); about 12 of the
   # rateLimit's requests each time. Empty is off. Setting it needs go-schwab-feed
   # and go-market-store of phase 60 running, and restarts the feed.
-  universeQuotesInterval: ""
+  # The operator chose 5m on 2026-12-28.
+  universeQuotesInterval: "5m"
   positionInterval: "15m"
   historyInterval: "24h"
   intradayInterval: "30m"
