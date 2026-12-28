@@ -84,6 +84,13 @@ spec:
               value: {{ .Values.listings.sources | quote }}
             - name: LISTINGS_FILER_LOOKUPS
               value: {{ .Values.listings.filerLookups | quote }}
+            {{- if .Values.listings.companyNames }}
+            {{- if not .Values.newsWide.enabled }}
+            {{- fail "listings.companyNames reads its list with newsWide's database login: turn newsWide on" }}
+            {{- end }}
+            - name: COMPANY_NAMES
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- if .Values.newsWide.enabled }}
             # With PGHOST set, POLLERS=all also runs news_wide (v0.6.0 and later), which reads its

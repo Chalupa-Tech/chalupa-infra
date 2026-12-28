@@ -99,7 +99,7 @@ assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", 
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
-                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
+                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "SecurityIdsNotRead"], names
 
 # A fixture must exist for every rule, firing and quiet.
 tests = yaml.safe_load(open(os.path.join(root, "scripts/ci-tests/model-table-alert-rules.test.yaml")))["tests"]

@@ -6,6 +6,8 @@
 #   slot metric, a distance in bytes, has no value then (MarketDatabaseReplicaSlotLost).
 # forward_log_month: the rankings recorded for New York's current month, comparator funds and the
 #   equal-weighted mix left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the grants of migrations 034 and 035.
+# security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
+#   (SecurityIdsNotRead). The view and its grant are migration 064's.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -54,3 +56,14 @@ data:
         - model_entries:
             usage: "GAUGE"
             description: "Model rankings recorded for the month; comparator funds and the equal-weighted mix are not counted"
+    security_id_jobs:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT database_job, waiting_seconds FROM public.security_id_jobs"
+      metrics:
+        - database_job:
+            usage: "LABEL"
+            description: "The database job"
+        - waiting_seconds:
+            usage: "GAUGE"
+            description: "How long the oldest listing date of the last week that it has not read has waited; 0 when none does"

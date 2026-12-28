@@ -84,6 +84,10 @@
           "type": "boolean",
           "description": "A string such as \"false\" would test true in the template, so it is refused."
         },
+        "companyNames": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        },
         "filerLookups": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]{0,3}|1[0-9]{4}|20000)$",
