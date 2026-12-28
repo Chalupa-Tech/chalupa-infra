@@ -95,8 +95,8 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   made record;
 BEGIN
-  SELECT e.xmin::text::bigint AS by, e.outcome INTO made FROM derived.practice_ends e WHERE e.request = NEW.request;
-  IF made.outcome IS DISTINCT FROM 'finished' OR made.by IS DISTINCT FROM (pg_current_xact_id()::text::numeric % 4294967296)::bigint THEN
+  SELECT e.xmin::text::bigint AS made_by, e.outcome INTO made FROM derived.practice_ends e WHERE e.request = NEW.request;
+  IF made.outcome IS DISTINCT FROM 'finished' OR made.made_by IS DISTINCT FROM (pg_current_xact_id()::text::numeric % 4294967296)::bigint THEN
     RAISE EXCEPTION 'figures are written with the end of a finished run' USING ERRCODE = 'check_violation';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('derived.practice_figures', 0));
