@@ -50,6 +50,12 @@ feed:
   # minutes, which leaves time to retry refusals before 16:00. The most
   # rateLimit 100 allows (the feed wants 30 left for the other pollers).
   optionsWideRate: "70"
+  # How often in regular hours the quote of every listed stock is kept
+  # (market-data phase 60), whole minutes from 1m to 30m; about 12 of the
+  # rateLimit's requests each time. Empty is off. Setting it needs go-schwab-feed
+  # and go-market-store of phase 60 running, and restarts the feed. The alert
+  # UniverseQuotesStopped allows for up to 5m.
+  universeQuotesInterval: ""
   positionInterval: "15m"
   historyInterval: "24h"
   intradayInterval: "30m"

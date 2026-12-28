@@ -77,6 +77,8 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 |---|---|---:|
 | [kalshi_book_sweeps](timescaledb/kalshi_book_sweeps.yaml) | One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at | - |
 | [kalshi_books](timescaledb/kalshi_books.yaml) | Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later | - |
+| [universe_quote_passes](timescaledb/universe_quote_passes.yaml) | One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60) | - |
+| [universe_quotes](timescaledb/universe_quotes.yaml) | The best bid and ask of every listed stock through the regular session, which Schwab serves only for the present moment, so that what trading a stock costs can be measured by size of company and time of day (market-data phase 60) | - |
 
 ## Bought, and not in a database this register reads
 

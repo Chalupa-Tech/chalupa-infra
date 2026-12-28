@@ -1,0 +1,182 @@
+# promtool unit tests for the universe-quotes alert group, run by
+# universe-quotes-alert-rules-test.sh, which writes rules.yaml next to this
+# file. A value of a pass gauge is the pass's own time, 60 times its minute.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: "whole passes are quiet, before, during and after the session"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 115m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 139m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "one pass that is not whole is quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 79m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 81m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "no whole pass from minute 75 on fires at 86, and ends with the session"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200 4200'
+    alert_rule_test:
+      - eval_time: 85m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 86m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 110m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 124m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 126m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "a feed with no whole pass at all fires"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800 4800 4800 4800 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 72m
+        alertname: UniverseQuotesStopped
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "a restart between two passes is quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800 4800'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="a"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 3600 3600 3600 3600 3600 3900 3900 3900 3900 3900 4200 4200 4200 4200 4200 4500 4500 4500 4500 4500 4800'
+      - series: 'schwab_feed_universe_quote_pass_due_timestamp_seconds{registration="r", pod="b"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+      - series: 'schwab_feed_universe_quote_pass_whole_timestamp_seconds{registration="r", pod="b"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 5100 5100 5100 5100 5100 5400 5400 5400 5400 5400 5700 5700 5700 5700 5700 6000 6000 6000 6000 6000 6300 6300 6300 6300 6300 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600 6600'
+    alert_rule_test:
+      - eval_time: 82m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 86m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 97m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+
+  - name: "no series at all is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x140'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: UniverseQuotesStopped
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: UniverseQuotePassMissed
+        exp_alerts: []
+
+  - name: "a missed pass fires for an hour, a partial one does not"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_universe_quote_passes_total{registration="r", pod="a", outcome="missed"}'
+        values: '0x99 1x120'
+      - series: 'schwab_feed_universe_quote_passes_total{registration="r", pod="a", outcome="partial"}'
+        values: '0x49 1x170'
+    alert_rule_test:
+      - eval_time: 99m
+        alertname: UniverseQuotePassMissed
+        exp_alerts: []
+      - eval_time: 101m
+        alertname: UniverseQuotePassMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab-ddowell
+      - eval_time: 155m
+        alertname: UniverseQuotePassMissed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab-ddowell
+      - eval_time: 165m
+        alertname: UniverseQuotePassMissed
+        exp_alerts: []

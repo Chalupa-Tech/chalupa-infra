@@ -58,6 +58,12 @@ EXCUSED = {
         "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
     "schwab_feed_option_slot_not_due_timestamp_seconds":
         "set only on a day with no option run (weekend, holiday, early close)",
+    "schwab_feed_universe_quote_passes_total":
+        "only while the feed keeps the quotes of every listed stock (feed.universeQuotesInterval)",
+    "schwab_feed_universe_quote_pass_due_timestamp_seconds":
+        "appears with the process's first pass, which a holiday weekend can put over 3 days away",
+    "schwab_feed_universe_quote_pass_whole_timestamp_seconds":
+        "appears with the process's first whole pass; UniverseQuotesStopped fires when that is missing",
     "vector_longhorn_csi_format_failures_total":
         "appears with the first log line it counts",
     "vector_nats_refusals_total":
