@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -51,6 +51,12 @@ The script's docstring says what each counts.
 Counts go to `derived.sharadar_checks` and names to `sharadar_findings.check_findings`, by the logins of `reconcile` below.
 It mounts the pull files read-only, for `closeadj`.
 It fails only when a check could not run; to run it again, `kubectl -n sharadar create job --from=cronjob/recurring recurring-again`.
+
+## daily: our market cap against the vendor's
+
+`daily` (the same script, `recurring.py daily`), Saturdays at 14:00 UTC: our market cap, the close times the newest share count filed by the day, against `daily.marketcap`, by year.
+It reads the stored versions and mounts no pull file.
+It refuses an unfinished pull; to run it again, `kubectl -n sharadar create job --from=cronjob/daily daily-again`.
 
 ## reconcile: the weekly comparison with our own data
 

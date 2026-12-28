@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `update` and `backup` (nightly) and
-# `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
+# moved here from k8s/apps/schwab/sharadar. Only `update`, `backup` and `recurring`
+# (daily), `daily` (Saturdays) and `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
@@ -120,6 +120,25 @@ recurring:
   suspend: false
   deadline: 14400
   # Not measured: `closeadj` holds a few columns of a whole price table. The first run sets these.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1536Mi
+    limits:
+      memory: 4Gi
+
+# Our market cap against `daily`'s, weekly (data-estate phase 3zo; recurring.py `daily`): counts
+# and names as `recurring`, by the same logins. It reads the stored versions alone, not the volume.
+daily:
+  # v0.24.0 is the first release with this check.
+  tag: v0.24.0
+  checks: [daily]
+  # Saturday 14:00 UTC (7:00 AM Mountain standard time): after the latest `update` can end (12:00),
+  # since the check refuses an unfinished pull. It starts before `recurring` and may run beside it.
+  schedule: "0 14 * * 6"
+  suspend: false
+  deadline: 14400
+  # Not measured: it reads 50 securities at a time. The first run sets these.
   resources:
     requests:
       cpu: 500m

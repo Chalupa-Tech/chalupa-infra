@@ -1,15 +1,16 @@
 {{- /*
-The checks after each pull. One attempt: a check that could not run says why in its log,
+The checks after each pull (recurring), and the weekly market cap comparison (daily),
+which reads the databases alone and so mounts no pull file. One attempt: a check that could not run says why in its log,
 the Job fails and CronJobFailed fires. What a check counts is a result and fails nothing.
 Its two logins' Secrets are reconcile's (reconcile.yaml).
 */}}
 {{- $v := .Values }}
-{{- $r := .Values.recurring }}
+{{- range $name, $r := dict "recurring" .Values.recurring "daily" .Values.daily }}
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: recurring
+  name: {{ $name }}
   labels:
     app.kubernetes.io/name: sharadar
 spec:
@@ -32,7 +33,7 @@ spec:
         metadata:
           labels:
             app.kubernetes.io/name: sharadar
-            sharadar/template: recurring
+            sharadar/template: {{ $name }}
         spec:
           restartPolicy: Never
           serviceAccountName: sharadar-jobs
@@ -49,7 +50,7 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           containers:
-            - name: recurring
+            - name: {{ $name }}
               image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $r.tag }}"
               imagePullPolicy: IfNotPresent
               command: ["python", "/app/scripts/sharadar_checks/recurring.py"]
@@ -96,16 +97,21 @@ spec:
               resources:
                 {{- toYaml $r.resources | nindent 16 }}
               volumeMounts:
+                {{- if eq $name "recurring" }}
                 - name: data
                   mountPath: {{ $v.storage.mountPath }}
                   readOnly: true
+                {{- end }}
                 - name: tmp
                   mountPath: /tmp
           volumes:
+            {{- if eq $name "recurring" }}
             - name: data
               persistentVolumeClaim:
                 claimName: sharadar-data
                 readOnly: true
+            {{- end }}
             - name: tmp
               emptyDir:
                 sizeLimit: 64Mi
+{{- end }}

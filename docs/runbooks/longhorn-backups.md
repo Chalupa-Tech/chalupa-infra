@@ -55,6 +55,11 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "
 If the size did not fall, look for purge errors in the Job's log and for snapshots that are still there (`kubectl -n longhorn-system get snapshots.longhorn.io`).
 The filesystem may also remember the skipped blocks as trimmed; then they go only after the volume is unmounted and mounted again (restart its pod) and trimmed once more.
 
+One snapshot marked removed, just under the live data, stays after a trim, and that is not a failure.
+Longhorn 1.7.2 does not merge a snapshot into the live data: it only drops the blocks the live data has overwritten (`processPrepareRemoveDisks` in longhorn-engine).
+A later snapshot would not get rid of it: the next purge (the trim job runs one) folds the two into one, which then sits in the same place.
+So no volume needs to join a snapshot group for this.
+
 The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
 `storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
 
