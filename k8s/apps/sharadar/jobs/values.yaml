@@ -187,9 +187,9 @@ practice:
   # v0.25.0 is the first release with scripts/practice/runner.py.
   tag: v0.25.0
   suspend: true
-  # Whose code runs in the sealed step: `image`, the release's, or `main`, not yet released. `main` only once the ways out have
-  # been tried here and refused, and the published ways round such a filter have been looked for (operator, 2026-12-27).
-  code: image
+  # At this many runs of all time nothing more starts until the operator has looked at them (derived.practice_results) and sets a
+  # new number here (operator, 2026-12-27): of many tries on the same years, some look good by luck alone.
+  runsAllowed: 240
   # Hourly from 12 to 7 PM Mountain standard time, each stopped after two hours: after `recurring` (18:00 UTC, 31 minutes) and
   # `daily` (14:00, Saturdays) and over three hours before `update` (05:00).
   schedule: "0 0-2,19-23 * * *"

@@ -3769,8 +3769,10 @@ w062="SET ROLE practice_run_writer"
 sha062="$(printf 'a%.0s' {1..40})"
 run062() {  # request [outcome] [reason] [criteria]
   local c="${4-criteria/monthly/live-check.md}"
-  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code, outcome, reason, criteria, criteria_sha)
-    VALUES ('$1', '$sha062', '$sha062', 'image', '${2:-started}', NULLIF('${3:-}', ''), NULLIF('$c', ''), CASE WHEN '$c' <> '' THEN '$sha062' END)"; }
+  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code_sha, outcome, reason, criteria, criteria_sha, run_number, runs_allowed)
+    SELECT '$1', '$sha062', '$sha062', '$sha062', '${2:-started}', NULLIF('${3:-}', ''), NULLIF('$c', ''), CASE WHEN '$c' <> '' THEN '$sha062' END,
+           CASE WHEN '$c' <> '' THEN n END, CASE WHEN '$c' <> '' THEN ${allowed062:-240} END
+      FROM (SELECT ${number062:-count(*) + 1} AS n FROM derived.practice_runs WHERE outcome = 'started') u"; }
 end062() { echo "INSERT INTO derived.practice_ends (request, outcome, held_back) VALUES ('$1', '${2:-finished}', ${3:-0})"; }
 fig062() {  # request name value under_ten
   echo "INSERT INTO derived.practice_figures (request, treatment, name, value, under_ten) VALUES ('$1', 'rig_rule', '$2', $3, ${4:-false})"; }
@@ -3787,6 +3789,11 @@ bad062() {  # what, expected text, statements
 sql "BEGIN; $w062; $(run062 2026-12-28-a); COMMIT; BEGIN; $w062; $(end062 2026-12-28-a finished 2); $(fig062 2026-12-28-a mean_ic 0.021); $(fig062 2026-12-28-a worst_cohort NULL true); $(fig062 2026-12-28-a deflated_sharpe NULL); COMMIT"
 sql "BEGIN; $w062; $(run062 2026-12-28-r refused counted ''); $(run062 2026-12-28-b); COMMIT"
 [ "$(sql "$w062; SELECT count(*) || ' ' || count(value) FROM derived.practice_figures" | tail -n 1)" = "3 1" ] || fail "062: the figures as stored"
+[ "$(sql "SELECT string_agg(request || ' ' || coalesce(run_number::text, '-') || '/' || runs_used, ', ' ORDER BY request) FROM (SELECT DISTINCT request, run_number, runs_used FROM derived.practice_results) r")" \
+  = "2026-12-28-a 1/2, 2026-12-28-b 2/2, 2026-12-28-r -/2" ] || fail "062: the results beside their numbers"
+bad062 "a number already used" "the number after the last" "$(number062=2 run062 2026-12-28-c)"
+bad062 "a number skipped" "the number after the last" "$(number062=4 run062 2026-12-28-c)"
+bad062 "a run past what is allowed" "practice_runs_outcome" "$(allowed062=2 run062 2026-12-28-c)"
 bad062 "one request twice" "practice_runs_pkey" "$(run062 2026-12-28-a)"
 bad062 "a request of another name" "practice_runs_request" "$(run062 AAPL)"
 bad062 "a refusal in other words" "practice_runs_outcome" "$(run062 2026-12-28-c refused AAPL '')"
@@ -3820,8 +3827,8 @@ bad062 "a read of prices" "permission denied" "SELECT count(*) FROM price_daily"
 # 497 more reach the limit: 18 names fit one run and treatment, so 20 runs hold 720.
 names062="$(sql "SELECT string_agg(quote_literal(p || n), ',') FROM unnest(ARRAY['', 'survivors_', 'worst_']) p, unnest(ARRAY['cohort', 'n_months', 'mean_ic', 'ic_t_stat', 'top_decile_excess_mean', 'top_decile_excess_t_stat']) n")"
 fill062() {  # number of figures
-  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code, outcome, criteria, criteria_sha)
-      SELECT '2026-12-29-n' || g, '$sha062', '$sha062', 'image', 'started', 'criteria/monthly/live-check.md', '$sha062' FROM generate_series(1, 20) g;
+  echo "INSERT INTO derived.practice_runs (request, request_sha, main_commit, code_sha, outcome, criteria, criteria_sha, run_number, runs_allowed)
+      SELECT '2026-12-29-n' || g, '$sha062', '$sha062', '$sha062', 'started', 'criteria/monthly/live-check.md', '$sha062', 2 + g, 240 FROM generate_series(1, 20) g;
     INSERT INTO derived.practice_ends (request, outcome, held_back) SELECT '2026-12-29-n' || g, 'finished', 0 FROM generate_series(1, 20) g;
     INSERT INTO derived.practice_figures (request, treatment, name, value, under_ten)
       SELECT '2026-12-29-n' || g, t, n, 1, false FROM generate_series(1, 20) g, unnest(ARRAY['rig_rule', 'last_price']) t, unnest(ARRAY[$names062]) n LIMIT $1"; }
@@ -3833,7 +3840,7 @@ out="$(migrate 2>&1)" || fail "062 run again over its own tables: $out"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '062'; ALTER TABLE derived.practice_figures DROP CONSTRAINT practice_figures_name"
 if out="$(migrate 2>&1)"; then fail "062: adopted a table without its rules"; fi
 grep -q 'without the rules' <<<"$out" || fail "062: refused a table without its rules for another reason: $out"
-sql "DROP TABLE derived.practice_figures, derived.practice_ends, derived.practice_runs"
+sql "DROP VIEW derived.practice_results; DROP TABLE derived.practice_figures, derived.practice_ends, derived.practice_runs"
 out="$(migrate 2>&1)" || fail "062 on no tables: $out"
 
 echo "== the statement contracts say of each column what the database says (047)"

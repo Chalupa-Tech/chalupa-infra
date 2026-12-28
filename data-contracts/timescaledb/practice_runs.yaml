@@ -24,11 +24,13 @@ schema:
       - { name: request, physicalType: text, required: true, primaryKey: true, description: "the request file, without .yaml" }
       - { name: request_sha, physicalType: text, required: true, description: "the file's Git blob" }
       - { name: main_commit, physicalType: text, required: true, description: "the commit of main it was read from" }
-      - { name: code, physicalType: text, required: true, description: "image, the release's code, or main, that commit's" }
+      - { name: code_sha, physicalType: text, required: true, description: "the commit of the release that ran it" }
       - { name: outcome, physicalType: text, required: true, description: "started or refused" }
       - { name: reason, physicalType: text, required: false, description: "why it was refused, one of nine words" }
       - { name: criteria, physicalType: text, required: false, description: "the criteria file it ran" }
       - { name: criteria_sha, physicalType: text, required: false, description: "that file's Git blob" }
+      - { name: run_number, physicalType: int4, required: false, description: "which run it is of all that started, from 1; empty when refused" }
+      - { name: runs_allowed, physicalType: int4, required: false, description: "how many the operator allowed by then" }
       - { name: started_at, physicalType: timestamptz, required: true, description: "the database's clock" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }

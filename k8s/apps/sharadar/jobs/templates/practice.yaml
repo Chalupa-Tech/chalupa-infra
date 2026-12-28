@@ -4,7 +4,8 @@ are py-ranking-rig's scripts/practice/runner.py, one container each and one afte
 needs: `fetch` a key that reads one repository, `choose` and `report` the login that adds results, `read` the login that only
 reads the licensed rows, and `sealed`, which runs the trial, nothing.
 
-`sealed` may run code nobody but a session has read. What keeps the rows in, beside the filter that seal.py sets:
+Every step runs the release's code (operator, 2026-12-27). `sealed` works on the rows for up to two hours at a session's
+request, so it holds nothing it could send them with. What keeps them in, beside the filter that seal.py sets:
 - terminationMessagePath: any session reads a container's exit message in the pod's status, so it is where this user cannot
   reach it, and terminationMessagePolicy never falls back to the log;
 - a read-only root, and every folder of another step read-only: seal.py does not start where it finds one it could write;
@@ -63,8 +64,8 @@ spec:
     - name: EXIT_MESSAGE
       value: /root/exit
     {{- if eq .step "choose" }}
-    - name: PRACTICE_CODE
-      value: {{ $p.code }}
+    - name: PRACTICE_RUNS_ALLOWED
+      value: {{ $p.runsAllowed | quote }}
     {{- end }}
     {{- if has .step (list "choose" "report") }}
     - name: PRACTICE_PGHOST

@@ -162,13 +162,20 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 ## practice: a trial a session asked for
 
 `practice` (py-ranking-rig `scripts/practice/runner.py`; data-estate phase 3zj) looks once an hour, 19:00 to 02:00 UTC, for a request file on py-ranking-rig's `main` (`practice/requests/`) that has not run yet, and runs one.
-A trial is uncounted, reads nothing dated after 2019-12-31, and leaves rounded figures in the market database (`derived.practice_runs`, `practice_ends`, `practice_figures`; migration 062), which a session may read.
+A trial is uncounted, reads nothing dated after 2019-12-31, runs on the release's code, and leaves rounded figures in the market database (`derived.practice_results`; migration 062), which a session may read.
 At most 6 runs and 500 figures in 24 hours.
 Its steps are containers of one pod, one after the other, each with only what it needs: a key to one repository, the login that adds results, the login that reads the rows, and for the trial itself nothing: no login, no network and no file it could write outside its own folders.
 Before each trial the ways out of that step are tried; if one is open, the trial does not start and the run ends `failed`, `SealOpen`.
 
 To stop it: `suspend: true` in `values.yaml`, or from any session a file `practice/PAUSED` on py-ranking-rig's `main`.
-`practice.code` stays `image` until the operator's conditions for `main` are met (`values.yaml`).
+
+Each result stands beside its run's number and how many runs there have been, in the view `derived.practice_results`:
+
+```sql
+SELECT request, run_number, runs_used, runs_allowed, outcome, reason, treatment, name, value, under_ten FROM derived.practice_results ORDER BY run_number, treatment, name;
+```
+
+At `practice.runsAllowed` runs (240) nothing more starts until the operator has looked at that list and raises the number in `values.yaml`.
 
 Both secrets are seeded once, by hand, **before** the merge that adds them, for the reason under `reconcile` above.
 The results login:

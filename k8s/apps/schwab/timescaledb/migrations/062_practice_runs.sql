@@ -4,6 +4,7 @@
 --   derived.practice_runs     one request, once: what it asked for, and that it was started or refused
 --   derived.practice_ends     how a started one ended
 --   derived.practice_figures  the rounded figures of one that finished
+--   derived.practice_results  (a view) all of it, each result beside its run's number and how many runs there have been
 -- `derived` is what has been released from a licensed set (038): it may be read here.
 --
 -- The runner's code decides what is kept. The rules below hold whatever it does: every text is one of a few words, an id of
@@ -30,15 +31,18 @@ CREATE TABLE IF NOT EXISTS derived.practice_runs (
                            CONSTRAINT practice_runs_request CHECK (request ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,59}$'),
   request_sha  text        NOT NULL CONSTRAINT practice_runs_request_sha CHECK (request_sha ~ '^[0-9a-f]{40}$'),
   main_commit  text        NOT NULL CONSTRAINT practice_runs_commit CHECK (main_commit ~ '^[0-9a-f]{40}$'),
-  code         text        NOT NULL CONSTRAINT practice_runs_code CHECK (code IN ('image', 'main')),
+  code_sha     text        NOT NULL CONSTRAINT practice_runs_code CHECK (code_sha ~ '^[0-9a-f]{40}$'),
   outcome      text        NOT NULL,
   reason       text,
   criteria     text        CONSTRAINT practice_runs_criteria CHECK (criteria ~ '^criteria/monthly/[a-z0-9][a-z0-9-]{0,79}\.md$'),
   criteria_sha text        CONSTRAINT practice_runs_criteria_sha CHECK (criteria_sha ~ '^[0-9a-f]{40}$'),
+  -- Which run this is of all there have been, and how many the operator allowed by then (2026-12-27).
+  run_number   integer     CONSTRAINT practice_runs_number UNIQUE,
+  runs_allowed integer,
   started_at   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT practice_runs_outcome CHECK (
-    (outcome = 'started' AND reason IS NULL AND criteria IS NOT NULL AND criteria_sha IS NOT NULL)
-    OR (outcome = 'refused' AND criteria IS NULL AND criteria_sha IS NULL AND reason IS NOT NULL AND reason IN (
+    (outcome = 'started' AND reason IS NULL AND num_nulls(criteria, criteria_sha, run_number, runs_allowed) = 0 AND run_number BETWEEN 1 AND runs_allowed)
+    OR (outcome = 'refused' AND num_nonnulls(criteria, criteria_sha, run_number, runs_allowed) = 0 AND reason IS NOT NULL AND reason IN (
         'shape', 'criteria_missing', 'criteria_changed', 'counted', 'boundary', 'book', 'period', 'horizon', 'dataset')))
 );
 COMMENT ON TABLE derived.practice_runs IS
@@ -77,6 +81,17 @@ CREATE TABLE IF NOT EXISTS derived.practice_figures (
   CONSTRAINT practice_figures_under_ten CHECK (NOT under_ten OR name ~ '^(delisted_rows|(survivors_|worst_)?cohort)$')
 );
 COMMENT ON COLUMN derived.practice_figures.value IS 'rounded before it left; null where there is no such figure, or where under_ten is true. A flag is 1 or 0';
+
+-- The number counts every start there is, so that it can be read beside a result as how many were tried.
+CREATE OR REPLACE FUNCTION derived.practice_run_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.outcome = 'started' AND NEW.run_number IS DISTINCT FROM (SELECT count(*) + 1 FROM derived.practice_runs r WHERE r.outcome = 'started') THEN
+    RAISE EXCEPTION 'a practice run has the number after the last one''s' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION derived.practice_end_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -118,6 +133,7 @@ BEGIN
   RAISE EXCEPTION '% keeps what it was given', TG_TABLE_NAME USING ERRCODE = 'check_violation';
 END;
 $$;
+CREATE OR REPLACE TRIGGER practice_runs_guard BEFORE INSERT ON derived.practice_runs FOR EACH ROW EXECUTE FUNCTION derived.practice_run_guard();
 CREATE OR REPLACE TRIGGER practice_ends_guard BEFORE INSERT ON derived.practice_ends FOR EACH ROW EXECUTE FUNCTION derived.practice_end_guard();
 CREATE OR REPLACE TRIGGER practice_figures_guard BEFORE INSERT ON derived.practice_figures FOR EACH ROW EXECUTE FUNCTION derived.practice_figure_guard();
 CREATE OR REPLACE TRIGGER practice_figures_limit AFTER INSERT ON derived.practice_figures FOR EACH STATEMENT EXECUTE FUNCTION derived.practice_figure_limit();
@@ -127,15 +143,23 @@ CREATE OR REPLACE TRIGGER practice_figures_kept BEFORE UPDATE OR DELETE OR TRUNC
 
 -- Run again over tables it finds: they must have the rules.
 DO $$ BEGIN
-  IF (SELECT count(*) FROM pg_constraint WHERE convalidated AND contype IN ('c', 'p', 'f') AND conrelid IN (
-        'derived.practice_runs'::regclass, 'derived.practice_ends'::regclass, 'derived.practice_figures'::regclass)) <> 21 THEN
+  IF (SELECT count(*) FROM pg_constraint WHERE convalidated AND contype IN ('c', 'p', 'f', 'u') AND conrelid IN (
+        'derived.practice_runs'::regclass, 'derived.practice_ends'::regclass, 'derived.practice_figures'::regclass)) <> 22 THEN
     RAISE EXCEPTION '062: derived.practice_... exist without the rules on what they hold';
   END IF;
 END $$;
 
+CREATE OR REPLACE VIEW derived.practice_results AS
+SELECT r.request, r.run_number, (SELECT count(*)::integer FROM derived.practice_runs u WHERE u.outcome = 'started') AS runs_used, r.runs_allowed,
+       r.started_at, r.criteria, r.criteria_sha, r.code_sha, r.outcome AS taken, coalesce(e.reason, r.reason) AS reason, e.outcome, e.ended_at,
+       f.treatment, f.name, f.value, f.under_ten, e.error, e.error_in, e.error_line, e.held_back
+  FROM derived.practice_runs r LEFT JOIN derived.practice_ends e USING (request) LEFT JOIN derived.practice_figures f USING (request);
+COMMENT ON VIEW derived.practice_results IS
+  'Each practice result beside its run''s number and how many runs there have been: of many tries on the same years, some look good by luck alone.';
+
 GRANT USAGE ON SCHEMA derived TO practice_run_writer;
 GRANT SELECT ON derived.practice_runs, derived.practice_ends, derived.practice_figures TO practice_run_writer;
-GRANT INSERT (request, request_sha, main_commit, code, outcome, reason, criteria, criteria_sha) ON derived.practice_runs TO practice_run_writer;
+GRANT INSERT (request, request_sha, main_commit, code_sha, outcome, reason, criteria, criteria_sha, run_number, runs_allowed) ON derived.practice_runs TO practice_run_writer;
 GRANT INSERT (request, outcome, reason, error, error_in, error_line, held_back) ON derived.practice_ends TO practice_run_writer;
 GRANT INSERT (request, treatment, name, value, under_ten) ON derived.practice_figures TO practice_run_writer;
 -- As sharadar_compare's (038): PostgreSQL's log, which sessions read, can hold a refused value.
