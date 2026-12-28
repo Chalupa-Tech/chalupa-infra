@@ -2,8 +2,8 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.kv_kalshi_load
 name: KV_KALSHI_LOAD
-version: 0.1.0
-status: proposed
+version: 1.0.0
+status: active
 domain: market-data
 description:
   purpose: "The key-value bucket KALSHI_LOAD, in which go-event-feed's load of settled Kalshi markets records each market it has loaded."
@@ -36,7 +36,7 @@ customProperties:
     value: { event: none, receipt: "the entry's own time" }
   - property: policy
     value:
-      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/kalshiload.go)", live: unknown }
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/kalshiload.go)", live: "history 1, no max_age, no byte cap, limits retention, discard new, file, R3 (NATS jsz stream config, read 2026-12-28)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }]

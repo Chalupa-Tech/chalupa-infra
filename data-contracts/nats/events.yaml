@@ -44,6 +44,10 @@ schema:
     physicalName: events.kalshi.series_terms
     physicalType: subject
     description: The whole record of each followed Kalshi series (contract terms link, settlement sources, prohibitions), when new or changed, from go-event-feed v0.19.0; published by go-event-feed (internal/pollers/kalshi.go).
+  - name: events.kalshi.market_terms
+    physicalName: events.kalshi.market_terms
+    physicalType: subject
+    description: What a Kalshi company market is and how it settled (rules, open time, early close, price steps, reported figure), when new or changed, from go-event-feed v0.21.0; published by go-event-feed (internal/pollers/kalshi.go).
   - name: events.sec.filing
     physicalName: events.sec.filing
     physicalType: subject

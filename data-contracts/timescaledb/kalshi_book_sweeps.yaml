@@ -2,8 +2,8 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.kalshi_book_sweeps
 name: kalshi_book_sweeps
-version: 0.1.0
-status: proposed
+version: 1.0.0
+status: active
 domain: market-data
 description:
   purpose: "One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at"
@@ -44,7 +44,7 @@ customProperties:
     value: { event: "started_at and ended_at, go-event-feed's clock", receipt: "received_at, when go-market-store handled the message" }
   - property: policy
     value:
-      retention: { declared: none (migrations/060_kalshi_books.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/060_kalshi_books.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
