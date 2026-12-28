@@ -518,6 +518,7 @@ Retention, compression and refresh the repository's SQL declares, and retention 
 - public.paper_cash: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_equity: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_positions: a live compression job (compress_after 7 days), and the repository's SQL declares none
+- public.universe_quotes: compression compress_after 3 days declared in `data-contracts/schema-catalog.json`, no live job
 
 ## Datasets
 
