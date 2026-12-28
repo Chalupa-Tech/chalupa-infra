@@ -36,7 +36,10 @@ def minutes(name):
 late = cron["update"]["startingDeadlineSeconds"]
 end = minutes("update") + (late + cron["update"]["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
 assert end < minutes("backup"), ("the update can still be running when the backup starts", end, minutes("backup"))
-assert end < minutes("weekly-held") < minutes("backup"), ("a pull can be mid-load when weekly-held looks", end)
+held = cron["weekly-held"]
+assert end < minutes("weekly-held"), ("a pull can be mid-load when weekly-held looks", end)
+over = minutes("weekly-held") + (held["startingDeadlineSeconds"] + held["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
+assert over < minutes("backup"), ("weekly-held can hold the volume when the backup starts", over, minutes("backup"))
 def container(name):
     return cron[name]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
 assert container("weekly-held")["command"] == [*container("update")["command"], "--held"]

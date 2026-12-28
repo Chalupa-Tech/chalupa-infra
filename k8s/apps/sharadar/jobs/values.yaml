@@ -83,11 +83,13 @@ update:
 weeklyHeld:
   # v0.25.0 is the first release with `--held`: an earlier one would ignore it and run an update.
   tag: v0.25.0
-  # 12:10 UTC: after the latest the scheduled `update` can end (12:00), so none of its pulls is mid-load,
-  # and before `backup`. A run started by hand that is loading a weekly pull then is counted as waiting.
-  schedule: "10 12 * * *"
+  # 12:05 UTC: after the latest the scheduled `update` can end (12:00), so none of its pulls is mid-load.
+  # A run started by hand that is loading a weekly pull then is counted as waiting.
+  schedule: "5 12 * * *"
   suspend: false
-  deadline: 900
+  # It may start 10 minutes late and run 10: over by 12:25, before `backup` takes the volume.
+  startingDeadline: 600
+  deadline: 600
   resources:
     requests:
       cpu: 50m

@@ -17,7 +17,7 @@ spec:
   schedule: {{ $h.schedule | quote }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
+  startingDeadlineSeconds: {{ $h.startingDeadline }}
   successfulJobsHistoryLimit: 4
   failedJobsHistoryLimit: 4
   jobTemplate:

@@ -47,13 +47,13 @@ If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, be
 
 ## weekly-held: a weekly pull that waits
 
-`weekly-held` (py-ranking-rig `scripts/sharadar_load/daily.py --held`), at 12:10 UTC: fails while a weekly pull on the volume is neither loaded nor rejected, and `CronJobFailed` names it.
-`update` exits 0 when that is its only trouble, so `SharadarUpdateMissing` keeps meaning that the night's pull was not loaded.
+`weekly-held` (py-ranking-rig `scripts/sharadar_load/daily.py --held`), at 12:05 UTC: fails while a weekly pull on the volume is neither loaded nor rejected, and `CronJobFailed` names it.
+`update` exits 0 when that is its only trouble, so `SharadarUpdateMissing` no longer fires for it.
 A log line that starts `held:` names the pull, and the newest `update` Job's log says why it waits: then accept or reject it as above.
-It also fails when it could not look (no database, or another Job holding the volume on another node until its 15 minutes ran out), which its log or its events say: nothing is to be accepted or rejected then.
-A run started by hand that is still loading a weekly pull at 12:10 is reported as waiting too.
+It also fails when it could not look (no database, or another Job holding the volume on another node until its 10 minutes ran out), which its log or its events say: nothing is to be accepted or rejected then.
+A run started by hand that is still loading a weekly pull at 12:05 is reported as waiting too.
 The alert clears at the next run that succeeds; start one at once with `kubectl -n sharadar create job --from=cronjob/weekly-held weekly-held-now`.
-`SharadarWeeklyCheckNotRunning` fires when the CronJob is gone or has started no run in 26 hours.
+`SharadarWeeklyCheckNotRunning` fires when the CronJob is gone, or has not succeeded in 26 hours and has no failed Job of that time: suspended, never started, or its Job deleted before it ended.
 
 ## recurring: the checks after each pull
 
