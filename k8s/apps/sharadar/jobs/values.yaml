@@ -181,6 +181,37 @@ rig:
     limits:
       memory: 3Gi
 
+# Practice trials that a session asked for in a file on py-ranking-rig's main (data-estate phase 3zj; templates/practice.yaml,
+# README "practice"). Rounded figures go to the market database's derived.practice_ tables.
+practice:
+  # v0.25.0 is the first release with scripts/practice/runner.py.
+  tag: v0.25.0
+  suspend: true
+  # Whose code runs in the sealed step: `image`, the release's, or `main`, not yet released. `main` only once the ways out have
+  # been tried here and refused, and the published ways round such a filter have been looked for (operator, 2026-12-27).
+  code: image
+  # Hourly from 12 to 7 PM Mountain standard time, each stopped after two hours: after `recurring` (18:00 UTC, 31 minutes) and
+  # `daily` (14:00, Saturdays) and over three hours before `update` (05:00).
+  schedule: "0 0-2,19-23 * * *"
+  deadline: 7200
+  market:
+    host: timescaledb-rw.schwab-ddowell.svc
+    database: market
+    user: practice_run_writer
+    secretPath: secret/data/schwab-ddowell/timescaledb/practice_run_writer
+  # A read-only deploy key of Chalupa-Tech/py-ranking-rig: property private_key.
+  deployKeyPath: secret/data/sharadar/practice-deploy-key
+  # Sharadar's rows to 2019 in files, for one run. Not measured: the first run sets both.
+  rowsSizeLimit: 8Gi
+  workSizeLimit: 4Gi
+  # The sealed trial and the read before it, one after the other. 3Gi: twice the most a practice run has taken (1,518 MB).
+  resources:
+    requests:
+      cpu: 500m
+      memory: 3Gi
+    limits:
+      memory: 3Gi
+
 nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi

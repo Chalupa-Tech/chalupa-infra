@@ -1,0 +1,61 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.derived.practice_figures
+name: practice_figures
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The rounded figures of the practice trials that finished on Sharadar's development years (data-estate phase 3zj)."
+  usage: "Join on request. treatment is how a stock that stopped trading was scored. value is rounded; a flag is 1 or 0; under_ten true is a count of 1 to 9 and has no value."
+  limitations: "Created by migration 062_practice_runs.sql. PRACTICE ONLY. Rounded before they left the namespace, so two runs can differ in truth and agree here. No figure says pass or fail. No more than 500 rows are added in 24 hours."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: derived
+schema:
+  - name: practice_figures
+    physicalName: derived.practice_figures
+    physicalType: table # plain table: at most 500 rows a day
+    properties:
+      - { name: request, physicalType: text, required: true, primaryKey: true, description: "the run" }
+      - { name: treatment, physicalType: text, required: true, primaryKey: true, description: "rig_rule or last_price" }
+      - { name: name, physicalType: text, required: true, primaryKey: true, description: "the figure, from a fixed list" }
+      - { name: value, physicalType: float8, required: false, description: "rounded to four decimals or coarser; empty where there is no such figure" }
+      - { name: under_ten, physicalType: bool, required: true, description: "a count of 1 to 9" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a run again reads the rows as the vendor has revised them
+  - property: producer
+    value: CronJob practice in namespace sharadar (k8s/apps/sharadar/jobs; py-ranking-rig scripts/practice/runner.py), as practice_run_writer
+  - property: transport
+    value: direct # SQL from the Job
+  - property: readers
+    value: "the runner itself, for its limits; a session or the operator by hand; no dashboard"
+  - property: clock
+    value: { event: "none: its run's ended_at", receipt: "practice_ends.ended_at, the insert's transaction time" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/062_practice_runs.sql), live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "an end and its figures are written in one transaction", timeliness: "on request: one run an hour at most, 19:00 to 02:00 UTC", uniqueness: "primary key (request, treatment, name)", validity: "every text is one of a few words, an id of ours or a name of Python's, by constraints; never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a failed practice Job", alert: "CronJobFailed" }
+  - property: alerts
+    value:
+      - "CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml)"
+      - "CronJobNotStarted: a scheduled run that had not started an hour after its time"
+  - property: sensitivity
+    value: public market data # figures derived from licensed data; the derived-data brief lets results leave
+  - property: measure
+    value: { kind: table, target: derived.practice_figures }

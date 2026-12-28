@@ -62,6 +62,10 @@ database:
   # listing_snapshots_latest and option_snapshots, INSERT on derived.sharadar_checks, granted in migration 038.
   sharadarCompareUser: sharadar_compare
   sharadarCompareConnectionLimit: 2
+  # The practice runner (namespace sharadar, CronJob practice): SELECT and INSERT on derived.practice_runs,
+  # practice_ends and practice_figures, granted in migration 062.
+  practiceRunWriterUser: practice_run_writer
+  practiceRunWriterConnectionLimit: 2
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -113,6 +117,8 @@ vault:
   # Read by this chart and by the sharadar-jobs chart, through namespace sharadar's SecretStore, whose OpenBao role
   # reads this one path of this namespace's.
   sharadarCompareSecretPath: "secret/data/schwab-ddowell/timescaledb/sharadar_compare"
+  # The same, for the practice runner (policy sharadar-practice-writer-policy).
+  practiceRunWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/practice_run_writer"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:

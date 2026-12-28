@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, `daily`, on Saturdays, `reconcile`, on Sundays, and `practice`, once it is no longer suspended; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -158,3 +158,27 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
 5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
 6. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
+
+## practice: a trial a session asked for
+
+`practice` (py-ranking-rig `scripts/practice/runner.py`; data-estate phase 3zj) looks once an hour, 19:00 to 02:00 UTC, for a request file on py-ranking-rig's `main` (`practice/requests/`) that has not run yet, and runs one.
+A trial is uncounted, reads nothing dated after 2019-12-31, and leaves rounded figures in the market database (`derived.practice_runs`, `practice_ends`, `practice_figures`; migration 062), which a session may read.
+At most 6 runs and 500 figures in 24 hours.
+Its steps are containers of one pod, one after the other, each with only what it needs: a key to one repository, the login that adds results, the login that reads the rows, and for the trial itself nothing: no login, no network and no file it could write outside its own folders.
+Before each trial the ways out of that step are tried; if one is open, the trial does not start and the run ends `failed`, `SealOpen`.
+
+To stop it: `suspend: true` in `values.yaml`, or from any session a file `practice/PAUSED` on py-ranking-rig's `main`.
+`practice.code` stays `image` until the operator's conditions for `main` are met (`values.yaml`).
+
+Both secrets are seeded once, by hand, **before** the merge that adds them, for the reason under `reconcile` above.
+The results login:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/practice_run_writer password=-'
+```
+
+The key that reads py-ranking-rig, made in a folder that is removed after; without `--allow-write` GitHub gives it reading alone:
+
+```
+cd ansible && BAO_ADDR=https://openbao.chalupatech.com bash -euo pipefail -c 't=$(ansible-vault view inventory/group_vars/all/vault.yml | sed -n "s/^vault_openbao_root_token: *//p" | tr -d "\042\047 "); [[ -n $t ]]; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; ssh-keygen -q -t ed25519 -N "" -C sharadar-practice -f "$d/id"; BAO_TOKEN=$t bao kv put -cas=0 secret/sharadar/practice-deploy-key private_key=- < "$d/id"; gh repo deploy-key add "$d/id.pub" --repo Chalupa-Tech/py-ranking-rig --title sharadar-practice'
+```
