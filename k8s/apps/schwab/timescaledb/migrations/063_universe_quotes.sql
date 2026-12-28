@@ -5,9 +5,9 @@
 -- Contract: chalupa-brain workstreams/market-data/briefs/2026-12-quotes-for-every-stock.md.
 --
 --   universe_quotes        one stock's quote in one pass
---   universe_quote_passes  one pass over every listed stock, with its counts. Where a pass has one record, a
---                          whole one, and as many rows as its published, a stock without a row had no
---                          quote that could be read
+--   universe_quote_passes  one pass over every listed stock, with its counts. In a whole pass whose rows (same
+--                          pass_at and started_at) are as many as its published, a stock without a row had
+--                          no quote that could be read
 --
 -- A table of its own and not public.quotes: that one has no key, holds the watchlist's 10-second rows, and is
 -- read whole by the paper trader's start-up and the quote-to-candle jobs.
@@ -19,6 +19,7 @@ SET LOCAL lock_timeout = '10s';
 CREATE TABLE IF NOT EXISTS public.universe_quotes (
   symbol      text             NOT NULL,
   pass_at     timestamptz      NOT NULL,
+  started_at  timestamptz      NOT NULL,
   bid         double precision,
   ask         double precision,
   bid_size    bigint,
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS public.universe_quotes (
   realtime    boolean,
   received_at timestamptz      NOT NULL,
   source      text             NOT NULL,
-  PRIMARY KEY (symbol, pass_at)
+  PRIMARY KEY (symbol, pass_at, started_at)
 );
 
 CREATE TABLE IF NOT EXISTS public.universe_quote_passes (
@@ -68,7 +69,7 @@ BEGIN
   END IF;
   -- The store's inserts need these keys for their ON CONFLICT.
   SELECT string_agg(k.tbl || ' without ' || k.def, ', ') INTO bad
-    FROM (VALUES ('public.universe_quotes', 'PRIMARY KEY (symbol, pass_at)'),
+    FROM (VALUES ('public.universe_quotes', 'PRIMARY KEY (symbol, pass_at, started_at)'),
                  ('public.universe_quote_passes', 'PRIMARY KEY (pass_at, started_at)')) k(tbl, def)
    WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c
                       WHERE c.conrelid = k.tbl::regclass AND c.contype = 'p' AND pg_get_constraintdef(c.oid) = k.def);
@@ -116,7 +117,7 @@ BEGIN
     ALTER TABLE public.universe_quotes SET (
       timescaledb.compress,
       timescaledb.compress_segmentby = 'symbol',
-      timescaledb.compress_orderby = 'pass_at'
+      timescaledb.compress_orderby = 'pass_at, started_at'
     );
   END IF;
   PERFORM migrations.add_policy_063('public.universe_quotes'::regclass);
@@ -132,9 +133,10 @@ REVOKE UPDATE, DELETE ON public.universe_quotes, public.universe_quote_passes FR
 
 COMMENT ON TABLE public.universe_quotes IS
 'Used for: what trading a stock costs (its bid-ask spread) by size of company and time of day; no reader yet.
-The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. The stocks are the price universe (no ADRs or preferred shares) and the watchlist. A stock missing from a whole pass (universe_quote_passes) had no quote that could be read, if that pass has one record and as many rows here as its published. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
+The best bid and ask of one listed stock in one pass over all of them, in regular hours. Append-only; one row a stock a pass. Two copies of the feed can each take one pass during a release (two started_at): for one row a stock read DISTINCT ON (symbol, pass_at) ordered by started_at. The stocks are the price universe (no ADRs or preferred shares) and the watchlist. A stock missing from a whole pass (universe_quote_passes) had no quote that could be read, if that pass has as many rows here (by pass_at and started_at) as its published. Values are Schwab''s as sent: NULL is not sent, and a bid, ask or size of 0 is Schwab''s own 0 (nobody quoting). A quote can be old: compare quote_time with received_at. The spread is ask - bid only where both are above 0 and ask is not below bid.';
 COMMENT ON COLUMN public.universe_quotes.symbol IS 'the stock, spelled as in listing_snapshots (BRK.B)';
 COMMENT ON COLUMN public.universe_quotes.pass_at IS 'the pass''s own time on the clock, the same for every stock; the quote itself was read up to a minute or so later (received_at)';
+COMMENT ON COLUMN public.universe_quotes.started_at IS 'when its pass started, as in universe_quote_passes: with pass_at it names the pass';
 COMMENT ON COLUMN public.universe_quotes.bid IS 'best bid across exchanges, dollars; 0 is no bid';
 COMMENT ON COLUMN public.universe_quotes.ask IS 'best ask across exchanges, dollars; 0 is no ask';
 COMMENT ON COLUMN public.universe_quotes.bid_size IS 'shares wanted at the bid';
@@ -151,15 +153,15 @@ COMMENT ON COLUMN public.universe_quotes.received_at IS 'when go-schwab-feed had
 COMMENT ON COLUMN public.universe_quotes.source IS 'the Schwab registration it was read under';
 COMMENT ON TABLE public.universe_quote_passes IS
 'Used for: telling a stock that did not answer from a pass that did not run.
-One pass over every listed stock. Append-only. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; universe_quotes then holds the first quote of each stock from either, so its rows cannot be checked against either count. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes. No row for a time means nobody looked, or its message was lost.';
+One pass over every listed stock. Append-only. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; started_at tells their quotes apart. The counts are what go-schwab-feed sent, not what was stored: compare published with the rows of universe_quotes that have its pass_at and started_at. No row for a time means nobody looked, or its message was lost.';
 COMMENT ON COLUMN public.universe_quote_passes.pass_at IS 'the pass''s own time on the clock';
 COMMENT ON COLUMN public.universe_quote_passes.source IS 'the Schwab registration it ran under';
-COMMENT ON COLUMN public.universe_quote_passes.started_at IS 'when its first request was sent';
+COMMENT ON COLUMN public.universe_quote_passes.started_at IS 'when it started; its first request follows at once';
 COMMENT ON COLUMN public.universe_quote_passes.ended_at IS 'when its last answer was handled';
 COMMENT ON COLUMN public.universe_quote_passes.asked IS 'stocks asked for';
 COMMENT ON COLUMN public.universe_quote_passes.answered IS 'stocks Schwab sent a quote for';
 COMMENT ON COLUMN public.universe_quote_passes.published IS 'quotes sent to the store';
 COMMENT ON COLUMN public.universe_quote_passes.requests IS 'requests the pass takes, a second try not counted';
-COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'of those, without a good answer: failed twice, answered for under 90% of its stocks twice, or not sent before the next pass was due';
+COMMENT ON COLUMN public.universe_quote_passes.failed_requests IS 'of those, without a good answer: failed twice, answered for under 90% of its stocks twice, or not sent before the next pass was due or the session was over';
 COMMENT ON COLUMN public.universe_quote_passes.whole IS 'no request failed and every quote received was sent to the store; stocks without a quote do not make it false';
 COMMENT ON COLUMN public.universe_quote_passes.stored_at IS 'when go-market-store stored the row';

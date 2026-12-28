@@ -3737,8 +3737,8 @@ out="$(migrate 2>&1)" || fail "060 run again with the key back: $out"
 
 echo "== quotes of every listed stock: the store adds rows and changes none, a repeat adds nothing, also in a compressed chunk (063)"
 st063() { sql "SET ROLE marketstore; $1"; }
-quote063() { st063 "INSERT INTO universe_quotes (symbol, pass_at, bid, received_at, source)
-  VALUES ('TST', '2026-12-28 14:31+00', $1, now(), 'r') ON CONFLICT (symbol, pass_at) DO NOTHING"; }
+quote063() { st063 "INSERT INTO universe_quotes (symbol, pass_at, started_at, bid, received_at, source)
+  VALUES ('TST', '2026-12-28 14:31+00', '2026-12-28 14:31+00', $1, now(), 'r') ON CONFLICT (symbol, pass_at, started_at) DO NOTHING"; }
 pass063() { st063 "INSERT INTO universe_quote_passes (pass_at, source, started_at, ended_at, asked, answered, published, requests, failed_requests, whole, stored_at)
   VALUES ('2026-12-28 14:31+00', 'r', '2026-12-28 14:31+00', '2026-12-28 14:32+00', $1, now()) ON CONFLICT (pass_at, started_at) DO NOTHING"; }
 quote063 1.5 >/dev/null || fail "063: the store cannot add a quote"
