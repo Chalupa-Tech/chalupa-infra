@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
@@ -335,6 +336,7 @@ func Validate(c *Contract) []string {
 			add("lossSignal must be { signal: ..., alert: ... }")
 		}
 	}
+	probs = append(probs, validateReplay(c)...)
 	probs = append(probs, validatePolicy(c)...)
 	probs = append(probs, validateClaims(c)...)
 	if v, ok := c.Label("measure"); ok {
@@ -381,6 +383,72 @@ func Validate(c *Contract) []string {
 		}
 	}
 	return probs
+}
+
+// validateReplay refuses a replay window or full that the contract itself
+// contradicts: written straight to the store, on a work-queue stream, or a
+// stream window other than the max age the contract claims (which check
+// compares with the cluster).
+func validateReplay(c *Contract) []string {
+	v, ok := c.Label("replay")
+	if !ok {
+		return nil
+	}
+	vals := []any{v}
+	if m, isMap := v.(map[string]any); isMap {
+		vals = vals[:0]
+		for _, x := range m {
+			vals = append(vals, x)
+		}
+	}
+	claim := func(measure string) string {
+		claims, _ := c.Label("claims")
+		list, _ := claims.([]any)
+		for _, e := range list {
+			if m, _ := e.(map[string]any); m["measure"] == measure {
+				return fmt.Sprint(m["equals"])
+			}
+		}
+		return ""
+	}
+	transport, _ := c.Label("transport")
+	t, _ := transport.(string)
+	stream := c.Measure().Kind == "nats-stream"
+	var probs []string
+	for _, x := range vals {
+		s, _ := x.(string)
+		form := replayForm.FindStringSubmatch(s)
+		if form == nil || form[1] == "none" {
+			continue // a malformed value is reported by Validate
+		}
+		switch window, isWindow := strings.CutPrefix(form[1], "window "); {
+		case strings.HasPrefix(t, "direct"):
+			probs = append(probs, fmt.Sprintf("replay %q: transport is direct, so no stream carries it", s))
+		case stream && claim("stream.config.retention") == "workqueue":
+			probs = append(probs, fmt.Sprintf("replay %q: a work-queue stream deletes an acknowledged message", s))
+		case stream && isWindow && hours(window) != hours(claim("stream.config.maxAge")):
+			probs = append(probs, fmt.Sprintf("replay %q: the window is not the claimed stream.config.maxAge %q", s, claim("stream.config.maxAge")))
+		}
+	}
+	sort.Strings(probs)
+	return probs
+}
+
+// hours reads `<N>h` or `<N>d`; 0 for anything else.
+func hours(s string) int {
+	if len(s) < 2 {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:len(s)-1])
+	switch {
+	case err != nil:
+		return 0
+	case s[len(s)-1] == 'h':
+		return n
+	case s[len(s)-1] == 'd':
+		return 24 * n
+	}
+	return 0
 }
 
 // validatePolicy checks the policy label as it is written: a plain value, or a map whose retention and compression are each

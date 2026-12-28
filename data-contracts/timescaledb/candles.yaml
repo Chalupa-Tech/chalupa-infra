@@ -42,9 +42,9 @@ customProperties:
       source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote
   - property: replay
     value:
-      source-schwab-1d: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
-      source-schwab-30m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
-      source-schwab-5m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours)"
+      source-schwab-1d: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream)"
+      source-schwab-30m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream)"
+      source-schwab-5m: "window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream)"
       source-quote-5m-1h-1d: "none (computed inside the database: it follows quotes, through the merge jobs)"
   - property: producer
     value:

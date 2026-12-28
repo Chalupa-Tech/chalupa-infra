@@ -26,7 +26,7 @@ customProperties:
   - property: replaceability
     value: derived # the statement tables hold every filing
   - property: replay
-    value: "window 7d (age limit 7 days or 128 MiB, whichever comes first)"
+    value: "window 7d (age limit 7 days or 128 MiB, whichever comes first; a purged or lost stream gets nothing back)"
   - property: producer
     value: "go-event-feed, the Deployment statements-live (cmd/statements-live); it declares the stream (internal/publisher/history.go DeclareEdgarLive)"
   - property: transport

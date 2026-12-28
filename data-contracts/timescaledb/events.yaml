@@ -41,7 +41,7 @@ customProperties:
     value: irreplaceable # received_at and the revision chain record when we first saw an item and cannot be re-fetched (migrations/005_events.sql:3-4); source windows (Finnhub, Kalshi) not measured
   - property: replay
     value:
-      live: "window 7d (stream EVENTS; an unchanged item still in the table is not written again, and an older revision is not put back while a newer one of the item is stored)"
+      live: "window 7d (stream EVENTS; an unchanged item still in the table is not written again, and an older revision is not put back while a newer one of the item is stored; into an emptied table the first replayed repeat of an older item is stored as new)"
       history-loads: "none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go), and Store.AppendEvents from the history consumer (internal/consumer/events_history.go) for sources sec_history, finnhub_history and kalshi_history; originates in go-event-feed

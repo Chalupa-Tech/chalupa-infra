@@ -34,7 +34,7 @@ customProperties:
   - property: replaceability
     value: "irreplaceable" # holds messages the stream may drop; whether the stream still has them was not checked
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is)"
+    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row)"
   - property: producer
     value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178)"
   - property: transport

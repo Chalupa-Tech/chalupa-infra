@@ -25,7 +25,7 @@ customProperties:
   - { property: replaceability, value: irreplaceable }
   - { property: replay, value: 'window 48h (stream X)' }
   - { property: producer, value: svc }
-  - { property: transport, value: direct }
+  - { property: transport, value: NATS stream X }
   - { property: readers, value: none }
   - { property: clock, value: { event: time, receipt: none } }
   - { property: policy, value: none }
@@ -72,6 +72,7 @@ func TestValidateCatches(t *testing.T) {
 		"replay without why":  {"'window 48h (stream X)'", "none", "replay"},
 		"replay no window":    {"'window 48h (stream X)'", "'window (stream X)'", "replay"},
 		"replay on a volume":  {"kind: hypertable, target: public.t, timeColumn: time", "kind: pvc, target: ns/v", "only for a table"},
+		"replay, direct":      {"value: NATS stream X }", "value: direct }", "transport is direct"},
 		"flat loss signal":    {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
 		"unknown kind":        {"kind: hypertable,", "kind: lake,", "measure kind"},
 		"target not schema":   {"target: public.t,", "target: public.u,", "not a schema physicalName"},
@@ -204,6 +205,29 @@ func TestOneRetentionAndKnownLabels(t *testing.T) {
 		}
 		if p := strings.Join(Validate(c), "\n"); !strings.Contains(p, want) {
 			t.Errorf("want %q: %s", want, p)
+		}
+	}
+}
+
+func TestStreamReplayAgainstClaims(t *testing.T) {
+	stream := func(claims string) []string {
+		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
+		c, err := Load(write(t, body+"  - { property: claims, value: ["+claims+"] }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return validateReplay(c)
+	}
+	for claims, want := range map[string]string{
+		"{ measure: stream.config.maxAge, equals: 48h }": "",
+		"{ measure: stream.config.maxAge, equals: 2d }":  "",
+		"{ measure: stream.config.maxAge, equals: 7d }":  "not the claimed",
+		"": "not the claimed",
+		"{ measure: stream.config.retention, equals: workqueue }": "work-queue",
+	} {
+		got := strings.Join(stream(claims), "; ")
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("claims %q: got %q, want %q", claims, got, want)
 		}
 	}
 }

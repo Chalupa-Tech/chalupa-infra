@@ -62,7 +62,7 @@ customProperties:
   - property: replaceability
     value: buffer # a transport buffer; each message is a poll of Schwab and the tables hold what is kept
   - property: replay
-    value: "window 48h (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held)"
+    value: "window 48h (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held; a purged or lost stream gets nothing back)"
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport

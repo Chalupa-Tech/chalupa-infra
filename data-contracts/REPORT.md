@@ -563,7 +563,7 @@ Limitations: The oldest filings go after seven days or past 128 MiB, whichever c
 |---|---|
 | Objects | edgar_live.statements |
 | Replaceability | derived |
-| Replay from NATS | window 7d (age limit 7 days or 128 MiB, whichever comes first) |
+| Replay from NATS | window 7d (age limit 7 days or 128 MiB, whichever comes first; a purged or lost stream gets nothing back) |
 | Producer | go-event-feed, the Deployment statements-live (cmd/statements-live); it declares the stream (internal/publisher/history.go DeclareEdgarLive) |
 | Transport | stream EDGAR_LIVE, subjects edgar_live.>; message ID dedup window 2 minutes |
 | Readers | none |
@@ -618,7 +618,7 @@ Limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12
 |---|---|
 | Objects | events.finnhub.headline, events.finnhub.earnings_scheduled, events.finnhub.earnings_reported, events.finnhub.recommendation_trend, events.finnhub.insider_trade, events.kalshi.market_price, events.kalshi.series_terms, events.kalshi.market_terms, events.sec.filing, events.sec_history.filing |
 | Replaceability | buffer |
-| Replay from NATS | window 7d (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held) |
+| Replay from NATS | window 7d (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held; a purged or lost stream gets nothing back) |
 | Producer | go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129) |
 | Transport | stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates); durable headline-tagger (filter events.finnhub.headline, DeliverAll, explicit ack, no pending-ack limit; go-event-feed internal/headline/tagger.go) |
 | Readers | go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go); go-event-feed headline-tagger, headline-tagger (go-event-feed internal/headline/tagger.go), Finnhub headlines only; go-event-feed at start and shutdown, the stream's creation time and last sequence only (internal/publisher/publisher.go EventsTail; market-data phase 22) |
@@ -1419,7 +1419,7 @@ Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did
 |---|---|
 | Objects | market.quote.<symbol> (`market.quote.>`), market.history.<symbol> (`market.history.>`), market.options.<symbol> (`market.options.>`), market.movers.<index> (`market.movers.>`), market.fundamental.<symbol> (`market.fundamental.>`), market.asset_types, market.instrument.<symbol> (`market.instrument.>`), market.account, market.orders, market.transactions |
 | Replaceability | buffer |
-| Replay from NATS | window 48h (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held) |
+| Replay from NATS | window 48h (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held; a purged or lost stream gets nothing back) |
 | Producer | go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35) |
 | Transport | stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release) |
 | Readers | go-market-store durable market-store (internal/consumer/consumer.go:63); go-market-store durable market-store-options (internal/consumer/options.go:66); go-market-store durable market-store-account (internal/consumer/account.go:73); go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5); go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813); go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97) |
@@ -1540,7 +1540,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 |---|---|
 | Objects | account_message_rejects (`public.account_message_rejects`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
 | Readers | none in code; read by hand (migration 009 comment says expected to stay empty); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
@@ -1582,7 +1582,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 |---|---|
 | Objects | account_snapshots (`public.account_snapshots`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | metrics-backfill: none (a one-off backfill from the feed's gauges: no message carries those rows), stream: window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
 | Readers | go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
@@ -1707,7 +1707,7 @@ Limitations: Two series for the same instant can coexist under different `source
 |---|---|
 | Objects | candles (`public.candles`) |
 | Replaceability | source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote, source-schwab-1d: refetchable-until the listing date (Schwab serves daily bars back to listing), source-schwab-30m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol, source-schwab-5m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol |
-| Replay from NATS | source-quote-5m-1h-1d: none (computed inside the database: it follows quotes, through the merge jobs), source-schwab-1d: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours), source-schwab-30m: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours), source-schwab-5m: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours) |
+| Replay from NATS | source-quote-5m-1h-1d: none (computed inside the database: it follows quotes, through the merge jobs), source-schwab-1d: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream), source-schwab-30m: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream), source-schwab-5m: window 48h (stream SCHWAB_MARKET's age limit; upserted; one message can carry a symbol's older bars too, so rows can reach back past 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream) |
 | Producer | go-market-store, Store.UpsertCandles (internal/store/store.go:28), for market.history events, which go-schwab-feed publishes from its live history polls and from the nightly backfill; merge_quote_candles, merge_quote_candles_1h, merge_quote_candles_1d, TimescaleDB user-defined jobs (migrations 002 and 006) upserting the changed rows of candles_from_quotes, candles_1h, candles_1d with source `quote`; go-schwab-feed-backfill CronJob, weeknights 21:30 America/New_York, `./main backfill`, frequencies 1d,30m,5m (k8s/apps/schwab/go-schwab-feed/templates/backfill-cronjob.yaml, values.yaml) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database |
 | Readers | Grafana's private organization schwab-ddowell, dashboard schwab-account: the price chart and the symbol list (k8s/platform/observability/files/private-orgs/schwab-account.json; role grafana_schwab_ddowell, SELECT in migration 032_grafana_schwab_ddowell_market.sql); go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530); backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127), the one research reader; its results use prices as adjusted today, and moving it to price_series is planned, not done (chalupa-brain workstreams/market-data/backlog.md); views candle_backfill_gaps*, candle_source_variance* (migration 001); Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324); papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT) |
@@ -1916,7 +1916,7 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 |---|---|
 | Objects | events (`public.events`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | live: window 7d (stream EVENTS; an unchanged item still in the table is not written again, and an older revision is not put back while a newer one of the item is stored), history-loads: none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted) |
+| Replay from NATS | live: window 7d (stream EVENTS; an unchanged item still in the table is not written again, and an older revision is not put back while a newer one of the item is stored; into an emptied table the first replayed repeat of an older item is stored as new), history-loads: none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go), and Store.AppendEvents from the history consumer (internal/consumer/events_history.go) for sources sec_history, finnhub_history and kalshi_history; originates in go-event-feed |
 | Transport | NATS stream EVENTS, subjects events.>, durable market-store-events; history loads instead by stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed |
 | Readers | go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); go-market-store, its own head lookup per key (internal/store/events.go:60) |
@@ -2617,7 +2617,7 @@ Limitations: Created by migration 043_instrument_snapshots.sql. snapshot_date is
 |---|---|
 | Objects | instrument_snapshots (`public.instrument_snapshots`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store, Store.AppendInstrument (internal/store/instruments.go) from the market-store-instruments consumer (internal/consumer/instruments.go); originates in go-schwab-feed's `feed instruments` (internal/feed/instruments.go) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.instrument.<symbol>, durable market-store-instruments; published by go-schwab-feed's instruments CronJob, one message a symbol |
 | Readers | go-schwab-feed's `feed instruments` (as pricereader): the day's symbols and their raw, to publish only the missing ones and to judge its run; no model or service reads the values yet |
@@ -3188,7 +3188,7 @@ Limitations: The 1545 trigger names the slot, not the time of the prices. Each c
 |---|---|
 | Objects | option_snapshots (`public.option_snapshots`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store, Store.InsertOptionSnapshots (internal/store/store.go:247) from OptionsConsumer.Handle (internal/consumer/options.go:99); chains fetched by go-schwab-feed (internal/feed/scheduler.go:276) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.options.>, durable market-store-options; published by go-schwab-feed |
 | Readers | Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
@@ -3233,7 +3233,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 |---|---|
 | Objects | order_status_history (`public.order_status_history`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; into an emptied table the first replayed repeat of an older item is stored as new; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
 | Readers | go-market-store's own writer, Store.AppendOrderStatus (internal/store/account.go:115), which reads each order's latest row to decide whether a snapshot is a state change; no other service reads it (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
@@ -3275,7 +3275,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 |---|---|
 | Objects | orders (`public.orders`) |
 | Replaceability | refetchable-until 7 days after entry |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for orders entered in the last 7 days, so rows reach back further than 48 hours) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for orders entered in the last 7 days, so rows reach back further than 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream) |
 | Producer | go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
 | Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
@@ -3733,7 +3733,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 |---|---|
 | Objects | position_snapshots (`public.position_snapshots`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; written only with a new account_snapshots row: a position lost while its account row stayed does not come back) |
+| Replay from NATS | metrics-backfill: none (a one-off backfill from the feed's gauges: no message carries those rows), stream: window 48h (stream SCHWAB_MARKET's age limit; written only with a new account_snapshots row: a position lost while its account row stayed does not come back; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
 | Readers | go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
@@ -4138,7 +4138,7 @@ Limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Va
 |---|---|
 | Objects | quote_fundamentals (`public.quote_fundamentals`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store, Store.AppendFundamental (internal/store/fundamentals.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's quote poll (internal/feed/fundamentals.go) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.fundamental.<symbol>, durable market-store; published by go-schwab-feed on change and once a New York day per symbol |
 | Readers | none |
@@ -4270,7 +4270,7 @@ Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's 
 |---|---|
 | Objects | schwab_asset_types (`public.schwab_asset_types`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row) |
 | Producer | go-market-store, Store.AppendAssetTypes (internal/store/security_types.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed asset-types` (internal/feed/asset_types.go) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.asset_types, durable market-store; published by go-schwab-feed's asset-types CronJob, at most 500 symbols a message |
 | Readers | go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go), with LISTING_TYPES_FROM_SOURCES on |
@@ -5130,7 +5130,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 |---|---|
 | Objects | transactions (`public.transactions`) |
 | Replaceability | refetchable-until 30 days after the trade |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for the last 30 days, so rows reach back further than 48 hours) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for the last 30 days, so rows reach back further than 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream) |
 | Producer | go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
 | Readers | Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |

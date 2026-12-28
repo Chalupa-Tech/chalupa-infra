@@ -33,7 +33,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current type only
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is)"
+    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row)"
   - property: producer
     value: go-market-store, Store.AppendAssetTypes (internal/store/security_types.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed asset-types` (internal/feed/asset_types.go)
   - property: transport
