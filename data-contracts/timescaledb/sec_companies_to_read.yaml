@@ -26,7 +26,7 @@ customProperties:
   - property: replaceability
     value: derived # a view (migrations/064_security_id_pointers.sql)
   - property: replay
-    value: "none (holds no rows of its own that a message carries: it follows the tables it reads)"
+    value: "none (holds no rows of its own that a message carries: it follows sec_company_names, security_rule_facts and security_rule_lists)"
   - property: producer
     value: "none: a view"
   - property: transport

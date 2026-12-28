@@ -42,7 +42,7 @@ customProperties:
   - property: replaceability
     value: "irreplaceable" # migration 009 says this history cannot be re-fetched (009_live_account_history.sql:2); whether Schwab can re-serve any window of it was not checked
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is)"
+    value: "window 48h (stream SCHWAB_MARKET's age limit; written only with a new account_snapshots row: a position lost while its account row stayed does not come back)"
   - property: producer
     value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
   - property: transport

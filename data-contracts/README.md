@@ -60,7 +60,8 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 `replay` means reading again what a stream still holds, through the writer as it is; a producer publishing again is not a replay.
 A work-queue stream deletes a message once it is acknowledged, so it and every table fed only by it say `none`.
 A view or a table computed inside the database says `none` and names what it follows.
-A replayed row can differ from the lost one in an id or a receipt time the database or the consumer stamps.
+A replayed row can differ from the lost one in an id or a receipt time the database or the consumer stamps, or in what a consumer computes with newer code or names.
+A message can carry older rows than itself (a poll of the last 30 days), so rows can reach back past the window.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

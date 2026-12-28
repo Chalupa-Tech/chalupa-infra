@@ -31,7 +31,7 @@ customProperties:
   - property: replaceability
     value: derived # from the listing runs (listing_snapshots, security_id_runs): point_security_ids() makes it again
   - property: replay
-    value: "none (made inside the database by an hourly job: no stream carries it)"
+    value: "none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables)"
   - property: producer
     value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
   - property: transport

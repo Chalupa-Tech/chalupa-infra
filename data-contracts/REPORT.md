@@ -1916,7 +1916,7 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 |---|---|
 | Objects | events (`public.events`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | live: window 7d (stream EVENTS; an unchanged item still in the table is not written again), history-loads: none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted) |
+| Replay from NATS | live: window 7d (stream EVENTS; an unchanged item still in the table is not written again, and an older revision is not put back while a newer one of the item is stored), history-loads: none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go), and Store.AppendEvents from the history consumer (internal/consumer/events_history.go) for sources sec_history, finnhub_history and kalshi_history; originates in go-event-feed |
 | Transport | NATS stream EVENTS, subjects events.>, durable market-store-events; history loads instead by stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed |
 | Readers | go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); go-market-store, its own head lookup per key (internal/store/events.go:60) |
@@ -2500,7 +2500,7 @@ Limitations: A symbol not listed in the last 30 days has no row.
 |---|---|
 | Objects | headline_tagger_names (`public.headline_tagger_names`) |
 | Replaceability | derived |
-| Replay from NATS | none (holds no rows of its own that a message carries: it follows the tables it reads) |
+| Replay from NATS | none (holds no rows of its own that a message carries: it follows listing_snapshots_latest) |
 | Producer | none |
 | Transport | direct |
 | Readers | go-event-feed cmd/headline-tagger |
@@ -2538,7 +2538,7 @@ Limitations: The match is by name or ticker only (chalupa-brain news-signals bri
 |---|---|
 | Objects | headline_tags (`public.headline_tags`) |
 | Replaceability | derived |
-| Replay from NATS | window 7d (stream EVENTS, read again by the headline tagger; a tag already there is not written again) |
+| Replay from NATS | window 7d (stream EVENTS, read again by the headline tagger with the names and method version of that day, so a tag can differ from the lost one; a tag already there is not written again) |
 | Producer | go-event-feed cmd/headline-tagger |
 | Transport | NATS stream EVENTS, subject events.finnhub.headline, durable headline-tagger; written by SQL insert as role headline_tagger |
 | Readers | headlines_tagged (migrations/023_headline_tags.sql); no service reads it yet |
@@ -3275,7 +3275,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 |---|---|
 | Objects | orders (`public.orders`) |
 | Replaceability | refetchable-until 7 days after entry |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for orders entered in the last 7 days, so rows reach back further than 48 hours) |
 | Producer | go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
 | Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
@@ -3733,7 +3733,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 |---|---|
 | Objects | position_snapshots (`public.position_snapshots`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; written only with a new account_snapshots row: a position lost while its account row stayed does not come back) |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
 | Readers | go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
@@ -4309,7 +4309,7 @@ Limitations: It lists candidates, not renames.
 |---|---|
 | Objects | sec_companies_to_read (`public.sec_companies_to_read`) |
 | Replaceability | derived |
-| Replay from NATS | none (holds no rows of its own that a message carries: it follows the tables it reads) |
+| Replay from NATS | none (holds no rows of its own that a message carries: it follows sec_company_names, security_rule_facts and security_rule_lists) |
 | Producer | none: a view |
 | Transport | direct |
 | Readers | go-event-feed as pricereader: poller company_names (internal/widelist/companies.go) |
@@ -4386,7 +4386,7 @@ Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about wh
 |---|---|
 | Objects | securities (`public.securities`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job assign_security_ids: it follows listing_snapshots and listing_snapshot_runs) |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
@@ -4425,7 +4425,7 @@ Limitations: A date older than a week no longer counts.
 |---|---|
 | Objects | security_id_jobs (`public.security_id_jobs`) |
 | Replaceability | derived |
-| Replay from NATS | none (holds no rows of its own that a message carries: it follows the tables it reads) |
+| Replay from NATS | none (holds no rows of its own that a message carries: it follows the listing, company-name and security id run tables) |
 | Producer | none: a view |
 | Transport | direct |
 | Readers | CloudNativePG's exporter: cnpg_security_id_jobs_waiting_seconds (templates/configmap-metrics.yaml) |
@@ -4463,7 +4463,7 @@ Limitations: The names and numbers are those of the lists, not the SEC's.
 |---|---|
 | Objects | security_id_joins (`public.security_id_joins`) |
 | Replaceability | derived |
-| Replay from NATS | none (holds no rows of its own that a message carries: it follows the tables it reads) |
+| Replay from NATS | none (holds no rows of its own that a message carries: it follows security_id_pointers, security_rule_facts and security_rule_lists) |
 | Producer | none: a view |
 | Transport | direct |
 | Readers | none: a person |
@@ -4501,7 +4501,7 @@ Limitations: In use only once the operator has switched the readers to it; until
 |---|---|
 | Objects | security_id_pointers (`public.security_id_pointers`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | security_id_meant() and security_listings_as_of(), which rig_reader may run (Chalupa-Tech/py-ranking-rig does not yet); view security_id_joins, for a person |
@@ -4540,7 +4540,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 |---|---|
 | Objects | security_id_runs (`public.security_id_runs`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job assign_security_ids: it follows listing_snapshots and listing_snapshot_runs) |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
@@ -4579,7 +4579,7 @@ Limitations: It holds names from Nasdaq Trader's lists; a purge of that source s
 |---|---|
 | Objects | security_rule_facts (`public.security_rule_facts`) |
 | Replaceability | derived |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | public.point_security_ids(), as its own state |
@@ -4618,7 +4618,7 @@ Limitations: rule_id is no published id and joins to nothing outside these table
 |---|---|
 | Objects | security_rule_ids (`public.security_rule_ids`) |
 | Replaceability | derived |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | public.point_security_ids(), as its own state |
@@ -4657,7 +4657,7 @@ Limitations: A date assign_security_ids() passed over by hand is not here.
 |---|---|
 | Objects | security_rule_lists (`public.security_rule_lists`) |
 | Replaceability | derived |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | public.point_security_ids(), as its own state |
@@ -4696,7 +4696,7 @@ Limitations: The three counts are of the last 30 days as that run saw them, not 
 |---|---|
 | Objects | security_rule_runs (`public.security_rule_runs`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | none: a person |
@@ -4735,7 +4735,7 @@ Limitations: Counts in list numbers, not dates.
 |---|---|
 | Objects | security_rule_symbols (`public.security_rule_symbols`) |
 | Replaceability | derived |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables) |
 | Producer | public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql) |
 | Transport | direct |
 | Readers | public.point_security_ids(), as its own state |
@@ -4774,7 +4774,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 |---|---|
 | Objects | security_symbols (`public.security_symbols`) |
 | Replaceability | irreplaceable |
-| Replay from NATS | none (made inside the database by an hourly job: no stream carries it) |
+| Replay from NATS | none (made inside the database by the hourly job assign_security_ids: it follows listing_snapshots and listing_snapshot_runs) |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031); the identifiers check after each Sharadar pull, the symbol and its dates only, as sharadar_compare (migration 056) |
@@ -5130,7 +5130,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 |---|---|
 | Objects | transactions (`public.transactions`) |
 | Replaceability | refetchable-until 30 days after the trade |
-| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled) |
+| Replay from NATS | window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for the last 30 days, so rows reach back further than 48 hours) |
 | Producer | go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
 | Readers | Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |

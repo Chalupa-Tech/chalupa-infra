@@ -33,7 +33,7 @@ slaProperties:
 customProperties:
   - property: replaceability
     value:
-      seeded: derived # migration 018 inserts its two rows again
+      seeded: derived # migration 018 inserts its two rows again, with a new recorded_at
       added: irreplaceable # typed by hand; recorded_at, which decides what was known at a date (rig/forwardlog.py _comparator_live), cannot be entered again
   - property: replay
     value: "none (written straight to the database: no stream carries it)"
