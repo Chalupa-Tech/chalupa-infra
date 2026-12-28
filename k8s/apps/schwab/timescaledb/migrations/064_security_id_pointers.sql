@@ -235,11 +235,13 @@ BEGIN
                              WHERE f.to_no < r.from_no AND l.snapshot_date >= r.from_date - 30 AND f.cik IS NOT NULL
                                AND f.security_class IN ('common', 'adr', 'fund', 'bdc') AND NOT coalesce(f.is_etf, false)
                                AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts g WHERE g.symbol = f.symbol AND g.from_no = f.to_no + 1)) o ON true
-              -- The first record that says so dates the join, and the newest must still say it. Every former name came before the
-              -- present one; which of two former names came first is known only when both have an end.
+              -- The first record that says so dates the join, and a newer one ends it when it lacks a name or gives the other order.
+              -- Every former name came before the present one; which of two former names came first is known only when both have
+              -- an end, and a record that leaves it open (NULL) neither makes a join nor ends one.
               JOIN LATERAL (SELECT min(v.read_at) FILTER (WHERE v.renamed) AS read_at,
-                                   (array_agg(v.renamed ORDER BY v.read_at DESC))[1] AS still
-                              FROM (SELECT n.read_at, coalesce(bool_or(a.words = listed.old AND b.words = listed.new AND (b.present OR a.until < b.until)), false) AS renamed
+                                   (array_agg(v.renamed ORDER BY v.read_at DESC) FILTER (WHERE v.renamed IS NOT NULL))[1] AS still
+                              FROM (SELECT n.read_at, CASE WHEN count(*) FILTER (WHERE a.words = listed.old AND b.words = listed.new) = 0 THEN false
+                                                ELSE bool_or(b.present OR a.until < b.until) FILTER (WHERE a.words = listed.old AND b.words = listed.new) END AS renamed
                                       FROM public.sec_company_names n
                                      CROSS JOIN (SELECT public.listed_company_words(o.name) AS old, public.listed_company_words(r.name) AS new) listed
                                       LEFT JOIN LATERAL (SELECT public.sec_company_words(e ->> 'name') AS words, public.sec_name_until(e) AS until
@@ -417,6 +419,10 @@ BEGIN
   -- After the job whose ids it reads, never beside it: both take this lock.
   PERFORM pg_advisory_xact_lock(hashtextextended('assign_security_ids', 0));
 
+  IF EXISTS (SELECT 1 FROM public.security_rule_lists) AND NOT EXISTS (SELECT 1 FROM public.security_rule_facts) THEN
+    RAISE EXCEPTION 'the lists were purged: read on from here, the rule would take back pointers made on what it can no longer see';
+  END IF;
+
   -- The lists that job has read since, each as what it changed.
   FOR r IN SELECT d.snapshot_date, d.run_id FROM public.security_id_runs d
             WHERE NOT d.skipped AND d.snapshot_date > coalesce((SELECT max(l.snapshot_date) FROM public.security_rule_lists l), '-infinity'::date)
@@ -438,7 +444,7 @@ BEGIN
       RAISE EXCEPTION 'listing run % of % no longer holds the symbols assign_security_ids read', r.run_id, r.snapshot_date;
     END IF;
     IF (SELECT count(*) FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.source = 'sec_company_tickers')
-       <> (SELECT coalesce((x.row_counts ->> 'sec_company_tickers')::int, 0) FROM public.listing_snapshot_complete_runs x WHERE x.run_id = r.run_id) THEN
+       IS DISTINCT FROM (SELECT coalesce((x.row_counts ->> 'sec_company_tickers')::int, 0) FROM public.listing_snapshot_complete_runs x WHERE x.run_id = r.run_id) THEN
       RAISE EXCEPTION 'listing run % of % no longer holds the SEC''s rows it completed with', r.run_id, r.snapshot_date;
     END IF;
     ANALYZE rule_list;
