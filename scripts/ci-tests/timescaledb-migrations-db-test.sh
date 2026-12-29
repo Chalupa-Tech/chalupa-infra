@@ -4037,10 +4037,17 @@ done <<'ROWS'
 0000000007-05-000003|10-K|2020-01-01|NULL, NULL, 'no_period'
 000000000705000003|10-K|2005-03-01|NULL, NULL, 'no_period'
 ROWS
-for change in "UPDATE annual_report_wording SET words = 1" "DELETE FROM annual_report_wording"; do
+for change in "DELETE FROM annual_report_wording" "TRUNCATE annual_report_wording"; do
   if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "065: the store ran $change"; fi
 done
-[ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM annual_report_wording")" = 2 ] || fail "065: rig_reader cannot read it"
+[ "$(sql "SELECT has_any_column_privilege('marketstore', 'annual_report_wording', 'UPDATE')")" = f ] || fail "065: the store may change a column"
+[ "$(sql "SET ROLE rig_reader; SELECT string_agg(coalesce(w.changed::text, w.blank), ' ' ORDER BY w.accession) || ' ' || count(w.*) FROM annual_report_wording w")" = "0.01 no_year_before 2" ] \
+  || fail "065: rig_reader cannot read it"
+# A table of the same name without the key, or without a check, is not taken for this one.
+for less in "DROP CONSTRAINT annual_report_wording_pkey" "DROP CONSTRAINT annual_report_wording_words_check"; do
+  if out="$( (echo "BEGIN; ALTER TABLE public.annual_report_wording $less;"; cat "$chart/migrations/065_annual_report_wording.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "065: adopted a table after $less"; fi
+  grep -q 'without the key or a check' <<<"$out" || fail "065: after $less: $out"
+done
 sql "DELETE FROM annual_report_wording"
 
 echo "== the statement contracts say of each column what the database says (047)"

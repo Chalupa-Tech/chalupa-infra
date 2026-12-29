@@ -2458,7 +2458,7 @@
      "name": "words",
      "type": "integer",
      "nullable": false,
-     "comment": "words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures"
+     "comment": "words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures; 0 when blank is unread"
     },
     {
      "name": "exhibit_13",
@@ -2482,7 +2482,7 @@
      "name": "blank",
      "type": "text",
      "nullable": true,
-     "comment": "why there is no value: no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)"
+     "comment": "why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)"
     },
     {
      "name": "code_version",
@@ -2523,7 +2523,7 @@
     {
      "name": "annual_report_wording_blank_check",
      "type": "CHECK",
-     "def": "CHECK ((blank = ANY (ARRAY['no_period'::text, 'not_first_of_year'::text, 'no_main_document'::text, 'no_year_before'::text, 'year_before_filed_later'::text, 'too_short'::text, 'exhibit_13_in_one'::text])))",
+     "def": "CHECK ((blank = ANY (ARRAY['unread'::text, 'after_an_unread_one'::text, 'no_period'::text, 'not_first_of_year'::text, 'no_main_document'::text, 'no_year_before'::text, 'year_before_filed_later'::text, 'too_short'::text, 'exhibit_13_in_one'::text])))",
      "table": "public.annual_report_wording",
      "referenced_table": "",
      "columns": [

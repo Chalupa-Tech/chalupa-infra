@@ -16,11 +16,11 @@ One row for each original 10-K or 10-K405 of 1996 to 2019 and each company it wa
 | fiscal_year_end | date |  | true |  |  | end of the fiscal year reported, from the filing's header; the header's fiscal year end where its period is missing or is the filing's own day; NULL when it gives neither |
 | filed_on | date |  | false |  |  | the SEC's filing date |
 | accepted_at | timestamp with time zone |  | true |  |  | when the SEC accepted it; NULL where the header has no time (all before about 2001): count it as the end of filed_on, New York |
-| words | integer |  | false |  |  | words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures |
+| words | integer |  | false |  |  | words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures; 0 when blank is unread |
 | exhibit_13 | boolean |  | false |  |  | whether an Exhibit 13 (the annual report to shareholders) was attached and counted |
 | year_before | text |  | true |  |  | accession of the company's report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none |
 | changed | double precision |  | true |  |  | 1 less the cosine of the two reports' word counts: 0 is the same wording. Common words weigh most, so most values are under 0.01; only their order within a month is used |
-| blank | text |  | true |  |  | why there is no value: no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two) |
+| blank | text |  | true |  |  | why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two) |
 | code_version | text |  | false |  |  | commit of py-ranking-rig that loaded it |
 | recorded_at | timestamp with time zone | now() | false |  |  | when the row was written |
 
@@ -29,7 +29,7 @@ One row for each original 10-K or 10-K405 of 1996 to 2019 and each company it wa
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
 | annual_report_wording_accession_check | CHECK | CHECK ((accession ~ '^[0-9]{10}-[0-9]{2}-[0-9]{6}$'::text)) |
-| annual_report_wording_blank_check | CHECK | CHECK ((blank = ANY (ARRAY['no_period'::text, 'not_first_of_year'::text, 'no_main_document'::text, 'no_year_before'::text, 'year_before_filed_later'::text, 'too_short'::text, 'exhibit_13_in_one'::text]))) |
+| annual_report_wording_blank_check | CHECK | CHECK ((blank = ANY (ARRAY['unread'::text, 'after_an_unread_one'::text, 'no_period'::text, 'not_first_of_year'::text, 'no_main_document'::text, 'no_year_before'::text, 'year_before_filed_later'::text, 'too_short'::text, 'exhibit_13_in_one'::text]))) |
 | annual_report_wording_changed_check | CHECK | CHECK (((changed >= (0)::double precision) AND (changed <= (1)::double precision))) |
 | annual_report_wording_check | CHECK | CHECK (((changed IS NULL) = (blank IS NOT NULL))) |
 | annual_report_wording_check1 | CHECK | CHECK (((changed IS NULL) OR (year_before IS NOT NULL))) |

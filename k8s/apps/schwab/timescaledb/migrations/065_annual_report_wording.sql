@@ -19,8 +19,8 @@ CREATE TABLE IF NOT EXISTS public.annual_report_wording (
   exhibit_13      boolean          NOT NULL,
   year_before     text,
   changed         double precision CHECK (changed BETWEEN 0 AND 1),
-  blank           text             CHECK (blank IN ('no_period', 'not_first_of_year', 'no_main_document',
-                                                    'no_year_before', 'year_before_filed_later', 'too_short', 'exhibit_13_in_one')),
+  blank           text             CHECK (blank IN ('unread', 'after_an_unread_one', 'no_period', 'not_first_of_year',
+                                                    'no_main_document', 'no_year_before', 'year_before_filed_later', 'too_short', 'exhibit_13_in_one')),
   code_version    text             NOT NULL,
   recorded_at     timestamptz      NOT NULL DEFAULT now(),
   PRIMARY KEY (cik, accession),
@@ -32,6 +32,11 @@ DO $$
 BEGIN
   IF (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.annual_report_wording'::regclass) <> current_user THEN
     RAISE EXCEPTION 'refusing to adopt public.annual_report_wording: not owned by %', current_user;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.annual_report_wording'::regclass AND contype = 'p'
+                 AND pg_get_constraintdef(oid) = 'PRIMARY KEY (cik, accession)')
+     OR (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.annual_report_wording'::regclass AND contype = 'c') <> 8 THEN
+    RAISE EXCEPTION 'refusing to adopt public.annual_report_wording: without the key or a check of this file';
   END IF;
 END $$;
 
@@ -49,10 +54,10 @@ COMMENT ON COLUMN public.annual_report_wording.form IS '10-K or 10-K405, origina
 COMMENT ON COLUMN public.annual_report_wording.fiscal_year_end IS 'end of the fiscal year reported, from the filing''s header; the header''s fiscal year end where its period is missing or is the filing''s own day; NULL when it gives neither';
 COMMENT ON COLUMN public.annual_report_wording.filed_on IS 'the SEC''s filing date';
 COMMENT ON COLUMN public.annual_report_wording.accepted_at IS 'when the SEC accepted it; NULL where the header has no time (all before about 2001): count it as the end of filed_on, New York';
-COMMENT ON COLUMN public.annual_report_wording.words IS 'words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures';
+COMMENT ON COLUMN public.annual_report_wording.words IS 'words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures; 0 when blank is unread';
 COMMENT ON COLUMN public.annual_report_wording.exhibit_13 IS 'whether an Exhibit 13 (the annual report to shareholders) was attached and counted';
 COMMENT ON COLUMN public.annual_report_wording.year_before IS 'accession of the company''s report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none';
 COMMENT ON COLUMN public.annual_report_wording.changed IS '1 less the cosine of the two reports'' word counts: 0 is the same wording. Common words weigh most, so most values are under 0.01; only their order within a month is used';
-COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
+COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company''s, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
 COMMENT ON COLUMN public.annual_report_wording.code_version IS 'commit of py-ranking-rig that loaded it';
 COMMENT ON COLUMN public.annual_report_wording.recorded_at IS 'when the row was written';

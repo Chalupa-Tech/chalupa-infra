@@ -1,7 +1,7 @@
 # Suspended: it never runs by itself. py-ranking-rig's scripts/filing_text/run.py copies it into each Job and adds the
 # code, the step (`fetch` or `load`) and the declared SEC contact, which it reads from go-event-feed's Deployment.
-# At most 3 requests a second, beside go-event-feed's 5 and 2 of the rig's scripts/answer_key: the SEC allows 10 for
-# everything we run. A refusal stops it.
+# At most 2 requests a second, beside go-event-feed's 5, its statements-live's 1 and 2 of the rig's scripts/answer_key:
+# the SEC allows 10 for everything we run. A refusal stops it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -16,7 +16,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0 # a stopped run is looked at, then started again: it goes on where it was
-      activeDeadlineSeconds: 172800 # 2 days; about 19 hours at 3 requests a second
+      activeDeadlineSeconds: 172800 # 2 days; about 29 hours at 2 requests a second
       # No ttlSecondsAfterFinished: run.py numbers each Job after the last one, so an ended Job has to stay.
       template:
         metadata:
@@ -53,11 +53,7 @@ spec:
                 - { name: PGDATABASE, value: {{ .Values.database.name | quote }} }
                 - { name: PGUSER, value: {{ .Values.database.user | quote }} }
                 - { name: PGSSLMODE, value: require }
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      name: timescaledb-secrets
-                      key: APP_PASSWORD
+                # No password: run.py adds it to a `load`. A `fetch` reads files from outside and needs no database.
               resources:
                 {{- toYaml .Values.resources | nindent 16 }}
               securityContext:
