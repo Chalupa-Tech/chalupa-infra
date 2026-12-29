@@ -20,11 +20,11 @@ tests:
       - eval_time: 0d
         alertname: AtTheOldLimit
         exp_alerts:
-          - exp_labels: {severity: warning, job: kubelet, instance: dpi2}
+          - exp_labels: {severity: warning, job: kubelet, instance: dpi2, metrics_path: /metrics}
       - eval_time: 14d
         alertname: AtTheOldLimit
         exp_alerts:
-          - exp_labels: {severity: warning, job: kubelet, instance: dpi2}
+          - exp_labels: {severity: warning, job: kubelet, instance: dpi2, metrics_path: /metrics}
       - eval_time: 14d
         alertname: ScrapePageNearLimit
         exp_alerts: []
@@ -41,7 +41,7 @@ tests:
       - eval_time: 68m
         alertname: ScrapePageNearLimit
         exp_alerts:
-          - exp_labels: {severity: warning, job: kubelet, instance: a}
+          - exp_labels: {severity: warning, job: kubelet, instance: a, metrics_path: /metrics}
       - eval_time: 70m
         alertname: ScrapePageNearLimit
         exp_alerts: []
@@ -109,3 +109,21 @@ tests:
         alertname: ScrapePageNearLimit
         exp_alerts:
           - exp_labels: {severity: warning, job: apiserver, instance: a}
+
+  - name: two pages of one target are told apart, and each ends on its own
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics"}'
+        values: '30000000x9 9000000x120'
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics/cadvisor"}'
+        values: '2000000x29 30000000x100'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubelet, instance: a, metrics_path: /metrics}
+          - exp_labels: {severity: warning, job: kubelet, instance: a, metrics_path: /metrics/cadvisor}
+      - eval_time: 80m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubelet, instance: a, metrics_path: /metrics/cadvisor}

@@ -449,16 +449,17 @@ victoria-metrics-k8s-stack:
         # same page, and it grows until K3s restarts: dpi2's passed 16 MiB on
         # 2026-12-29, 35 days in. ScrapePageNearLimit fires at three quarters
         # of this; scrape-size-alert-test.sh keeps the two in step.
-        # Not higher under the memory limit below: vmagent can hold a target's
-        # current and previous page at once, so one server's four pages at
-        # 32 MiB take up to 256 MiB, beside a usual 160 MiB.
         promscrape.maxScrapeSize: "33554432"
       resources:
         requests:
           cpu: 50m
           memory: 200Mi
         limits:
-          memory: 500Mi
+          # vmagent can hold a target's current and previous page at once. Four
+          # pages of 32 MiB on each of three K3s servers make 768 MiB, beside a
+          # usual 160 MiB. An estimate; the peak measured was 397 MiB, with
+          # dpi2's page at 16 MiB (December 2026).
+          memory: 1Gi
       # Beside vmsingle in site-dpi: on tpi1, a TP partition (2026-11-25) also
       # stopped every scrape, so the whole pipeline went stale instead of the
       # TP targets showing as down.

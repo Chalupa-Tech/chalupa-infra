@@ -24,7 +24,14 @@ WORK="$work" ROOT="$root" python3 -I - <<'PY' || fail "extracting the rule"
 import copy, os, yaml
 work, root = os.environ["WORK"], os.environ["ROOT"]
 values = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/values.yaml")))
-limit = int(values["victoria-metrics-k8s-stack"]["vmagent"]["spec"]["extraArgs"]["promscrape.maxScrapeSize"])
+spec = values["victoria-metrics-k8s-stack"]["vmagent"]["spec"]
+limit = int(spec["extraArgs"]["promscrape.maxScrapeSize"])
+# Room for the current and previous copy of four pages at the limit on each of
+# three K3s servers, beside vmagent's usual 160 MiB.
+memory = spec["resources"]["limits"]["memory"]
+assert memory.endswith("Gi"), memory
+need = 3 * 4 * 2 * limit + 160 * 2**20
+assert int(memory[:-2]) * 2**30 >= need, ("vmagent's memory limit", memory, "is under what pages at the size limit can take", need)
 doc = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 names = ["ScrapePageNearLimit", "ScrapePageDropped"]
 found = [r for g in doc["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
