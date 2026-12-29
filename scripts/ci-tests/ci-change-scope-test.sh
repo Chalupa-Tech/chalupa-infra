@@ -293,7 +293,7 @@ run_scope() {
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": $labels}}},
- "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": "", "CI_RUNNER_LARGE": ""}, "secrets": {"GH_PAT": ""},
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": "${SMALL_LABEL:-}", "CI_RUNNER_LARGE": "${LARGE_LABEL:-}"}, "secrets": {"GH_PAT": ""},
  "job": {"check_run_id": 7}}
 EOF
   set +e
@@ -319,6 +319,21 @@ for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" 
     bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
   fi
 done
+
+# A pass counts only for the runners it was made on: with everything else the
+# same, another label in either variable is another configuration.
+# config_on <CI_RUNNER> <CI_RUNNER_LARGE>
+config_on() {
+  SMALL_LABEL="$1" LARGE_LABEL="$2" run_scope python-ci-reusable.yml
+  grep -oE "^config=[0-9a-f]{64}$" "$WORK/log" || echo "no config for '$1' '$2'"
+}
+FIRST=$(config_on any big) AGAIN=$(config_on any big) OTHER_LARGE=$(config_on any big2) OTHER_SMALL=$(config_on any2 big) NO_LARGE=$(config_on any "")
+if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] \
+   && [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" | grep '^config=' | sort -u | wc -l)" -eq 4 ]; then
+  ok "python-ci-reusable.yml: another label in CI_RUNNER or CI_RUNNER_LARGE is another configuration"
+else
+  bad "python-ci-reusable.yml: labels and configurations: $FIRST $AGAIN / $OTHER_LARGE / $OTHER_SMALL / $NO_LARGE"
+fi
 
 # The title and changelog checks, end to end: Change Scope runs, and from what
 # it left the two required jobs are run or skipped as GitHub would.
