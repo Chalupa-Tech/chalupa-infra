@@ -44,6 +44,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "derived" # a projection rebuildable from paper_order_events (schema.sql:243-244); EnsureSchema also backfills one filled row per paper_fills row (BackfillOrderProjectionFromFills)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.UpsertOrderProjection and AppendOrderEventAndProjection (go-schwab-accounts-and-trading internal/store/store.go:798, :856)"
   - property: transport

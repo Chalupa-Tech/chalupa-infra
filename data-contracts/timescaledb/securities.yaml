@@ -38,6 +38,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # made again from the snapshots the ids would differ from those the forward log holds
+  - property: replay
+    value: "none (made inside the database by the hourly job assign_security_ids: it follows listing_snapshots and listing_snapshot_runs)"
   - property: producer
     value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql)
   - property: transport

@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.headline_tags
 name: headline_tags
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -37,7 +37,9 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job }
 customProperties:
   - property: replaceability
-    value: derived # from the events table's headlines and view headline_tagger_names at tagging time; the name used is kept in company_name
+    value: irreplaceable (a headline still in events can be tagged again, but with the current names and a new tagged_at)
+  - property: replay
+    value: "window 7d (stream EVENTS; tagged again with the current names and method)"
   - property: producer
     value: go-event-feed cmd/headline-tagger
   - property: transport

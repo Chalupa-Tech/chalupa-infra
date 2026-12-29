@@ -32,6 +32,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current type only
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
     value: go-market-store, Store.AppendAssetTypes (internal/store/security_types.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed asset-types` (internal/feed/asset_types.go)
   - property: transport

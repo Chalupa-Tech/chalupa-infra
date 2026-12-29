@@ -40,13 +40,23 @@ customProperties:
       source-schwab-30m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
       source-schwab-5m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
       source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote
+  - property: replay
+    value:
+      source-schwab-1d: "window 48h (stream SCHWAB_MARKET; a message can carry older bars)"
+      source-schwab-30m: "window 48h (stream SCHWAB_MARKET; a message can carry older bars)"
+      source-schwab-5m: "window 48h (stream SCHWAB_MARKET; a message can carry older bars)"
+      source-quote-5m-1h-1d: "none (computed inside the database: it follows quotes, through the merge jobs)"
   - property: producer
     value:
       - go-market-store, Store.UpsertCandles (internal/store/store.go:28), for market.history events, which go-schwab-feed publishes from its live history polls and from the nightly backfill
       - merge_quote_candles, merge_quote_candles_1h, merge_quote_candles_1d, TimescaleDB user-defined jobs (migrations 002 and 006) upserting the changed rows of candles_from_quotes, candles_1h, candles_1d with source `quote`
       - go-schwab-feed-backfill CronJob, weeknights 21:30 America/New_York, `./main backfill`, frequencies 1d,30m,5m (k8s/apps/schwab/go-schwab-feed/templates/backfill-cronjob.yaml, values.yaml)
   - property: transport
-    value: NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database
+    value:
+      source-schwab-1d: "NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*)"
+      source-schwab-30m: "NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*)"
+      source-schwab-5m: "NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*)"
+      source-quote-5m-1h-1d: "direct: the merge jobs write inside the database"
   - property: readers
     value:
       - "Grafana's private organization schwab-ddowell, dashboard schwab-account: the price chart and the symbol list (k8s/platform/observability/files/private-orgs/schwab-account.json; role grafana_schwab_ddowell, SELECT in migration 032_grafana_schwab_ddowell_market.sql)"

@@ -23,8 +23,9 @@ slaProperties:
   - { property: retention, value: unlimited }
 customProperties:
   - { property: replaceability, value: irreplaceable }
+  - { property: replay, value: 'window 48h (stream X)' }
   - { property: producer, value: svc }
-  - { property: transport, value: direct }
+  - { property: transport, value: NATS stream X }
   - { property: readers, value: none }
   - { property: clock, value: { event: time, receipt: none } }
   - { property: policy, value: none }
@@ -67,6 +68,10 @@ func TestValidateCatches(t *testing.T) {
 		"missing label":       {"  - { property: backup, value: none }\n", "", "missing label backup"},
 		"empty label":         {"{ property: producer, value: svc }", "{ property: producer, value: '' }", "missing label producer"},
 		"bad replaceability":  {"value: irreplaceable }", "value: precious }", "replaceability"},
+		"no replay":           {"  - { property: replay, value: 'window 48h (stream X)' }\n", "", "missing label replay"},
+		"replay without why":  {"'window 48h (stream X)'", "none", "replay"},
+		"replay no window":    {"'window 48h (stream X)'", "'window (stream X)'", "replay"},
+		"replay on a volume":  {"kind: hypertable, target: public.t, timeColumn: time", "kind: pvc, target: ns/v", "only for a table"},
 		"flat loss signal":    {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
 		"unknown kind":        {"kind: hypertable,", "kind: lake,", "measure kind"},
 		"target not schema":   {"target: public.t,", "target: public.u,", "not a schema physicalName"},
@@ -199,6 +204,72 @@ func TestOneRetentionAndKnownLabels(t *testing.T) {
 		}
 		if p := strings.Join(Validate(c), "\n"); !strings.Contains(p, want) {
 			t.Errorf("want %q: %s", want, p)
+		}
+	}
+}
+
+func TestCheckReplay(t *testing.T) {
+	load := func(body string) *Contract {
+		c, err := Load(write(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	const age, limits = "{ measure: stream.config.maxAge, equals: 48h }", "{ measure: stream.config.retention, equals: limits }"
+	const queue = "{ measure: stream.config.retention, equals: workqueue }"
+	stream := func(claims ...string) *Contract {
+		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
+		return load(body + "  - { property: claims, value: [" + strings.Join(claims, ", ") + "] }\n")
+	}
+	table := load(good)
+	okBody := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1) + "  - { property: claims, value: [" + age + ", " + limits + "] }\n"
+	bucket := load(strings.ReplaceAll(strings.ReplaceAll(okBody, "target: X", "target: KV_X"), "(stream X)", "(stream KV_X)"))
+	tableWith := func(old, new string) *Contract { return load(strings.Replace(good, old, new, 1)) }
+	own := func(replay string) *Contract {
+		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
+		body = strings.Replace(body, "'window 48h (stream X)'", replay, 1)
+		return load(body + "  - { property: claims, value: [" + age + ", " + limits + "] }\n")
+	}
+	parts := func(transport string) *Contract {
+		body := strings.Replace(good, "'window 48h (stream X)'", "{ a: 'window 48h (stream X)', b: 'window 48h (stream X)' }", 1)
+		return load(strings.Replace(body, "NATS stream X }", transport+" }", 1))
+	}
+	ok := stream(age, limits)
+	for name, tc := range map[string]struct {
+		cs   []*Contract
+		want string
+	}{
+		"offered":            {[]*Contract{ok, table}, ""},
+		"other spelling":     {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 2 days }", limits)}, ""},
+		"other age":          {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 7d }", limits)}, "not the one claimed"},
+		"no age":             {[]*Contract{stream(limits)}, "not the one claimed"},
+		"work queue":         {[]*Contract{stream(age, queue)}, "retention, limits"},
+		"interest":           {[]*Contract{stream(age, "{ measure: stream.config.retention, equals: interest }")}, "retention, limits"},
+		"two retentions":     {[]*Contract{stream(age, limits, queue)}, "needs one claim"},
+		"two contracts":      {[]*Contract{ok, stream(age, limits)}, "already has a contract"},
+		"full":               {[]*Contract{own("'full (stream X)'")}, "no stream can show full"},
+		"unreadable window":  {[]*Contract{own("'window 1000000000000000h (stream X)'")}, "can be read"},
+		"another stream's":   {[]*Contract{own("'window 48h (stream Y)'")}, "must name itself"},
+		"longer name":        {[]*Contract{ok, tableWith("NATS stream X }", "NATS stream X_HISTORY }")}, "does not name"},
+		"dashed name":        {[]*Contract{ok, tableWith("NATS stream X }", "NATS stream X-ARCHIVE }")}, "does not name"},
+		"parts, one source":  {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X }")}, ""},
+		"borrowed part":      {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X_HISTORY }")}, "transport b does not name"},
+		"whole, a part not":  {[]*Contract{ok, tableWith("NATS stream X }", "{ a: NATS stream X, b: direct } }")}, "transport b does not name"},
+		"proposed source":    {[]*Contract{load(strings.Replace(string(okBody), "status: active", "status: proposed", 1)), table}, "only a proposed"},
+		"bucket":             {[]*Contract{bucket}, "not a log"},
+		"stream map":         {[]*Contract{own("{ a: 'window 48h (stream X)' }")}, "not a map"},
+		"trailing hyphen":    {[]*Contract{ok, tableWith("'window 48h (stream X)'", "'window 48h (stream X-)'")}, "of a stream contract"},
+		"nested part":        {[]*Contract{ok, parts("{ a: NATS stream X, b: { route: direct } }")}, "transport b does not name"},
+		"unnamed part":       {[]*Contract{ok, tableWith("'window 48h (stream X)'", "{ '': 'window 48h (stream X)' }")}, "no name"},
+		"parts, one text":    {[]*Contract{ok, parts("NATS stream X")}, "must be a map"},
+		"no such stream":     {[]*Contract{table}, "of a stream contract"},
+		"table not fed by X": {[]*Contract{ok, load(strings.Replace(good, "NATS stream X }", "direct }", 1))}, "does not name"},
+		"stream offers none": {[]*Contract{load(strings.Replace(strings.Replace(good, "'window 48h (stream X)'", "'none (queue)'", 1), "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)), table}, "does not offer"},
+	} {
+		got := strings.Join(CheckReplay(tc.cs), "; ")
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}
 }

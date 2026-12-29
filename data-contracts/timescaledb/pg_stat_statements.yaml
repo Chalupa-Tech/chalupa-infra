@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: operational # the server's own counters: once reset they are gone, and nothing depends on them
+  - property: replay
+    value: "none (PostgreSQL's own counters: no stream carries them)"
   - property: producer
     value: "PostgreSQL, the pg_stat_statements extension"
   - property: transport

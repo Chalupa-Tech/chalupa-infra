@@ -29,6 +29,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; universe_quotes is the store
+  - property: replay
+    value: "none (stream QUOTES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-schwab-feed, the live feed's universe quote passes (internal/feed/universe_quotes.go), which also declares the stream
   - property: transport

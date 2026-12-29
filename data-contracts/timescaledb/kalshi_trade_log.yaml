@@ -36,6 +36,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # an estimate recorded before settlement cannot be recorded after
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: Chalupa-Tech/py-ranking-rig rig kalshi log, as forward_log_writer
   - property: transport

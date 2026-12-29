@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # rebuilt by taking the day again, which is possible only for the current day
+  - property: replay
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
   - property: producer
     value: go-event-feed, ListingsState.MarkComplete (internal/publisher/listings.go)
   - property: transport

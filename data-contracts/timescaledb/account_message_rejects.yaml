@@ -33,10 +33,12 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "irreplaceable" # holds messages the stream may drop; whether the stream still has them was not checked
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET; a reject comes back only if the writer refuses the message again)"
   - property: producer
     value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178)"
   - property: transport
-    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; some messages other consumers refuse are kept here too (not an option chain with no usable contracts, nor a rejected fundamental): durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed"
   - property: readers
     value:
       - "none in code; read by hand (migration 009 comment says expected to stay empty)"

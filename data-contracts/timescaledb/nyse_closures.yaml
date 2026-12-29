@@ -27,6 +27,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from exchange_calendars' XNYS; the list is committed in this repository
+  - property: replay
+    value: "none (inserted by migration 040: no stream carries it)"
   - property: producer
     value: migration 040_nyse_closures.sql, applied by the timescaledb-migrate Job
   - property: transport

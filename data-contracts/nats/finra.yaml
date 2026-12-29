@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the finra_short_interest table is the store
+  - property: replay
+    value: "none (stream FINRA is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-event-feed, poller finra_short_interest (internal/pollers/finra.go); it declares the stream with CreateOrUpdateStream (internal/publisher/finra.go)
   - property: transport

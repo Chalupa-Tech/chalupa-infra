@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.sec_company_names
 name: sec_company_names
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What the SEC's record of a company said its name and former names were, each time it was read, so that a renamed stock can be recognised as of a day."
@@ -31,6 +31,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # the SEC serves the present record only: what it said on a past day cannot be asked for again
+  - property: replay
+    value: "none (stream LISTINGS is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: "go-market-store, Store.InsertCompanyNames (internal/store/company_names.go) from the market-store-listings consumer (internal/consumer/listings.go); originates in go-event-feed's poller company_names (internal/pollers/company_names.go)"
   - property: transport
@@ -42,7 +44,7 @@ customProperties:
     value: { event: "none: a record says when a name ended, not when we could know it", receipt: "read_at, when go-event-feed had the record whole" }
   - property: policy
     value:
-      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

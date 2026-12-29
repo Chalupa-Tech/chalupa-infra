@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from kalshi_trade_log and events
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows kalshi_trade_log and events)"
   - property: producer
     value: none # a view
   - property: transport

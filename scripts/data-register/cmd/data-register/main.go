@@ -406,12 +406,23 @@ func build(root string) (*state, error) {
 	ids := map[string]string{}
 	covered := map[string]bool{}
 	streams := map[string]bool{}
+	s.problems = append(s.problems, contract.CheckReplay(cs)...)
 	for _, c := range cs {
 		r, _ := filepath.Rel(root, c.Path)
 		for _, p := range contract.Validate(c) {
 			s.problems = append(s.problems, r+": "+p)
 		}
 		ms := c.Measure()
+		if d, ok := s.measured.Datasets[c.ID]; ok && ms.Kind == "nats-stream" && !c.Proposed() && offersReplay(c) {
+			for _, x := range report.CheckClaims(c, d) {
+				// The two a window rests on must be read and agree: copies that
+				// disagree are not checked, which is not proof.
+				need := x.Claim.Measure == "stream.config.retention" || x.Claim.Measure == "stream.config.maxAge"
+				if need && x.Verdict != report.Matches || x.Verdict == report.Differs && strings.HasPrefix(x.Claim.Measure, "stream.config.") {
+					s.problems = append(s.problems, fmt.Sprintf("%s: replay rests on a claim the collection does not confirm: %s", r, x.Says()))
+				}
+			}
+		}
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
@@ -649,4 +660,11 @@ func liveTargets(m *snapshot.Snapshot, c *contract.Contract) []string {
 		}
 	}
 	return out
+}
+
+// offersReplay: the stream's contract states a window, so its limit claims are
+// proof and may not be contradicted.
+func offersReplay(c *contract.Contract) bool {
+	v, _ := c.Label("replay")
+	return strings.HasPrefix(contract.Text(v), "window ")
 }

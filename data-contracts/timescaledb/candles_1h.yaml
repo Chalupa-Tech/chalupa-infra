@@ -35,6 +35,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # recomputed from candles_from_quotes while it holds the rows; quotes are irreplaceable
+  - property: replay
+    value: "none (computed inside the database: it follows candles_from_quotes)"
   - property: producer
     value: "TimescaleDB continuous aggregate refresh policy candles_1h, refreshed every 1 hour, start_offset 3 days, end_offset 1 hour (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_continuous_aggregate_policy)"
   - property: transport

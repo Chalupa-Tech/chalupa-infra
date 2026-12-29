@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.universe_quote_passes
 name: universe_quote_passes
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60)"
@@ -37,6 +37,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the present quote only
+  - property: replay
+    value: "none (stream QUOTES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.InsertUniverseQuotes (internal/store/universe_quotes.go) from the market-store-universe-quotes consumer (internal/consumer/universe_quotes.go); originates in go-schwab-feed (internal/feed/universe_quotes.go)
   - property: transport
@@ -47,7 +49,7 @@ customProperties:
     value: { event: "pass_at, started_at and ended_at, go-schwab-feed's clock", receipt: "stored_at, when go-market-store stored the row" }
   - property: policy
     value:
-      retention: { declared: none (migrations/063_universe_quotes.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/063_universe_quotes.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

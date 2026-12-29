@@ -29,6 +29,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # the statement tables are the store
+  - property: replay
+    value: "none (stream EDGAR is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: "go-event-feed statements-history (a Job made from the suspended CronJob go-event-feed-statements-history) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), the Deployment statements-live; both declare the stream (internal/publisher/history.go DeclareEdgar)"
   - property: transport

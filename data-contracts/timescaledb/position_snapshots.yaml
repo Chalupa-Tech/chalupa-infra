@@ -41,10 +41,16 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "irreplaceable" # migration 009 says this history cannot be re-fetched (009_live_account_history.sql:2); whether Schwab can re-serve any window of it was not checked
+  - property: replay
+    value:
+      stream: "window 48h (stream SCHWAB_MARKET; written only with a new account_snapshots row)"
+      metrics-backfill: "none (a one-off backfill from the feed's gauges: no message carries those rows)"
   - property: producer
     value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
   - property: transport
-    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+    value:
+      stream: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+      metrics-backfill: "direct: a one-off SQL backfill"
   - property: readers
     value:
       - "go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql)"

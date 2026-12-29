@@ -36,6 +36,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: refetchable-until 30 days after the trade # the feed's poll window (go-schwab-feed internal/schwab/client.go:625); what Schwab itself serves further back was not checked
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET; a poll carries older entries too)"
   - property: producer
     value: go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410)
   - property: transport

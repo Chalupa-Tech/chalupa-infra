@@ -42,6 +42,7 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 | Label | What it holds |
 |---|---|
 | `replaceability` | `irreplaceable`, `refetchable-until <date or window>`, `derived`, `operational` (metrics, logs, traces) or `buffer` (a stream that holds data only until its consumer stores it); this is the label that should drive retention. A map of part to value when parts differ |
+| `replay` | tables, views and streams only: for a table, what NATS alone would put back if its rows were lost; for a stream, what a consumer can read again while the stream holds it: `none`, `window <N>h` or `window <N>d`, or `full`, each followed by why in brackets. A map of part to value when parts differ (see below) |
 | `producer` | the service and function that writes it |
 | `transport` | how it reaches the store: stream and subjects, durable, or `direct` |
 | `readers` | every reader with file, or `none` written out |
@@ -55,6 +56,31 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 | `sensitivity` | `public market data`, `licensed market data` (some or all of it may not be passed on or put to another use), `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
 | `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts"; a stream limit is claimed as a size or duration, or `unlimited` for no limit (`stream.config.maxAge`, `stream.config.maxBytes`); a claim about one consumer contradicts only when the stream's consumer list was read whole (every copy of the stream was read, each copy's own `consumer_count` equals the consumers it lists, and every copy lists the same consumers) and the consumer is not in it; a consumer row beside a list not read whole is unchecked |
+
+`replay` means reading again what a stream still holds, through the writer as it is; a producer publishing again is not a replay.
+A stream that is itself purged or lost gets nothing back from NATS, whatever its window.
+A work-queue stream deletes a message once it is acknowledged, so it and every table fed only by it say `none`.
+A view or a table computed inside the database says `none` and names what it follows.
+
+**A window is not a restore.**
+It says how long the messages can be read again, not that the table comes back as it was.
+Replay into an empty staging copy and reconcile from it; do not replay into a live table.
+Nothing here can do that today: each writer binds a fixed durable name that the live writer has already acknowledged, so reading again needs a consumer of another name, or a reset, that no writer offers.
+A replayed write can:
+
+- put an older value over a newer one (the upserts keep no message order, and a delayed retry can land last);
+- write a second row where there is no unique key;
+- store as new, or as a revision, what the original writer skipped as unchanged, when the earlier row is gone;
+- carry the replay's `received_at`, so a read with a receipt cutoff does not see it, while a read by observation time does;
+- be computed by newer code or names than the lost row was.
+
+A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
+A window is the most a stream keeps: a byte cap or a count limit can remove a message sooner.
+`check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>`.
+A stream contract must have one `replay` value, not a map, name itself, not be a key-value bucket (`KV_`, where a newer value replaces the older), have no claim of its limits that the collection contradicts, have its retention and max age read and confirmed by the collection unless it is `proposed`, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
+It refuses `full` on a stream, so on everything, because the collection records no message-count limit.
+For a table or a view, the named stream's contract (not a `proposed` one, unless the dataset is proposed too) must offer the same window and `transport` must name that stream; where `replay` is a map, `transport` is a map too and the part under the same key must name it; where `transport` is a map and `replay` is not, every part must name it.
+Two contracts for one stream are refused.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

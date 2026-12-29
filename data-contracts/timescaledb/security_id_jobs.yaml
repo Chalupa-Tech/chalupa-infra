@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_id_jobs
 name: security_id_jobs
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How long the oldest listing date of the last week has waited for each of the two jobs that give stocks their ids."
@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the listing, company-name and security id run tables)"
   - property: producer
     value: "none: a view"
   - property: transport
@@ -36,7 +38,7 @@ customProperties:
     value: { event: "none", receipt: "none" }
   - property: policy
     value:
-      retention: { declared: none, live: "not deployed yet" }
+      retention: { declared: none, live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]

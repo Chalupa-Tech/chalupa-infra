@@ -29,6 +29,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the forward log
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
   - property: producer
     value: none # a view (migrations/052_monthly_page.sql)
   - property: transport
