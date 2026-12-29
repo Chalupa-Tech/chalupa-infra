@@ -51,9 +51,9 @@ COMMENT ON COLUMN public.annual_report_wording.cik IS 'the SEC''s number of the 
 COMMENT ON COLUMN public.annual_report_wording.accession IS 'the filing''s accession number, with its dashes';
 COMMENT ON COLUMN public.annual_report_wording.company_name IS 'the company''s name in the SEC''s index of that quarter, so its name at the time';
 COMMENT ON COLUMN public.annual_report_wording.form IS '10-K or 10-K405, originals only';
-COMMENT ON COLUMN public.annual_report_wording.fiscal_year_end IS 'end of the fiscal year reported, from the filing''s header; the header''s fiscal year end where its period is missing or is the filing''s own day; NULL when it gives neither';
+COMMENT ON COLUMN public.annual_report_wording.fiscal_year_end IS 'end of the fiscal year reported, from the filing''s header; the header''s fiscal year end where its period is missing or within 14 days of the filing; NULL when it gives neither';
 COMMENT ON COLUMN public.annual_report_wording.filed_on IS 'the SEC''s filing date';
-COMMENT ON COLUMN public.annual_report_wording.accepted_at IS 'when the SEC accepted it; NULL where the header has no time (all before about 2001): count it as the end of filed_on, New York';
+COMMENT ON COLUMN public.annual_report_wording.accepted_at IS 'when the SEC accepted it; NULL where the header has no time (most before 2002): count it as the end of filed_on, New York';
 COMMENT ON COLUMN public.annual_report_wording.words IS 'words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures; 0 when blank is unread';
 COMMENT ON COLUMN public.annual_report_wording.exhibit_13 IS 'whether an Exhibit 13 (the annual report to shareholders) was attached and counted';
 COMMENT ON COLUMN public.annual_report_wording.year_before IS 'accession of the company''s report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none';

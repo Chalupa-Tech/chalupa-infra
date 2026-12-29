@@ -2440,7 +2440,7 @@
      "name": "fiscal_year_end",
      "type": "date",
      "nullable": true,
-     "comment": "end of the fiscal year reported, from the filing's header; the header's fiscal year end where its period is missing or is the filing's own day; NULL when it gives neither"
+     "comment": "end of the fiscal year reported, from the filing's header; the header's fiscal year end where its period is missing or within 14 days of the filing; NULL when it gives neither"
     },
     {
      "name": "filed_on",
@@ -2452,7 +2452,7 @@
      "name": "accepted_at",
      "type": "timestamp with time zone",
      "nullable": true,
-     "comment": "when the SEC accepted it; NULL where the header has no time (all before about 2001): count it as the end of filed_on, New York"
+     "comment": "when the SEC accepted it; NULL where the header has no time (most before 2002): count it as the end of filed_on, New York"
     },
     {
      "name": "words",

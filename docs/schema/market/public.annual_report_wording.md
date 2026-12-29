@@ -13,9 +13,9 @@ One row for each original 10-K or 10-K405 of 1996 to 2019 and each company it wa
 | accession | text |  | false |  |  | the filing's accession number, with its dashes |
 | company_name | text |  | false |  |  | the company's name in the SEC's index of that quarter, so its name at the time |
 | form | text |  | false |  |  | 10-K or 10-K405, originals only |
-| fiscal_year_end | date |  | true |  |  | end of the fiscal year reported, from the filing's header; the header's fiscal year end where its period is missing or is the filing's own day; NULL when it gives neither |
+| fiscal_year_end | date |  | true |  |  | end of the fiscal year reported, from the filing's header; the header's fiscal year end where its period is missing or within 14 days of the filing; NULL when it gives neither |
 | filed_on | date |  | false |  |  | the SEC's filing date |
-| accepted_at | timestamp with time zone |  | true |  |  | when the SEC accepted it; NULL where the header has no time (all before about 2001): count it as the end of filed_on, New York |
+| accepted_at | timestamp with time zone |  | true |  |  | when the SEC accepted it; NULL where the header has no time (most before 2002): count it as the end of filed_on, New York |
 | words | integer |  | false |  |  | words of two letters or more in the main document and Exhibit 13, without tables that are mostly figures; 0 when blank is unread |
 | exhibit_13 | boolean |  | false |  |  | whether an Exhibit 13 (the annual report to shareholders) was attached and counted |
 | year_before | text |  | true |  |  | accession of the company's report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none |
