@@ -27,7 +27,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 | Table | Used for | Rows |
 |---|---|---:|
-| [account_message_rejects](timescaledb/account_message_rejects.yaml) | Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them. | withheld |
+| [account_message_rejects](timescaledb/account_message_rejects.yaml) | Quarantine of SCHWAB_MARKET messages a go-market-store consumer cannot store as rows, kept byte for byte for replay after the stream drops them. | withheld |
 | [account_snapshots](timescaledb/account_snapshots.yaml) | One row per account message (every 15 minutes): headline account values of the live account, from migration 026 (market-data phase 20) also its three balance blocks as published, its flags and the margin-call and cash values, the full account number not kept. | withheld |
 | [candles](timescaledb/candles.yaml) | OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`). | ~1,682,432 |
 | [events](timescaledb/events.yaml) | Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises. | ~2,915,443 |

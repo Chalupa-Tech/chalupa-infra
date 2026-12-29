@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.position_snapshots
 name: position_snapshots
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: account-history
 description:
@@ -68,7 +68,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects", alert: "none" }
+    value: { signal: "marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects", alert: "NatsConsumerTerminatedMessage for a message the account consumer refuses (alert-rules.yaml); none on the table" }
   - property: alerts
     value:
       - "none on the table"

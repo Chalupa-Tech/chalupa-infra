@@ -525,6 +525,10 @@ func CheckReplay(cs []*Contract) []string {
 				}
 				continue
 			}
+			if k := c.Measure().Kind; k == "view" || k == "cagg" {
+				add("no writer replays into a %s: it says none", k)
+				continue
+			}
 			source := streams[r.stream]
 			if source == nil {
 				add("the reason does not start with `stream <NAME>` of a stream contract")

@@ -14,7 +14,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
 | [EDGAR](#nats-nats-nats-edgar) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | - | 1 | alerted |
 | [EDGAR_LIVE](#nats-nats-nats-edgar-live) | nats | derived | 7 | 0 | 50 KiB | ~0 B | 7 d | 0% | - | **none** | not alerted |
-| [EVENTS](#nats-nats-nats-events) | nats | buffer | 166,749 | 35,567 | 158 MiB | ~34 MiB | 7 d | 31% | - | 3 | alerted |
+| [EVENTS](#nats-nats-nats-events) | nats | buffer (except a payload the database skipped as same_received_at, which only the stream held, until it expired it) | 166,749 | 35,567 | 158 MiB | ~34 MiB | 7 d | 31% | - | 3 | alerted |
 | [EVENTS_HISTORY](#nats-nats-nats-events-history) | nats | buffer | 0 | 25,512 | 0 B | - | unlimited | 0% | - | 2 | alerted |
 | [FINRA](#nats-nats-nats-finra) | nats | buffer | 0 | 500,544 | 0 B | - | unlimited | 0% | - | 1 | alerted |
 | [KALSHI](#nats-nats-nats-kalshi) | nats | buffer | 0 | 23,418 | 0 B | - | unlimited | 0% | - | 1 | alerted |
@@ -29,10 +29,10 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 23,642 | 0 B | - | unlimited | 0% | - | 1 | alerted |
 | [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | - | 1 | alerted |
 | [QUOTES](#nats-nats-nats-quotes) | nats | buffer | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
-| [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 98,989 | 89,286 | 240 MiB | ~216 MiB | 2 d | 47% | not read | 6 | alerted |
+| [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 98,989 | 89,286 | 240 MiB | ~216 MiB | 2 d | 47% | not read | 7 | alerted |
 | [SCHWAB_TOKENS](#nats-nats-nats-schwab-tokens) | nats | buffer | 0 | 1 | 0 B | - | 0.25 d | - | - | 1 | **none** |
-| [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 2 | not alerted |
-| [account_snapshots](#timescaledb-market-public-account-snapshots) | timescaledb | irreplaceable | withheld | withheld | 3.7 MiB | withheld | unlimited | - | - | 2 | not alerted |
+| [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 2 | alerted |
+| [account_snapshots](#timescaledb-market-public-account-snapshots) | timescaledb | irreplaceable | withheld | withheld | 3.7 MiB | withheld | unlimited | - | - | 2 | alerted |
 | [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | not alerted |
 | [candle_source_variance](#timescaledb-market-public-candle-source-variance) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [candles](#timescaledb-market-public-candles) | timescaledb | mixed, by part | ~1,682,432 | 13,451 | 178 MiB | ~1.4 MiB | unlimited | - | - | 6 | not alerted |
@@ -40,7 +40,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [candles_1h](#timescaledb-market-public-candles-1h) | timescaledb | derived | - | - | 9.1 MiB | - | unlimited | - | - | 1 | **none** |
 | [candles_from_quotes](#timescaledb-market-public-candles-from-quotes) | timescaledb | derived | - | - | 109 MiB | - | unlimited | - | - | 1 | **none** |
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | mixed, by part | 33 | - | 88 KiB | - | unlimited | - | - | 2 | **none** |
-| [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,915,443 | 258,378 | 2.1 GiB | ~6.0 MiB | unlimited | - | - | 3 | not alerted |
+| [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,915,443 | 258,378 | 2.1 GiB | ~6.0 MiB | unlimited | - | - | 3 | alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
 | [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot) | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
@@ -73,7 +73,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 1 | **none** |
 | [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) | withheld | withheld | 24 KiB | withheld | unlimited | - | - | 1 | **none** |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~3,665,724 | 118,190 | 277 MiB | ~3.1 MiB | unlimited | - | - | 1 | not alerted |
-| [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | withheld | withheld | 32 KiB | withheld | unlimited | - | - | 2 | not alerted |
+| [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | withheld | withheld | 32 KiB | withheld | unlimited | - | - | 2 | alerted |
 | [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | withheld | withheld | 128 KiB | withheld | unlimited | - | - | 2 | not alerted |
 | [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from starting cash, the fills and the cash adjustments and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | 1,753,157 | 7,201 | 32 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
@@ -81,11 +81,11 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_fills](#timescaledb-market-public-paper-fills) | timescaledb | irreplaceable | ~107,474 | 1,193 | 70 MiB | ~801 KiB | unlimited | - | - | 5 | **none** |
 | [paper_order_events](#timescaledb-market-public-paper-order-events) | timescaledb | irreplaceable | ~1,124,331 | 5,034 | 571 MiB | ~2.6 MiB | unlimited | - | - | 2 | **none** |
 | [paper_order_terms](#timescaledb-market-public-paper-order-terms) | timescaledb | irreplaceable | 10,701 | 1,193 | 2.3 MiB | ~262 KiB | unlimited | - | - | 2 | alerted |
-| [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 1,920 | 306 MiB | ~1.1 MiB | unlimited | - | - | 2 | **none** |
+| [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | irreplaceable (paper_order_events holds no symbol, side, type, quantity or strategy; only filled rows can be built again, from paper_fills and their terms) | ~559,047 | 1,920 | 306 MiB | ~1.1 MiB | unlimited | - | - | 2 | **none** |
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | ~13,633,314 | 47,778 | 380 MiB | ~1.4 MiB | unlimited | - | - | 4 | **none** |
 | [pg_stat_statements](#timescaledb-market-public-pg-stat-statements) | timescaledb | operational | - | - | - | - | until reset | - | - | **none** | **none** |
 | [pg_stat_statements_info](#timescaledb-market-public-pg-stat-statements-info) | timescaledb | operational | - | - | - | - | until reset | - | - | **none** | **none** |
-| [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | withheld | withheld | 21 MiB | withheld | unlimited | - | - | 2 | not alerted |
+| [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | withheld | withheld | 21 MiB | withheld | unlimited | - | - | 2 | alerted |
 | [practice_ranking_lists](#timescaledb-market-public-practice-ranking-lists) | timescaledb | irreplaceable | 25 | - | 48 KiB | - | unlimited | - | - | 2 | not alerted |
 | [practice_ranking_models](#timescaledb-market-public-practice-ranking-models) | timescaledb | irreplaceable | 80 | - | 96 KiB | - | unlimited | - | - | 2 | not alerted |
 | [practice_ranking_runs](#timescaledb-market-public-practice-ranking-runs) | timescaledb | irreplaceable | 5 | - | 232 KiB | - | unlimited | - | - | 2 | not alerted |
@@ -95,7 +95,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 35,044 | - | 12 MiB | - | unlimited | - | - | 4 | alerted |
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
 | [price_superseded_days](#timescaledb-market-public-price-superseded-days) | timescaledb | derived | 1,079 | ~202 | 232 KiB | ~43 KiB | unlimited | - | - | 2 | not alerted |
-| [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | 1,163 | - | 352 KiB | - | unlimited | - | - | **none** | not alerted |
+| [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | 1,163 | - | 352 KiB | - | unlimited | - | - | **none** | alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~4,449,886 | 45,464 | 265 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 64 KiB | not read | unlimited | - | - | 4 | **none** |
 | [schwab_asset_types](#timescaledb-market-public-schwab-asset-types) | timescaledb | irreplaceable | 55,501 | - | 6.7 MiB | - | unlimited | - | - | 1 | alerted |
@@ -412,23 +412,17 @@ By its contract, nothing would show rows or messages lost; not checked against t
 By its contract, something would show the loss, but only to someone who looks; not checked against the alert rules.
 
 - [EDGAR_LIVE](#nats-nats-nats-edgar-live) (nats): the contract records its alerts as: none: the tables are the record
-- [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb): the contract records the signal as: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)
-- [account_snapshots](#timescaledb-market-public-account-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the contract records the signal as: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
 - [candles](#timescaledb-market-public-candles) (timescaledb): the contract records its alerts as: none on rows; CronJobFailed for a failed scheduled backfill run
-- [events](#timescaledb-market-public-events) (timescaledb): the contract records its alerts as: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only
 - [movers](#timescaledb-market-public-movers) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
 - [option_snapshots](#timescaledb-market-public-option-snapshots) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerTerminatedMessage for a message market-store-options terminates; NatsConsumerBacklog for a message redelivered for ever
-- [order_status_history](#timescaledb-market-public-order-status-history) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [orders](#timescaledb-market-public-orders) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerTerminatedMessage for a message market-store-account terminates, and NatsMarketStoreSkippedMessage for one the shared market-store consumer refuses or cannot read (it acknowledges it as skipped); NatsConsumerBacklog for a message redelivered for ever
-- [position_snapshots](#timescaledb-market-public-position-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [practice_ranking_lists](#timescaledb-market-public-practice-ranking-lists) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
 - [practice_ranking_models](#timescaledb-market-public-practice-ranking-models) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
 - [practice_ranking_runs](#timescaledb-market-public-practice-ranking-runs) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
 - [practice_ranking_scores](#timescaledb-market-public-practice-ranking-scores) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
 - [price_fetch_fingerprints](#timescaledb-market-public-price-fetch-fingerprints) (timescaledb): the contract records the signal as: a complete full or append fetch with rows and no row in price_fetch_fingerprints a day after it completed, and the job's failures in timescaledb_information.job_stats; nothing watches either until the weekly rig verify-prices (data-estate phase 3zn)
 - [price_superseded_days](#timescaledb-market-public-price-superseded-days) (timescaledb): the contract records the signal as: a complete full or append fetch with rows and no row in price_fetch_fingerprints a day after it completed, and the job's failures in timescaledb_information.job_stats; nothing watches either until the weekly rig verify-prices (data-estate phase 3zn)
-- [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) (timescaledb): the contract records the signal as: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total
 - [quotes](#timescaledb-market-public-quotes) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
 - [securities](#timescaledb-market-public-securities) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
 - [security_id_runs](#timescaledb-market-public-security-id-runs) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
@@ -610,7 +604,7 @@ Limitations: The oldest filings go after seven days or past 128 MiB, whichever c
 <a id="nats-nats-nats-events"></a>`nats.nats.nats.events` · `data-contracts/nats/events.yaml` · active
 
 News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
-One durable consumer, market-store-events, writes the events table. go-event-feed reads only the stream's creation time and last sequence, at start and shutdown. Nothing else reads the stream.
+Durable market-store-events writes the events table, and durable headline-tagger reads the headlines. go-event-feed reads only the stream's creation time and last sequence, at start and shutdown. No other durable reads the stream.
 Limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12-11 16:29 UTC, market-data phase 35; go-platform v0.6.0 EventsMaxBytes); under the earlier 128 MiB cap the stream held about 5 of its 7 days at about 25 MB a day. At that rate 512 MiB is about 20 days, so the 7-day age limit binds first, but news_wide (v0.6.0) adds headline volume, measured in market-data phase 35's live check; a store outage longer than 7 days, or longer than what the cap holds if that is less, loses events. Never deploy a go-event-feed earlier than v0.6.0, which would declare the stream back to 128 MiB and evict everything above it. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -618,7 +612,7 @@ Limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12
 | | |
 |---|---|
 | Objects | events.finnhub.headline, events.finnhub.earnings_scheduled, events.finnhub.earnings_reported, events.finnhub.recommendation_trend, events.finnhub.insider_trade, events.kalshi.market_price, events.kalshi.series_terms, events.kalshi.market_terms, events.sec.filing, events.sec_history.filing |
-| Replaceability | buffer |
+| Replaceability | buffer (except a payload the database skipped as same_received_at, which only the stream held, until it expired it) |
 | Replay from NATS | window 7d (stream EVENTS, while it holds them) |
 | Producer | go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129) |
 | Transport | stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates); durable headline-tagger (filter events.finnhub.headline, DeliverAll, explicit ack, no pending-ack limit; go-event-feed internal/headline/tagger.go) |
@@ -1411,7 +1405,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/universe_quotes.go) befor
 <a id="nats-nats-nats-schwab-market"></a>`nats.nats.nats.schwab_market` · `data-contracts/nats/schwab_market.yaml` · active
 
 Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
-Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
+Four durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
 Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did not send is null, never 0. Contract b and a in market.options were null from 2026-11-27 to 2026-12-15 (fixed in go-schwab-feed 0.20.1). Carries personal financial data on market.account, market.orders and market.transactions. Positions travel in market.account. go-schwab-feed 0.17.0 removed the market.positions publisher.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -1423,7 +1417,7 @@ Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did
 | Replay from NATS | window 48h (stream SCHWAB_MARKET, while it holds them) |
 | Producer | go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35) |
 | Transport | stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release) |
-| Readers | go-market-store durable market-store (internal/consumer/consumer.go:63); go-market-store durable market-store-options (internal/consumer/options.go:66); go-market-store durable market-store-account (internal/consumer/account.go:73); go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5); go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813); go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97) |
+| Readers | go-market-store durable market-store (internal/consumer/consumer.go:63); go-market-store durable market-store-options (internal/consumer/options.go:66); go-market-store durable market-store-account (internal/consumer/account.go:73); go-market-store durable market-store-instruments (internal/consumer/instruments.go); go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5); go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813); go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97) |
 | Clock | event: envelope timestamp, go-schwab-feed's time.Now().UTC() when the message is built (internal/feed/publisher.go:87); options use the chain's fetchedAt (internal/feed/scheduler.go:276); no Schwab source time in the envelope, receipt: none stamped by us; the NATS server stores its own message time, which the market-store-account consumer records as the stream time of a rejected message (go-market-store internal/consumer/account.go:101); no other consumer reads it |
 | Policy | retention: (declared: max_age 48h, max_bytes 536870912, limits retention (go-platform streams/streams.go:44-76, MarketConfig), live: 48h, 536870912 bytes, discard old, R3), compression: none |
 | Aging | tier: hot, until: 48h or 512 MiB, whichever comes first; tier: deleted, after: 48h or 512 MiB |
@@ -1531,7 +1525,7 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 
 <a id="timescaledb-market-public-account-message-rejects"></a>`timescaledb.market.public.account_message_rejects` · `data-contracts/timescaledb/account_message_rejects.yaml` · active
 
-Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them.
+Quarantine of SCHWAB_MARKET messages a go-market-store consumer cannot store as rows, kept byte for byte for replay after the stream drops them.
 Expected to stay empty; read by hand when a rejection counter moves.
 Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected. An empty table does not show that no account message was refused: a quarantine write that fails makes the consumer negatively acknowledge the message and leaves this table empty too (go-market-store internal/consumer/account.go:195-199), and a retry that then succeeds leaves no trace here; the consumer's logs and handler errors show it, and NatsConsumerBacklog only if the retries stall for 30 minutes (market-data phase 23).
 
@@ -1542,7 +1536,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Objects | account_message_rejects (`public.account_message_rejects`) |
 | Replaceability | irreplaceable |
 | Replay from NATS | window 48h (stream SCHWAB_MARKET; a reject comes back only if the writer refuses the message again) |
-| Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178) |
+| Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178), and the refusals of internal/consumer/consumer.go:154, options.go:119 and instruments.go:194 |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; some messages other consumers refuse are kept here too (not an option chain with no usable contracts, nor a rejected fundamental): durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed |
 | Readers | none in code; read by hand (migration 009 comment says expected to stay empty); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: stream_time, receipt: received_at |
@@ -1550,8 +1544,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Aging | tier: hot, until: never; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: primary key (stream_time, stream_seq), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go), alert: none |
-| Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
+| Loss signal | signal: the table itself; marketstore_account_messages_skipped_total{reason} counts the account consumer's quarantines only (go-market-store internal/consumer/account.go), alert: NatsConsumerTerminatedMessage for a message the account, options or instruments consumer keeps here; NatsMarketStoreSkippedMessage for one the market-store consumer keeps (alert-rules.yaml) |
+| Alerts | none on the table; a refused message: NatsConsumerTerminatedMessage or NatsMarketStoreSkippedMessage, by consumer (alert-rules.yaml); transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
 | Retention | unlimited |
 
@@ -1592,7 +1586,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Aging | tier: hot, until: never; tier: deleted, after: never |
 | Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): every market.account message the stream held has its row, and each gap in the rows written from the stream falls where schwab_feed_errors_total{type=positions} rises: the poll failed at Schwab and nothing was published; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within what was published in the two minutes around each end (a loss of up to twice that can go unseen, since messages published after the counter's last scrape before the end are in the slack and not in the day; not read on a day the feed rolled out, when its pods' series start and end inside the day), and counts rows written twice under one identity, claimed true, timeliness: one row per message; no alert, uniqueness: primary key (source, time), validity: NOT NULL columns only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
+| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: NatsConsumerTerminatedMessage for a message the account consumer refuses (alert-rules.yaml); none on the table |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
 | Retention | unlimited |
@@ -1718,7 +1712,7 @@ Limitations: Two series for the same instant can coexist under different `source
 | Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): the 1,727 market.history messages held (1,186,954 distinct bars: 5m and 30m from 2026-03-30, 1d from 1985) are all in the table with equal open, high, low, close and volume; over the same ranges the table holds 35,415 bars more, bars Schwab no longer serves (5m extended-hours bars before 2026-05-26, off-hours 30m bars of thinly traded symbols) and the 54 daily copies under uniqueness; the quote rows equal candles_from_quotes, candles_1h and candles_1d (see those contracts); candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only), timeliness: unknown, uniqueness: unique index idx_candles_unique on (time, symbol, frequency, source); 54 source ddowell-individual daily rows, 28 symbols on 2026-11-16 and 26 on 2026-12-02, are a second bar for the date stamped 05:00 UTC beside the 06:00 one, with equal open, high, low and close and volume up to 2.5% lower: the midnight copy go-schwab-feed v0.20.2 drops from new fetches (market-data phase 28f); they stay stored, validity: NOT NULL on time symbol frequency only; Schwab daily bars are split-adjusted in price and volume (no step across NVDA 2024-06-10, AMZN 2022-06-06 or GOOG 2022-07-18; split dates not sourced here); candle_source_variance views compare quote and Schwab bars (dashboard panel only) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml) |
 | Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed scheduled backfill run |
-| Alerts | CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
+| Alerts | a message market-store refuses or cannot read: NatsMarketStoreSkippedMessage (alert-rules.yaml); CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1926,7 +1920,7 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): every one of the 558,161 EVENTS messages held, matched one by one on its key, content hash and receive time, is stored or unchanged against the row it matches, except 24 same_received_at (earnings:MSGK:2027Q2), and every finnhub, kalshi and sec row received in that window (66,798), and each of the 286,000 sec_history rows of the 2026-12-13 07:42 to 19:34 load through EVENTS, has its message with the same key, receive time and hash (the other sec_history rows came through EVENTS_HISTORY and are reconciled by market-data phase 41b, not here); skipped messages are counted by reason, marketstore_event_messages_skipped_total (go-market-store internal/metrics/metrics.go:116), which undercounts across restarts (12 against 24 over 7 days); insider lines lost before go-event-feed v0.3.2 were replayed on 2026-12-05 (market-data phase 21, session 339); the 1,041,328 sec_history rows of the 2026-12-13 load were reconciled by market-data phase 41b; settled Kalshi company markets (source kalshi_history, market-data phase 44), read 2026-12-28: 18,383 markets, each with its market_settled and market_loaded, every one the load recorded, settled from 2023-10-04 to 2026-12-26 by settlement_ts, where Kalshi gives one (8,275 of earnings-call series, 60 of EPS series), with 19,467 messages of trades and 31,509 of candles; one market of Kalshi's list is missing, GPT%-23DEC31, whose ticker the loader does not take; for 77 markets Kalshi's own trades or candles do not add up to its volume, by at most 5%, and their market_loaded says so; nothing settled since is held until the load is run again, timeliness: EventFeedPollerStale per poller, uniqueness: primary key (event_id, received_at); the store takes an advisory lock per (source, source_event_id) and skips a message whose content hash equals the head's (internal/store/events.go:48-80); no unique constraint on the key, validity: the consumer skips undecodable, wrong-version, missing-field and bad-hash messages and counts them; payload is unchecked jsonb |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go), alert: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only |
+| Loss signal | signal: marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go), alert: NatsConsumerTerminatedMessage for decode, version, missing_field, bad_hash and rejected; none for stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only |
 | Alerts | EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415); EventFeedPollerStale, producer (alert-rules.yaml:398); transport only, durable market-store-events: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | licensed market data |
 | Retention | unlimited |
@@ -2546,7 +2540,7 @@ Limitations: The match is by name or ticker only (chalupa-brain news-signals bri
 | Clock | event: received_at, as in events, receipt: tagged_at, the database time of the insert |
 | Policy | retention: (declared: none (migrations/023_headline_tags.sql), live: none), compression: none |
 | Aging | tier: hot, until: never aged; tier: deleted, after: never |
-| Quality | completeness: one row per headline message the tagger read, timeliness: HeadlineTaggerLagging, uniqueness: primary key (source, source_event_id, symbol, received_at, content_hash, method_version); ON CONFLICT DO NOTHING, validity: check constraints on subject_class, event_type and method_version |
+| Quality | completeness: one row per taggable headline with a symbol; general news and messages with a bad field or hash get none, timeliness: HeadlineTaggerLagging, uniqueness: primary key (source, source_event_id, symbol, received_at, content_hash, method_version); ON CONFLICT DO NOTHING, validity: check constraints on subject_class, event_type and method_version |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: headline_tagger_write_errors_total and headline_tagger_skipped_total{reason}, alert: HeadlineTaggerLagging for a stall; none for a skipped message |
 | Alerts | HeadlineTaggerLagging; NatsConsumerNotPulling and NatsConsumerBacklog on durable headline-tagger (alert-rules.yaml) |
@@ -3243,7 +3237,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Aging | tier: hot, until: never; tier: deleted, after: never |
 | Quality | completeness: checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain, timeliness: unknown, uniqueness: primary key (source, order_id, observed_at), validity: NOT NULL columns only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
+| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: NatsConsumerTerminatedMessage for a message the account consumer refuses (alert-rules.yaml); none on the table |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
 | Retention | unlimited |
@@ -3283,7 +3277,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Clock | event: time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time, receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain, timeliness: none, uniqueness: unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150), validity: none |
+| Quality | completeness: checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain, timeliness: none, uniqueness: unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time, and fills quantity and price where none is stored (internal/store/store.go), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerTerminatedMessage for a message market-store-account terminates, and NatsMarketStoreSkippedMessage for one the shared market-store consumer refuses or cannot read (it acknowledges it as skipped); NatsConsumerBacklog for a message redelivered for ever |
 | Alerts | none on the table; transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
@@ -3571,7 +3565,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | | |
 |---|---|
 | Objects | paper_orders (`public.paper_orders`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (paper_order_events holds no symbol, side, type, quantity or strategy; only filled rows can be built again, from paper_fills and their terms) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | go-paper-trader, Store.UpsertOrderProjection and AppendOrderEventAndProjection (go-schwab-accounts-and-trading internal/store/store.go:798, :856) |
 | Transport | direct, pgx upsert |
@@ -3743,7 +3737,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): every position in the market.account messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC has its row, timeliness: with account_snapshots, uniqueness: unique index (source, time, item) position_snapshots_key, validity: NOT NULL columns only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
+| Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: NatsConsumerTerminatedMessage for a message the account consumer refuses (alert-rules.yaml); none on the table |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
 | Retention | unlimited |
@@ -4089,7 +4083,7 @@ Limitations: A symbol has several complete full fetches once Schwab re-adjusts i
 <a id="timescaledb-market-public-price-superseded-days"></a>`timescaledb.market.public.price_superseded_days` · `data-contracts/timescaledb/price_superseded_days.yaml` · active
 
 For each replaced price fetch, the days it holds that the full fetch that replaced it does not.
-Look up by older_fetch_id and newer_fetch_id. A newer full fetch that has a fingerprint has all its rows here; without one, compare the two fetches in price_daily.
+Look up by older_fetch_id and newer_fetch_id. A newer full fetch that has a fingerprint has all its rows here; without one, compare the two fetches in price_daily. The job only picks fetches with no fingerprint, so rows lost here on their own are not computed again until the newer fetch's fingerprint is removed too (migration 049).
 Limitations: Days the exchange was closed are included: the reader decides which matter. Only a fetch and the symbol's next full fetch with rows are compared.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -4148,7 +4142,7 @@ Limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Va
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: the feed publishes each symbol's block on change and at least once a New York day, so after a lost message the current block is recorded again within a day; the lost observation stays a gap, timeliness: none; marketstore_fundamental_messages_total{outcome=new} rises at least once a day per symbol, uniqueness: primary key (source, symbol, observed_at); a redelivery inserts nothing, validity: an undecodable message is counted in marketstore_events_failed_total{type=fundamental}; a value the database refuses is counted marketstore_fundamental_messages_total{outcome=rejected} and acked |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total, alert: none |
+| Loss signal | signal: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total, alert: NatsMarketStoreSkippedMessage for a message the consumer refuses (alert-rules.yaml); none on the table |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -4281,7 +4275,7 @@ Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's 
 | Quality | completeness: every symbol of the snapshot's exchange files Schwab answers for, each evening, except the requests answered for under half their symbols (20 or more), which publish nothing; a failed or short request, or more than a quarter of the answered requests' symbols without a type, fails the Job after the rest, and the store reads a symbol's last row of the 7 days before or decides as for no answer; ETFs and test issues are not asked, and a symbol answered without a main type has no row, timeliness: none; the CronJob runs daily; its failure fires CronJobFailed, and two nights without a message AssetTypesStale, uniqueness: primary key (symbol, observed_at); a redelivery inserts nothing, and every other observation is a row, a type equal to the last one included, validity: an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_asset_type_rows_written_total; marketstore_last_event_timestamp of type asset_types; a failed scheduled go-schwab-feed-asset-types run, alert: CronJobFailed; AssetTypesStale after two nights without a message |
-| Alerts | AssetTypesStale: no message handled for 50 hours, or none at all, which a run Kubernetes skipped also causes (alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml) |
+| Alerts | a message market-store refuses or cannot read: NatsMarketStoreSkippedMessage (alert-rules.yaml); AssetTypesStale: no message handled for 50 hours, or none at all, which a run Kubernetes skipped also causes (alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -5138,7 +5132,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Clock | event: time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173), receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain, timeliness: none, uniqueness: unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206), validity: none |
+| Quality | completeness: checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain, timeliness: none, uniqueness: unique index (transaction_id, time), upsert updates amount, net_amount and description, and fills settle_date where none is stored (internal/store/store.go), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
