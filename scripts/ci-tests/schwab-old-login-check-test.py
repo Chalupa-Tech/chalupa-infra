@@ -272,7 +272,8 @@ class OldLoginCheck(unittest.TestCase):
 
     def test_previous_says_that_the_old_login_still_works(self):
         code, text = self.after_login()
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
+        self.assertTrue(text.rstrip().endswith("VERDICT: NOT CLEAR: count the old login as alive"))
         self.assertEqual(text.count("version 6 accepted (200)"), 3)
         self.assertEqual(text.count("current login accepted (200)"), 3)
         self.assertIn("RESULT: version 6 is STILL ALIVE", text)
@@ -281,27 +282,30 @@ class OldLoginCheck(unittest.TestCase):
         code, text = self.after_login(old_dies=0)
         self.assertEqual(code, 0)
         self.assertEqual(text.count("version 6 REFUSED (400 invalid_grant)"), 3)
-        self.assertIn("RESULT: version 6 is DEAD", text)
+        self.assertIn("VERDICT: ALL DEAD: each of the 1 earlier logins", text.splitlines()[-1])
+        self.assertIn("RESULT: version 6 is dead", text)
 
     def test_previous_finds_a_stolen_login_that_outlives_two_new_ones(self):
         code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.LATER),
                                        7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
-        self.assertEqual(code, 0)
-        self.assertIn("RESULT: version 6 is DEAD", text)
+        self.assertEqual(code, 1)
+        self.assertNotIn("ALL DEAD", text)
+        self.assertIn("RESULT: version 6 is dead", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
     def test_previous_finds_a_living_login_below_one_that_ran_out(self):
         _, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.GONE),
                                     7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
-        self.assertIn("RESULT: version 6 is DEAD (it ran out by itself)", text)
+        self.assertIn("RESULT: version 6 is dead (it ran out by itself)", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
     def test_previous_says_when_the_new_login_is_the_old_one(self):
         code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("NEW-REFRESH", self.LATER),
                                        7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
         self.assertEqual(code, 1)
-        self.assertIn("RESULT: version 5 is DEAD", text)
+        self.assertIn("RESULT: version 5 is dead", text)
         self.assertIn("RESULT: version 6 is THE SAME LOGIN as the current one", text)
+        self.assertNotIn("ALL DEAD", text)
 
     def test_previous_reads_back_eight_days_and_no_further(self):
         world = World(login_at=0, old_dies=0, versions={
@@ -309,14 +313,14 @@ class OldLoginCheck(unittest.TestCase):
             7: ("NEW-REFRESH", self.LATER)})
         code, text = run(world, "previous")
         self.assertEqual(code, 0)
-        self.assertIn("RESULT: version 6 is DEAD", text)
+        self.assertIn("RESULT: version 6 is dead", text)
         self.assertFalse([url for _, url in world.calls if url.endswith("?version=4")])
 
     def test_previous_with_no_earlier_version_says_so(self):
         for versions in ({1: ("NEW-REFRESH", self.LATER)}, {6: self.LONG_AGO, 7: ("NEW-REFRESH", self.LATER)}):
             code, text = self.after_login(versions)
             self.assertEqual(code, 1)
-            self.assertIn("RESULT: NOTHING TRIED", text)
+            self.assertIn("RESULT: no other login from the last 8 days was tried", text)
 
     def test_previous_never_passes_over_a_version_it_cannot_read(self):
         gone = {5: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
@@ -324,13 +328,20 @@ class OldLoginCheck(unittest.TestCase):
         for versions, unreadable in ((gone, ()), (kept, (6,))):
             code, text = self.after_login(versions, unreadable=unreadable, old_dies=0)
             self.assertEqual(code, 1)
-            self.assertIn("RESULT: NOT COMPLETE: OpenBao gave no login for version 6", text)
-            self.assertNotIn("DEAD", text)
+            self.assertIn("RESULT: OpenBao gave no login for version 6", text)
+            self.assertIn("VERDICT: NOT CLEAR", text)
+
+    def test_previous_wants_every_version_read_before_all_dead(self):
+        code, text = self.after_login({5: ("FIRST-REFRESH", self.LATER), 6: ("OLD-REFRESH", self.LATER),
+                                       7: ("NEW-REFRESH", self.LATER)}, old_dies=0, unreadable=(5,))
+        self.assertEqual(code, 1)
+        self.assertIn("RESULT: version 6 is dead", text)
+        self.assertNotIn("ALL DEAD", text)
 
     def test_previous_calls_nothing_dead_while_schwab_is_unclear(self):
         code, text = self.after_login(old_dies=0, new_no_verdict=(2,))
         self.assertEqual(code, 1)
-        self.assertIn("RESULT: version 6 has NO VERDICT", text)
+        self.assertIn("RESULT: version 6 has no answer", text)
 
     def test_previous_says_when_each_login_was_stored(self):
         _, text = self.after_login({5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
@@ -341,7 +352,7 @@ class OldLoginCheck(unittest.TestCase):
     def test_previous_goes_by_the_first_copy_of_a_login_stored_twice(self):
         _, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.GONE), 6: ("OLD-REFRESH", self.LATER),
                                     7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
-        self.assertIn("RESULT: version 5 is DEAD (it ran out by itself)", text)
+        self.assertIn("RESULT: version 5 is dead (it ran out by itself)", text)
         self.assertNotIn("version 6", text)
 
     def test_previous_stops_at_once_when_the_new_login_is_refused(self):
@@ -349,7 +360,7 @@ class OldLoginCheck(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(text.count("current login REFUSED"), 1)
         self.assertIn("STOP: THE NEW LOGIN IS REFUSED", text)
-        self.assertNotIn("RESULT", text)
+        self.assertNotIn("VERDICT", text)
 
 
 if __name__ == "__main__":

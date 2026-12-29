@@ -20,9 +20,9 @@
 # MODE previous: for after a login. OpenBao keeps earlier versions of a secret:
 # try every login stored in the last 8 days three times, a minute apart, beside
 # the current one. Schwab ends a login after 7 days, so an older one is dead. It
-# cannot say when a login ended, only whether it has. The lines that start with
-# RESULT are the answer; it says when each login was made, so that you can tell
-# which is which.
+# cannot say when a login ended, only whether it has. The last line is the
+# answer, "VERDICT: ALL DEAD" or "VERDICT: NOT CLEAR"; without it the check did not
+# finish. The RESULT lines above it say why, one login at a time.
 # Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
@@ -261,23 +261,24 @@ spec:
                       if verdict != ACCEPTED:  # then a refusal may be Schwab's trouble
                           for seen in tries.values():
                               seen[-1] = ACCEPTED if seen[-1] == ACCEPTED else UNKNOWN
-                  sure = bool(earlier) and not missed
                   for number, seen in tries.items():
                       if ACCEPTED in seen:
                           say(f"RESULT: version {number} is STILL ALIVE")
                       elif set(seen) == {REFUSED}:
-                          say(f"RESULT: version {number} is DEAD" + (" (it ran out by itself)" if number in ran_out else ""))
+                          say(f"RESULT: version {number} is dead" + (" (it ran out by itself)" if number in ran_out else ""))
                       else:
-                          say(f"RESULT: version {number} has NO VERDICT: run this again")
-                          sure = False
+                          say(f"RESULT: version {number} has no answer")
                   if same:
                       say(f"RESULT: version {same} is THE SAME LOGIN as the current one: no new login has replaced it")
-                      sure = False
                   if missed:
-                      say(f"RESULT: NOT COMPLETE: OpenBao gave no login for version {missed}, so none from then or before was tried")
-                  elif not earlier:
-                      say(f"RESULT: NOTHING TRIED: OpenBao stored no other login in the last {LOGIN_DAYS} days")
-                  return 0 if sure else 1
+                      say(f"RESULT: OpenBao gave no login for version {missed}, so none from then or before was tried")
+                  if not earlier:
+                      say(f"RESULT: no other login from the last {LOGIN_DAYS} days was tried")
+                  if tries and not same and not missed and all(set(seen) == {REFUSED} for seen in tries.values()):
+                      say(f"VERDICT: ALL DEAD: each of the {len(tries)} earlier logins was refused 3 times out of 3")
+                      return 0
+                  say("VERDICT: NOT CLEAR: count the old login as alive")
+                  return 1
 
 
               def main():
