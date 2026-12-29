@@ -406,6 +406,7 @@ func build(root string) (*state, error) {
 	ids := map[string]string{}
 	covered := map[string]bool{}
 	streams := map[string]bool{}
+	s.problems = append(s.problems, contract.CheckReplay(cs)...)
 	for _, c := range cs {
 		r, _ := filepath.Rel(root, c.Path)
 		for _, p := range contract.Validate(c) {

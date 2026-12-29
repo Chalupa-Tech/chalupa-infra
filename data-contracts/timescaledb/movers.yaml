@@ -36,7 +36,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # the Schwab movers call takes an index and no date (go-schwab-feed internal/schwab/client.go:701)
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; no unique key, so a row still in the table is written a second time)"
+    value: "window 48h (stream SCHWAB_MARKET; no unique key: a row still there is written a second time)"
   - property: producer
     value: go-market-store, Store.InsertMovers (internal/store/store.go:221) from Consumer.handleMovers (internal/consumer/consumer.go); polled by go-schwab-feed pollMovers every 30 minutes in market hours (internal/feed/scheduler.go)
   - property: transport

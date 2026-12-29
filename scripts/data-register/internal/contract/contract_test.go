@@ -72,7 +72,6 @@ func TestValidateCatches(t *testing.T) {
 		"replay without why":  {"'window 48h (stream X)'", "none", "replay"},
 		"replay no window":    {"'window 48h (stream X)'", "'window (stream X)'", "replay"},
 		"replay on a volume":  {"kind: hypertable, target: public.t, timeColumn: time", "kind: pvc, target: ns/v", "only for a table"},
-		"replay, direct":      {"value: NATS stream X }", "value: direct }", "transport is direct"},
 		"flat loss signal":    {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
 		"unknown kind":        {"kind: hypertable,", "kind: lake,", "measure kind"},
 		"target not schema":   {"target: public.t,", "target: public.u,", "not a schema physicalName"},
@@ -209,25 +208,39 @@ func TestOneRetentionAndKnownLabels(t *testing.T) {
 	}
 }
 
-func TestStreamReplayAgainstClaims(t *testing.T) {
-	stream := func(claims string) []string {
-		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
-		c, err := Load(write(t, body+"  - { property: claims, value: ["+claims+"] }\n"))
+func TestCheckReplay(t *testing.T) {
+	load := func(body string) *Contract {
+		c, err := Load(write(t, body))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return validateReplay(c)
+		return c
 	}
-	for claims, want := range map[string]string{
-		"{ measure: stream.config.maxAge, equals: 48h }": "",
-		"{ measure: stream.config.maxAge, equals: 2d }":  "",
-		"{ measure: stream.config.maxAge, equals: 7d }":  "not the claimed",
-		"": "not the claimed",
-		"{ measure: stream.config.retention, equals: workqueue }": "work-queue",
+	const age, limits = "{ measure: stream.config.maxAge, equals: 48h }", "{ measure: stream.config.retention, equals: limits }"
+	const queue = "{ measure: stream.config.retention, equals: workqueue }"
+	stream := func(claims ...string) *Contract {
+		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
+		return load(body + "  - { property: claims, value: [" + strings.Join(claims, ", ") + "] }\n")
+	}
+	table := load(good)
+	ok := stream(age, limits)
+	for name, tc := range map[string]struct {
+		cs   []*Contract
+		want string
+	}{
+		"offered":            {[]*Contract{ok, table}, ""},
+		"other spelling":     {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 2 days }", limits)}, ""},
+		"other age":          {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 7d }", limits)}, "not the one claimed"},
+		"no age":             {[]*Contract{stream(limits)}, "not the one claimed"},
+		"work queue":         {[]*Contract{stream(age, queue)}, "not workqueue"},
+		"two retentions":     {[]*Contract{stream(age, limits, queue)}, "needs one claim"},
+		"no such stream":     {[]*Contract{table}, "of a stream contract"},
+		"table not fed by X": {[]*Contract{ok, load(strings.Replace(good, "NATS stream X }", "direct }", 1))}, "does not name"},
+		"stream offers none": {[]*Contract{load(strings.Replace(strings.Replace(good, "'window 48h (stream X)'", "'none (queue)'", 1), "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)), table}, "does not offer"},
 	} {
-		got := strings.Join(stream(claims), "; ")
-		if (want == "") != (got == "") || !strings.Contains(got, want) {
-			t.Errorf("claims %q: got %q, want %q", claims, got, want)
+		got := strings.Join(CheckReplay(tc.cs), "; ")
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}
 }

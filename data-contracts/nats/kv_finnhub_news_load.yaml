@@ -47,7 +47,7 @@ customProperties:
   - property: replaceability
     value: derived # losing it only makes a load ask again; the store drops the rows it holds unchanged
   - property: replay
-    value: "none (a key-value bucket is its own state in NATS: nothing sends a lost key again from NATS)"
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
   - property: producer
     value: "go-event-feed headlines-history, NewsLoadState (internal/publisher/history.go)"
   - property: transport

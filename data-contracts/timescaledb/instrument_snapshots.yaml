@@ -83,7 +83,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current values only, no history of them
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row)"
+    value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
     value: go-market-store, Store.AppendInstrument (internal/store/instruments.go) from the market-store-instruments consumer (internal/consumer/instruments.go); originates in go-schwab-feed's `feed instruments` (internal/feed/instruments.go)
   - property: transport

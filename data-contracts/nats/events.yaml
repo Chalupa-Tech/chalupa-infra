@@ -62,7 +62,7 @@ customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
   - property: replay
-    value: "window 7d (the stream's age limit, with a 512 MiB cap; a new consumer can read what is held; a purged or lost stream gets nothing back)"
+    value: "window 7d (stream EVENTS, while it holds them)"
   - property: producer
     value: go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129)
   - property: transport

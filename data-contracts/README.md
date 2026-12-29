@@ -59,11 +59,22 @@ This repository is public, so of a table whose `sensitivity` is `personal financ
 
 `replay` means reading again what a stream still holds, through the writer as it is; a producer publishing again is not a replay.
 A stream that is itself purged or lost gets nothing back from NATS, whatever its window.
-`check` refuses a window on a work-queue stream or on a dataset whose `transport` is `direct`, and a stream's window that differs from its claimed `stream.config.maxAge`.
 A work-queue stream deletes a message once it is acknowledged, so it and every table fed only by it say `none`.
 A view or a table computed inside the database says `none` and names what it follows.
-A replayed row can differ from the lost one in an id or a receipt time the database or the consumer stamps, or in what a consumer computes with newer code or names.
-A message can carry older rows than itself (a poll of the last 30 days), so rows can reach back past the window.
+
+**A window is not a restore.**
+It says how long the messages can be read again, not that the table comes back as it was.
+Replay into an empty staging copy and reconcile from it; do not replay into a live table.
+A replayed write can:
+
+- put an older value over a newer one (the upserts keep no message order, and a delayed retry can land last);
+- write a second row where there is no unique key;
+- store as new, or as a revision, what the original writer skipped as unchanged, when the earlier row is gone;
+- carry the replay's `received_at`, so a read with a receipt cutoff does not see it, while a read by observation time does;
+- be computed by newer code or names than the lost row was.
+
+A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
+`check` refuses a window unless its reason starts with `stream <NAME>`, the dataset's `transport` names that stream, and the stream's own contract has the same window; a stream contract's window must equal its one claimed `stream.config.maxAge`.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

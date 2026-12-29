@@ -37,7 +37,7 @@ customProperties:
   - property: replaceability
     value: refetchable-until 30 days after the trade # the feed's poll window (go-schwab-feed internal/schwab/client.go:625); what Schwab itself serves further back was not checked
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; upserted on the id and time, so a row still in the table is not doubled; each poll asks for the last 30 days, so rows reach back further than 48 hours; an older message writes over newer values until the later ones are replayed too, so replay to the end of the stream)"
+    value: "window 48h (stream SCHWAB_MARKET; a poll carries older entries too)"
   - property: producer
     value: go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410)
   - property: transport

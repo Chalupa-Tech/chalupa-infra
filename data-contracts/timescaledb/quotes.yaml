@@ -54,7 +54,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves no quote history
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; no unique key, so a row still in the table is written a second time)"
+    value: "window 48h (stream SCHWAB_MARKET; no unique key: a row still there is written a second time)"
   - property: producer
     value: go-market-store, Store.InsertQuote (internal/store/store.go)
   - property: transport

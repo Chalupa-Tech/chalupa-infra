@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
@@ -32,7 +31,9 @@ var needsReplay = map[string]bool{
 }
 
 // replayForm: `none`, `full` or `window <N>h|d`, then the reason in brackets.
-var replayForm = regexp.MustCompile(`^(none|full|window [1-9][0-9]*[hd]) \(.*\S.*\)$`)
+var replayForm = regexp.MustCompile(`^(none|full|window [1-9][0-9]*[hd]) \((.*\S.*)\)$`)
+
+var replaySource = regexp.MustCompile(`^stream ([A-Za-z0-9_-]+)\b`)
 
 // MeasureKinds the collector knows how to read.
 var MeasureKinds = map[string]bool{
@@ -336,7 +337,6 @@ func Validate(c *Contract) []string {
 			add("lossSignal must be { signal: ..., alert: ... }")
 		}
 	}
-	probs = append(probs, validateReplay(c)...)
 	probs = append(probs, validatePolicy(c)...)
 	probs = append(probs, validateClaims(c)...)
 	if v, ok := c.Label("measure"); ok {
@@ -385,11 +385,8 @@ func Validate(c *Contract) []string {
 	return probs
 }
 
-// validateReplay refuses a replay window or full that the contract itself
-// contradicts: written straight to the store, on a work-queue stream, or a
-// stream window other than the max age the contract claims (which check
-// compares with the cluster).
-func validateReplay(c *Contract) []string {
+// replayValues are the label's values: one, or one per part.
+func replayValues(c *Contract) []string {
 	v, ok := c.Label("replay")
 	if !ok {
 		return nil
@@ -401,54 +398,96 @@ func validateReplay(c *Contract) []string {
 			vals = append(vals, x)
 		}
 	}
-	claim := func(measure string) string {
-		claims, _ := c.Label("claims")
-		list, _ := claims.([]any)
-		for _, e := range list {
-			if m, _ := e.(map[string]any); m["measure"] == measure {
-				return fmt.Sprint(m["equals"])
-			}
-		}
-		return ""
+	out := make([]string, len(vals))
+	for i, x := range vals {
+		out[i] = Text(x)
 	}
-	transport, _ := c.Label("transport")
-	t, _ := transport.(string)
-	stream := c.Measure().Kind == "nats-stream"
-	var probs []string
-	for _, x := range vals {
-		s, _ := x.(string)
-		form := replayForm.FindStringSubmatch(s)
-		if form == nil || form[1] == "none" {
-			continue // a malformed value is reported by Validate
+	sort.Strings(out)
+	return out
+}
+
+// replayStream is the stream a window or full value names first in its
+// reason, and its length in seconds (0 for full); ok is false for `none` and
+// for a malformed value.
+func replayStream(value string) (name string, sec float64, ok bool) {
+	form := replayForm.FindStringSubmatch(value)
+	if form == nil || form[1] == "none" {
+		return "", 0, false
+	}
+	if window, isWindow := strings.CutPrefix(form[1], "window "); isWindow {
+		sec, _, _ = Seconds(window)
+	}
+	if m := replaySource.FindStringSubmatch(form[2]); m != nil {
+		name = m[1]
+	}
+	return name, sec, true
+}
+
+// CheckReplay refuses a window or full that no stream offers: every one names
+// a stream that has a contract with the same replay, and that the dataset's
+// transport names; a stream's own is the max age it claims once, on a stream
+// that is not a work queue.
+func CheckReplay(cs []*Contract) []string {
+	streams := map[string]*Contract{}
+	for _, c := range cs {
+		if m := c.Measure(); m.Kind == "nats-stream" {
+			streams[m.Target] = c
 		}
-		switch window, isWindow := strings.CutPrefix(form[1], "window "); {
-		case strings.HasPrefix(t, "direct"):
-			probs = append(probs, fmt.Sprintf("replay %q: transport is direct, so no stream carries it", s))
-		case stream && claim("stream.config.retention") == "workqueue":
-			probs = append(probs, fmt.Sprintf("replay %q: a work-queue stream deletes an acknowledged message", s))
-		case stream && isWindow && hours(window) != hours(claim("stream.config.maxAge")):
-			probs = append(probs, fmt.Sprintf("replay %q: the window is not the claimed stream.config.maxAge %q", s, claim("stream.config.maxAge")))
+	}
+	var probs []string
+	for _, c := range cs {
+		for _, v := range replayValues(c) {
+			name, sec, ok := replayStream(v)
+			if !ok {
+				continue
+			}
+			add := func(f string, a ...any) {
+				probs = append(probs, fmt.Sprintf("%s: replay %q: ", c.RelPath, v)+fmt.Sprintf(f, a...))
+			}
+			source := streams[name]
+			if source == nil {
+				add("the reason does not start with `stream <NAME>` of a stream contract")
+				continue
+			}
+			if source != c {
+				transport, _ := c.Label("transport")
+				if !regexp.MustCompile(`stream ` + regexp.QuoteMeta(name) + `\b`).MatchString(Text(transport)) {
+					add("transport does not name stream %s", name)
+				}
+				if !slices.ContainsFunc(replayValues(source), func(s string) bool {
+					_, have, ok := replayStream(s)
+					return ok && have == sec
+				}) {
+					add("stream %s does not offer it", name)
+				}
+				continue
+			}
+			claimed := func(measure string) (out []string) {
+				claims, _ := c.Claims()
+				for _, cl := range claims {
+					if cl.Measure == measure {
+						out = append(out, Text(cl.Equals))
+					}
+				}
+				return out
+			}
+			if r := claimed("stream.config.retention"); len(r) != 1 || r[0] == "workqueue" {
+				add("needs one claim of stream.config.retention, not workqueue; has %v", r)
+			}
+			if sec == 0 {
+				continue
+			}
+			age := claimed("stream.config.maxAge")
+			if len(age) == 1 {
+				if have, unlimited, ok := Seconds(age[0]); ok && !unlimited && have == sec {
+					continue
+				}
+			}
+			add("the window is not the one claimed stream.config.maxAge; has %v", age)
 		}
 	}
 	sort.Strings(probs)
 	return probs
-}
-
-// hours reads `<N>h` or `<N>d`; 0 for anything else.
-func hours(s string) int {
-	if len(s) < 2 {
-		return 0
-	}
-	n, err := strconv.Atoi(s[:len(s)-1])
-	switch {
-	case err != nil:
-		return 0
-	case s[len(s)-1] == 'h':
-		return n
-	case s[len(s)-1] == 'd':
-		return 24 * n
-	}
-	return 0
 }
 
 // validatePolicy checks the policy label as it is written: a plain value, or a map whose retention and compression are each

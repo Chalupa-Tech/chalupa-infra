@@ -44,7 +44,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # Schwab's chain is a live snapshot; migrations/004_option_snapshots.sql:4 "research history that cannot be re-fetched"
   - property: replay
-    value: "window 48h (stream SCHWAB_MARKET's age limit; a row still in the table is left as it is; received_at becomes the replay's time, so a read as of an earlier time does not see the row)"
+    value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
     value: go-market-store, Store.InsertOptionSnapshots (internal/store/store.go:247) from OptionsConsumer.Handle (internal/consumer/options.go:99); chains fetched by go-schwab-feed (internal/feed/scheduler.go:276)
   - property: transport
