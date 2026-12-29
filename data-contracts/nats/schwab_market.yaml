@@ -2,12 +2,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.schwab_market
 name: SCHWAB_MARKET
-version: 1.1.0
+version: 1.1.1
 status: active
 domain: market-data
 description:
   purpose: Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
-  usage: Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
+  usage: Four durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
   limitations: "From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did not send is null, never 0. Contract b and a in market.options were null from 2026-11-27 to 2026-12-15 (fixed in go-schwab-feed 0.20.1). Carries personal financial data on market.account, market.orders and market.transactions. Positions travel in market.account. go-schwab-feed 0.17.0 removed the market.positions publisher."
 servers:
   - server: nats
@@ -72,6 +72,7 @@ customProperties:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
       - "go-market-store durable market-store-options (internal/consumer/options.go:66)"
       - "go-market-store durable market-store-account (internal/consumer/account.go:73)"
+      - "go-market-store durable market-store-instruments (internal/consumer/instruments.go)"
       - "go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5)"
       - "go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813)"
       - "go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97)"

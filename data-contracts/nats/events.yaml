@@ -2,12 +2,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.events
 name: EVENTS
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
   purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
-  usage: One durable consumer, market-store-events, writes the events table. go-event-feed reads only the stream's creation time and last sequence, at start and shutdown. Nothing else reads the stream.
+  usage: Durable market-store-events writes the events table, and durable headline-tagger reads the headlines. go-event-feed reads only the stream's creation time and last sequence, at start and shutdown. No other durable reads the stream.
   limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12-11 16:29 UTC, market-data phase 35; go-platform v0.6.0 EventsMaxBytes); under the earlier 128 MiB cap the stream held about 5 of its 7 days at about 25 MB a day. At that rate 512 MiB is about 20 days, so the 7-day age limit binds first, but news_wide (v0.6.0) adds headline volume, measured in market-data phase 35's live check; a store outage longer than 7 days, or longer than what the cap holds if that is less, loses events. Never deploy a go-event-feed earlier than v0.6.0, which would declare the stream back to 128 MiB and evict everything above it. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 servers:
   - server: nats
@@ -60,7 +60,7 @@ slaProperties:
   - { property: retention, value: 7, unit: d, description: "max_age 168h with a 536870912-byte cap (go-event-feed v0.6.0, 2026-12-11), discard old; at about 25 MB a day before news_wide the age limit binds first, and news_wide's added volume is measured in market-data phase 35" }
 customProperties:
   - property: replaceability
-    value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
+    value: "buffer (except a payload the database skipped as same_received_at, which only the stream held, until it expired it)" # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
   - property: replay
     value: "window 7d (stream EVENTS, while it holds them)"
   - property: producer

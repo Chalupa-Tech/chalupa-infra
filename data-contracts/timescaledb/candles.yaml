@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.candles
 name: candles
-version: 1.1.0
+version: 1.1.1
 status: active
 domain: market-data
 description:
@@ -81,6 +81,7 @@ customProperties:
     value: { signal: "candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter", alert: "none on rows; CronJobFailed for a failed scheduled backfill run" }
   - property: alerts
     value:
+      - "a message market-store refuses or cannot read: NatsMarketStoreSkippedMessage (alert-rules.yaml)"
       - CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml)
       - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
       - nothing alerts on the gap or variance views

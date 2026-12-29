@@ -262,6 +262,7 @@ func TestCheckReplay(t *testing.T) {
 		"trailing hyphen":    {[]*Contract{ok, tableWith("'window 48h (stream X)'", "'window 48h (stream X-)'")}, "of a stream contract"},
 		"nested part":        {[]*Contract{ok, parts("{ a: NATS stream X, b: { route: direct } }")}, "transport b does not name"},
 		"unnamed part":       {[]*Contract{ok, tableWith("'window 48h (stream X)'", "{ '': 'window 48h (stream X)' }")}, "no name"},
+		"a view":             {[]*Contract{ok, tableWith("kind: hypertable, target: public.t, timeColumn: time", "kind: view, target: public.t")}, "into a view"},
 		"parts, one text":    {[]*Contract{ok, parts("NATS stream X")}, "must be a map"},
 		"no such stream":     {[]*Contract{table}, "of a stream contract"},
 		"table not fed by X": {[]*Contract{ok, load(strings.Replace(good, "NATS stream X }", "direct }", 1))}, "does not name"},

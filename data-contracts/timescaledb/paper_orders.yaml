@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.paper_orders
 name: paper_orders
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: paper-trading
 description:
@@ -43,7 +43,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: "no retention job in the live database" }
 customProperties:
   - property: replaceability
-    value: "derived" # a projection rebuildable from paper_order_events (schema.sql:243-244); EnsureSchema also backfills one filled row per paper_fills row (BackfillOrderProjectionFromFills)
+    value: "irreplaceable (paper_order_events holds no symbol, side, type, quantity or strategy; only filled rows can be built again, from paper_fills and their terms)" # go-schwab-accounts-and-trading internal/store/schema.sql, BackfillOrderProjectionFromFills
   - property: replay
     value: "none (written straight to the database: no stream carries it)"
   - property: producer
