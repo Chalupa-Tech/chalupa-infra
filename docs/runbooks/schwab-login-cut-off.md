@@ -14,7 +14,7 @@ The app's key and secret cannot be changed, so the login itself has to die.
 1. Call Schwab, on the number its own site or app shows. Say that a connected app's login was stolen and is placing orders that are not yours.
    Ask them to stop trading and transfers on the account, and to end the connected app's access.
 2. While you wait, sign in at schwab.com or in Schwab's app, typed by hand and not from a message's link. Cancel every open order you did not place.
-3. Do not hang up before they say that the stop is in place. Keep it until step 5 says that the old login is dead.
+3. Do not hang up before they say that the stop is in place. Keep it until step 5 (case B) or step 2 (case A) says that it can end.
 
 ## 2. What was broken into?
 
@@ -31,11 +31,18 @@ Every machine, at home or at Oracle, holds the token that joins machines to the 
 2. Keep Schwab's stop on trading. It is what protects the account now.
 3. At Schwab, look for Third Party Access and remove our app if it is listed. Not tried: we do not know that it ends the login. The feed stops, which does not matter now.
 4. Turn off the machine that was broken into. An Oracle one: in Oracle's console, Compute, then Instances, then stop.
-5. The old login ends by itself 7 days after it was made. Log in again only on a cluster you trust: rebuilt, or with every secret on it changed, the join token (`vault_k3s_token`) included.
+5. Rebuild the cluster before you log in again: new machines from clean images, and every secret changed, the join token (`vault_k3s_token`) included. Changing the secrets alone is not enough, because whatever was left running reads the new ones.
+6. The stop can end when Schwab confirms that the app's access is gone, or 7 days after the last login was made; in both cases wait 30 minutes more, for the access tokens it gave out. Do not use step 5 before the rebuild: a broken-into cluster can answer anything.
 
 ### B. One pod
 
-1. Stop the pod for good: set its replicas to 0 in its chart, and merge.
+1. Stop it for good. In its chart, set its replicas to 0, or `suspend: true` for a scheduled job, and merge.
+   Then look until its pod is gone; for a scheduled job, delete the Job that is still running:
+
+   ```bash
+   kubectl -n schwab-ddowell get pods,jobs,cronjobs
+   ```
+
 2. Take away the right to read the login. This asks for the Ansible vault password, and passes OpenBao's admin token on without showing it.
    It needs a kubeconfig that may run commands in `openbao`, and runs from a checkout of this repo:
 
@@ -43,10 +50,12 @@ Every machine, at home or at Oracle, holds the token that joins machines to the 
    ansible-vault view ansible/inventory/group_vars/all/vault.yml | sed -n 's/^vault_openbao_root_token: *//p' | tr -d "\"'" | kubectl -n openbao exec -i openbao-0 -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; bao delete auth/kubernetes/role/schwab-ddowell-role'
    ```
 
+   It must answer `Success! Data deleted`. Note the time.
    The feed and every other reader in `schwab-ddowell` stop getting secrets. The login page still works, through a role of its own.
 3. Do step 3 now, which ends the stolen login.
-4. **Do step 3 again an hour later.** An OpenBao token the thief already holds can read for up to that hour, and cannot be renewed after the role is gone.
-5. Only then put the role back, with `ansible/playbooks/openbao-only.yml`. The feed takes the new login at its next renewal.
+4. **Do step 3 again, an hour after the role was deleted.** An OpenBao token the thief already holds can read for up to that hour, and cannot be renewed after the role is gone.
+5. Look once more that the pod is gone. If it is, put the role back with `ansible/playbooks/openbao-only.yml`. If it came back, or you are not sure, go to A.
+6. The feed takes the new login at its next renewal. If the feed was the pod you stopped, start it again only from a release you trust.
 
 ## 3. Log in to Schwab again
 
@@ -77,7 +86,7 @@ Tell Schwab about each one that is not yours.
 
 ## 5. Check that the old login is dead
 
-`k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml` tries every earlier login that has not run out, beside the current one. It never prints a login.
+`k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml` tries every other login stored in the last 8 days, beside the current one. It never prints a login.
 Run it after the last new login, from a checkout of this repo. It needs the role from step 2, so in case B put that back first.
 
 ```bash
@@ -85,11 +94,13 @@ sed -e 's/name: schwab-old-login-check$/&-previous/' -e 's/value: watch/value: p
 kubectl -n schwab-ddowell logs -f job/schwab-old-login-check-previous
 ```
 
-It takes about 3 minutes. Read the lines that start with `RESULT`; the lines above them say when each login was made, in UTC.
+It takes about 3 minutes. Its first line says when the current login was made, in UTC: that must be your last step 3.
+Then read the lines that start with `RESULT`; the lines above them say when each login was made.
 
-- **Every earlier login `is DEAD`:** wait 30 more minutes, for the access tokens they gave out, and then Schwab's stop can end.
+- **Every `RESULT` line says `is DEAD`:** wait 30 more minutes, for the access tokens they gave out, and then Schwab's stop can end.
 - **One `is STILL ALIVE`:** tell Schwab, keep the stop, and run it again later.
-- **`NO VERDICT` or `NOT COMPLETE`:** not every login was tried. Count the old one as alive, and run it again.
+- **`THE SAME LOGIN as the current one`:** step 3 did not replace that login. If it was there during the break-in, it is stolen and works: tell Schwab, and keep the stop.
+- **`NO VERDICT`, `NOT COMPLETE`, `NOTHING TRIED`, any other `STOP`, or no `RESULT` at all:** the old login was not shown to be dead. Count it as alive, keep the stop, and run it again. If it says so again, keep the stop until 7 days after the stolen login was made.
 - **`THE NEW LOGIN IS REFUSED`:** do step 3 again.
 
 To run it again, first delete the finished Job: `kubectl -n schwab-ddowell delete job schwab-old-login-check-previous`

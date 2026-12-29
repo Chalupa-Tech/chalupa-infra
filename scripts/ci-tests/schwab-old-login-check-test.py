@@ -37,7 +37,7 @@ class World:
         self.new_tries = 0
         self.dead_tokens = dead
         self.refusal = refusal  # the error code of a refused login
-        self.versions = versions  # {number: (refresh token, its end)}, the highest current
+        self.versions = versions  # {number: (refresh token, its end, stored at)}, the highest current
 
     def since_login(self):
         return self.now - self.start - self.login_at
@@ -82,7 +82,7 @@ class World:
             assert json.loads(data) == {"role": ENV["VAULT_KUBE_ROLE"], "jwt": "POD-JWT"}
             return 200, b'{"auth": {"client_token": "VAULT-TOKEN"}}'
         assert headers["X-Vault-Token"] == "VAULT-TOKEN"
-        version = 1
+        version, created = 1, "1970-01-12T13:00:00.123456789Z"
         if url.endswith(ENV["KEY_PATH"]):
             fields = {"api_key": "APP-KEY", "api_secret": "APP-SECRET"}
         elif self.versions:
@@ -93,13 +93,15 @@ class World:
                 return 503, b""
             if version not in self.versions:
                 return 404, b'{"data": {"data": null, "metadata": {"version": 1}}}'
-            token, ends = self.versions[version]
+            token, ends, *stored = self.versions[version]
+            created = (stored or ["1970-01-12T13:00:00.123456789Z"])[0]  # the pretend day
             fields = {"refresh_token": token, "expires_at": ends, "issued_at": f"2026-12-28T16:20:{version:02}Z"}
         else:
             assert url.endswith(ENV["TOKEN_PATH"])
             done = self.since_login() >= 0
             fields = {"refresh_token": self.new_refresh if done else "OLD-REFRESH", "expires_at": str(done)}
-        return 200, json.dumps({"data": {"data": fields, "metadata": {"version": version}}}).encode()
+        return 200, json.dumps({"data": {"data": fields, "metadata": {
+            "version": version, "created_time": created}}}).encode()
 
 
 def run(world, mode="watch"):
@@ -187,11 +189,12 @@ class OldLoginCheck(unittest.TestCase):
         _, text = run(World(old_dies=0, old_access_dies=0, refusal="secretword"))
         self.assertIn("old login REFUSED (400 another code)", text)
 
-    def test_a_refusal_of_the_app_is_no_verdict_on_the_login(self):
-        _, text = run(World(old_dies=0, old_access_dies=0, refusal="invalid_client"))
-        self.assertIn("old login no verdict (400 invalid_client)", text)
-        self.assertNotIn("old login REFUSED", text)
-        self.assertIn("was not refused three times in a row", text)
+    def test_a_refusal_of_the_app_or_the_request_is_no_verdict_on_the_login(self):
+        for code in ("invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type"):
+            _, text = run(World(old_dies=0, old_access_dies=0, refusal=code))
+            self.assertIn(f"old login no verdict (400 {code})", text)
+            self.assertNotIn("old login REFUSED", text)
+            self.assertIn("was not refused three times in a row", text)
 
     def test_the_same_refresh_token_again_is_said(self):
         code, text = run(World(new_refresh="OLD-REFRESH"))
@@ -221,9 +224,10 @@ class OldLoginCheck(unittest.TestCase):
             self.assertLessEqual(sum(at <= other < at + 60 for other in asked), 4)
 
     LATER, GONE = "2027-01-04T16:20:01Z", "1970-01-02T00:00:00Z"
+    LONG_AGO = ("FIRST-REFRESH", GONE, "1970-01-02T00:00:00.5Z")  # nothing below it is read
 
     def after_login(self, versions=None, **kw):
-        versions = versions or {5: ("GONE", self.GONE), 6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
+        versions = versions or {5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
         return run(World(login_at=0, versions=versions, **kw), "previous")
 
     def test_previous_says_that_the_old_login_still_works(self):
@@ -240,29 +244,39 @@ class OldLoginCheck(unittest.TestCase):
         self.assertIn("RESULT: version 6 is DEAD", text)
 
     def test_previous_finds_a_stolen_login_that_outlives_two_new_ones(self):
-        code, text = self.after_login({5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.LATER),
+        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.LATER),
                                        7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
-        self.assertEqual(code, 1)  # version 4 cannot be read
+        self.assertEqual(code, 0)
         self.assertIn("RESULT: version 6 is DEAD", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
-    def test_previous_goes_past_a_version_with_the_same_login(self):
-        _, text = self.after_login({4: ("OLD-REFRESH", self.GONE), 5: ("OLD-REFRESH", self.LATER),
-                                    6: ("NEW-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)})
-        self.assertIn("RESULT: version 5", text)
-        self.assertNotIn("RESULT: version 6", text)
+    def test_previous_finds_a_living_login_below_one_that_ran_out(self):
+        _, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.GONE),
+                                    7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
+        self.assertIn("RESULT: version 6 is DEAD (it ran out by itself)", text)
+        self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
-    def test_previous_does_not_blame_the_new_login_for_an_old_one_past_its_end(self):
-        code, text = self.after_login({6: ("OLD-REFRESH", self.GONE), 7: ("NEW-REFRESH", self.LATER)})
+    def test_previous_says_when_the_new_login_is_the_old_one(self):
+        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("NEW-REFRESH", self.LATER),
+                                       7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
         self.assertEqual(code, 1)
-        self.assertIn("version 6 ran out by itself", text)
-        self.assertIn("RESULT: NOTHING TRIED", text)
-        self.assertNotIn("REFUSED", text)
+        self.assertIn("RESULT: version 5 is DEAD", text)
+        self.assertIn("RESULT: version 6 is THE SAME LOGIN as the current one", text)
+
+    def test_previous_reads_back_eight_days_and_no_further(self):
+        world = World(login_at=0, old_dies=0, versions={
+            4: self.LONG_AGO, 5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER, "1970-01-05T00:00:00Z"),
+            7: ("NEW-REFRESH", self.LATER)})
+        code, text = run(world, "previous")
+        self.assertEqual(code, 0)
+        self.assertIn("RESULT: version 6 is DEAD", text)
+        self.assertFalse([url for _, url in world.calls if url.endswith("?version=4")])
 
     def test_previous_with_no_earlier_version_says_so(self):
-        code, text = self.after_login({1: ("NEW-REFRESH", self.LATER)})
-        self.assertEqual(code, 1)
-        self.assertIn("RESULT: NOTHING TRIED", text)
+        for versions in ({1: ("NEW-REFRESH", self.LATER)}, {6: self.LONG_AGO, 7: ("NEW-REFRESH", self.LATER)}):
+            code, text = self.after_login(versions)
+            self.assertEqual(code, 1)
+            self.assertIn("RESULT: NOTHING TRIED", text)
 
     def test_previous_never_passes_over_a_version_it_cannot_read(self):
         gone = {5: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}

@@ -18,16 +18,24 @@
 # been refused or run out.
 #
 # MODE previous: for after a login. OpenBao keeps earlier versions of a secret:
-# try every earlier login that has not run out by itself three times, a minute
-# apart, beside the current one. It cannot say when a login ended, only whether it
-# has. The lines that start with RESULT are the answer; it says when each login
-# was made, so that you can tell which is which.
+# try every login stored in the last 8 days three times, a minute apart, beside
+# the current one. Schwab ends a login after 7 days, so an older one is dead. It
+# cannot say when a login ended, only whether it has. The lines that start with
+# RESULT are the answer; it says when each login was made, so that you can tell
+# which is which.
 # Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
 # in its memory. Renewing gives a new access token and leaves the login as it is;
-# the feed does the same every 30 minutes. It prints fixed words, an HTTP status, Schwab's short error
-# code and times, never a token, an account or an answer's text.
+# the feed does the same every 30 minutes. It prints fixed words, an HTTP status,
+# Schwab's error code if it is one listed below, and times, never a token, an
+# account or an answer's text.
+#
+# What counts as refused: status 400 or 401, unless the code is about the app or
+# the request. Schwab's real refusal of an ended login carried no code we could
+# read (December 28, 2026), so asking for one would leave every run without a
+# verdict. What shows that it is about the login is the current one: the same
+# request, a second later, accepted.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -83,6 +91,7 @@ spec:
               ACCOUNT_URL = "https://api.schwabapi.com/trader/v1/accounts/accountNumbers"
               JWT = "/var/run/secrets/kubernetes.io/serviceaccount/token"
               WAIT_FOR_LOGIN = 4 * 3600
+              LOGIN_DAYS = 8  # Schwab ends a login after 7
               FAST, FAST_FOR = 60, 3600
               SLOW, SLOW_FOR = 900, 6 * 3600
               ACCEPTED, REFUSED, UNKNOWN = "accepted", "REFUSED", "no verdict"
@@ -112,27 +121,32 @@ spec:
                       return 0, type(err).__name__.encode()
 
 
+              def clock(seconds):
+                  return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
               def say(text):
-                  print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), text, flush=True)
+                  print(clock(time.time()), text, flush=True)
 
 
               def read_secret(path):
-                  """The secret's fields and its version; ({}, 0) when OpenBao gave none."""
+                  """The secret's fields, its version and when OpenBao stored it; ({}, 0, "") for none."""
                   try:
                       with open(JWT) as f:
                           body = json.dumps({"role": os.environ["VAULT_KUBE_ROLE"], "jwt": f.read()})
                       base = os.environ["VAULT_ADDR"] + "/v1/"
                       status, answer = send(base + "auth/kubernetes/login", data=body.encode())
                       if status != 200:
-                          return {}, 0
+                          return {}, 0, ""
                       token = json.loads(answer)["auth"]["client_token"]
                       status, answer = send(base + path, {"X-Vault-Token": token})
                       if status != 200:
-                          return {}, 0
+                          return {}, 0, ""
                       answer = json.loads(answer)["data"]
-                      return answer["data"] or {}, int(answer["metadata"]["version"])
+                      about = answer["metadata"]
+                      return answer["data"] or {}, int(about["version"]), str(about.get("created_time"))
                   except Exception:
-                      return {}, 0
+                      return {}, 0, ""
 
 
               def read_store(path):
@@ -169,9 +183,10 @@ spec:
                       return UNKNOWN, "200, no token in the answer", None, 0
                   if status in (400, 401):
                       code = error_code(body)
-                      # These are about the app, not about the login.
-                      about_app = code in ("invalid_client", "unauthorized_client")
-                      return UNKNOWN if about_app else REFUSED, f"{status} {code}", None, 0
+                      # These are about the app or the request, not about the login.
+                      not_the_login = code in ("invalid_client", "unauthorized_client", "invalid_request",
+                                               "unsupported_grant_type")
+                      return UNKNOWN if not_the_login else REFUSED, f"{status} {code}", None, 0
                   return UNKNOWN, str(status or "no answer"), None, 0
 
 
@@ -189,28 +204,34 @@ spec:
 
 
               def previous(key):
-                  """Try every earlier login that has not run out, beside the current one."""
+                  """Try every login stored in the last 8 days, beside the current one."""
                   path = os.environ["TOKEN_PATH"]
-                  current, version = read_secret(path)
+                  current, version, _ = read_secret(path)
                   new = current.get("refresh_token")
                   if not key or not new:
                       say("STOP: OpenBao gave no login")
                       return 1
                   say(f"the current login, version {version}, was made at {when(current.get('issued_at'))}")
-                  earlier, missed = {}, 0
+                  oldest = clock(time.time() - LOGIN_DAYS * 86400)
+                  earlier, ran_out, same, missed = {}, set(), 0, 0
                   while version > 1:
                       version -= 1
-                      fields, _ = read_secret(f"{path}?version={version}")
+                      fields, _, stored = read_secret(f"{path}?version={version}")
                       token, ends = fields.get("refresh_token"), when(fields.get("expires_at"))
                       if not token:
                           missed = version
                           break
-                      if ends != "not known" and ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
-                          say(f"version {version} ran out by itself at {ends}")
+                      # OpenBao numbers versions in the order it stored them, so
+                      # everything below this one is older still.
+                      if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T", stored) and stored[:19] < oldest[:19]:
                           break
-                      if token != new and token not in earlier:
+                      if token == new:
+                          same = version
+                      elif token not in earlier:
                           earlier[token] = version
-                          say(f"version {version} was made at {when(fields.get('issued_at'))} and would run out at {ends}")
+                          say(f"version {version} was made at {when(fields.get('issued_at'))} and runs out by itself at {ends}")
+                          if ends != "not known" and ends <= clock(time.time()):
+                              ran_out.add(version)
                   tries = {number: [] for number in earlier.values()}
                   for attempt in range(3 if earlier else 0):
                       if attempt:
@@ -232,14 +253,17 @@ spec:
                       if ACCEPTED in seen:
                           say(f"RESULT: version {number} is STILL ALIVE")
                       elif set(seen) == {REFUSED}:
-                          say(f"RESULT: version {number} is DEAD")
+                          say(f"RESULT: version {number} is DEAD" + (" (it ran out by itself)" if number in ran_out else ""))
                       else:
                           say(f"RESULT: version {number} has NO VERDICT: run this again")
                           sure = False
+                  if same:
+                      say(f"RESULT: version {same} is THE SAME LOGIN as the current one: a new login did not replace it")
+                      sure = False
                   if missed:
                       say(f"RESULT: NOT COMPLETE: OpenBao gave no login for version {missed}, so none from then or before was tried")
                   elif not earlier:
-                      say("RESULT: NOTHING TRIED: OpenBao holds no earlier login that could still work")
+                      say(f"RESULT: NOTHING TRIED: OpenBao stored no other login in the last {LOGIN_DAYS} days")
                   return 0 if sure else 1
 
 
