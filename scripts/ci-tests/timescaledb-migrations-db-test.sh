@@ -4043,10 +4043,11 @@ done
 [ "$(sql "SELECT has_any_column_privilege('marketstore', 'annual_report_wording', 'UPDATE')")" = f ] || fail "065: the store may change a column"
 [ "$(sql "SET ROLE rig_reader; SELECT string_agg(coalesce(w.changed::text, w.blank), ' ' ORDER BY w.accession) || ' ' || count(w.*) FROM annual_report_wording w")" = "0.01 no_year_before 2" ] \
   || fail "065: rig_reader cannot read it"
-# A table of the same name without the key, or without a check, is not taken for this one.
-for less in "DROP CONSTRAINT annual_report_wording_pkey" "DROP CONSTRAINT annual_report_wording_words_check"; do
+# A table of the same name without the key, without a check, or with another in its place, is not taken for this one.
+for less in "DROP CONSTRAINT annual_report_wording_pkey" "DROP CONSTRAINT annual_report_wording_words_check" \
+            "DROP CONSTRAINT annual_report_wording_check, ADD CONSTRAINT annual_report_wording_check CHECK (words < 100000000)"; do
   if out="$( (echo "BEGIN; ALTER TABLE public.annual_report_wording $less;"; cat "$chart/migrations/065_annual_report_wording.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "065: adopted a table after $less"; fi
-  grep -q 'without the key or a check' <<<"$out" || fail "065: after $less: $out"
+  grep -qE 'refusing to adopt public.annual_report_wording: without (PRIMARY KEY|CHECK)' <<<"$out" || fail "065: after $less: $out"
 done
 sql "DELETE FROM annual_report_wording"
 

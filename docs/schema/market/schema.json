@@ -2482,7 +2482,7 @@
      "name": "blank",
      "type": "text",
      "nullable": true,
-     "comment": "why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)"
+     "comment": "why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's that is unread or has no period, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)"
     },
     {
      "name": "code_version",

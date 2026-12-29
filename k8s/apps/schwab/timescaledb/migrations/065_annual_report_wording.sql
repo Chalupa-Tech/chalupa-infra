@@ -29,14 +29,27 @@ CREATE TABLE IF NOT EXISTS public.annual_report_wording (
 );
 
 DO $$
+DECLARE
+  bad text;
 BEGIN
   IF (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.annual_report_wording'::regclass) <> current_user THEN
     RAISE EXCEPTION 'refusing to adopt public.annual_report_wording: not owned by %', current_user;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.annual_report_wording'::regclass AND contype = 'p'
-                 AND pg_get_constraintdef(oid) = 'PRIMARY KEY (cik, accession)')
-     OR (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.annual_report_wording'::regclass AND contype = 'c') <> 8 THEN
-    RAISE EXCEPTION 'refusing to adopt public.annual_report_wording: without the key or a check of this file';
+  -- One of that name made elsewhere is taken only with this file's key and checks, as PostgreSQL writes them.
+  SELECT string_agg(k.def, '; ') INTO bad
+    FROM (VALUES ('CHECK ((accession ~ ''^[0-9]{10}-[0-9]{2}-[0-9]{6}$''::text))'),
+                    ('CHECK ((blank = ANY (ARRAY[''unread''::text, ''after_an_unread_one''::text, ''no_period''::text, ''not_first_of_year''::text, ''no_main_document''::text, ''no_year_before''::text, ''year_before_filed_later''::text, ''too_short''::text, ''exhibit_13_in_one''::text])))'),
+                    ('CHECK (((changed >= (0)::double precision) AND (changed <= (1)::double precision)))'),
+                    ('CHECK (((changed IS NULL) = (blank IS NOT NULL)))'),
+                    ('CHECK (((changed IS NULL) OR (year_before IS NOT NULL)))'),
+                    ('CHECK ((filed_on < ''2020-01-01''::date))'),
+                    ('CHECK ((form = ANY (ARRAY[''10-K''::text, ''10-K405''::text])))'),
+                    ('CHECK ((words >= 0))'),
+                    ('PRIMARY KEY (cik, accession)')) k(def)
+   WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = 'public.annual_report_wording'::regclass AND c.convalidated
+                     AND pg_get_constraintdef(c.oid) = k.def);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to adopt public.annual_report_wording: without %', bad;
   END IF;
 END $$;
 
@@ -58,6 +71,6 @@ COMMENT ON COLUMN public.annual_report_wording.words IS 'words of two letters or
 COMMENT ON COLUMN public.annual_report_wording.exhibit_13 IS 'whether an Exhibit 13 (the annual report to shareholders) was attached and counted';
 COMMENT ON COLUMN public.annual_report_wording.year_before IS 'accession of the company''s report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none';
 COMMENT ON COLUMN public.annual_report_wording.changed IS '1 less the cosine of the two reports'' word counts: 0 is the same wording. Common words weigh most, so most values are under 0.01; only their order within a month is used';
-COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company''s, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
+COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company''s that is unread or has no period, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
 COMMENT ON COLUMN public.annual_report_wording.code_version IS 'commit of py-ranking-rig that loaded it';
 COMMENT ON COLUMN public.annual_report_wording.recorded_at IS 'when the row was written';

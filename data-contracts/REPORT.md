@@ -1620,7 +1620,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 <a id="timescaledb-market-public-annual-report-wording"></a>`timescaledb.market.public.annual_report_wording` · `data-contracts/timescaledb/annual_report_wording.yaml` · proposed
 
 How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind.
-Read by the counts and the test of news-signals phases 2x and 2y, as rig_reader. A row may be used from accepted_at, or from the end of filed_on (New York) where that is null. Never read a blank as no change.
+Read by the counts and the test of news-signals phases 2x and 2y, as rig_reader. The report was public from accepted_at, or from the end of filed_on (New York) where that is null. The test uses a row from the first month-end ranking at least two full trading days after that, for at most 15 months. Never read a blank as no change.
 Limitations: Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report (one filed as a plain 10-K is not told apart). Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)

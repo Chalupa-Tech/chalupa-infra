@@ -20,7 +20,7 @@ One row for each original 10-K or 10-K405 of 1996 to 2019 and each company it wa
 | exhibit_13 | boolean |  | false |  |  | whether an Exhibit 13 (the annual report to shareholders) was attached and counted |
 | year_before | text |  | true |  |  | accession of the company's report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none |
 | changed | double precision |  | true |  |  | 1 less the cosine of the two reports' word counts: 0 is the same wording. Common words weigh most, so most values are under 0.01; only their order within a month is used |
-| blank | text |  | true |  |  | why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two) |
+| blank | text |  | true |  |  | why there is no value: unread (the filing could not be had), after_an_unread_one (filed within three years after one of the company's that is unread or has no period, so that one may be its year before), no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two) |
 | code_version | text |  | false |  |  | commit of py-ranking-rig that loaded it |
 | recorded_at | timestamp with time zone | now() | false |  |  | when the row was written |
 
