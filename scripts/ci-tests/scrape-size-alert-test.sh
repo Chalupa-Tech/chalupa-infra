@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for ScrapePageNearLimit (alert-triage phase-31): the threshold is
-# three quarters of the limit vmagent is given, the rule fires and stays quiet
+# Unit tests for ScrapePageNearLimit and ScrapePageDropped (alert-triage
+# phase-31): the first's threshold is three quarters of the limit vmagent is given, the rule fires and stays quiet
 # where it should, and at the old 16 MiB limit it would have fired on dpi2's
 # pages of December 2026.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
@@ -26,19 +26,21 @@ work, root = os.environ["WORK"], os.environ["ROOT"]
 values = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/values.yaml")))
 limit = int(values["victoria-metrics-k8s-stack"]["vmagent"]["spec"]["extraArgs"]["promscrape.maxScrapeSize"])
 doc = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-found = [r for g in doc["spec"]["groups"] for r in g["rules"] if r.get("alert") == "ScrapePageNearLimit"]
-assert len(found) == 1, found
-rule = found[0]
-assert rule.pop("annotations")["summary"]
+names = ["ScrapePageNearLimit", "ScrapePageDropped"]
+found = [r for g in doc["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
+assert [r["alert"] for r in found] == names, found
+for r in found:
+    assert r.pop("annotations")["summary"]
+rule, dropped = found
 head, threshold = rule["expr"].rsplit(" > ", 1)
 assert int(threshold) * 4 == limit * 3, ("the threshold", threshold, "is not three quarters of vmagent's limit", limit)
 old = copy.deepcopy(rule)
 old["alert"] = "AtTheOldLimit"
 old["expr"] = "%s > %d" % (head, 16777216 * 3 // 4)
-yaml.safe_dump({"groups": [{"name": "scrape-size", "rules": [rule, old]}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
+yaml.safe_dump({"groups": [{"name": "scrape-size", "rules": [rule, dropped, old]}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
 cp "$root/scripts/ci-tests/scrape-size-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: ScrapePageNearLimit"
+echo "PASS: ScrapePageNearLimit, ScrapePageDropped"

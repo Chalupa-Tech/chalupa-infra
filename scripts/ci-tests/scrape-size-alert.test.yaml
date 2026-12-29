@@ -1,4 +1,4 @@
-# promtool unit tests for ScrapePageNearLimit, run by scrape-size-alert-test.sh,
+# promtool unit tests for the page size alerts, run by scrape-size-alert-test.sh,
 # which writes rules.yaml next to this file. AtTheOldLimit is the same rule with
 # the threshold the default limit (16 MiB) would have given.
 rule_files:
@@ -29,45 +29,81 @@ tests:
         alertname: ScrapePageNearLimit
         exp_alerts: []
 
-  - name: a small second page of the same target changes nothing, and the alert ends an hour after the page shrinks
+  - name: a small second page of the same target changes nothing, and the alert holds for the hour after the page shrinks
     interval: 1m
     input_series:
+      # Last large reading at 9m.
       - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics"}'
-        values: '60000000x9 9000000x120'
+        values: '30000000x9 9000000x120'
       - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics/cadvisor"}'
         values: '2832137x130'
     alert_rule_test:
-      - eval_time: 60m
+      - eval_time: 68m
         alertname: ScrapePageNearLimit
         exp_alerts:
           - exp_labels: {severity: warning, job: kubelet, instance: a}
-      - eval_time: 80m
+      - eval_time: 70m
         alertname: ScrapePageNearLimit
         exp_alerts: []
 
-  - name: a page seen once over the threshold and then dropped (size 0, as on 2026-12-29) still fires
+  - name: a page seen once over the threshold and then dropped (size 0, as on 2026-12-29)
     interval: 1m
     input_series:
+      # Over the threshold at 10m, dropped from 11m.
       - series: 'scrape_response_size_bytes{job="apiserver", instance="a"}'
-        values: '40000000x9 60000000 0x60'
-      - series: 'up{job="apiserver", instance="a"}'
-        values: '1x10 0x60'
+        values: '20000000x9 30000000 0x80'
+      - series: 'vm_promscrape_max_scrape_size_exceeded_errors_total{job="vmagent"}'
+        values: '0x10 3+3x79'
     alert_rule_test:
-      - eval_time: 5m
+      - eval_time: 9m
         alertname: ScrapePageNearLimit
         exp_alerts: []
-      - eval_time: 40m
+      - eval_time: 10m
         alertname: ScrapePageNearLimit
         exp_alerts:
           - exp_labels: {severity: warning, job: apiserver, instance: a}
+      - eval_time: 10m
+        alertname: ScrapePageDropped
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: apiserver, instance: a}
+      - eval_time: 69m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: apiserver, instance: a}
+      - eval_time: 80m
+        alertname: ScrapePageDropped
+        exp_alerts:
+          - exp_labels: {severity: warning}
+
+  - name: a page that passes the threshold and the limit between two readings is told by the count, which ends when it stops
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="apiserver", instance="a"}'
+        values: '20000000x10 0x20 20000000x30'
+      - series: 'vm_promscrape_max_scrape_size_exceeded_errors_total{job="vmagent"}'
+        values: '0x10 3+3x19 60x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ScrapePageDropped
+        exp_alerts:
+          - exp_labels: {severity: warning}
+      - eval_time: 12m
+        alertname: ScrapePageNearLimit
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: ScrapePageDropped
+        exp_alerts: []
 
   - name: over three quarters of today's limit fires; at three quarters does not
     interval: 1m
     input_series:
       - series: 'scrape_response_size_bytes{job="apiserver", instance="a"}'
-        values: '50331649x60'
+        values: '25165825x60'
       - series: 'scrape_response_size_bytes{job="apiserver", instance="b"}'
-        values: '50331648x60'
+        values: '25165824x60'
     alert_rule_test:
       - eval_time: 20m
         alertname: ScrapePageNearLimit

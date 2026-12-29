@@ -1741,6 +1741,7 @@ spec:
               "vector_pod_log_lines_total"
               "vl_rows_ingested_total"
               "vm_persistentqueue_bytes_pending"
+              "vm_promscrape_max_scrape_size_exceeded_errors_total"
               "wireguard_check_last_run_timestamp_seconds"
               "wireguard_peer_endpoint_as_configured"
               "wireguard_peer_last_handshake_timestamp_seconds"
@@ -2239,15 +2240,26 @@ spec:
         # scrape-size-alert-test.sh fails when they are not in step. A dropped
         # page reports a size of 0, so the last hour's largest is read: a page
         # that passes the threshold and then the limit still fires, and for an
-        # hour after. TargetDown says that it is dropped.
+        # hour after. ScrapePageDropped covers a page first seen over the limit.
         - alert: ScrapePageNearLimit
-          expr: max by (job, instance) (max_over_time(scrape_response_size_bytes[1h])) > 50331648
+          expr: max by (job, instance) (max_over_time(scrape_response_size_bytes[1h])) > 25165824
           for: 0m
           labels:
             severity: warning
           annotations:
             summary: "The metrics page of {{ "{{" }} $labels.job {{ "}}" }} on {{ "{{" }} $labels.instance {{ "}}" }} is {{ "{{" }} $value | humanize1024 {{ "}}" }}B at its largest in the last hour, over three quarters of vmagent's limit"
             description: "Past the limit vmagent drops the whole page and the target reads as down. Raise vmagent's promscrape.maxScrapeSize in k8s/platform/observability/values.yaml, and this rule's threshold with it, after checking vmagent's memory against its own limit. On a K3s server the page grows until K3s restarts, and the apiserver, kubelet, scheduler and controller-manager pages are the same one, so expect up to four of these for one node."
+
+        # vmagent's own count, which does not name the target. The chart's
+        # TargetDown needs over a tenth of a job's targets down.
+        - alert: ScrapePageDropped
+          expr: sum(increase(vm_promscrape_max_scrape_size_exceeded_errors_total[10m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "vmagent is dropping a metrics page that is over its size limit"
+            description: "The page's target reads as down and none of its metrics arrive. Find it with `up == 0 and scrape_response_size_bytes == 0`; vmagent's log names it too. Raise vmagent's promscrape.maxScrapeSize in k8s/platform/observability/values.yaml, and ScrapePageNearLimit's threshold with it, after checking vmagent's memory against its own limit."
 
         # Phase-97's guard makes mkfs refuse a volume that holds data; the
         # refusal, like any mkfs failure, is logged by mount-utils as
