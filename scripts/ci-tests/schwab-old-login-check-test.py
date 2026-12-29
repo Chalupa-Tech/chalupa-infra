@@ -282,7 +282,7 @@ class OldLoginCheck(unittest.TestCase):
         code, text = self.after_login(old_dies=0)
         self.assertEqual(code, 0)
         self.assertEqual(text.count("version 6 REFUSED (400 invalid_grant)"), 3)
-        self.assertIn("VERDICT: ALL DEAD: each of the 1 earlier logins", text.splitlines()[-1])
+        self.assertIn("VERDICT: ALL DEAD but the current login, first stored at 1970-01-12T13:00:00Z", text.splitlines()[-1])
         self.assertIn("RESULT: version 6 is dead", text)
 
     def test_previous_finds_a_stolen_login_that_outlives_two_new_ones(self):
@@ -299,13 +299,16 @@ class OldLoginCheck(unittest.TestCase):
         self.assertIn("RESULT: version 6 is dead (it ran out by itself)", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
-    def test_previous_says_when_the_new_login_is_the_old_one(self):
-        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("NEW-REFRESH", self.LATER),
+    def test_previous_dates_the_current_login_by_its_first_copy(self):
+        """Stored again, by a renewal or because step 3 gave the same login: the
+        verdict names the first time, so an old login never looks new."""
+        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER, "1970-01-06T00:00:00Z"),
+                                       6: ("NEW-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
                                        7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0)
         self.assertIn("RESULT: version 5 is dead", text)
-        self.assertIn("RESULT: version 6 is THE SAME LOGIN as the current one", text)
-        self.assertNotIn("ALL DEAD", text)
+        self.assertNotIn("version 6", text)
+        self.assertIn("ALL DEAD but the current login, first stored at 1970-01-07T01:02:03Z", text.splitlines()[-1])
 
     def test_previous_reads_back_eight_days_and_no_further(self):
         world = World(login_at=0, old_dies=0, versions={
@@ -346,7 +349,7 @@ class OldLoginCheck(unittest.TestCase):
     def test_previous_says_when_each_login_was_stored(self):
         _, text = self.after_login({5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
                                     7: ("NEW-REFRESH", self.LATER, "1970-01-12T04:05:06.7Z")})
-        self.assertIn("the current login, version 7, was stored at 1970-01-12T04:05:06Z", text)
+        self.assertIn("the current login was first stored at 1970-01-12T04:05:06Z", text)
         self.assertIn("version 6 was stored at 1970-01-07T01:02:03Z", text)
 
     def test_previous_goes_by_the_first_copy_of_a_login_stored_twice(self):

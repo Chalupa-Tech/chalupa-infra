@@ -22,7 +22,9 @@
 # the current one. Schwab ends a login after 7 days, so an older one is dead. It
 # cannot say when a login ended, only whether it has. The last line is the
 # answer, "VERDICT: ALL DEAD" or "VERDICT: NOT CLEAR"; without it the check did not
-# finish. The RESULT lines above it say why, one login at a time.
+# finish. The current login is alive, so the first says when that one was stored:
+# if it is not your last login, it is the old one. The RESULT lines above say why,
+# one login at a time.
 # Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
@@ -221,9 +223,9 @@ spec:
                   if not key or not new:
                       say("STOP: OpenBao gave no login")
                       return 1
-                  say(f"the current login, version {version}, was stored at {when(stored[:19] + 'Z')}")
+                  since = when(stored[:19] + "Z")
                   oldest = clock(time.time() - LOGIN_DAYS * 86400)
-                  earlier, same, missed = {}, 0, 0
+                  earlier, missed = {}, 0
                   while version > 1:
                       version -= 1
                       fields, _, stored = read_secret(f"{path}?version={version}")
@@ -236,11 +238,12 @@ spec:
                       if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T", stored) and stored[:19] < oldest[:19]:
                           break
                       if token == new:
-                          same = version
+                          since = when(stored[:19] + "Z")
                       else:
                           # go-schwab-auth can store a login again when it renews
                           # it: the oldest copy has the time and end of its own.
                           earlier[token] = (version, when(stored[:19] + "Z"), ends)
+                  say(f"the current login was first stored at {since}")
                   ran_out = set()
                   for number, stored, ends in earlier.values():
                       say(f"version {number} was stored at {stored} and runs out by itself at {ends}")
@@ -268,14 +271,12 @@ spec:
                           say(f"RESULT: version {number} is dead" + (" (it ran out by itself)" if number in ran_out else ""))
                       else:
                           say(f"RESULT: version {number} has no answer")
-                  if same:
-                      say(f"RESULT: version {same} is THE SAME LOGIN as the current one: no new login has replaced it")
                   if missed:
                       say(f"RESULT: OpenBao gave no login for version {missed}, so none from then or before was tried")
                   if not earlier:
                       say(f"RESULT: no other login from the last {LOGIN_DAYS} days was tried")
-                  if tries and not same and not missed and all(set(seen) == {REFUSED} for seen in tries.values()):
-                      say(f"VERDICT: ALL DEAD: each of the {len(tries)} earlier logins was refused 3 times out of 3")
+                  if tries and not missed and all(set(seen) == {REFUSED} for seen in tries.values()):
+                      say(f"VERDICT: ALL DEAD but the current login, first stored at {since}: is that your last login?")
                       return 0
                   say("VERDICT: NOT CLEAR: count the old login as alive")
                   return 1
