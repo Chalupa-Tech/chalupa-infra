@@ -17,7 +17,7 @@ spec:
     spec:
       backoffLimit: 0 # a stopped run is looked at, then started again: it goes on where it was
       activeDeadlineSeconds: 172800 # 2 days; about 19 hours at 3 requests a second
-      ttlSecondsAfterFinished: 1209600 # 14 days, for its log
+      # No ttlSecondsAfterFinished: run.py numbers each Job after the last one, so an ended Job has to stay.
       template:
         metadata:
           labels:

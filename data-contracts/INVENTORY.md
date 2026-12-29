@@ -86,7 +86,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 | Table | Used for | Rows |
 |---|---|---:|
-| [annual_report_wording](timescaledb/annual_report_wording.yaml) | How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind. | - |
+| [annual_report_wording](timescaledb/annual_report_wording.yaml) | a test of whether companies that reworded their annual report most fall behind (news-signals phase 2y); no model reads it. | - |
 
 ## Bought, and not in a database this register reads
 
