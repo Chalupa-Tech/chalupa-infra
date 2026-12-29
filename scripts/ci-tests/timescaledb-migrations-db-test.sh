@@ -751,10 +751,10 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031, 047, 049, 058, 064) reads exactly the rig's fifteen relations: every relation in the database,
+# The rig's role (016, 031, 047, 049, 058, 064, 065) reads exactly the rig's sixteen relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-[ "$(rig_reads)" = "public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_pointers public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
-  || fail "rig_reader reads other relations than the rig's fifteen: $(rig_reads)"
+[ "$(rig_reads)" = "public.annual_report_wording public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_pointers public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
+  || fail "rig_reader reads other relations than the rig's sixteen: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -1630,6 +1630,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^kalshi_book(s|_sweeps):(UP
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^universe_quote(s|_passes):(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 064 leaves the store SELECT and INSERT on sec_company_names, and no write on the rest of the renamed stocks' tables and views.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(sec_company_names:(UPDATE|DELETE)|(sec_companies_to_read|security_id_(jobs|joins|pointers)|security_rule_(lists|facts|ids|symbols|runs)):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
+# 065 takes UPDATE and DELETE on the annual reports' wording away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_wording:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -4015,6 +4017,31 @@ purge="$(sed -n '/^-- transaction and with this job paused/,/^-- What stays says
 if out="$(sql "BEGIN; $purge SELECT point_security_ids(NULL, NULL); COMMIT" 2>&1)"; then fail "064: the job went on after a purge"; fi
 grep -q 'the lists were purged' <<<"$out" || fail "064: after a purge: $out"
 sql "DROP SCHEMA t064 CASCADE"
+
+echo "== annual reports' wording: the store adds rows and changes none, and a row has a value or a reason (065)"
+w065() { sql "SET ROLE marketstore; INSERT INTO annual_report_wording (cik, accession, company_name, form, fiscal_year_end, filed_on, words, exhibit_13, year_before, changed, blank, code_version)
+  VALUES (7, '$1', 'TST INC', '$2', '2004-12-31', '$3', 5000, false, $4, 'c')"; }
+w065 0000000007-05-000001 10-K 2005-03-01 "'0000000007-04-000001', 0.01, NULL" >/dev/null || fail "065: the store cannot add a row"
+w065 0000000007-05-000002 10-K405 2019-12-31 "NULL, NULL, 'no_year_before'" >/dev/null || fail "065: the store cannot add a blank"
+if out="$(w065 0000000007-05-000001 10-K 2005-03-01 "NULL, NULL, 'no_period'" 2>&1)"; then fail "065: took the same filing twice"; fi
+while IFS='|' read -r acc form filed rest; do
+  if out="$(w065 "$acc" "$form" "$filed" "$rest" 2>&1)"; then fail "065: took $acc $form $filed $rest"; fi
+  grep -q 'violates check constraint' <<<"$out" || fail "065: refused for another reason: $out"
+done <<'ROWS'
+0000000007-05-000003|10-K|2005-03-01|'0000000007-04-000001', NULL, NULL
+0000000007-05-000003|10-K|2005-03-01|'0000000007-04-000001', 0.01, 'too_short'
+0000000007-05-000003|10-K|2005-03-01|'0000000007-04-000001', 1.01, NULL
+0000000007-05-000003|10-K|2005-03-01|NULL, 0.01, NULL
+0000000007-05-000003|10-K|2005-03-01|NULL, NULL, 'other'
+0000000007-05-000003|10-K/A|2005-03-01|NULL, NULL, 'no_period'
+0000000007-05-000003|10-K|2020-01-01|NULL, NULL, 'no_period'
+000000000705000003|10-K|2005-03-01|NULL, NULL, 'no_period'
+ROWS
+for change in "UPDATE annual_report_wording SET words = 1" "DELETE FROM annual_report_wording"; do
+  if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "065: the store ran $change"; fi
+done
+[ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM annual_report_wording")" = 2 ] || fail "065: rig_reader cannot read it"
+sql "DELETE FROM annual_report_wording"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
