@@ -203,17 +203,27 @@ spec:
                   return value if known else "not known"
 
 
+              def new_refused(new):
+                  """The login taken for the current one was refused: is it still the current one?"""
+                  stored = read_store(os.environ["TOKEN_PATH"]).get("refresh_token")
+                  if stored and stored != new:
+                      say("STOP: another login was stored meanwhile, so this tried the wrong ones. Start it again")
+                      return 1
+                  say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
+                  return 2
+
+
               def previous(key):
                   """Try every login stored in the last 8 days, beside the current one."""
                   path = os.environ["TOKEN_PATH"]
-                  current, version, _ = read_secret(path)
+                  current, version, stored = read_secret(path)
                   new = current.get("refresh_token")
                   if not key or not new:
                       say("STOP: OpenBao gave no login")
                       return 1
-                  say(f"the current login, version {version}, was made at {when(current.get('issued_at'))}")
+                  say(f"the current login, version {version}, was stored at {when(stored[:19] + 'Z')}")
                   oldest = clock(time.time() - LOGIN_DAYS * 86400)
-                  earlier, ran_out, same, missed = {}, set(), 0, 0
+                  earlier, same, missed = {}, 0, 0
                   while version > 1:
                       version -= 1
                       fields, _, stored = read_secret(f"{path}?version={version}")
@@ -227,24 +237,27 @@ spec:
                           break
                       if token == new:
                           same = version
-                      elif token not in earlier:
-                          earlier[token] = version
-                          say(f"version {version} was made at {when(fields.get('issued_at'))} and runs out by itself at {ends}")
-                          if ends != "not known" and ends <= clock(time.time()):
-                              ran_out.add(version)
-                  tries = {number: [] for number in earlier.values()}
+                      else:
+                          # go-schwab-auth can store a login again when it renews
+                          # it: the oldest copy has the time and end of its own.
+                          earlier[token] = (version, when(stored[:19] + "Z"), ends)
+                  ran_out = set()
+                  for number, stored, ends in earlier.values():
+                      say(f"version {number} was stored at {stored} and runs out by itself at {ends}")
+                      if ends != "not known" and ends <= clock(time.time()):
+                          ran_out.add(number)
+                  tries = {number: [] for number, _, _ in earlier.values()}
                   for attempt in range(3 if earlier else 0):
                       if attempt:
                           time.sleep(FAST)
-                      for token, number in earlier.items():
+                      for token, (number, _, _) in earlier.items():
                           verdict, detail, _, _ = try_login(key, token)
                           say(f"version {number} {verdict} ({detail})")
                           tries[number].append(verdict)
                       verdict, detail, _, _ = try_login(key, new)
                       say(f"current login {verdict} ({detail})")
                       if verdict == REFUSED:
-                          say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
-                          return 2
+                          return new_refused(new)
                       if verdict != ACCEPTED:  # then a refusal may be Schwab's trouble
                           for seen in tries.values():
                               seen[-1] = ACCEPTED if seen[-1] == ACCEPTED else UNKNOWN
@@ -258,7 +271,7 @@ spec:
                           say(f"RESULT: version {number} has NO VERDICT: run this again")
                           sure = False
                   if same:
-                      say(f"RESULT: version {same} is THE SAME LOGIN as the current one: a new login did not replace it")
+                      say(f"RESULT: version {same} is THE SAME LOGIN as the current one: no new login has replaced it")
                       sure = False
                   if missed:
                       say(f"RESULT: NOT COMPLETE: OpenBao gave no login for version {missed}, so none from then or before was tried")
@@ -276,28 +289,33 @@ spec:
                       say("STOP: OpenBao gave no login")
                       return 1
                   old = stored["refresh_token"]
-                  old_end = stored.get("expires_at")
+                  old_end = when(stored.get("expires_at"))
                   verdict, detail, access, ends = try_login(key, old)
                   say(f"before: stored login {verdict} ({detail})")
                   if verdict != ACCEPTED:
                       say("STOP: the stored login does not work, so there is nothing to compare")
                       return 1
-                  say("before: its access token {} ({})".format(*try_access(access)))
+                  verdict, detail = try_access(access)
+                  say(f"before: its access token {verdict} ({detail})")
+                  if verdict != ACCEPTED:
+                      say("STOP: its access token does not work, so there is nothing to compare")
+                      return 1
                   if os.environ["MODE"] != "watch":
                       return 0
 
-                  say("ready: waiting for the new login")
+                  say(f"ready: waiting for the new login; the old one runs out by itself at {old_end}")
                   began = renewed = time.time()
                   while True:
-                      stored = read_store(os.environ["TOKEN_PATH"])
-                      new = stored.get("refresh_token")
+                      # A renewal by go-schwab-auth stores the same refresh token
+                      # again: only another one is a new login.
+                      new = read_store(os.environ["TOKEN_PATH"]).get("refresh_token")
                       if new and new != old:
                           break
-                      if new and stored.get("expires_at") != old_end:
-                          say("DONE: a login was stored with the same refresh token, so it replaced nothing")
-                          return 0
                       if time.time() - began > WAIT_FOR_LOGIN:
-                          say("STOP: no new login came")
+                          if new:
+                              say("STOP: no new login came: the store still holds the same refresh token")
+                          else:
+                              say("STOP: OpenBao gives no login, so a new one may have come unseen")
                           return 1
                       # A young access token leaves the most time to watch it.
                       if time.time() - renewed > 300:
@@ -310,35 +328,42 @@ spec:
 
                   start = time.time()
                   say(f"NEW LOGIN stored; the old access token has {int(ends - start)} s left")
-                  refused = new_refused = 0
+                  refused = control_refused = 0
                   while True:
+                      if old_end != "not known" and old_end <= clock(time.time()):
+                          say("STOP: the old login has now run out by itself, so a refusal says nothing more")
+                          return 1
                       after = f"+{int(time.time() - start)} s:"
+                      old_verdict, detail, _, _ = try_login(key, old)
+                      say(f"{after} old login {old_verdict} ({detail})")
+                      # The new one shows whether a refusal is about the old login
+                      # or about Schwab, and that the check does it no harm.
+                      new_verdict, detail, new_access, _ = try_login(key, new)
+                      say(f"{after} new login {new_verdict} ({detail})")
+                      control_refused = control_refused + 1 if new_verdict == REFUSED else 0
+                      if control_refused == 2:
+                          return new_refused(new)
                       if access and time.time() > ends - 5:
                           say(f"{after} old access token ran out by itself")
                           access = None
                       if access:
                           verdict, detail = try_access(access)
+                          if verdict == REFUSED and (not new_access or try_access(new_access)[0] != ACCEPTED):
+                              verdict = UNKNOWN  # the new login's is not accepted either
                           say(f"{after} old access token {verdict} ({detail})")
                           if verdict == REFUSED:
                               access = None
-                      verdict, detail, _, _ = try_login(key, old)
-                      say(f"{after} old login {verdict} ({detail})")
-                      # The new one shows whether a refusal is about the old login
-                      # or about Schwab, and that the check does it no harm.
-                      new_verdict, detail, _, _ = try_login(key, new)
-                      say(f"{after} new login {new_verdict} ({detail})")
-                      new_refused = new_refused + 1 if new_verdict == REFUSED else 0
-                      if new_refused == 2:
-                          say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
-                          return 2
-                      refused = refused + 1 if verdict == REFUSED and new_verdict == ACCEPTED else 0
+                      refused = refused + 1 if old_verdict == REFUSED and new_verdict == ACCEPTED else 0
                       if refused >= 3 and not access:
                           say("DONE: the new login ended the old one")
                           return 0
                       passed = time.time() - start
                       if passed > FAST_FOR + SLOW_FOR:
-                          say("DONE: the watch is over, and the old login was not refused three times in a row")
-                          return 0
+                          if old_verdict == ACCEPTED:
+                              say("DONE: the watch is over, and the old login still works")
+                              return 0
+                          say("STOP: the watch is over without a clear answer")
+                          return 1
                       time.sleep(FAST if passed < FAST_FOR else SLOW)
 
 

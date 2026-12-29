@@ -50,7 +50,7 @@ Every machine, at home or at Oracle, holds the token that joins machines to the 
    ansible-vault view ansible/inventory/group_vars/all/vault.yml | sed -n 's/^vault_openbao_root_token: *//p' | tr -d "\"'" | kubectl -n openbao exec -i openbao-0 -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; bao delete auth/kubernetes/role/schwab-ddowell-role'
    ```
 
-   It must answer `Success! Data deleted`. Note the time.
+   It must answer `Success! Data deleted`. Note the time. With any other answer the role is still there: do not log in, and try it again. If it keeps failing, go to A.
    The feed and every other reader in `schwab-ddowell` stop getting secrets. The login page still works, through a role of its own.
 3. Do step 3 now, which ends the stolen login.
 4. **Do step 3 again, an hour after the role was deleted.** An OpenBao token the thief already holds can read for up to that hour, and cannot be renewed after the role is gone.
@@ -68,11 +68,15 @@ Check that it was stored; both lines must have the time of your login, in UTC:
 kubectl -n schwab-ddowell logs -l app=go-schwab-auth --tail=-1 --since=1h | grep -E "new token received|token written to vault"
 ```
 
+If a line is missing or older, the new login was not stored, although the page may have said it worked. Look for `failed to write token to vault` in the same log, and log in again once OpenBao answers.
+
 Once the role is there, the feed takes the new login by itself within 30 minutes. Again both lines, with a time after your login:
 
 ```bash
 kubectl -n schwab-ddowell logs -l app=go-schwab-feed --tail=-1 --since=35m | grep -E "read refresh token from vault|access token refreshed"
 ```
+
+If the first is missing after 35 minutes, the feed cannot read the new login: check that the role from step 2 is back. The account is not less safe for it.
 
 ## 4. Read what happened
 
@@ -94,8 +98,9 @@ sed -e 's/name: schwab-old-login-check$/&-previous/' -e 's/value: watch/value: p
 kubectl -n schwab-ddowell logs -f job/schwab-old-login-check-previous
 ```
 
-It takes about 3 minutes. Its first line says when the current login was made, in UTC: that must be your last step 3.
-Then read the lines that start with `RESULT`; the lines above them say when each login was made.
+It takes about 3 minutes. Its first line says when the current login was stored, in UTC: that must be your last step 3.
+**If it is older, the results below it do not count**, because your new login was not stored: keep the stop, do step 3 again, and then this again.
+Then read the lines that start with `RESULT`; the lines above them say when each login was stored.
 
 - **Every `RESULT` line says `is DEAD`:** wait 30 more minutes, for the access tokens they gave out, and then Schwab's stop can end.
 - **One `is STILL ALIVE`:** tell Schwab, keep the stop, and run it again later.
