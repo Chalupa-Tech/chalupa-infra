@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.finra_short_volume
 name: finra_short_volume
-version: 1.0.2
+version: 1.0.3
 status: active
 domain: market-data
 description:
@@ -35,7 +35,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job; FINRA's API window is a rolling year }
 customProperties:
   - property: replaceability
-    value: refetchable-until FINRA's rolling one-year API window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row)
+    value: irreplaceable (the dates can be fetched again while they are inside FINRA's rolling one-year API window, but the first receipt and the revisions seen since cannot)
   - property: replay
     value: "none (stream FINRA is a work queue: an acknowledged message is deleted)"
   - property: producer

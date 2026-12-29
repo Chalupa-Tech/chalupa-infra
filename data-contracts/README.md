@@ -77,7 +77,7 @@ A replayed write can:
 A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
 A window is the most a stream keeps: a byte cap or a count limit can remove a message sooner.
 `check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>`.
-A stream contract must have one `replay` value, not a map, name itself, not be a key-value bucket (`KV_`, where a newer value replaces the older), have no claim of its limits that the collection contradicts, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
+A stream contract must have one `replay` value, not a map, name itself, not be a key-value bucket (`KV_`, where a newer value replaces the older), have no claim of its limits that the collection contradicts, have its retention and max age read and confirmed by the collection unless it is `proposed`, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
 It refuses `full` on a stream, so on everything, because the collection records no message-count limit.
 For a table or a view, the named stream's contract (not a `proposed` one, unless the dataset is proposed too) must offer the same window and `transport` must name that stream; where `replay` is a map, `transport` is a map too and the part under the same key must name it; where `transport` is a map and `replay` is not, every part must name it.
 Two contracts for one stream are refused.

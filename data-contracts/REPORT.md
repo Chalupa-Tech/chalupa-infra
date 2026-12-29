@@ -42,9 +42,9 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | mixed, by part | 33 | - | 88 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,915,443 | 258,233 | 2.1 GiB | ~6.0 MiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
+| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot) | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
-| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling one-year API window, but the first receipt and the revisions seen since cannot) | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 4 | alerted |
 | [forward_log_events](#timescaledb-market-public-forward-log-events) | timescaledb | mixed, by part | 2 | - | 48 KiB | - | unlimited | - | - | 1 | **none** |
@@ -56,7 +56,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 3 | alerted |
 | [forward_log_record_v](#timescaledb-market-public-forward-log-record-v) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [headline_tagger_names](#timescaledb-market-public-headline-tagger-names) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
-| [headline_tags](#timescaledb-market-public-headline-tags) | timescaledb | derived | 169,547 | 6,206 | 52 MiB | ~1.9 MiB | unlimited | - | - | 1 | alerted |
+| [headline_tags](#timescaledb-market-public-headline-tags) | timescaledb | irreplaceable (a headline still in events can be tagged again, but with the current names and a new tagged_at) | 169,547 | 6,206 | 52 MiB | ~1.9 MiB | unlimited | - | - | 1 | alerted |
 | [headlines_tagged](#timescaledb-market-public-headlines-tagged) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
 | [instrument_snapshots](#timescaledb-market-public-instrument-snapshots) | timescaledb | irreplaceable | 16,327 | - | 27 MiB | - | unlimited | - | - | 1 | alerted |
 | [kalshi_book_sweeps](#timescaledb-market-public-kalshi-book-sweeps) | timescaledb | irreplaceable | 636 | - | 208 KiB | - | unlimited | - | - | **none** | alerted |
@@ -75,7 +75,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~3,665,724 | 118,190 | 277 MiB | ~3.1 MiB | unlimited | - | - | 1 | not alerted |
 | [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | withheld | withheld | 32 KiB | withheld | unlimited | - | - | 2 | not alerted |
 | [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | withheld | withheld | 128 KiB | withheld | unlimited | - | - | 2 | not alerted |
-| [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | 1,752,167 | 7,201 | 32 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
+| [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from starting cash, the fills and the cash adjustments and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | 1,752,167 | 7,201 | 32 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,755,309 | 7,200 | 22 MiB | ~43 KiB | unlimited | - | - | 2 | **none** |
 | [paper_fills](#timescaledb-market-public-paper-fills) | timescaledb | irreplaceable | ~107,474 | 1,193 | 70 MiB | ~801 KiB | unlimited | - | - | 5 | **none** |
@@ -1542,7 +1542,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Replay from NATS | window 48h (stream SCHWAB_MARKET; a reject comes back only if the writer refuses the message again) |
 | Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178) |
-| Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; a message another consumer refuses is kept here too: durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed |
+| Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; some messages other consumers refuse are kept here too (not an option chain with no usable contracts, nor a rejected fundamental): durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed |
 | Readers | none in code; read by hand (migration 009 comment says expected to stay empty); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: stream_time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
@@ -1998,7 +1998,7 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 | | |
 |---|---|
 | Objects | finra_short_interest (`public.finra_short_interest`) |
-| Replaceability | refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) |
+| Replaceability | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot) |
 | Replay from NATS | none (stream FINRA is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.InsertFinraRow (internal/store/finra.go) from FinraConsumer.Handle (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_interest (internal/pollers/finra.go) |
 | Transport | NATS stream FINRA, subject finra.short_interest, durable market-store-finra; published by go-event-feed |
@@ -2075,7 +2075,7 @@ Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 202
 | | |
 |---|---|
 | Objects | finra_short_volume (`public.finra_short_volume`) |
-| Replaceability | refetchable-until FINRA's rolling one-year API window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) |
+| Replaceability | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling one-year API window, but the first receipt and the revisions seen since cannot) |
 | Replay from NATS | none (stream FINRA is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.InsertFinraBatch (internal/store/finra.go) from FinraConsumer (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_volume (internal/pollers/finra.go) |
 | Transport | NATS stream FINRA, subject finra.short_volume, durable market-store-finra; published by go-event-feed |
@@ -2537,7 +2537,7 @@ Limitations: The match is by name or ticker only (chalupa-brain news-signals bri
 | | |
 |---|---|
 | Objects | headline_tags (`public.headline_tags`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (a headline still in events can be tagged again, but with the current names and a new tagged_at) |
 | Replay from NATS | window 7d (stream EVENTS; tagged again with the current names and method) |
 | Producer | go-event-feed cmd/headline-tagger |
 | Transport | NATS stream EVENTS, subject events.finnhub.headline, durable headline-tagger; written by SQL insert as role headline_tagger |
@@ -3317,7 +3317,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | | |
 |---|---|
 | Objects | paper_cash (`public.paper_cash`) |
-| Replaceability | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) |
+| Replaceability | irreplaceable (cmd/rebuild-projections derives the current state from starting cash, the fills and the cash adjustments and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321-351; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35) |
 | Transport | direct, pgx insert from the trader's pool |

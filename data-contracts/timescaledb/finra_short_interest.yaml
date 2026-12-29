@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.finra_short_interest
 name: finra_short_interest
-version: 1.0.4
+version: 1.0.5
 status: active
 domain: market-data
 description:
@@ -36,7 +36,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job; FINRA's window is rolling and the history cannot be re-fetched }
 customProperties:
   - property: replaceability
-    value: refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row)
+    value: irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot)
   - property: replay
     value: "none (stream FINRA is a work queue: an acknowledged message is deleted)"
   - property: producer

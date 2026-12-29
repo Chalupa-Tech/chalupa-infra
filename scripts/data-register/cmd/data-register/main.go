@@ -413,10 +413,13 @@ func build(root string) (*state, error) {
 			s.problems = append(s.problems, r+": "+p)
 		}
 		ms := c.Measure()
-		if d, ok := s.measured.Datasets[c.ID]; ok && ms.Kind == "nats-stream" && offersReplay(c) {
+		if d, ok := s.measured.Datasets[c.ID]; ok && ms.Kind == "nats-stream" && !c.Proposed() && offersReplay(c) {
 			for _, x := range report.CheckClaims(c, d) {
-				if x.Verdict == report.Differs && strings.HasPrefix(x.Claim.Measure, "stream.config.") {
-					s.problems = append(s.problems, fmt.Sprintf("%s: replay rests on a claim the collection contradicts: %s", r, x.Says()))
+				// The two a window rests on must be read and agree: copies that
+				// disagree are not checked, which is not proof.
+				need := x.Claim.Measure == "stream.config.retention" || x.Claim.Measure == "stream.config.maxAge"
+				if need && x.Verdict != report.Matches || x.Verdict == report.Differs && strings.HasPrefix(x.Claim.Measure, "stream.config.") {
+					s.problems = append(s.problems, fmt.Sprintf("%s: replay rests on a claim the collection does not confirm: %s", r, x.Says()))
 				}
 			}
 		}

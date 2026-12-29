@@ -34,7 +34,7 @@ var needsReplay = map[string]bool{
 // replayForm: `none`, `full` or `window <N>h|d`, then the reason in brackets.
 var replayForm = regexp.MustCompile(`^(none|full|window [1-9][0-9]*[hd]) \((.*\S.*)\)$`)
 
-var replaySource = regexp.MustCompile(`^stream ([A-Za-z0-9_-]+)\b`)
+var replaySource = regexp.MustCompile(`^stream ([A-Za-z0-9_-]+)`)
 
 // MeasureKinds the collector knows how to read.
 var MeasureKinds = map[string]bool{
@@ -499,6 +499,14 @@ func CheckReplay(cs []*Contract) []string {
 		}
 	}
 	for _, c := range cs {
+		if v, _ := c.Label("replay"); v != nil {
+			if m, byPart := v.(map[string]any); byPart {
+				if _, unnamed := m[""]; unnamed {
+					probs = append(probs, c.RelPath+": replay has a part with no name")
+					continue
+				}
+			}
+		}
 		for part, v := range replayParts(c) {
 			r, claims, err := parseReplay(v)
 			if !claims {
@@ -542,7 +550,7 @@ func CheckReplay(cs []*Contract) []string {
 				}
 				transport = byPart[part]
 			}
-			if _, whole := transport.(map[string]any); !whole && !namesStream(Text(transport), r.stream) {
+			if _, whole := transport.(map[string]any); (part != "" || !whole) && !namesStream(Text(transport), r.stream) {
 				add("transport %s does not name stream %s", part, r.stream)
 			}
 			offered := false

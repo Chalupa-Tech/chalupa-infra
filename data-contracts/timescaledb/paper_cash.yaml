@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.paper_cash
 name: paper_cash
-version: 1.0.1
+version: 1.0.2
 status: active
 domain: paper-trading
 description:
@@ -30,7 +30,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: "no retention job in the live database; 90 days declared only by backfill-equity --attach-retention" }
 customProperties:
   - property: replaceability
-    value: irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt)
+    value: irreplaceable (cmd/rebuild-projections derives the current state from starting cash, the fills and the cash adjustments and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt)
   - property: replay
     value: "none (written straight to the database: no stream carries it)"
   - property: producer
