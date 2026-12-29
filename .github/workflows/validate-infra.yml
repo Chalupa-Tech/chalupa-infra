@@ -170,6 +170,7 @@ jobs:
               - 'ansible/roles/wireguard_tunnel/files/**'
               - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/scrape-size-alert*'
               - 'scripts/ci-tests/sharadar-update-alert*'
               # The update alert's test reads the jobs chart's schedules, the Longhorn backup
               # test both charts' claim labels.
@@ -665,6 +666,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-31.
+      - name: Test the metrics page size alert
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/scrape-size-alert-test.sh
 
       # Same job (its name is a status check): platform phase 191.
       - name: Test the script that puts a store on a smaller volume

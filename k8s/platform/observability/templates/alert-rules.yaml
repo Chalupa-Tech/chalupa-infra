@@ -1735,6 +1735,7 @@ spec:
               "rollout_info_replicas_desired"
               "schwab_auth_token_expiry_timestamp_seconds"
               "schwab_feed_last_poll_timestamp"
+              "scrape_response_size_bytes"
               "telemetry_mesh_probe_total"
               "up"
               "vector_pod_log_lines_total"
@@ -2231,6 +2232,20 @@ spec:
           annotations:
             summary: "Metrics pipeline is stale ({{ "{{" }} $labels.cause {{ "}}" }}): alerts are blind or delayed"
             description: "no-current-samples: vmsingle has no samples from the last 3 minutes, so no rule sees current data and absent()-based alerts are inhibited. vmagent-backlog: vmagent has held more than 64 MiB for vmsingle for 10 minutes, so recent data arrives late. Check `kubectl -n observability get pods` for vmsingle-vmstack and vmagent-vmstack, and vmsingle's volume (`kubectl -n longhorn-system get volumes.longhorn.io`). A full queue replays oldest-first; vm_persistentqueue_bytes_pending shows how much is left."
+
+        # A page over vmagent's size limit is dropped whole, and its target then
+        # reads as down (dpi2, 2026-12-29). The threshold is three quarters of
+        # vmagent's promscrape.maxScrapeSize in values.yaml;
+        # scrape-size-alert-test.sh fails when they are not in step. A dropped
+        # page is reported at about the limit, so this keeps firing then.
+        - alert: ScrapePageNearLimit
+          expr: max by (job, instance) (scrape_response_size_bytes) > 50331648
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The metrics page of {{ "{{" }} $labels.job {{ "}}" }} on {{ "{{" }} $labels.instance {{ "}}" }} is {{ "{{" }} $value | humanize1024 {{ "}}" }}B, over three quarters of vmagent's limit"
+            description: "Past the limit vmagent drops the whole page and the target reads as down. Raise vmagent's promscrape.maxScrapeSize in k8s/platform/observability/values.yaml, and this rule's threshold with it, after checking vmagent's memory against its own limit. On a K3s server the page grows until K3s restarts, and the apiserver, kubelet, scheduler and controller-manager pages are the same one, so expect up to four of these for one node."
 
         # Phase-97's guard makes mkfs refuse a volume that holds data; the
         # refusal, like any mkfs failure, is logged by mount-utils as

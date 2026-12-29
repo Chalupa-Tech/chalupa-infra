@@ -442,6 +442,14 @@ victoria-metrics-k8s-stack:
   ## VMAgent — scrapes targets and forwards to VMSingle
   vmagent:
     spec:
+      extraArgs:
+        # 64 MiB; the default is 16 MiB. A page over the limit is dropped whole
+        # and its target reads as down. K3s is one process, so a server's
+        # apiserver, kubelet, scheduler and controller-manager pages are the
+        # same page, and it grows until K3s restarts: dpi2's passed 16 MiB on
+        # 2026-12-29, 35 days in. ScrapePageNearLimit fires at three quarters
+        # of this; scrape-size-alert-test.sh keeps the two in step.
+        promscrape.maxScrapeSize: "67108864"
       resources:
         requests:
           cpu: 50m

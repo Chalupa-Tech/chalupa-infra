@@ -1,0 +1,61 @@
+# promtool unit tests for ScrapePageNearLimit, run by scrape-size-alert-test.sh,
+# which writes rules.yaml next to this file. AtTheOldLimit is the same rule with
+# the threshold the default limit (16 MiB) would have given.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  - name: December 2026 at one step a day (measured); only the old limit's rule fires, from the first day
+    interval: 1d
+    input_series:
+      # December 14 to 28.
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi2", metrics_path="/metrics"}'
+        values: '15336918 15375952 15585795 15943917 16108878 16216530 16549684 16585068 16626638 16629041 16715700 16747775 16766498 16768097 16769064'
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi3", metrics_path="/metrics"}'
+        values: '6783709 6806691 7403424 7540879 7545139 9879752 9885794 9121705 9136428 9197799 9283078 9327420 9330999 9379694 9392209'
+    promql_expr_test:
+      - expr: max by (job, instance) (scrape_response_size_bytes) > 12582912
+        eval_time: 0d
+        exp_samples:
+          - labels: '{job="kubelet", instance="dpi2"}'
+            value: 15336918
+      - expr: max by (job, instance) (scrape_response_size_bytes) > 50331648
+        eval_time: 14d
+        exp_samples: []
+
+  - name: dpi2's page of December 14, held; dpi3's stays quiet; a small second page of the same target changes nothing
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi2", metrics_path="/metrics"}'
+        values: '15336918x60'
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi2", metrics_path="/metrics/cadvisor"}'
+        values: '2832137x60'
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi3", metrics_path="/metrics"}'
+        values: '9409310x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AtTheOldLimit
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AtTheOldLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubelet, instance: dpi2}
+      - eval_time: 60m
+        alertname: ScrapePageNearLimit
+        exp_alerts: []
+
+  - name: over three quarters of today's limit fires; at three quarters does not
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="apiserver", instance="a"}'
+        values: '50331649x60'
+      - series: 'scrape_response_size_bytes{job="apiserver", instance="b"}'
+        values: '50331648x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: apiserver, instance: a}
