@@ -327,12 +327,12 @@ config_on() {
   SMALL_LABEL="$1" LARGE_LABEL="$2" run_scope python-ci-reusable.yml
   grep -oE "^config=[0-9a-f]{64}$" "$WORK/log" || echo "no config for '$1' '$2'"
 }
-FIRST=$(config_on any big) AGAIN=$(config_on any big) OTHER_LARGE=$(config_on any big2) OTHER_SMALL=$(config_on any2 big) NO_LARGE=$(config_on any "")
-if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] \
-   && [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" | grep '^config=' | sort -u | wc -l)" -eq 4 ]; then
+FIRST=$(config_on any big) AGAIN=$(config_on any big) OTHER_LARGE=$(config_on any big2) OTHER_SMALL=$(config_on any2 big) NO_LARGE=$(config_on any "") SAME=$(config_on any any) SWAPPED=$(config_on big any)
+if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] && [ "$NO_LARGE" = "$SAME" ] \
+   && [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" "$SWAPPED" | grep '^config=' | sort -u | wc -l)" -eq 5 ]; then
   ok "python-ci-reusable.yml: another label in CI_RUNNER or CI_RUNNER_LARGE is another configuration"
 else
-  bad "python-ci-reusable.yml: labels and configurations: $FIRST $AGAIN / $OTHER_LARGE / $OTHER_SMALL / $NO_LARGE"
+  bad "python-ci-reusable.yml: labels and configurations: $FIRST $AGAIN / $OTHER_LARGE / $OTHER_SMALL / $NO_LARGE $SAME / $SWAPPED"
 fi
 
 # The title and changelog checks, end to end: Change Scope runs, and from what
