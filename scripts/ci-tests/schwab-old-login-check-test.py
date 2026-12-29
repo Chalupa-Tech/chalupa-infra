@@ -16,7 +16,8 @@ import yaml
 JOB = Path(__file__).resolve().parents[2] / "k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml"
 POD = yaml.safe_load(JOB.read_text())["spec"]["template"]["spec"]["containers"][0]
 ENV = {e["name"]: e["value"] for e in POD["env"]}
-SECRETS = ["OLD-REFRESH", "NEW-REFRESH", "ACCESS-", "APP-KEY", "APP-SECRET", "VAULT-TOKEN", "POD-JWT", "HASH-1"]
+SECRETS = ["OLD-REFRESH", "NEW-REFRESH", "ACCESS-", "APP-KEY", "APP-SECRET", "VAULT-TOKEN", "POD-JWT", "HASH-1",
+           "FIRST-REFRESH", "secretword"]
 
 
 class World:
@@ -25,7 +26,7 @@ class World:
 
     def __init__(self, login_at=700, old_dies=None, old_access_dies=None, new_dies=None,
                  new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=(),
-                 versions=None, unreadable=(), new_no_verdict=()):
+                 versions=None, unreadable=(), new_no_verdict=(), dead=(), refusal=None):
         self.now, self.start = 1_000_000.0, 1_000_000.0
         self.login_at, self.old_dies, self.old_access_dies = login_at, old_dies, old_access_dies
         self.new_dies, self.new_refresh, self.outage = new_dies, new_refresh, outage
@@ -34,6 +35,8 @@ class World:
         self.unreadable = unreadable  # versions OpenBao answers 503 for
         self.new_no_verdict = new_no_verdict  # which tries of the new login get a 503
         self.new_tries = 0
+        self.dead_tokens = dead
+        self.refusal = refusal  # the error code of a refused login
         self.versions = versions  # {number: (refresh token, its end)}, the highest current
 
     def since_login(self):
@@ -60,9 +63,9 @@ class World:
                 self.new_tries += 1
                 if self.new_tries in self.new_no_verdict:
                     return 503, b""
-            if self.dead(self.old_dies if token == "OLD-REFRESH" else self.new_dies):
+            if token in self.dead_tokens or self.dead(self.old_dies if token == "OLD-REFRESH" else self.new_dies):
                 return self.refresh_status, json.dumps(
-                    {"error": "invalid_grant", "error_description": token}).encode()
+                    {"error": self.refusal or "invalid_grant", "error_description": token}).encode()
             access = f"ACCESS-{len(self.access)}"
             self.access[access] = (token, self.now + 1800)
             return 200, json.dumps({"access_token": access, "refresh_token": token, "expires_in": 1800}).encode()
@@ -175,6 +178,21 @@ class OldLoginCheck(unittest.TestCase):
         self.assertEqual(text.count("old login REFUSED"), 6)
         self.assertEqual(text.count("new login accepted"), 3)
 
+    def test_an_unclear_minute_starts_the_count_again(self):
+        code, text = run(World(old_dies=0, old_access_dies=0, new_no_verdict=(3,)))
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("old login REFUSED"), 6)
+
+    def test_only_known_codes_are_printed(self):
+        _, text = run(World(old_dies=0, old_access_dies=0, refusal="secretword"))
+        self.assertIn("old login REFUSED (400 another code)", text)
+
+    def test_a_refusal_of_the_app_is_no_verdict_on_the_login(self):
+        _, text = run(World(old_dies=0, old_access_dies=0, refusal="invalid_client"))
+        self.assertIn("old login no verdict (400 invalid_client)", text)
+        self.assertNotIn("old login REFUSED", text)
+        self.assertIn("was not refused three times in a row", text)
+
     def test_the_same_refresh_token_again_is_said(self):
         code, text = run(World(new_refresh="OLD-REFRESH"))
         self.assertEqual(code, 0)
@@ -205,57 +223,72 @@ class OldLoginCheck(unittest.TestCase):
     LATER, GONE = "2027-01-04T16:20:01Z", "1970-01-02T00:00:00Z"
 
     def after_login(self, versions=None, **kw):
-        versions = versions or {6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
+        versions = versions or {5: ("GONE", self.GONE), 6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
         return run(World(login_at=0, versions=versions, **kw), "previous")
 
     def test_previous_says_that_the_old_login_still_works(self):
         code, text = self.after_login()
         self.assertEqual(code, 0)
-        self.assertIn("version 6", text)
-        self.assertEqual(text.count("old login accepted (200)"), 3)
-        self.assertEqual(text.count("new login accepted (200)"), 3)
+        self.assertEqual(text.count("version 6 accepted (200)"), 3)
+        self.assertEqual(text.count("current login accepted (200)"), 3)
+        self.assertIn("RESULT: version 6 is STILL ALIVE", text)
 
     def test_previous_says_that_the_old_login_has_ended(self):
         code, text = self.after_login(old_dies=0)
         self.assertEqual(code, 0)
-        self.assertEqual(text.count("old login REFUSED (400 invalid_grant)"), 3)
-        self.assertNotIn("old login accepted", text)
+        self.assertEqual(text.count("version 6 REFUSED (400 invalid_grant)"), 3)
+        self.assertIn("RESULT: version 6 is DEAD", text)
+
+    def test_previous_finds_a_stolen_login_that_outlives_two_new_ones(self):
+        code, text = self.after_login({5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.LATER),
+                                       7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
+        self.assertEqual(code, 1)  # version 4 cannot be read
+        self.assertIn("RESULT: version 6 is DEAD", text)
+        self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
     def test_previous_goes_past_a_version_with_the_same_login(self):
-        code, text = self.after_login({5: ("OLD-REFRESH", self.LATER), 6: ("NEW-REFRESH", self.LATER),
-                                       7: ("NEW-REFRESH", self.LATER)})
-        self.assertEqual(code, 0)
-        self.assertIn("version 5", text)
+        _, text = self.after_login({4: ("OLD-REFRESH", self.GONE), 5: ("OLD-REFRESH", self.LATER),
+                                    6: ("NEW-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)})
+        self.assertIn("RESULT: version 5", text)
+        self.assertNotIn("RESULT: version 6", text)
 
     def test_previous_does_not_blame_the_new_login_for_an_old_one_past_its_end(self):
         code, text = self.after_login({6: ("OLD-REFRESH", self.GONE), 7: ("NEW-REFRESH", self.LATER)})
         self.assertEqual(code, 1)
-        self.assertIn("ran out by itself", text)
+        self.assertIn("version 6 ran out by itself", text)
+        self.assertIn("RESULT: NOTHING TRIED", text)
         self.assertNotIn("REFUSED", text)
 
     def test_previous_with_no_earlier_version_says_so(self):
         code, text = self.after_login({1: ("NEW-REFRESH", self.LATER)})
         self.assertEqual(code, 1)
-        self.assertIn("holds no earlier login", text)
+        self.assertIn("RESULT: NOTHING TRIED", text)
 
     def test_previous_never_passes_over_a_version_it_cannot_read(self):
         gone = {5: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
-        kept = {6: ("STOLEN", self.LATER), **gone}
+        kept = {6: ("FIRST-REFRESH", self.LATER), **gone}
         for versions, unreadable in ((gone, ()), (kept, (6,))):
             code, text = self.after_login(versions, unreadable=unreadable, old_dies=0)
             self.assertEqual(code, 1)
-            self.assertIn("STOP: OpenBao gave no login for version 6", text)
-            self.assertNotIn("old login", text)
+            self.assertIn("RESULT: NOT COMPLETE: OpenBao gave no login for version 6", text)
+            self.assertNotIn("DEAD", text)
 
-    def test_previous_says_when_the_current_login_was_made(self):
+    def test_previous_calls_nothing_dead_while_schwab_is_unclear(self):
+        code, text = self.after_login(old_dies=0, new_no_verdict=(2,))
+        self.assertEqual(code, 1)
+        self.assertIn("RESULT: version 6 has NO VERDICT", text)
+
+    def test_previous_says_when_each_login_was_made(self):
         _, text = self.after_login()
         self.assertIn("the current login, version 7, was made at 2026-12-28T16:20:07Z", text)
+        self.assertIn("version 6 was made at 2026-12-28T16:20:06Z", text)
 
     def test_previous_stops_at_once_when_the_new_login_is_refused(self):
         code, text = self.after_login(new_dies=0)
         self.assertEqual(code, 2)
-        self.assertEqual(text.count("old login"), 1)
+        self.assertEqual(text.count("current login REFUSED"), 1)
         self.assertIn("STOP: THE NEW LOGIN IS REFUSED", text)
+        self.assertNotIn("RESULT", text)
 
 
 if __name__ == "__main__":

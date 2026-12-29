@@ -18,13 +18,15 @@
 # been refused or run out.
 #
 # MODE previous: for after a login. OpenBao keeps earlier versions of a secret:
-# try the login stored before the current one three times, a minute apart, beside
-# the current one. It cannot say when an old login ended, only whether it has.
-# It says when the current one was made: check that this is the login you mean.
+# try every earlier login that has not run out by itself three times, a minute
+# apart, beside the current one. It cannot say when a login ended, only whether it
+# has. The lines that start with RESULT are the answer; it says when each login
+# was made, so that you can tell which is which.
 # Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
-# in its memory. It prints fixed words, an HTTP status, Schwab's short error
+# in its memory. Renewing gives a new access token and leaves the login as it is;
+# the feed does the same every 30 minutes. It prints fixed words, an HTTP status, Schwab's short error
 # code and times, never a token, an account or an answer's text.
 apiVersion: batch/v1
 kind: Job
@@ -137,14 +139,18 @@ spec:
                   return read_secret(path)[0]
 
 
+              CODES = ["invalid_grant", "invalid_client", "invalid_request", "invalid_token",
+                       "unauthorized_client", "unsupported_grant_type", "unsupported_token_type",
+                       "refresh_token_authentication_error"]
+
+
               def error_code(body):
+                  """One of our own words for Schwab's code, never a text of theirs."""
                   try:
                       code = json.loads(body)["error"]
-                      if re.fullmatch(r"[a-z_]{1,40}", code):
-                          return code
                   except Exception:
-                      pass
-                  return "no code"
+                      return "no code"
+                  return code if code in CODES else "another code"
 
 
               def try_login(key, refresh):
@@ -156,11 +162,16 @@ spec:
                       try:
                           answer = json.loads(body)
                           access, ends = answer["access_token"], time.time() + int(answer["expires_in"])
-                          return ACCEPTED, "200", access, ends
+                          if access:
+                              return ACCEPTED, "200", access, ends
                       except Exception:
-                          return UNKNOWN, "200, no token in the answer", None, 0
+                          pass
+                      return UNKNOWN, "200, no token in the answer", None, 0
                   if status in (400, 401):
-                      return REFUSED, f"{status} {error_code(body)}", None, 0
+                      code = error_code(body)
+                      # These are about the app, not about the login.
+                      about_app = code in ("invalid_client", "unauthorized_client")
+                      return UNKNOWN if about_app else REFUSED, f"{status} {code}", None, 0
                   return UNKNOWN, str(status or "no answer"), None, 0
 
 
@@ -178,7 +189,7 @@ spec:
 
 
               def previous(key):
-                  """Try the login stored before the current one, beside the current one."""
+                  """Try every earlier login that has not run out, beside the current one."""
                   path = os.environ["TOKEN_PATH"]
                   current, version = read_secret(path)
                   new = current.get("refresh_token")
@@ -186,36 +197,50 @@ spec:
                       say("STOP: OpenBao gave no login")
                       return 1
                   say(f"the current login, version {version}, was made at {when(current.get('issued_at'))}")
-                  old = None
-                  while version > 1 and not old:
+                  earlier, missed = {}, 0
+                  while version > 1:
                       version -= 1
                       fields, _ = read_secret(f"{path}?version={version}")
-                      token = fields.get("refresh_token")
+                      token, ends = fields.get("refresh_token"), when(fields.get("expires_at"))
                       if not token:
-                          # Going on would try a login from before the one that
-                          # matters, and its refusal would say nothing.
-                          say(f"STOP: OpenBao gave no login for version {version}, so no earlier login was tried")
-                          return 1
-                      if token != new:
-                          old, ends = token, when(fields.get("expires_at"))
-                  if not old:
-                      say("STOP: OpenBao holds no earlier login")
-                      return 1
-                  if ends != "not known" and ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
-                      say(f"STOP: the earlier login ran out by itself at {ends}")
-                      return 1
-                  say(f"the earlier login, version {version}, would run out by itself at {ends}")
-                  for attempt in range(3):
+                          missed = version
+                          break
+                      if ends != "not known" and ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
+                          say(f"version {version} ran out by itself at {ends}")
+                          break
+                      if token != new and token not in earlier:
+                          earlier[token] = version
+                          say(f"version {version} was made at {when(fields.get('issued_at'))} and would run out at {ends}")
+                  tries = {number: [] for number in earlier.values()}
+                  for attempt in range(3 if earlier else 0):
                       if attempt:
                           time.sleep(FAST)
-                      say("old login {} ({})".format(*try_login(key, old)[:2]))
+                      for token, number in earlier.items():
+                          verdict, detail, _, _ = try_login(key, token)
+                          say(f"version {number} {verdict} ({detail})")
+                          tries[number].append(verdict)
                       verdict, detail, _, _ = try_login(key, new)
-                      say(f"new login {verdict} ({detail})")
+                      say(f"current login {verdict} ({detail})")
                       if verdict == REFUSED:
                           say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
                           return 2
-                  say("DONE")
-                  return 0
+                      if verdict != ACCEPTED:  # then a refusal may be Schwab's trouble
+                          for seen in tries.values():
+                              seen[-1] = ACCEPTED if seen[-1] == ACCEPTED else UNKNOWN
+                  sure = bool(earlier) and not missed
+                  for number, seen in tries.items():
+                      if ACCEPTED in seen:
+                          say(f"RESULT: version {number} is STILL ALIVE")
+                      elif set(seen) == {REFUSED}:
+                          say(f"RESULT: version {number} is DEAD")
+                      else:
+                          say(f"RESULT: version {number} has NO VERDICT: run this again")
+                          sure = False
+                  if missed:
+                      say(f"RESULT: NOT COMPLETE: OpenBao gave no login for version {missed}, so none from then or before was tried")
+                  elif not earlier:
+                      say("RESULT: NOTHING TRIED: OpenBao holds no earlier login that could still work")
+                  return 0 if sure else 1
 
 
               def main():
@@ -282,16 +307,13 @@ spec:
                       if new_refused == 2:
                           say("STOP: THE NEW LOGIN IS REFUSED. Log in again and check the feed")
                           return 2
-                      if verdict == REFUSED and new_verdict == ACCEPTED:
-                          refused += 1
-                      elif verdict == ACCEPTED:
-                          refused = 0
+                      refused = refused + 1 if verdict == REFUSED and new_verdict == ACCEPTED else 0
                       if refused >= 3 and not access:
                           say("DONE: the new login ended the old one")
                           return 0
                       passed = time.time() - start
                       if passed > FAST_FOR + SLOW_FOR:
-                          say("DONE: the watch is over; the last old login line is the result")
+                          say("DONE: the watch is over, and the old login was not refused three times in a row")
                           return 0
                       time.sleep(FAST if passed < FAST_FOR else SLOW)
 
