@@ -9,7 +9,7 @@ One row per security, with our own id, minted from the daily listing snapshot by
 
 | Name | Type | Default | Nullable | Children | Parents | Comment |
 | ---- | ---- | ------- | -------- | -------- | ------- | ------- |
-| security_id | bigint |  | false | [public.security_symbols](public.security_symbols.md) |  | our id: never reused and never changed; it starts on 2026-12-08, the first snapshot |
+| security_id | bigint |  | false | [public.security_symbols](public.security_symbols.md) [public.security_id_pointers](public.security_id_pointers.md) |  | our id: never reused and never changed; it starts on 2026-12-08, the first snapshot |
 | name | text |  | true |  |  | the newest name in Nasdaq Trader's lists; NULL after a purge of that source |
 | former_name | text |  | true |  |  | the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word |
 | name_changed_on | date |  | true |  |  | the snapshot date it last changed |

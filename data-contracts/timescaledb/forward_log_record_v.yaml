@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_record_v
 name: forward_log_record_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The record of each model, mix and fund: points after tax against the S&P 500 fund at each age, with how many months each rests on."

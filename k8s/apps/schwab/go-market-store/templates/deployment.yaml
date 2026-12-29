@@ -73,6 +73,8 @@ spec:
             # The service takes true or false and exits on anything else.
             - name: LISTING_TYPES_FROM_SOURCES
               value: {{ .Values.listings.typesFromSources | quote }}
+            - name: EVENTS_HISTORY_SOURCES
+              value: {{ join "," .Values.eventsHistory.sources | quote }}
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics

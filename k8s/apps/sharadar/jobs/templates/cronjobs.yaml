@@ -47,7 +47,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: sharadar
-              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $v.image.tag }}"
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ if .updateImage }}{{ $v.update.tag }}{{ else }}{{ $v.image.tag }}{{ end }}"
               imagePullPolicy: IfNotPresent
               {{- if .load }}
               command: ["bash", "-euc"]
@@ -69,8 +69,6 @@ spec:
                   value: {{ $v.storage.mountPath | quote }}
                 - name: SHARADAR_RESULTS_DIR
                   value: "{{ $v.storage.mountPath }}/results/$(JOB_NAME)"
-                - name: SHARADAR_PRINT_RESULTS
-                  value: "1"
                 - name: SHARADAR_DISK_MARGIN_GB
                   value: {{ $v.diskMarginGb | quote }}
                 - name: TMPDIR

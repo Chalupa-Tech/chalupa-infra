@@ -546,7 +546,7 @@ func generate(t *testing.T) ([]generated, *Collector) {
 			docs = append(docs, v)
 		}
 		if len(docs) == 0 {
-			continue // exposition text: the fault injection test covers it
+			t.Fatalf("%s: the healthy answer is not JSON", route)
 		}
 		var ms []mutation
 		if len(docs) == 1 {

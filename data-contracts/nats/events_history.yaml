@@ -28,6 +28,22 @@ schema:
     physicalName: events_history.finnhub_history.headline_coverage
     physicalType: subject
     description: One message per answer of that load, giving the symbol, the days asked, the row count, the first whole day and a day cut short.
+  - name: events_history.kalshi_history.market_settled
+    physicalName: events_history.kalshi_history.market_settled
+    physicalType: subject
+    description: "One settled Kalshi company market as Kalshi serves it; published by go-event-feed's kalshi-history (cmd/kalshi-history, market-data phase 44), which waits while the consumer has more than 20 messages to settle."
+  - name: events_history.kalshi_history.market_trades
+    physicalName: events_history.kalshi_history.market_trades
+    physicalType: subject
+    description: "Up to 1,000 trades of that market, as columns and rows (the largest was 158 KB in a trial)."
+  - name: events_history.kalshi_history.market_candles
+    physicalName: events_history.kalshi_history.market_candles
+    physicalType: subject
+    description: "Up to 1,000 of its candles, likewise; the payload says whether they are one minute or one hour long."
+  - name: events_history.kalshi_history.market_loaded
+    physicalName: events_history.kalshi_history.market_loaded
+    physicalType: subject
+    description: "Sent last for each market: how many trades and candles it has, and whether the trades add up to its volume."
 slaProperties:
   - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 134217728 with discard new" }
 customProperties:
@@ -60,7 +76,7 @@ customProperties:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-events-history; CronJobFailed (warning) fires once for a failed earnings load, which ArgoCD applies; a load applied by hand raises nothing (alert-rules.yaml)"
       - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the Job's log (alert-rules.yaml)"
   - property: sensitivity
-    value: public # SEC filing records
+    value: licensed market data # mixed: events_history.kalshi_history.* is for the operator's own Kalshi trading only, not to be passed on; Finnhub's rows are for our own use under its terms (data-licences brief); SEC filing records are public
   - property: measure
     value: { kind: nats-stream, target: EVENTS_HISTORY }
   - property: claims # each checked against the collection; values from the declarations cited in transport and policy

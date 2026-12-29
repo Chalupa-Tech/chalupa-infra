@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.universe_quote_passes
+name: universe_quote_passes
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: "One row for each pass over the quotes of every listed stock, so that a stock with no quote can be told from a time nobody looked (market-data phase 60)"
+  usage: "Written by go-market-store from stream QUOTES. Read beside universe_quotes by pass_at and started_at. No reader yet."
+  limitations: "Created by migration 063_universe_quotes.sql. No row for a time means that nobody looked or its message was lost. Two rows with one pass_at are two copies of the feed during a release, each asking for every stock; started_at tells their quotes apart in universe_quotes. The counts are what go-schwab-feed sent, not what was stored. whole says that no request failed and every quote received was sent, not that every stock had one."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: universe_quote_passes
+    physicalName: public.universe_quote_passes
+    physicalType: table # plain table: one row a pass
+    properties:
+      - { name: pass_at, physicalType: timestamptz, required: true, primaryKey: true, description: "the pass's own time on the clock" }
+      - { name: source, physicalType: text, required: true, description: "the Schwab registration it ran under" }
+      - { name: started_at, physicalType: timestamptz, required: true, primaryKey: true, description: "when it started; its first request follows at once" }
+      - { name: ended_at, physicalType: timestamptz, required: true, description: "when its last answer was handled" }
+      - { name: asked, physicalType: int4, required: true, description: "stocks asked for" }
+      - { name: answered, physicalType: int4, required: true, description: "stocks Schwab sent a quote for" }
+      - { name: published, physicalType: int4, required: true, description: "quotes sent to the store" }
+      - { name: requests, physicalType: int4, required: true, description: "requests the pass takes, a second try not counted" }
+      - { name: failed_requests, physicalType: int4, required: true, description: "of those, without a good answer: failed twice, answered for under 90% of its stocks twice, or not sent before the next pass was due" }
+      - { name: whole, physicalType: bool, required: true, description: "no request failed and every quote received was sent to the store" }
+      - { name: stored_at, physicalType: timestamptz, required: true, description: "when go-market-store stored the row" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 063 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab serves the present quote only
+  - property: producer
+    value: go-market-store, Store.InsertUniverseQuotes (internal/store/universe_quotes.go) from the market-store-universe-quotes consumer (internal/consumer/universe_quotes.go); originates in go-schwab-feed (internal/feed/universe_quotes.go)
+  - property: transport
+    value: NATS stream QUOTES, subject quotes.universe_pass, durable market-store-universe-quotes
+  - property: readers
+    value: "none yet; the operator, as the owner"
+  - property: clock
+    value: { event: "pass_at, started_at and ended_at, go-schwab-feed's clock", receipt: "stored_at, when go-market-store stored the row" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/063_universe_quotes.sql), live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one row every UNIVERSE_QUOTES_INTERVAL of the regular session", timeliness: "UniverseQuotesStopped", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "the table's checks on the counts, and a message without a count or a time is terminated" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}", alert: "UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value:
+      - "UniverseQuotesStopped, UniverseQuotePassMissed (alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Schwab's data for personal, non-business use, as quotes and price_daily
+  - property: measure
+    value: { kind: table, target: public.universe_quote_passes, timeColumn: pass_at }

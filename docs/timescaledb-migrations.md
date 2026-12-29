@@ -113,6 +113,7 @@ The rule, what it does and does not protect against, and who gates released data
 ### The check
 
 `k8s/apps/schwab/timescaledb/checks/restricted-grants.sh` fails when a set can be reached by anything the declaration does not name; `checks/restricted-grants.sql` lists each check.
+The `sharadar` database's chart holds a copy of it as the CronJob `grants-check`: weekly and after each migration once `grants.suspend` is false, and until then suspended (`k8s/apps/sharadar/db/templates/grants-check.yaml`).
 It also fails, whether or not a set is declared, on any login other than `postgres` that is superuser, has BYPASSRLS, CREATEROLE or REPLICATION, or is a member of `pg_read_all_data`, `pg_write_all_data` or the server-file roles: those read every schema whatever its grants.
 CI runs it in `scripts/ci-tests/timescaledb-migrations-db-test.sh`, with one deliberate breach for each check.
 Against the live database (read-only, rolled back):

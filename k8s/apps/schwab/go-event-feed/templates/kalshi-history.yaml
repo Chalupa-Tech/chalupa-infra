@@ -1,0 +1,86 @@
+{{- with .Values.kalshiHistory }}
+{{- if .enabled }}
+{{- if gt (addf .perSec $.Values.feed.kalshiRatePerSec) 2.0 }}
+{{- fail "feed.kalshiRatePerSec and kalshiHistory.perSec may not make more than 2 requests a second together" }}
+{{- end }}
+# The load of Kalshi's settled company markets: final record, every trade and candles, once each (market-data
+# phase 44, chalupa-brain workstreams/market-data/briefs/2026-12-phase-44-kalshi-books-and-history.md). Suspended: it
+# never runs on its own, and each run is started by hand, with the operator's yes:
+#
+#   kubectl -n schwab-ddowell create job --from=cronjob/go-event-feed-kalshi-history kalshi-history
+#
+# Always under that one name: Kubernetes then refuses a second run beside the first. To run again, check that the
+# last Job has ended, then delete it (its log is also in VictoriaLogs).
+#
+# It needs migration 061 recorded in migrations.schema_migrations (until then the main Grafana login reads what it
+# stores), go-event-feed v0.20.0 and a go-market-store whose EVENTS_HISTORY_SOURCES lists kalshi_history (its chart).
+# The first load took about 31 hours at 0.75 requests a second. It ends, failed, on
+# the first 429 or 403: look at the rate before starting it again. After stopAt it publishes nothing. The next run
+# goes on from the key-value bucket KALSHI_LOAD (keys <load>.<market>). Exit 0 means that nothing is left
+# but markets that ended in the last three hours. The rates of the feed and of a run make no more than 2 together here,
+# but a Job keeps the rate it started with: let it end before a change that raises the feed's, and after a change start
+# none until the running feed's KALSHI_RATE_PER_SEC and this CronJob's -per-sec in the cluster are both the new ones.
+#
+# A market arrived whole when its market_settled and market_loaded events are stored, with as many trades and candles as
+# market_loaded says; that event also says whether they add up to the market's volume, which Kalshi's own lists do not for a few. The
+# rows are source kalshi_history in the events table, for the operator's own Kalshi trading only.
+#
+# To take the load out again: delete the Job with --cascade=foreground, wait until market-store-events-history has
+# drained, then DELETE FROM events WHERE source = 'kalshi_history'; loading again then needs a new `load` name.
+# So does a database restored to any time before the last run ended: the bucket still calls its markets loaded.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-event-feed-kalshi-history
+  labels:
+    app: go-event-feed
+    component: kalshi-history
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *" # required by the API; never used while suspended
+  startingDeadlineSeconds: 60 # a run missed while suspended is not made up
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a stopped run is looked at and started again by hand
+      activeDeadlineSeconds: 259200 # 3 days
+      ttlSecondsAfterFinished: 1209600 # 14 days, for its log
+      template:
+        metadata:
+          labels:
+            app: go-event-feed
+            component: kalshi-history
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: kalshi-history
+              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+              command: ["./kalshi-history"]
+              args:
+                - "-load={{ .load }}"
+                - "-stop={{ .stopAt }}"
+                - "-per-sec={{ .perSec }}"
+                {{- if .series }}
+                - "-series={{ .series }}"
+                {{- end }}
+              env:
+                - name: NATS_URL
+                  value: {{ $.Values.nats.url | quote }}
+                - name: NATS_REPLICAS
+                  value: {{ $.Values.nats.replicas | quote }}
+                - name: GOMEMLIMIT
+                  value: "200MiB"
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi # all trades and candles of one market are held at a time: 30 MiB in a trial
+{{- end }}
+{{- end }}
