@@ -63,7 +63,9 @@ customProperties:
   - property: producer
     value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
   - property: transport
-    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+    value:
+      stream: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+      metrics-backfill: "direct: a one-off SQL backfill"
   - property: readers
     value:
       - "go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql)"

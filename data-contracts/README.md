@@ -74,9 +74,12 @@ A replayed write can:
 - be computed by newer code or names than the lost row was.
 
 A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
-`check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>` of a stream contract.
-For a table or a view, `transport` must name that stream and the stream's own contract must offer the same value.
-A stream contract's own value needs exactly one claim of `stream.config.retention` other than `workqueue`, and a window must equal its one claimed `stream.config.maxAge`.
+A window is the most a stream keeps: a byte cap or a count limit can remove a message sooner.
+`check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>`.
+A stream contract must name itself, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
+It refuses `full` on a stream, so on everything, because the collection records no message-count limit.
+For a table or a view, the named stream's contract must offer the same window and `transport` must name that stream; where `replay` is a map, `transport` is a map too and the part under the same key must name it.
+Two contracts for one stream are refused.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

@@ -223,6 +223,16 @@ func TestCheckReplay(t *testing.T) {
 		return load(body + "  - { property: claims, value: [" + strings.Join(claims, ", ") + "] }\n")
 	}
 	table := load(good)
+	tableWith := func(old, new string) *Contract { return load(strings.Replace(good, old, new, 1)) }
+	own := func(replay string) *Contract {
+		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
+		body = strings.Replace(body, "'window 48h (stream X)'", replay, 1)
+		return load(body + "  - { property: claims, value: [" + age + ", " + limits + "] }\n")
+	}
+	parts := func(transport string) *Contract {
+		body := strings.Replace(good, "'window 48h (stream X)'", "{ a: 'window 48h (stream X)', b: 'window 48h (stream X)' }", 1)
+		return load(strings.Replace(body, "NATS stream X }", transport+" }", 1))
+	}
 	ok := stream(age, limits)
 	for name, tc := range map[string]struct {
 		cs   []*Contract
@@ -232,8 +242,18 @@ func TestCheckReplay(t *testing.T) {
 		"other spelling":     {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 2 days }", limits)}, ""},
 		"other age":          {[]*Contract{stream("{ measure: stream.config.maxAge, equals: 7d }", limits)}, "not the one claimed"},
 		"no age":             {[]*Contract{stream(limits)}, "not the one claimed"},
-		"work queue":         {[]*Contract{stream(age, queue)}, "not workqueue"},
+		"work queue":         {[]*Contract{stream(age, queue)}, "retention, limits"},
+		"interest":           {[]*Contract{stream(age, "{ measure: stream.config.retention, equals: interest }")}, "retention, limits"},
 		"two retentions":     {[]*Contract{stream(age, limits, queue)}, "needs one claim"},
+		"two contracts":      {[]*Contract{ok, stream(age, limits)}, "already has a contract"},
+		"full":               {[]*Contract{own("'full (stream X)'")}, "no stream can show full"},
+		"unreadable window":  {[]*Contract{own("'window 1000000000000000h (stream X)'")}, "can be read"},
+		"another stream's":   {[]*Contract{own("'window 48h (stream Y)'")}, "must name itself"},
+		"longer name":        {[]*Contract{ok, tableWith("NATS stream X }", "NATS stream X_HISTORY }")}, "does not name"},
+		"dashed name":        {[]*Contract{ok, tableWith("NATS stream X }", "NATS stream X-ARCHIVE }")}, "does not name"},
+		"parts, one source":  {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X }")}, ""},
+		"borrowed part":      {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X_HISTORY }")}, "transport b does not name"},
+		"parts, one text":    {[]*Contract{ok, parts("NATS stream X")}, "must be a map"},
 		"no such stream":     {[]*Contract{table}, "of a stream contract"},
 		"table not fed by X": {[]*Contract{ok, load(strings.Replace(good, "NATS stream X }", "direct }", 1))}, "does not name"},
 		"stream offers none": {[]*Contract{load(strings.Replace(strings.Replace(good, "'window 48h (stream X)'", "'none (queue)'", 1), "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)), table}, "does not offer"},

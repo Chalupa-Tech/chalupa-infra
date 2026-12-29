@@ -46,7 +46,9 @@ customProperties:
   - property: producer
     value: go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go), and Store.AppendEvents from the history consumer (internal/consumer/events_history.go) for sources sec_history, finnhub_history and kalshi_history; originates in go-event-feed
   - property: transport
-    value: NATS stream EVENTS, subjects events.>, durable market-store-events; history loads instead by stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed
+    value:
+      live: "NATS stream EVENTS, subjects events.>, durable market-store-events; published by go-event-feed"
+      history-loads: "NATS stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed"
   - property: readers
     value:
       - "go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22)"

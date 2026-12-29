@@ -6,7 +6,7 @@ version: 1.3.0
 status: active
 domain: market-data
 description:
-  purpose: "Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). A delisting's or merger's consideration, entered by hand (source manual). Later, a vendor's actions."
+  purpose: "Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs, before some date, from the series then served (its previous full fetch and the appends on it, session days only), by a ratio a split can have or by one constant amount (source inferred, vendor free). A delisting's or merger's consideration, entered by hand (source manual). Later, a vendor's actions."
   usage: "Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). price_levels (migration 029) reads splits by recorded_at, the database's clock (an insert that gives its own is refused); known_at is the producer's claim, and a read by it changes when an action is delivered late. effective_date alone does not say which bars hold a split: price_levels reads details, and serves no price from before a split of any source but inferred until it has a rule for that source. Inferred rows are written by go-market-store from prices.action, as price_writer; manual rows by py-ranking-rig `rig action add`, through record_manual_action (migration 018). Append-only."
   limitations: "Free sources give no regular dividends, delistings or mergers, and no spin-offs yet (spinoff is in the list for a vendor; the loader infers none). An inferred split or special dividend is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date."
 servers:
@@ -39,7 +39,7 @@ slaProperties:
 customProperties:
   - property: replaceability
     value:
-      inferred: derived # re-derived from the full fetches they compare, while those are kept
+      inferred: irreplaceable (the split or dividend can be inferred again while the series it was read from is kept, but the new row gets a new recorded_at, so price_levels read as of an earlier time misses it)
       manual: irreplaceable # typed by the operator from a filing; the row's note and recorded_at exist nowhere else
   - property: replay
     value:
