@@ -84,7 +84,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 ## Built, not live yet
 
-None.
+| Table | Used for | Rows |
+|---|---|---:|
+| [annual_report_wording](timescaledb/annual_report_wording.yaml) | a test of whether companies that reworded their annual report most fall behind (news-signals phase 2y); no model reads it. | - |
 
 ## Bought, and not in a database this register reads
 
