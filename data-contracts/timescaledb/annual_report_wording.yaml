@@ -8,7 +8,7 @@ domain: news-signals
 description:
   purpose: "How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind."
   usage: "Read by the counts and the test of news-signals phases 2x and 2y, as rig_reader. A row may be used from accepted_at, or from the end of filed_on (New York) where that is null. Never read a blank as no change."
-  limitations: "Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report. Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded."
+  limitations: "Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report (one filed as a plain 10-K is not told apart). Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded."
 servers:
   - server: timescaledb
     type: postgresql
@@ -33,7 +33,7 @@ schema:
       - { name: year_before, physicalType: text, description: "accession of the report it is compared with" }
       - { name: changed, physicalType: float8, description: "1 less the cosine of the two word counts" }
       - { name: blank, physicalType: text, description: "why there is no value" }
-      - { name: code_version, physicalType: text, required: true, description: "commit of py-ranking-rig that made it" }
+      - { name: code_version, physicalType: text, required: true, description: "commit of py-ranking-rig that loaded it" }
       - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the row was written" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job }
@@ -58,7 +58,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "the load refuses while any filing of the SEC's indexes is unread; one the SEC no longer has is left out and counted in the Job's log", timeliness: "none: a history, loaded once", uniqueness: "the primary key", validity: "a value or a reason, never both (a check of the table)" }
+    value: { completeness: "the load refuses while any filing of the SEC's indexes is unread; one the SEC no longer has, or named by hand as never coming whole, is left out and counted in the load's log, and more than 1 in 200 gone stops it", timeliness: "none: a history, loaded once", uniqueness: "the primary key", validity: "a value or a reason, never both (a check of the table)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

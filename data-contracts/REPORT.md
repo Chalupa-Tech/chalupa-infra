@@ -1621,7 +1621,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 
 How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind.
 Read by the counts and the test of news-signals phases 2x and 2y, as rig_reader. A row may be used from accepted_at, or from the end of filed_on (New York) where that is null. Never read a blank as no change.
-Limitations: Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report. Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded.
+Limitations: Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report (one filed as a plain 10-K is not told apart). Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1636,7 +1636,7 @@ Limitations: Created by migration 065_annual_report_wording.sql. Original report
 | Clock | event: accepted_at, or the end of filed_on in New York where it is null, receipt: recorded_at |
 | Policy | retention: (declared: none (migrations/065_annual_report_wording.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: the load refuses while any filing of the SEC's indexes is unread; one the SEC no longer has is left out and counted in the Job's log, timeliness: none: a history, loaded once, uniqueness: the primary key, validity: a value or a reason, never both (a check of the table) |
+| Quality | completeness: the load refuses while any filing of the SEC's indexes is unread; one the SEC no longer has, or named by hand as never coming whole, is left out and counted in the load's log, and more than 1 in 200 gone stops it, timeliness: none: a history, loaded once, uniqueness: the primary key, validity: a value or a reason, never both (a check of the table) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: the Job fails, alert: none: started and read by hand |
 | Alerts | none of its own |

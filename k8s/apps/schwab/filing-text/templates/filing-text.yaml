@@ -1,6 +1,7 @@
 # Suspended: it never runs by itself. py-ranking-rig's scripts/filing_text/run.py copies it into each Job and adds the
 # code, the step (`fetch` or `load`) and the declared SEC contact, which it reads from go-event-feed's Deployment.
-# At most 4 requests a second beside go-event-feed's 5: the SEC allows 10 for everything we run. A refusal stops it.
+# At most 3 requests a second, beside go-event-feed's 5 and 2 of the rig's scripts/answer_key: the SEC allows 10 for
+# everything we run. A refusal stops it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -19,8 +19,8 @@ CREATE TABLE IF NOT EXISTS public.annual_report_wording (
   exhibit_13      boolean          NOT NULL,
   year_before     text,
   changed         double precision CHECK (changed BETWEEN 0 AND 1),
-  blank           text             CHECK (blank IN ('no_period', 'not_first_of_year', 'no_year_before',
-                                                    'year_before_filed_later', 'too_short', 'exhibit_13_in_one')),
+  blank           text             CHECK (blank IN ('no_period', 'not_first_of_year', 'no_main_document',
+                                                    'no_year_before', 'year_before_filed_later', 'too_short', 'exhibit_13_in_one')),
   code_version    text             NOT NULL,
   recorded_at     timestamptz      NOT NULL DEFAULT now(),
   PRIMARY KEY (cik, accession),
@@ -53,6 +53,6 @@ COMMENT ON COLUMN public.annual_report_wording.words IS 'words of two letters or
 COMMENT ON COLUMN public.annual_report_wording.exhibit_13 IS 'whether an Exhibit 13 (the annual report to shareholders) was attached and counted';
 COMMENT ON COLUMN public.annual_report_wording.year_before IS 'accession of the company''s report for the fiscal year that ended 10 to 14 months earlier; NULL when there is none';
 COMMENT ON COLUMN public.annual_report_wording.changed IS '1 less the cosine of the two reports'' word counts: 0 is the same wording. Common words weigh most, so most values are under 0.01; only their order within a month is used';
-COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: no_period, not_first_of_year (a second original for the year), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
-COMMENT ON COLUMN public.annual_report_wording.code_version IS 'commit of py-ranking-rig that counted and loaded it';
+COMMENT ON COLUMN public.annual_report_wording.blank IS 'why there is no value: no_period, not_first_of_year (a second original for the year), no_main_document (none that can be read, in either), no_year_before, year_before_filed_later, too_short (under 1,000 words in either), exhibit_13_in_one (attached in only one of the two)';
+COMMENT ON COLUMN public.annual_report_wording.code_version IS 'commit of py-ranking-rig that loaded it';
 COMMENT ON COLUMN public.annual_report_wording.recorded_at IS 'when the row was written';
