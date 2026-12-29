@@ -74,7 +74,9 @@ A replayed write can:
 - be computed by newer code or names than the lost row was.
 
 A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
-`check` refuses a window unless its reason starts with `stream <NAME>`, the dataset's `transport` names that stream, and the stream's own contract has the same window; a stream contract's window must equal its one claimed `stream.config.maxAge`.
+`check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>` of a stream contract.
+For a table or a view, `transport` must name that stream and the stream's own contract must offer the same value.
+A stream contract's own value needs exactly one claim of `stream.config.retention` other than `workqueue`, and a window must equal its one claimed `stream.config.maxAge`.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 
