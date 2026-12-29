@@ -223,6 +223,8 @@ func TestCheckReplay(t *testing.T) {
 		return load(body + "  - { property: claims, value: [" + strings.Join(claims, ", ") + "] }\n")
 	}
 	table := load(good)
+	okBody := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1) + "  - { property: claims, value: [" + age + ", " + limits + "] }\n"
+	bucket := load(strings.ReplaceAll(strings.ReplaceAll(okBody, "target: X", "target: KV_X"), "(stream X)", "(stream KV_X)"))
 	tableWith := func(old, new string) *Contract { return load(strings.Replace(good, old, new, 1)) }
 	own := func(replay string) *Contract {
 		body := strings.Replace(good, "kind: hypertable, target: public.t, timeColumn: time", "kind: nats-stream, target: X", 1)
@@ -253,6 +255,10 @@ func TestCheckReplay(t *testing.T) {
 		"dashed name":        {[]*Contract{ok, tableWith("NATS stream X }", "NATS stream X-ARCHIVE }")}, "does not name"},
 		"parts, one source":  {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X }")}, ""},
 		"borrowed part":      {[]*Contract{ok, parts("{ a: NATS stream X, b: NATS stream X_HISTORY }")}, "transport b does not name"},
+		"whole, a part not":  {[]*Contract{ok, tableWith("NATS stream X }", "{ a: NATS stream X, b: direct } }")}, "transport b does not name"},
+		"proposed source":    {[]*Contract{load(strings.Replace(string(okBody), "status: active", "status: proposed", 1)), table}, "only a proposed"},
+		"bucket":             {[]*Contract{bucket}, "not a log"},
+		"stream map":         {[]*Contract{own("{ a: 'window 48h (stream X)' }")}, "not a map"},
 		"parts, one text":    {[]*Contract{ok, parts("NATS stream X")}, "must be a map"},
 		"no such stream":     {[]*Contract{table}, "of a stream contract"},
 		"table not fed by X": {[]*Contract{ok, load(strings.Replace(good, "NATS stream X }", "direct }", 1))}, "does not name"},

@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.finra_short_interest
 name: finra_short_interest
-version: 1.0.3
+version: 1.0.4
 status: active
 domain: market-data
 description:
@@ -36,7 +36,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job; FINRA's window is rolling and the history cannot be re-fetched }
 customProperties:
   - property: replaceability
-    value: refetchable-until FINRA's rolling window ends # the partitions list ran from 2017-12-29 to 2026-11-13 when read (session 371); FINRA says the catalogue holds five rolling years, so older dates may leave the source; received_at itself cannot be re-fetched
+    value: refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row)
   - property: replay
     value: "none (stream FINRA is a work queue: an acknowledged message is deleted)"
   - property: producer

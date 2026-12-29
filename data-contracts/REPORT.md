@@ -42,9 +42,9 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | mixed, by part | 33 | - | 88 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,915,443 | 258,233 | 2.1 GiB | ~6.0 MiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
+| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
-| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 4 | alerted |
 | [forward_log_events](#timescaledb-market-public-forward-log-events) | timescaledb | mixed, by part | 2 | - | 48 KiB | - | unlimited | - | - | 1 | **none** |
@@ -64,25 +64,25 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [kalshi_trade_log](#timescaledb-market-public-kalshi-trade-log) | timescaledb | irreplaceable | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 1 | **none** |
 | [kalshi_trade_results](#timescaledb-market-public-kalshi-trade-results) | timescaledb | derived | withheld | withheld | - | withheld | unlimited | - | - | 1 | **none** |
 | [listing_snapshot_complete_runs](#timescaledb-market-public-listing-snapshot-complete-runs) | timescaledb | derived | - | - | - | - | unlimited | - | - | 6 | alerted |
-| [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | derived | 42 | - | 104 KiB | - | unlimited | - | - | **none** | alerted |
+| [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | irreplaceable (the counts can be derived again while listing_snapshots holds the rows, but the run gets a new completed_at, so a read as of an earlier time misses it) | 42 | - | 104 KiB | - | unlimited | - | - | **none** | alerted |
 | [listing_snapshots](#timescaledb-market-public-listing-snapshots) | timescaledb | irreplaceable | ~486,184 | - | 218 MiB | - | unlimited | - | - | 4 | alerted |
 | [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | 3 | alerted |
 | [monthly_report_v](#timescaledb-market-public-monthly-report-v) | timescaledb | derived | withheld | withheld | - | withheld | unlimited | - | - | 1 | **none** |
 | [movers](#timescaledb-market-public-movers) | timescaledb | irreplaceable | 12,080 | 197 | 2.3 MiB | ~38 KiB | unlimited | - | - | 2 | not alerted |
 | [nyse_closures](#timescaledb-market-public-nyse-closures) | timescaledb | derived | 418 | - | 72 KiB | - | unlimited | - | - | 2 | **none** |
-| [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | derived | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 1 | **none** |
-| [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | derived | withheld | withheld | 24 KiB | withheld | unlimited | - | - | 1 | **none** |
+| [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) | withheld | withheld | 16 KiB | withheld | unlimited | - | - | 1 | **none** |
+| [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) | withheld | withheld | 24 KiB | withheld | unlimited | - | - | 1 | **none** |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~3,665,724 | 118,190 | 277 MiB | ~3.1 MiB | unlimited | - | - | 1 | not alerted |
 | [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | withheld | withheld | 32 KiB | withheld | unlimited | - | - | 2 | not alerted |
 | [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | withheld | withheld | 128 KiB | withheld | unlimited | - | - | 2 | not alerted |
-| [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | derived | 1,752,167 | 7,201 | 32 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
+| [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | 1,752,167 | 7,201 | 32 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,755,309 | 7,200 | 22 MiB | ~43 KiB | unlimited | - | - | 2 | **none** |
 | [paper_fills](#timescaledb-market-public-paper-fills) | timescaledb | irreplaceable | ~107,474 | 1,193 | 70 MiB | ~801 KiB | unlimited | - | - | 5 | **none** |
 | [paper_order_events](#timescaledb-market-public-paper-order-events) | timescaledb | irreplaceable | ~1,124,331 | 5,034 | 570 MiB | ~2.6 MiB | unlimited | - | - | 2 | **none** |
 | [paper_order_terms](#timescaledb-market-public-paper-order-terms) | timescaledb | irreplaceable | 10,701 | 1,193 | 2.3 MiB | ~262 KiB | unlimited | - | - | 2 | alerted |
 | [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 1,920 | 306 MiB | ~1.1 MiB | unlimited | - | - | 2 | **none** |
-| [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,633,314 | 48,061 | 378 MiB | ~1.4 MiB | unlimited | - | - | 4 | **none** |
+| [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) | ~13,633,314 | 48,061 | 378 MiB | ~1.4 MiB | unlimited | - | - | 4 | **none** |
 | [pg_stat_statements](#timescaledb-market-public-pg-stat-statements) | timescaledb | operational | - | - | - | - | until reset | - | - | **none** | **none** |
 | [pg_stat_statements_info](#timescaledb-market-public-pg-stat-statements-info) | timescaledb | operational | - | - | - | - | until reset | - | - | **none** | **none** |
 | [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | withheld | withheld | 21 MiB | withheld | unlimited | - | - | 2 | not alerted |
@@ -468,7 +468,7 @@ Not checked:
 
 Each contract's `claims` compared with what was read.
 
-- [SCHWAB_MARKET](#nats-nats-nats-schwab-market): consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.>; market.fundamental.>, cluster market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>, market.asset_types
+None among those checked.
 
 Not checked, because the value was not read, or is an estimate or provisional:
 
@@ -1421,7 +1421,7 @@ Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did
 | Replaceability | buffer |
 | Replay from NATS | window 48h (stream SCHWAB_MARKET, while it holds them) |
 | Producer | go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35) |
-| Transport | stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release) |
+| Transport | stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release) |
 | Readers | go-market-store durable market-store (internal/consumer/consumer.go:63); go-market-store durable market-store-options (internal/consumer/options.go:66); go-market-store durable market-store-account (internal/consumer/account.go:73); go-notify durable go-notify-orders on market.orders, the order alerts (internal/nats/orders.go; from v0.17.0, notifications phase 5); go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813); go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97) |
 | Clock | event: envelope timestamp, go-schwab-feed's time.Now().UTC() when the message is built (internal/feed/publisher.go:87); options use the chain's fetchedAt (internal/feed/scheduler.go:276); no Schwab source time in the envelope, receipt: none stamped by us; the NATS server stores its own message time, which the market-store-account consumer records as the stream time of a rejected message (go-market-store internal/consumer/account.go:101); no other consumer reads it |
 | Policy | retention: (declared: max_age 48h, max_bytes 536870912, limits retention (go-platform streams/streams.go:44-76, MarketConfig), live: 48h, 536870912 bytes, discard old, R3), compression: none |
@@ -1466,7 +1466,7 @@ Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did
 | stream.config.discard is old | old | matches |
 | stream.config.replicas is 3 | 3 | matches |
 | consumer.kind of market-store is durable | durable | matches |
-| consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.>; market.fundamental.> | market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>, market.asset_types | differs |
+| consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.>; market.fundamental.>; market.asset_types | market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>, market.asset_types | matches |
 | consumer.kind of market-store-options is durable | durable | matches |
 | consumer.filters of market-store-options is market.options.> | market.options.> | matches |
 | consumer.kind of market-store-account is durable | durable | matches |
@@ -1542,7 +1542,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Replay from NATS | window 48h (stream SCHWAB_MARKET; a reject comes back only if the writer refuses the message again) |
 | Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178) |
-| Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
+| Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; a message another consumer refuses is kept here too: durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed |
 | Readers | none in code; read by hand (migration 009 comment says expected to stay empty); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: stream_time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
@@ -1998,7 +1998,7 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 | | |
 |---|---|
 | Objects | finra_short_interest (`public.finra_short_interest`) |
-| Replaceability | refetchable-until FINRA's rolling window ends |
+| Replaceability | refetchable-until FINRA's rolling window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) |
 | Replay from NATS | none (stream FINRA is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.InsertFinraRow (internal/store/finra.go) from FinraConsumer.Handle (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_interest (internal/pollers/finra.go) |
 | Transport | NATS stream FINRA, subject finra.short_interest, durable market-store-finra; published by go-event-feed |
@@ -2075,7 +2075,7 @@ Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 202
 | | |
 |---|---|
 | Objects | finra_short_volume (`public.finra_short_volume`) |
-| Replaceability | refetchable-until FINRA's rolling one-year API window ends |
+| Replaceability | refetchable-until FINRA's rolling one-year API window ends (received_at cannot be re-fetched, so a read as of an earlier time misses a re-fetched row) |
 | Replay from NATS | none (stream FINRA is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.InsertFinraBatch (internal/store/finra.go) from FinraConsumer (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_volume (internal/pollers/finra.go) |
 | Transport | NATS stream FINRA, subject finra.short_volume, durable market-store-finra; published by go-event-feed |
@@ -2858,7 +2858,7 @@ Limitations: A run whose run message never arrived (the poller died after the ro
 | | |
 |---|---|
 | Objects | listing_snapshot_runs (`public.listing_snapshot_runs`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (the counts can be derived again while listing_snapshots holds the rows, but the run gets a new completed_at, so a read as of an earlier time misses it) |
 | Replay from NATS | none (stream LISTINGS is a work queue: an acknowledged message is deleted) |
 | Producer | go-market-store, Store.InsertListingRow and Store.RecordListingRun (internal/store/listings.go) from ListingsConsumer.Handle (internal/consumer/listings.go); the declared counts come from go-event-feed, poller listing_snapshots |
 | Transport | NATS stream LISTINGS, subjects listings.row (loading) and listings.run (complete or failed), durable market-store-listings |
@@ -3103,7 +3103,7 @@ Limitations: Empty until market-data phase 26 builds the account history and its
 | | |
 |---|---|
 | Objects | operator_pick_entries (`public.operator_pick_entries`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | none yet |
 | Transport | direct |
@@ -3145,7 +3145,7 @@ Limitations: Empty until market-data phase 26.
 | | |
 |---|---|
 | Objects | operator_pick_lines (`public.operator_pick_lines`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | none yet |
 | Transport | direct |
@@ -3317,7 +3317,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | | |
 |---|---|
 | Objects | paper_cash (`public.paper_cash`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321-351; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35) |
 | Transport | direct, pgx insert from the trader's pool |
@@ -3611,7 +3611,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | | |
 |---|---|
 | Objects | paper_positions (`public.paper_positions`) |
-| Replaceability | derived |
+| Replaceability | irreplaceable (cmd/rebuild-projections derives the current state from the fills and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt) |
 | Replay from NATS | none (written straight to the database: no stream carries it) |
 | Producer | go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35) |
 | Transport | direct, pgx insert in one transaction with paper_cash |

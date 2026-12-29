@@ -413,6 +413,13 @@ func build(root string) (*state, error) {
 			s.problems = append(s.problems, r+": "+p)
 		}
 		ms := c.Measure()
+		if d, ok := s.measured.Datasets[c.ID]; ok && ms.Kind == "nats-stream" && offersReplay(c) {
+			for _, x := range report.CheckClaims(c, d) {
+				if x.Verdict == report.Differs && strings.HasPrefix(x.Claim.Measure, "stream.config.") {
+					s.problems = append(s.problems, fmt.Sprintf("%s: replay rests on a claim the collection contradicts: %s", r, x.Says()))
+				}
+			}
+		}
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
@@ -650,4 +657,11 @@ func liveTargets(m *snapshot.Snapshot, c *contract.Contract) []string {
 		}
 	}
 	return out
+}
+
+// offersReplay: the stream's contract states a window, so its limit claims are
+// proof and may not be contradicted.
+func offersReplay(c *contract.Contract) bool {
+	v, _ := c.Label("replay")
+	return strings.HasPrefix(contract.Text(v), "window ")
 }

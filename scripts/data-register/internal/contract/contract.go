@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -456,6 +457,14 @@ func checkOwnReplay(c *Contract, r replayClaim) []string {
 	if r.stream != c.Measure().Target {
 		return []string{"a stream's own replay must name itself"}
 	}
+	if v, _ := c.Label("replay"); v != nil {
+		if _, byPart := v.(map[string]any); byPart {
+			return []string{"a stream's own replay is one value, not a map"}
+		}
+	}
+	if strings.HasPrefix(r.stream, "KV_") {
+		return []string{"a key-value bucket is not a log: a newer value replaces the older"}
+	}
 	if r.full {
 		return []string{"no stream can show full: the collection records no message-count limit"}
 	}
@@ -513,7 +522,18 @@ func CheckReplay(cs []*Contract) []string {
 				add("the reason does not start with `stream <NAME>` of a stream contract")
 				continue
 			}
+			if source.Proposed() && !c.Proposed() {
+				add("stream %s has only a proposed contract", r.stream)
+				continue
+			}
 			transport, _ := c.Label("transport")
+			if byPart, isMap := transport.(map[string]any); isMap && part == "" {
+				for _, k := range slices.Sorted(maps.Keys(byPart)) {
+					if !namesStream(Text(byPart[k]), r.stream) {
+						add("transport %s does not name stream %s", k, r.stream)
+					}
+				}
+			}
 			if part != "" {
 				byPart, isMap := transport.(map[string]any)
 				if !isMap {
@@ -522,7 +542,7 @@ func CheckReplay(cs []*Contract) []string {
 				}
 				transport = byPart[part]
 			}
-			if !namesStream(Text(transport), r.stream) {
+			if _, whole := transport.(map[string]any); !whole && !namesStream(Text(transport), r.stream) {
 				add("transport %s does not name stream %s", part, r.stream)
 			}
 			offered := false

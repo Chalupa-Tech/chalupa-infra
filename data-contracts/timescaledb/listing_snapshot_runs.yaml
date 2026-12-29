@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.listing_snapshot_runs
 name: listing_snapshot_runs
-version: 1.0.1
+version: 1.0.2
 status: active
 domain: market-data
 description:
@@ -33,7 +33,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job; it is the record of which snapshots can be trusted }
 customProperties:
   - property: replaceability
-    value: derived # from listing_snapshots and the poller's declarations, but only while the rows exist; the status history itself is not rebuildable
+    value: irreplaceable (the counts can be derived again while listing_snapshots holds the rows, but the run gets a new completed_at, so a read as of an earlier time misses it)
   - property: replay
     value: "none (stream LISTINGS is a work queue: an acknowledged message is deleted)"
   - property: producer

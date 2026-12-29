@@ -66,7 +66,7 @@ customProperties:
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport
-    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release)
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release)
   - property: readers
     value:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
@@ -107,7 +107,7 @@ customProperties:
       - { measure: stream.config.discard, equals: old }
       - { measure: stream.config.replicas, equals: 3 }
       - { measure: consumer.kind, subject: market-store, equals: durable }
-      - { measure: consumer.filters, subject: market-store, equals: ["market.history.>", "market.quote.>", "market.orders", "market.transactions", "market.movers.>", "market.fundamental.>"] }
+      - { measure: consumer.filters, subject: market-store, equals: ["market.history.>", "market.quote.>", "market.orders", "market.transactions", "market.movers.>", "market.fundamental.>", "market.asset_types"] }
       - { measure: consumer.kind, subject: market-store-options, equals: durable }
       - { measure: consumer.filters, subject: market-store-options, equals: ["market.options.>"] }
       - { measure: consumer.kind, subject: market-store-account, equals: durable }

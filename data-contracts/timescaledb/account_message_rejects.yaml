@@ -38,7 +38,7 @@ customProperties:
   - property: producer
     value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178)"
   - property: transport
-    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; a message another consumer refuses is kept here too: durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed"
   - property: readers
     value:
       - "none in code; read by hand (migration 009 comment says expected to stay empty)"

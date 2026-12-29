@@ -65,6 +65,7 @@ A view or a table computed inside the database says `none` and names what it fol
 **A window is not a restore.**
 It says how long the messages can be read again, not that the table comes back as it was.
 Replay into an empty staging copy and reconcile from it; do not replay into a live table.
+Nothing here can do that today: each writer binds a fixed durable name that the live writer has already acknowledged, so reading again needs a consumer of another name, or a reset, that no writer offers.
 A replayed write can:
 
 - put an older value over a newer one (the upserts keep no message order, and a delayed retry can land last);
@@ -76,9 +77,9 @@ A replayed write can:
 A message can carry older rows than itself (a poll of past days), so rows can reach back past the window.
 A window is the most a stream keeps: a byte cap or a count limit can remove a message sooner.
 `check` refuses a `window` or `full` value unless its reason starts with `stream <NAME>`.
-A stream contract must name itself, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
+A stream contract must have one `replay` value, not a map, name itself, not be a key-value bucket (`KV_`, where a newer value replaces the older), have no claim of its limits that the collection contradicts, claim `stream.config.retention` `limits` once, and claim one `stream.config.maxAge` equal to the window.
 It refuses `full` on a stream, so on everything, because the collection records no message-count limit.
-For a table or a view, the named stream's contract must offer the same window and `transport` must name that stream; where `replay` is a map, `transport` is a map too and the part under the same key must name it.
+For a table or a view, the named stream's contract (not a `proposed` one, unless the dataset is proposed too) must offer the same window and `transport` must name that stream; where `replay` is a map, `transport` is a map too and the part under the same key must name it; where `transport` is a map and `replay` is not, every part must name it.
 Two contracts for one stream are refused.
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.

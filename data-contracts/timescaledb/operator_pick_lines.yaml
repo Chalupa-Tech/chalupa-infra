@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.operator_pick_lines
 name: operator_pick_lines
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: data-estate
 description:
@@ -32,7 +32,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:
   - property: replaceability
-    value: derived # from the account history, while it is kept
+    value: irreplaceable (it can be entered again from the account history while that is kept, but with a new recorded_at, so nothing then shows it was recorded when it was)
   - property: replay
     value: "none (written straight to the database: no stream carries it)"
   - property: producer
