@@ -25,12 +25,15 @@ class World:
 
     def __init__(self, login_at=700, old_dies=None, old_access_dies=None, new_dies=None,
                  new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=(),
-                 versions=None):
+                 versions=None, unreadable=(), new_no_verdict=()):
         self.now, self.start = 1_000_000.0, 1_000_000.0
         self.login_at, self.old_dies, self.old_access_dies = login_at, old_dies, old_access_dies
         self.new_dies, self.new_refresh, self.outage = new_dies, new_refresh, outage
         self.refresh_status, self.store_down = refresh_status, store_down
         self.access, self.calls = {}, []
+        self.unreadable = unreadable  # versions OpenBao answers 503 for
+        self.new_no_verdict = new_no_verdict  # which tries of the new login get a 503
+        self.new_tries = 0
         self.versions = versions  # {number: (refresh token, its end)}, the highest current
 
     def since_login(self):
@@ -53,6 +56,10 @@ class World:
             basic = base64.b64decode(headers["Authorization"].split()[1]).decode()
             assert basic == "APP-KEY:APP-SECRET"
             token = urllib.parse.parse_qs(data.decode())["refresh_token"][0]
+            if token == "NEW-REFRESH":
+                self.new_tries += 1
+                if self.new_tries in self.new_no_verdict:
+                    return 503, b""
             if self.dead(self.old_dies if token == "OLD-REFRESH" else self.new_dies):
                 return self.refresh_status, json.dumps(
                     {"error": "invalid_grant", "error_description": token}).encode()
@@ -79,10 +86,12 @@ class World:
             path, _, asked = url.partition("?version=")
             assert path.endswith(ENV["TOKEN_PATH"])
             version = int(asked or max(self.versions))
+            if version in self.unreadable:
+                return 503, b""
             if version not in self.versions:
                 return 404, b'{"data": {"data": null, "metadata": {"version": 1}}}'
             token, ends = self.versions[version]
-            fields = {"refresh_token": token, "expires_at": ends}
+            fields = {"refresh_token": token, "expires_at": ends, "issued_at": f"2026-12-28T16:20:{version:02}Z"}
         else:
             assert url.endswith(ENV["TOKEN_PATH"])
             done = self.since_login() >= 0
@@ -160,6 +169,12 @@ class OldLoginCheck(unittest.TestCase):
         _, text = run(World(old_dies=0, old_access_dies=0, new_dies=0))
         self.assertNotIn("ended the old one", text)
 
+    def test_only_a_refusal_beside_a_working_new_login_counts(self):
+        code, text = run(World(old_dies=0, old_access_dies=0, new_no_verdict=(1, 2, 3)))
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("old login REFUSED"), 6)
+        self.assertEqual(text.count("new login accepted"), 3)
+
     def test_the_same_refresh_token_again_is_said(self):
         code, text = run(World(new_refresh="OLD-REFRESH"))
         self.assertEqual(code, 0)
@@ -219,9 +234,22 @@ class OldLoginCheck(unittest.TestCase):
         self.assertNotIn("REFUSED", text)
 
     def test_previous_with_no_earlier_version_says_so(self):
-        code, text = self.after_login({7: ("NEW-REFRESH", self.LATER)})
+        code, text = self.after_login({1: ("NEW-REFRESH", self.LATER)})
         self.assertEqual(code, 1)
-        self.assertIn("no earlier login", text)
+        self.assertIn("holds no earlier login", text)
+
+    def test_previous_never_passes_over_a_version_it_cannot_read(self):
+        gone = {5: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)}
+        kept = {6: ("STOLEN", self.LATER), **gone}
+        for versions, unreadable in ((gone, ()), (kept, (6,))):
+            code, text = self.after_login(versions, unreadable=unreadable, old_dies=0)
+            self.assertEqual(code, 1)
+            self.assertIn("STOP: OpenBao gave no login for version 6", text)
+            self.assertNotIn("old login", text)
+
+    def test_previous_says_when_the_current_login_was_made(self):
+        _, text = self.after_login()
+        self.assertIn("the current login, version 7, was made at 2026-12-28T16:20:07Z", text)
 
     def test_previous_stops_at_once_when_the_new_login_is_refused(self):
         code, text = self.after_login(new_dies=0)

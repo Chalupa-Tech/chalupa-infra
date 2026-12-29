@@ -92,8 +92,7 @@ orders:
     secretPath: "secret/data/schwab-ddowell/discord"
     property: orders_webhook_url
   # The page a message links to for an order the operator did not place: the
-  # cut-off runbook, once platform phase 187 has written it. https, no query;
-  # "" sends no link.
+  # cut-off runbook. https, no query; "" sends no link.
   helpUrl: "https://github.com/Chalupa-Tech/chalupa-infra/blob/main/docs/runbooks/schwab-login-cut-off.md"
 
 schwab:

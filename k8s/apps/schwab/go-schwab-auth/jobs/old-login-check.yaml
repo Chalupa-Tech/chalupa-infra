@@ -2,10 +2,11 @@
 # The result is in docs/runbooks/schwab-login-cut-off.md.
 #
 # Not part of the chart (Helm renders templates/ only, so Argo CD never applies
-# it). Apply it by hand with markets closed, and for MODE watch BEFORE the
-# weekly login: that login replaces the stored token.
+# it). Create it by hand with markets closed, and for MODE watch BEFORE the
+# weekly login: that login replaces the stored token. A finished Job stays for 7
+# days, and `create` refuses while it does: delete it first, by its name.
 #
-#   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml
+#   kubectl -n schwab-ddowell create -f k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml
 #   kubectl -n schwab-ddowell logs -f job/schwab-old-login-check
 #
 # MODE once: one try of the stored login, then exit (a check of the Job itself).
@@ -19,6 +20,7 @@
 # MODE previous: for after a login. OpenBao keeps earlier versions of a secret:
 # try the login stored before the current one three times, a minute apart, beside
 # the current one. It cannot say when an old login ended, only whether it has.
+# It says when the current one was made: check that this is the login you mean.
 # Name it schwab-old-login-check-previous, in the way shown above.
 #
 # It changes nothing: it writes to no store and places no order. The login stays
@@ -169,6 +171,12 @@ spec:
                   return verdict, str(status or "no answer")
 
 
+              def when(value):
+                  """A stored time, or "not known": nothing else from the store is printed."""
+                  known = re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z", str(value))
+                  return value if known else "not known"
+
+
               def previous(key):
                   """Try the login stored before the current one, beside the current one."""
                   path = os.environ["TOKEN_PATH"]
@@ -177,18 +185,23 @@ spec:
                   if not key or not new:
                       say("STOP: OpenBao gave no login")
                       return 1
+                  say(f"the current login, version {version}, was made at {when(current.get('issued_at'))}")
                   old = None
                   while version > 1 and not old:
                       version -= 1
                       fields, _ = read_secret(f"{path}?version={version}")
-                      if fields.get("refresh_token") not in (None, "", new):
-                          old, ends = fields["refresh_token"], str(fields.get("expires_at"))
+                      token = fields.get("refresh_token")
+                      if not token:
+                          # Going on would try a login from before the one that
+                          # matters, and its refusal would say nothing.
+                          say(f"STOP: OpenBao gave no login for version {version}, so no earlier login was tried")
+                          return 1
+                      if token != new:
+                          old, ends = token, when(fields.get("expires_at"))
                   if not old:
                       say("STOP: OpenBao holds no earlier login")
                       return 1
-                  if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z", ends):
-                      ends = "not known"
-                  elif ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
+                  if ends != "not known" and ends <= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()):
                       say(f"STOP: the earlier login ran out by itself at {ends}")
                       return 1
                   say(f"the earlier login, version {version}, would run out by itself at {ends}")
