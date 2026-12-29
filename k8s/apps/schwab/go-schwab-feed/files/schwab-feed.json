@@ -620,6 +620,123 @@
       "title": "Price Change % (15m rolling)",
       "transparent": false,
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "id": 300,
+      "panels": [],
+      "title": "Quotes of Every Listed Stock",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "Partial: a request failed twice (500 stocks each) or its quotes could not be sent to the store. Missed: the pass was not taken. Passes due while the feed was down are not counted.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 31
+      },
+      "id": 301,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "sum by (outcome) (increase(schwab_feed_universe_quote_passes_total{registration=~\"$registration\", outcome!=\"whole\"}[24h]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Passes Lost / 24h",
+      "transparent": false,
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "Stocks asked for, and quotes sent to the store, in the latest pass",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 18,
+        "x": 6,
+        "y": 31
+      },
+      "id": 302,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "max(schwab_feed_universe_quotes_asked{registration=~\"$registration\"})",
+          "legendFormat": "asked for",
+          "refId": "A"
+        },
+        {
+          "expr": "max(schwab_feed_universe_quotes_published{registration=~\"$registration\"})",
+          "legendFormat": "quotes sent",
+          "refId": "B"
+        }
+      ],
+      "title": "Stocks in the Latest Pass",
+      "transparent": false,
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

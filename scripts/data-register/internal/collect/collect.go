@@ -2,7 +2,10 @@
 // package source and holds what it reads only as value.Values and facts:
 // the shared lists (streams, relations, jobs, volumes, nodes) once, then one
 // recipe per contract's measure kind. Everything it runs is a read: kubectl
-// get, the API server's proxies, and psql in a read-only transaction.
+// get, the metrics and logs stores' Services through the API server, wget
+// of a NATS server's monitoring port in its pod, and psql in a read-only
+// transaction. Each is one a Claude session may make
+// (k8s/platform/session-access), so a session can run a collection.
 package collect
 
 import (
@@ -19,10 +22,12 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-// JSZServer is one NATS server's monitoring endpoint (Base, a pod proxy
-// path); Server is its name, which /varz must report and the stream's
-// cluster.leader field names.
-type JSZServer struct{ Server, Base string }
+// JSZServer is one NATS server's monitoring endpoint; Server is its name,
+// which /varz must report and the stream's cluster.leader field names.
+type JSZServer struct {
+	Server string
+	At     source.Monitor
+}
 
 // Config names where each store is reached.
 type Config struct {
@@ -39,13 +44,15 @@ type Config struct {
 	Lookback string
 }
 
-func natsBase(pod string) string { return "/api/v1/namespaces/nats/pods/" + pod + ":8222/proxy" }
+func natsServer(pod string) JSZServer {
+	return JSZServer{pod, source.Monitor{Namespace: "nats", Pod: pod, Container: "nats", Port: 8222}}
+}
 
 var DefaultConfig = Config{
 	DB:          source.SQL{Namespace: "schwab-ddowell", Container: "postgres", Database: "market"},
 	DBCluster:   "timescaledb",
 	DBContainer: "postgres",
-	JSZ:         []JSZServer{{"nats-0", natsBase("nats-0")}, {"nats-1", natsBase("nats-1")}, {"nats-2", natsBase("nats-2")}},
+	JSZ:         []JSZServer{natsServer("nats-0"), natsServer("nats-1"), natsServer("nats-2")},
 	Lookback:    "120s",
 	Scope:       snapshot.Scope,
 }
@@ -202,6 +209,15 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if err := c.readPods(); err != nil {
 		return nil, fmt.Errorf("pods: %v; nothing written", err)
 	}
+	// every PromQL answer comes through one Service, proven here and at the
+	// end to lead to the pod that is the metrics store
+	if pod, ok := c.storePod(vmStoreOf.claim); ok {
+		at, p := c.src.EndpointOf("kube:metrics-endpoint", vmStoreOf.job, vmStoreOf.port, pod)
+		if p != nil {
+			return nil, fmt.Errorf("metrics store: %s; nothing written", p.Words())
+		}
+		c.inv.metrics = at
+	}
 	c.readVolumes()
 	c.readNodes()
 	c.readDatabase()
@@ -222,8 +238,13 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 
 	// every PromQL answer came from the pod of one name: another pod of that
 	// name is another store (Codex review 591/4 #2)
-	if pod, ok := c.storePod(vmStoreOf.claim); ok && !c.src.Same("kube:metrics-pod", pod).True() {
-		return nil, fmt.Errorf("STOP: the metrics store's pod (kube:metrics-pod) is not known to be the one the collection began with; nothing written")
+	if pod, ok := c.storePod(vmStoreOf.claim); ok {
+		if !c.src.Same("kube:metrics-pod", pod).True() {
+			return nil, fmt.Errorf("STOP: the metrics store's pod (kube:metrics-pod) is not known to be the one the collection began with; nothing written")
+		}
+		if !c.src.Held("kube:metrics-endpoint", c.inv.metrics).True() {
+			return nil, fmt.Errorf("STOP: the metrics store's Service (kube:metrics-endpoint) is not known to have led to one pod throughout; nothing written")
+		}
 	}
 	after, err := c.dbPod()
 	if err != nil {

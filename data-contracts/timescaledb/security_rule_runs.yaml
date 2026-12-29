@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_rule_runs
+name: security_rule_runs
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What each run of point_security_ids() read and wrote, and how many joins rest on each kind of proof."
+  usage: "One row for each run with something new to read; look here for how many joins were made on a late number and how many on a company's record."
+  limitations: "The three counts are of the last 30 days as that run saw them, not of new joins."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_rule_runs
+    physicalName: public.security_rule_runs
+    physicalType: table # plain table: a few rows a day
+    properties:
+      - { name: run_no, physicalType: int8, required: true, primaryKey: true, description: "the run" }
+      - { name: snapshot_date, physicalType: date, required: true, description: "the newest list it read" }
+      - { name: settled_no, physicalType: int4, required: true, description: "the last list whose result is kept and not read again (security_rule_lists)" }
+      - { name: stand, physicalType: int4, required: true, description: "on how many lists a late number had to have stood" }
+      - { name: names_read_at, physicalType: timestamptz, required: false, description: "when the newest company record it could use was stored; NULL when there was none" }
+      - { name: late_numbers, physicalType: int4, required: true, description: "tickers of the last 30 days whose SEC number came after them and counts from their first day" }
+      - { name: by_record, physicalType: int4, required: true, description: "tickers without a number that took one by the company's record" }
+      - { name: by_ending, physicalType: int4, required: true, description: "preferreds, warrants, units and rights that followed their company's share by the same ending" }
+      - { name: pointed, physicalType: int4, required: true, description: "pointer rows written, withdrawals left out" }
+      - { name: withdrawn, physicalType: int4, required: true, description: "pointers withdrawn" }
+      - { name: took, physicalType: interval, required: true, description: "how long the run took" }
+      - { name: ran_at, physicalType: timestamptz, required: true, description: "when it ran" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # says what each run did
+  - property: producer
+    value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "none: a person"
+  - property: clock
+    value: { event: "snapshot_date", receipt: "ran_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one row a list, and one more when a company's record came", timeliness: "within two hours of a complete list", uniqueness: "the primary key", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "security_id_jobs.waiting_seconds", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["SecurityIdsNotRead (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.security_rule_runs }

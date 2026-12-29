@@ -1901,6 +1901,28 @@ tests:
         alertname: ListingDayMissing
         exp_alerts: []
 
+  - name: 'SecurityIdsNotRead: a list that one of the two id jobs has not read for three hours, and not the other job'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_security_id_jobs_waiting_seconds{namespace="schwab-ddowell", pod="timescaledb-1", database_job="assign_security_ids"}'
+        values: '0+300x20 0x100'
+      - series: 'cnpg_security_id_jobs_waiting_seconds{namespace="schwab-ddowell", pod="timescaledb-1", database_job="point_security_ids"}'
+        values: '0+300x60 0x60'
+    alert_rule_test:
+      - eval_time: 3h5m
+        alertname: SecurityIdsNotRead
+        exp_alerts: []
+      - eval_time: 3h20m
+        alertname: SecurityIdsNotRead
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              database_job: point_security_ids
+              severity: warning
+      - eval_time: 5h10m
+        alertname: SecurityIdsNotRead
+        exp_alerts: []
+
   - name: 'MonthlyRankingNotRecorded: from 7:05 AM on the 1st, with no ranking, until a day after the first open'
     interval: 5m
     input_series:

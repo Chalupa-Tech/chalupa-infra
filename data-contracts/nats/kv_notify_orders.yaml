@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_notify_orders
 name: KV_NOTIFY_ORDERS
 version: 1.0.0
-status: proposed
+status: active
 domain: account-history
 description:
   purpose: "The key-value bucket NOTIFY_ORDERS, in which go-notify records which orders of the live account it has told the operator about (notifications phase 5)."
@@ -36,7 +36,7 @@ customProperties:
     value: { event: "the order list's envelope time, inside the value", receipt: "the entry's own time" }
   - property: policy
     value:
-      retention: { declared: "history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/orders.go)", live: unknown }
+      retention: { declared: "history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/orders.go)", live: "limits, no max_age, no max_bytes, discard new, file, R3 (NATS jsz stream config, 2026-12-25)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "10d after an order is told" }, { tier: deleted, after: "10d after an order is told" }]

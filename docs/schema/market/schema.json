@@ -2246,11 +2246,197 @@
      "def": "CREATE TRIGGER price_superseded_days_no_delete BEFORE DELETE OR TRUNCATE ON public.price_superseded_days FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
     }
    ]
+  },
+  {
+   "name": "public.security_id_pointers",
+   "type": "BASE TABLE",
+   "comment": "Used for: following a renamed stock: from this day on, this id means that security.\nOf the rows of one security_id recorded by your moment, the last for each from_day counts, and of those the latest from_day on or before your day; take one step only. Read by security_id_meant() or security_listings_as_of(). Rows are never changed. In use only once the operator has switched the readers to it.",
+   "columns": [
+    {
+     "name": "pointer_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "the order the rows were written in: of two for one id and day, the later counts"
+    },
+    {
+     "name": "security_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "the published id (securities)"
+    },
+    {
+     "name": "from_day",
+     "type": "date",
+     "nullable": false,
+     "comment": "the listing date from which it holds, until the next from_day of the same id"
+    },
+    {
+     "name": "means_id",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the security it means; the id itself where a pointer was withdrawn or the id names its own security again; NULL: another security, which has no id yet"
+    },
+    {
+     "name": "because",
+     "type": "text",
+     "nullable": false,
+     "comment": "late_number (the SEC gave the new ticker the old one's company number), company_record (its record has the new name after the old), same_ending (it follows its company's share), replay (the rule on the lists read again, none of those), withdrawn (a later fact spoke against the pointer), itself_again (from this day the id names its own security)"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the ticker the id was published under on from_day"
+    },
+    {
+     "name": "means_symbol",
+     "type": "text",
+     "nullable": true,
+     "comment": "the ticker the security it means had before that day"
+    },
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the company number the join rests on"
+    },
+    {
+     "name": "names_read_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "for company_record: when the record that proves it was read"
+    },
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the newest list known when the row was written"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "clock_timestamp()",
+     "comment": "when the row was written: before it, nobody could know"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "security_id_pointers_pkey",
+     "def": "CREATE UNIQUE INDEX security_id_pointers_pkey ON public.security_id_pointers USING btree (pointer_id)",
+     "table": "public.security_id_pointers",
+     "columns": [
+      "pointer_id"
+     ]
+    },
+    {
+     "name": "security_id_pointers_by_id",
+     "def": "CREATE INDEX security_id_pointers_by_id ON public.security_id_pointers USING btree (security_id, from_day, pointer_id)",
+     "table": "public.security_id_pointers",
+     "columns": [
+      "security_id",
+      "from_day",
+      "pointer_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "security_id_pointers_because_check",
+     "type": "CHECK",
+     "def": "CHECK ((because = ANY (ARRAY['late_number'::text, 'company_record'::text, 'same_ending'::text, 'replay'::text, 'withdrawn'::text, 'itself_again'::text])))",
+     "table": "public.security_id_pointers",
+     "referenced_table": "",
+     "columns": [
+      "because"
+     ]
+    },
+    {
+     "name": "security_id_pointers_itself",
+     "type": "CHECK",
+     "def": "CHECK (((because = ANY (ARRAY['withdrawn'::text, 'itself_again'::text])) = (NOT (means_id IS DISTINCT FROM security_id))))",
+     "table": "public.security_id_pointers",
+     "referenced_table": "",
+     "columns": [
+      "because",
+      "means_id",
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_id_pointers_means_id_fkey",
+     "type": "FOREIGN KEY",
+     "def": "FOREIGN KEY (means_id) REFERENCES securities(security_id)",
+     "table": "public.security_id_pointers",
+     "referenced_table": "public.securities",
+     "columns": [
+      "means_id"
+     ],
+     "referenced_columns": [
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_id_pointers_security_id_fkey",
+     "type": "FOREIGN KEY",
+     "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)",
+     "table": "public.security_id_pointers",
+     "referenced_table": "public.securities",
+     "columns": [
+      "security_id"
+     ],
+     "referenced_columns": [
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_id_pointers_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (pointer_id)",
+     "table": "public.security_id_pointers",
+     "referenced_table": "",
+     "columns": [
+      "pointer_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "security_id_pointers_are_kept",
+     "def": "CREATE TRIGGER security_id_pointers_are_kept BEFORE DELETE OR UPDATE OR TRUNCATE ON public.security_id_pointers FOR EACH STATEMENT EXECUTE FUNCTION security_rows_are_kept()"
+    }
+   ]
   }
  ],
  "relations": [
   {
    "table": "public.security_symbols",
+   "columns": [
+    "security_id"
+   ],
+   "cardinality": "zero_or_more",
+   "parent_table": "public.securities",
+   "parent_columns": [
+    "security_id"
+   ],
+   "parent_cardinality": "exactly_one",
+   "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)"
+  },
+  {
+   "table": "public.security_id_pointers",
+   "columns": [
+    "means_id"
+   ],
+   "cardinality": "zero_or_more",
+   "parent_table": "public.securities",
+   "parent_columns": [
+    "security_id"
+   ],
+   "parent_cardinality": "zero_or_one",
+   "def": "FOREIGN KEY (means_id) REFERENCES securities(security_id)"
+  },
+  {
+   "table": "public.security_id_pointers",
    "columns": [
     "security_id"
    ],

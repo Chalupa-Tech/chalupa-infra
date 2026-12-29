@@ -19,10 +19,10 @@ Measured on 2026-12-15: after the value changed in OpenBao, both ExternalSecrets
 (An open connection survives a password change, so a health check that passes straight after the change proves nothing.)
 Nothing here restarts it for you: stakater/reloader is not deployed, and a Helm checksum cannot see a value that lives in OpenBao.
 
-1. Write a new value (the operator; it prints nothing but the version):
+1. Write a new value (the operator, from a checkout of this repository; it prints the length and the version, never the value). Each run makes another password:
 
    ```bash
-   bash -c 'export BAO_ADDR=https://openbao.chalupatech.com; openssl rand -hex 24 | tr -d "\n" | bao kv put secret/schwab-ddowell/timescaledb/grafana password=- >/dev/null; bao kv metadata get secret/schwab-ddowell/timescaledb/grafana | grep -E "current_version|updated_time"'
+   python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/grafana password --generate --replace
    ```
 
 2. Refresh both ExternalSecrets (otherwise within the hour):

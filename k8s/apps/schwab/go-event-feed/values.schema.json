@@ -2,16 +2,23 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "headlinesHistory": {
+    "feed": {
       "type": "object",
-      "required": ["enabled", "load", "from", "to", "wideTo", "perMin"],
+      "required": ["kalshiBooks", "kalshiRatePerSec"],
+      "properties": {
+        "kalshiBooks": { "type": "boolean" },
+        "kalshiRatePerSec": { "type": "number", "minimum": 1.25, "maximum": 2 }
+      }
+    },
+    "kalshiHistory": {
+      "type": "object",
+      "required": ["enabled", "load", "stopAt", "perSec", "series"],
       "properties": {
         "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." },
         "load": { "type": "string", "pattern": "^[a-z0-9-]+$" },
-        "from": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "to": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "wideTo": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "perMin": { "type": "integer", "minimum": 1, "maximum": 10 }
+        "stopAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "perSec": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "series": { "type": "string", "pattern": "^[A-Za-z0-9.,_-]*$" }
       }
     },
     "headlineTagger": {
@@ -74,6 +81,10 @@
       ],
       "properties": {
         "enabled": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        },
+        "companyNames": {
           "type": "boolean",
           "description": "A string such as \"false\" would test true in the template, so it is refused."
         },

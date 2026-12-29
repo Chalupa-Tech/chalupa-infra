@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.edgar_live
 name: EDGAR_LIVE
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The values of each annual and quarterly report as it is filed, for whatever reacts to one."
@@ -36,7 +36,7 @@ customProperties:
     value: { event: "accepted_at of the filing in the message", receipt: "received_at of the fetch in the message" }
   - property: policy
     value:
-      retention: { declared: "limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig)", live: unknown }
+      retention: { declared: "limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig)", live: "limits, max_age 7 days, max_bytes 134217728, discard old, file, R3 (NATS jsz stream config, 2026-12-25)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "7 days" }, { tier: deleted, after: "7 days" }]

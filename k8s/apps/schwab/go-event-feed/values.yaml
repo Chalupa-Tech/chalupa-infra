@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.18.0
+  tag: v0.22.0
 
 metrics:
   port: 9090
@@ -39,6 +39,15 @@ feed:
   # The feed also checks, before each date, that market-store-finra carries metadata
   # chalupa.finra.stores listing short_volume (v0.22.0 declares it), and pulls nothing until it does.
   finraShortVolume: true
+  # The order books of the open Kalshi company markets, every 5 minutes (poller kalshi_books, go-event-feed v0.20.0 and
+  # later; market-data phase 44). True only while go-market-store is v0.31.0 or later: an older one stores no book, and
+  # the stream KALSHI (64 MiB) then fills in most of a day and the poller fails.
+  kalshiBooks: true
+  # Requests a second to Kalshi, all of the feed's pollers together. What runs beside the feed adds to it: on 2026-12-26
+  # 2 here and 2 from a test drew seven refusals (429) in five minutes, where 2 alone draws about one a week. So 2 is
+  # shared for good with kalshiHistory.perSec below, and a load can run at any time without a change here. The hourly
+  # sweep may take 45 minutes and took 30 at 1.25 with the books running (2026-12-27), so not below that.
+  kalshiRatePerSec: 1.5
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
@@ -75,6 +84,11 @@ listings:
   # companies at secMaxPerSec 5, so 6000 lets the time limit decide. SEC's file names about 8,000 companies, and one is read again only once its
   # facts are old (market-data phase 54a).
   filerLookups: "6000"
+  # The poller company_names (go-event-feed v0.22.0 and later): once a day, the present and former names, at the
+  # SEC, of the about 40 companies the view sec_companies_to_read lists (timescaledb migration 064), for the rule
+  # that joins a renamed stock to its id. It reads that view with newsWide's database login, so it needs newsWide
+  # on, and go-market-store v0.33.0 or later: with an older one the poller sends nothing and fails.
+  companyNames: true
 
 # The wide headline rotation (poller news_wide, market-data phase 35, go-event-feed v0.6.0 and later):
 # Finnhub company news for the listing snapshot's common stocks outside the S&P 500 and the watchlist,
@@ -144,21 +158,19 @@ earningsHistory:
   # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
   symbols: ""
 
-# The one-time load of the headlines Finnhub still serves (templates/headlines-history.yaml, market-data
-# phase 57): a suspended CronJob. Nothing runs until a Job is made from it. Remove the block once the load is done.
-headlinesHistory:
+# The load of Kalshi's settled company markets (templates/kalshi-history.yaml, market-data phase 44): a suspended
+# CronJob. Nothing runs until a Job is made from it.
+kalshiHistory:
   enabled: true
-  # A run with the same name, days and lists goes on where the last one stopped.
-  load: "y1"
-  # Finnhub served from this day on 2026-12-23; the load finds the first day itself and records it.
-  from: "2025-12-29"
-  # The last days not recorded live: the S&P 500 and the watchlist from 2026-12-02, the wide list from 2026-12-11.
-  # Those first days were recorded in part, so they are asked for too: a headline of theirs can be in the table
-  # under both sources, with one source_event_id.
-  to: "2026-12-02"
-  wideTo: "2026-12-11"
-  # Calls a minute, at most 10: the feed takes up to 50 of the key's 60.
-  perMin: 8
+  # A run with the same name goes on where the last one stopped, and adds the markets settled since.
+  load: "s1"
+  # Nothing is published after this: 5:30 PM MST on December 30, 2026, half an hour before the January ranking's
+  # quiet time begins. Move it on once that ranking is recorded.
+  stopAt: "2026-12-31T00:30:00Z"
+  # Requests a second, at most 1; with feed.kalshiRatePerSec no more than 2 together.
+  perSec: 0.5
+  # Empty loads every company series; a comma-separated list only those.
+  series: ""
 
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
 # phase 42a): a suspended CronJob. Nothing runs until a Job is made from it. What it downloads goes with its pod.

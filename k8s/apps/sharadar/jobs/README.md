@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update` and `backup`, every night, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -43,6 +43,20 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+
+## recurring: the checks after each pull
+
+`recurring` (py-ranking-rig `scripts/sharadar_checks/recurring.py`), at 18:00 UTC: the readiness invariants, the comparison of each new pull with the one before, the identifiers, and `closeadj` recomputed against the pull file's (data-estate phase 3zo; storage design, section 9).
+The script's docstring says what each counts.
+Counts go to `derived.sharadar_checks` and names to `sharadar_findings.check_findings`, by the logins of `reconcile` below.
+It mounts the pull files read-only, for `closeadj`.
+It fails only when a check could not run; to run it again, `kubectl -n sharadar create job --from=cronjob/recurring recurring-again`.
+
+## daily: our market cap against the vendor's
+
+`daily` (the same script, `recurring.py daily`), Saturdays at 14:00 UTC: our market cap, the close times the newest share count filed by the day, against `daily.marketcap`, by year.
+It reads the stored versions and mounts no pull file.
+It refuses an unfinished pull; to run it again, `kubectl -n sharadar create job --from=cronjob/daily daily-again`.
 
 ## reconcile: the weekly comparison with our own data
 
@@ -117,8 +131,12 @@ RIG_NAMESPACE=sharadar python3 rig_job.py publish
 ```
 
 `check-login` passes when it prints `"login": "sharadar_rig"`, `"read": 2`, `"ways": 0` and `"allowed": 0`.
-It connects to this namespace's database only, as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
-It has no login for the market database, so a trial on free data runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
+It connects to this namespace's database as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
+A Job here also has the market database's login `rig_reader`, under `FINRA_PG*` (Secret `sharadar-rig-market-db`, `rig.market` in `values.yaml`; data-estate phase 3o).
+The rig reads one table with it, FINRA's short interest (py-ranking-rig `rig/short_interest.py`), from the first release that has that file; an earlier image ignores the settings.
+The login itself may read all that the rig reads in the namespace `ranking-rig` (prices, listings, security ids, statement values); it was granted SELECT alone, and holds besides what every login of that database does (`k8s/apps/ranking-rig/README.md`, "Known limits"). A leaked password is rotated for both namespaces, by the steps there.
+After a change here, `kubectl -n sharadar get externalsecret sharadar-rig-market-db` must say `SecretSynced`: until then a Job that reads short interest stops with the name of the missing setting, and every other Job runs as before. `check-login` does not try this login, and a synced Secret does not prove it: before a trial reads short interest, and after a rotation, count it (`RIG_NAMESPACE=sharadar python3 scripts/sharadar_counts/run.py --main --questions short_interest`, from py-ranking-rig), which reads the table through these settings and prints counts alone.
+A trial on free prices still runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway, and refuses one that joins them with Sharadar's. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
 What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
 
 The password is seeded once, by hand, **before** the merge that adds the login, for the reason under `reconcile` above:

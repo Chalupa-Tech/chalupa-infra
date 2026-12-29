@@ -84,7 +84,7 @@ var Phrases = map[Key]Phrase{
 	"store.ingest":         p("ingest {bytes} a day before compression", "", s("bytes", BytesDay)),
 	"store.dropped":        p("{rows} rows dropped in the last day", "", s("rows", Count)),
 	"store.dropped-start":  p("{rows} rows dropped since the process started", "", s("rows", Count)),
-	"store.since-start":    p("not scraped by VictoriaMetrics: rates are means over the {days} days since the process started", "", s("days", Days)),
+	"store.since-start":    p("rates are means over the {days} days since the process started", "", s("days", Days)),
 	"store.cap-unset":      p("no disk cap set (retention.maxDiskSpaceUsageBytes, retention.maxDiskUsagePercent)", ""),
 	"vm.series":            p("rows are the series active on the last whole UTC day", ""),
 	"vm.largest-metric":    p("the largest metric name holds {series} series (names in the collector's local log only)", "", s("series", Count)),

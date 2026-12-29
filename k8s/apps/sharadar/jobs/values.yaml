@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `update` and `backup` (nightly) and
-# `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
+# moved here from k8s/apps/schwab/sharadar. Only `update`, `backup` and `recurring`
+# (daily), `daily` (Saturdays) and `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
@@ -106,6 +106,46 @@ reconcile:
     limits:
       memory: 1Gi
 
+# The checks after each pull (data-estate phase 3zo; py-ranking-rig
+# scripts/sharadar_checks/recurring.py): counts to derived.sharadar_checks, names to this
+# namespace's database, by reconcile's two logins. `closeadj` also reads the pull files, the volume
+# read-only. It is last: it needs the most memory, and each check before it has written by then.
+recurring:
+  # v0.23.0 is the first release with all four checks.
+  tag: v0.23.0
+  checks: [invariants, pulls, identifiers, closeadj]
+  # 18:00 UTC (11:00 AM Mountain standard time): after the latest `update` (12:00) and `backup`
+  # (it may start an hour late and then has four: 17:30) can end, so the volume is this Job's alone.
+  schedule: "0 18 * * *"
+  suspend: false
+  deadline: 14400
+  # Not measured: `closeadj` holds a few columns of a whole price table. The first run sets these.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1536Mi
+    limits:
+      memory: 4Gi
+
+# Our market cap against `daily`'s, weekly (data-estate phase 3zo; recurring.py `daily`): counts
+# and names as `recurring`, by the same logins. It reads the stored versions alone, not the volume.
+daily:
+  # v0.24.0 is the first release with this check.
+  tag: v0.24.0
+  checks: [daily]
+  # Saturday 14:00 UTC (7:00 AM Mountain standard time): after the latest `update` can end (12:00),
+  # since the check refuses an unfinished pull. It starts before `recurring` and may run beside it.
+  schedule: "0 14 * * 6"
+  suspend: false
+  deadline: 14400
+  # Not measured: it reads 50 securities at a time. The first run sets these.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1536Mi
+    limits:
+      memory: 4Gi
+
 # A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
@@ -116,6 +156,14 @@ rig:
   # nothing until `init-ledger` has run (README: when).
   ledger: counted
   loginSecret: sharadar-db-rig
+  # The market database, which py-ranking-rig's rig/short_interest.py reads one table of, FINRA's short interest,
+  # as the login the rig has in ranking-rig: it may read every table that login may. The password is seeded
+  # already (k8s/apps/ranking-rig/README.md).
+  market:
+    host: timescaledb-rw.schwab-ddowell.svc
+    database: market
+    user: rig_reader
+    secretPath: secret/data/schwab-ddowell/timescaledb/rig_reader
   # The ledger is kilobytes and has its copy in Git; the cache is the largest user, and
   # holds licensed rows once the operator opens its gate. In no backup, as the pulls.
   storage:
