@@ -457,7 +457,7 @@ victoria-metrics-k8s-stack:
         limits:
           # vmagent can hold a target's current and previous page at once. Four
           # pages of 32 MiB on each of three K3s servers make 768 MiB, beside a
-          # usual 160 MiB. An estimate; the peak measured was 397 MiB, with
+          # usual 160 MiB. An estimate, without what parsing takes; the peak measured was 397 MiB, with
           # dpi2's page at 16 MiB (December 2026).
           memory: 1Gi
       # Beside vmsingle in site-dpi: on tpi1, a TP partition (2026-11-25) also

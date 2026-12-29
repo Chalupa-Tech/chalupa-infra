@@ -127,3 +127,17 @@ tests:
         alertname: ScrapePageNearLimit
         exp_alerts:
           - exp_labels: {severity: warning, job: kubelet, instance: a, metrics_path: /metrics/cadvisor}
+
+  - name: one dropped page is enough
+    interval: 1m
+    input_series:
+      - series: 'vm_promscrape_max_scrape_size_exceeded_errors_total{job="vmagent"}'
+        values: '0x10 1x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ScrapePageDropped
+        exp_alerts:
+          - exp_labels: {severity: warning}
+      - eval_time: 30m
+        alertname: ScrapePageDropped
+        exp_alerts: []

@@ -36,6 +36,8 @@ doc = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 names = ["ScrapePageNearLimit", "ScrapePageDropped"]
 found = [r for g in doc["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert [r["alert"] for r in found] == names, found
+# With their messages, for promtool to check the templates.
+yaml.safe_dump({"groups": [{"name": "messages", "rules": copy.deepcopy(found)}]}, open(os.path.join(work, "messages.yaml"), "w"), width=1000)
 for r in found:
     assert r.pop("annotations")["summary"]
 rule, dropped = found
@@ -48,6 +50,6 @@ yaml.safe_dump({"groups": [{"name": "scrape-size", "rules": [rule, dropped, old]
 PY
 
 cp "$root/scripts/ci-tests/scrape-size-alert.test.yaml" "$work/test.yaml"
-"$promtool" check rules "$work/rules.yaml"
+"$promtool" check rules "$work/rules.yaml" "$work/messages.yaml"
 "$promtool" test rules "$work/test.yaml"
 echo "PASS: ScrapePageNearLimit, ScrapePageDropped"
