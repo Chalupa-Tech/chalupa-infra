@@ -40,6 +40,10 @@ name: Reusable Python CI
 # name counts as set, so to go back set the repository's variable to
 # ubuntu-latest or delete it at every level. A label no runner serves does
 # not fall back: the job waits in the queue.
+# The Tests job alone reads CI_RUNNER_LARGE first, the label of a runner with
+# more cores: the rig's suite took 226 s on 8 cores and 392 s on 4, and no other
+# job here gained (fw-infra phase 22). Not set, Tests runs on CI_RUNNER too. To
+# leave our runners, change or delete both variables.
 #
 # Change scope (platform phase-126), as in go-ci-reusable.yml: the Tests
 # job's test command and the Lint job are skipped when the same job already
@@ -183,7 +187,8 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # The call's configuration, part of what a pass is recorded under.
           SCOPE_INPUTS: ${{ toJSON(inputs) }}
-          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          # Both labels: the Tests job's, then every other job's.
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }} ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
           # This job's own check run, whose name gives the caller's prefix.
           SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
           SCOPE_HAS_TOKEN: 'false'
@@ -204,7 +209,7 @@ jobs:
     needs: scope
     # !cancelled(): runs when Change Scope failed or was skipped too.
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:

@@ -125,6 +125,9 @@ for wf, (keys, always) in WORKFLOWS.items():
     # that reads CI_RUNNER has to read the input first.
     label = "${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}" if wf == "go-ci-reusable.yml" \
         else "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+    # The one job that asks for a runner with more cores, by a variable of its
+    # own (fw-infra phase 22); Change Scope records both labels.
+    large = {"python-ci-reusable.yml": {"tests": "${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}"}}.get(wf, {})
     if wf == "go-ci-reusable.yml":
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
@@ -134,15 +137,15 @@ for wf, (keys, always) in WORKFLOWS.items():
         if re.search(r"\bsecrets\b", yaml.safe_dump(jobs, width=10**6), re.I):
             err(wf, "a job reads a secret: a runner the caller names must hold none")
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
-                "SCOPE_RUNNER": label,
+                "SCOPE_RUNNER": " ".join([*large.values(), label]),
                 "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
                 "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if wf == "image-check-reusable.yml" else "false"}
     for k, v in want_env.items():
         if str(denv.get(k)) != v:
             err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
     for jid, job in jobs.items():
-        if job.get("runs-on") != label:
-            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
+        if job.get("runs-on") != large.get(jid, label):
+            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records for it")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
     guard = scope["steps"][1]
@@ -290,7 +293,7 @@ run_scope() {
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": $labels}}},
- "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""},
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": "", "CI_RUNNER_LARGE": ""}, "secrets": {"GH_PAT": ""},
  "job": {"check_run_id": 7}}
 EOF
   set +e
