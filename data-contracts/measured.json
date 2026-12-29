@@ -1,5 +1,5 @@
 {
-  "collectedAt": "2026-12-28T23:09:45Z",
+  "collectedAt": "2026-12-29T01:17:45Z",
   "datasets": {
     "cnpg-backup.schwab-ddowell.timescaledb.daily": {
       "selector": "cnpg-backup|schwab-ddowell/timescaledb|",
@@ -210,7 +210,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 8799775680
+        "num": 9027754944
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -227,7 +227,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T12:00:04Z"
+        "text": "2026-12-29T00:00:02Z"
       },
       "facts": [
         {
@@ -236,7 +236,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes",
-              "num": 1745191456
+              "num": 1773027872
             },
             "count": {
               "state": "measured",
@@ -246,7 +246,7 @@
             "newest": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T12:00:04Z"
+              "text": "2026-12-29T00:00:01Z"
             },
             "node": {
               "state": "measured",
@@ -262,7 +262,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes",
-              "num": 1348960704
+              "num": 1394901440
             },
             "count": {
               "state": "measured",
@@ -272,7 +272,7 @@
             "newest": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T12:00:03Z"
+              "text": "2026-12-29T00:00:02Z"
             },
             "node": {
               "state": "measured",
@@ -288,7 +288,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes",
-              "num": 1132995008
+              "num": 1163932096
             },
             "count": {
               "state": "measured",
@@ -298,7 +298,7 @@
             "newest": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T12:00:04Z"
+              "text": "2026-12-29T00:00:01Z"
             },
             "node": {
               "state": "measured",
@@ -314,7 +314,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes",
-              "num": 4227147168
+              "num": 4331861408
             },
             "count": {
               "state": "measured",
@@ -335,7 +335,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes",
-              "num": 4572628512
+              "num": 4695893536
             },
             "count": {
               "state": "measured",
@@ -794,28 +794,28 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 162815
+        "num": 165732
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 33133
+        "num": 35036
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 160819575
+        "num": 164169245
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 32726929.204772286,
+        "num": 34705631.186614536,
         "why": "per-row"
       },
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-21T23:11:04Z"
+        "text": "2026-12-22T01:18:57Z"
       },
       "newest": {
         "state": "n/a",
@@ -840,7 +840,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.2995498012751341
+          "num": 0.30578904785215855
         },
         "daysTo": {
           "state": "n/a",
@@ -959,7 +959,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T22:50:08Z"
+              "text": "2026-12-29T00:45:06Z"
             },
             "pending": {
               "state": "measured",
@@ -1003,7 +1003,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:06:54Z"
+              "text": "2026-12-29T01:18:23Z"
             },
             "pending": {
               "state": "measured",
@@ -1047,7 +1047,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:10:45Z"
+              "text": "2026-12-29T01:18:43Z"
             },
             "pending": {
               "state": "measured",
@@ -1062,13 +1062,13 @@
             "bytes": {
               "state": "estimate",
               "kind": "bytes",
-              "num": 229088504.433406,
+              "num": 242939418.30630174,
               "why": "per-row"
             },
             "fraction": {
               "state": "estimate",
               "kind": "fraction",
-              "num": 0.42671059152745827,
+              "num": 0.4525099290652233,
               "why": "per-row"
             }
           }
@@ -1085,7 +1085,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 45547
+        "num": 39589
       },
       "bytes": {
         "state": "measured",
@@ -1265,7 +1265,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 300408
+        "num": 500544
       },
       "bytes": {
         "state": "measured",
@@ -1424,7 +1424,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T17:48:08Z"
+              "text": "2026-12-28T23:33:02Z"
             },
             "pending": {
               "state": "measured",
@@ -1445,7 +1445,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 24548
+        "num": 23695
       },
       "bytes": {
         "state": "measured",
@@ -1604,7 +1604,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:10:47Z"
+              "text": "2026-12-29T01:17:19Z"
             },
             "pending": {
               "state": "measured",
@@ -1729,22 +1729,22 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 64839
+        "num": 65137
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 33139
+        "num": 35046
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 10828085
+        "num": 10877851
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 5534198.689291938,
+        "num": 5852666.935013893,
         "why": "per-row"
       },
       "oldest": {
@@ -1775,7 +1775,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.08067552000284195
+          "num": 0.08104630559682846
         },
         "daysTo": {
           "state": "not-read",
@@ -1975,22 +1975,22 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 474
+        "num": 475
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 24
+        "num": 35
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 71083
+        "num": 71234
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 3599.139240506329,
+        "num": 5248.82105263158,
         "why": "per-row"
       },
       "oldest": {
@@ -2089,7 +2089,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 10586
+        "num": 9302
       },
       "bytes": {
         "state": "measured",
@@ -2099,7 +2099,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 1501336.4300712615,
+        "num": 1319235.922210738,
         "why": "per-row"
       },
       "oldest": {
@@ -2512,7 +2512,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 23614
+        "num": 23649
       },
       "bytes": {
         "state": "measured",
@@ -2671,7 +2671,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T02:01:12Z"
+              "text": "2026-12-28T23:55:14Z"
             },
             "pending": {
               "state": "measured",
@@ -2867,28 +2867,28 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 92739
+        "num": 98340
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 83037
+        "num": 88572
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 118820517
+        "num": 135101420
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 106389968.299518,
+        "num": 121681950.09395972,
         "why": "per-row"
       },
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-26T23:14:24Z"
+        "text": "2026-12-27T01:19:24Z"
       },
       "newest": {
         "state": "n/a",
@@ -2913,7 +2913,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.22132045961916447
+          "num": 0.2516460046172142
         },
         "daysTo": {
           "state": "n/a",
@@ -3032,7 +3032,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:08:15Z"
+              "text": "2026-12-29T01:18:10Z"
             },
             "pending": {
               "state": "measured",
@@ -3112,7 +3112,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:09:04Z"
+              "text": "2026-12-29T01:18:13Z"
             },
             "pending": {
               "state": "measured",
@@ -3162,7 +3162,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:08:16Z"
+              "text": "2026-12-29T01:18:10Z"
             },
             "pending": {
               "state": "measured",
@@ -3206,7 +3206,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-24T23:45:31Z"
+              "text": "2026-12-28T23:45:29Z"
             },
             "pending": {
               "state": "measured",
@@ -3265,13 +3265,13 @@
             "bytes": {
               "state": "estimate",
               "kind": "bytes",
-              "num": 212779936.599036,
+              "num": 243363900.18791944,
               "why": "per-row"
             },
             "fraction": {
               "state": "estimate",
               "kind": "fraction",
-              "num": 0.396333516759865,
+              "num": 0.45330058818295493,
               "why": "per-row"
             }
           }
@@ -3738,7 +3738,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 3817472
+        "num": 3833856
       },
       "bytesPerDay": {
         "state": "withheld",
@@ -3921,17 +3921,17 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 12590.714285714284
+        "num": 12533
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 183713792
+        "num": 183910400
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 1413930.979449048,
+        "num": 1408955.9272510328,
         "why": "planner-stats"
       },
       "oldest": {
@@ -3942,7 +3942,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:00:00Z"
+        "text": "2026-12-29T01:10:00Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4279,7 +4279,7 @@
             "lastSuccess": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T22:36:24Z"
+              "text": "2026-12-29T00:36:24Z"
             },
             "policy": {
               "state": "measured",
@@ -4358,7 +4358,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 113582080
+        "num": 113696768
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -4418,7 +4418,7 @@
             "lastSuccess": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T23:06:08Z"
+              "text": "2026-12-29T01:16:09Z"
             },
             "policy": {
               "state": "measured",
@@ -4550,12 +4550,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 257819.14285714284
+        "num": 258233.42857142855
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 2236137472
+        "num": 2240102400
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -4571,7 +4571,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:11:20Z"
+        "text": "2026-12-29T01:18:58Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4854,7 +4854,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1867046912
+        "num": 1872920576
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -5403,22 +5403,22 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 169323
+        "num": 169547
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 6213.714285714285
+        "num": 6205.857142857142
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 54394880
+        "num": 54444032
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 1996150.806008128,
+        "num": 1992791.8799692288,
         "why": "per-row"
       },
       "oldest": {
@@ -5429,7 +5429,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:06:54Z"
+        "text": "2026-12-29T01:18:23Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -5513,7 +5513,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 10821
+        "num": 16327
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -5522,7 +5522,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 18915328
+        "num": 28368896
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -5570,7 +5570,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 612
+        "num": 636
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -5633,18 +5633,18 @@
       "rowsPerDay": {
         "state": "estimate",
         "kind": "per-day",
-        "num": 234270.15025693286,
+        "num": 236181.46166815844,
         "why": "young"
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 339181568
+        "num": 355844096
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 164938510.1581342,
+        "num": 174452998.4458201,
         "why": "young"
       },
       "oldest": {
@@ -5655,7 +5655,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:11:27Z"
+        "text": "2026-12-29T01:17:18Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -5750,7 +5750,7 @@
             "window": {
               "state": "measured",
               "kind": "seconds",
-              "num": 184484
+              "num": 192164
             }
           }
         }
@@ -6729,17 +6729,17 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 1751527
+        "num": 1752167
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 7200
+        "num": 7200.714285714285
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 32964608
+        "num": 33210368
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -6755,7 +6755,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:11:07Z"
+        "text": "2026-12-29T01:19:07Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -6971,7 +6971,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 1754669
+        "num": 1755309
       },
       "rowsPerDay": {
         "state": "measured",
@@ -6981,7 +6981,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 22536192
+        "num": 22667264
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -6997,7 +6997,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:11:00Z"
+        "text": "2026-12-29T01:19:00Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -7221,17 +7221,17 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 5033.857142857142
+        "num": 5034.428571428572
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 598114304
+        "num": 598204416
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 2677878.633103088,
+        "num": 2678586.1134000067,
         "why": "planner-stats"
       },
       "oldest": {
@@ -7242,7 +7242,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:08:14Z"
+        "text": "2026-12-29T01:18:13Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -7370,17 +7370,17 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 1920.142857142857
+        "num": 1920.4285714285713
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 321110016
+        "num": 321159168
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 1102907.4542559544,
+        "num": 1103240.4112774571,
         "why": "planner-stats"
       },
       "oldest": {
@@ -7391,7 +7391,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:08:14Z"
+        "text": "2026-12-29T01:18:13Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -7445,12 +7445,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 48238.28571428571
+        "num": 48061
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 395952128
+        "num": 396869632
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -7466,7 +7466,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:11:07Z"
+        "text": "2026-12-29T01:19:07Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -7691,7 +7691,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 21741568
+        "num": 21790720
       },
       "bytesPerDay": {
         "state": "withheld",
@@ -8084,7 +8084,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 3047.428571428571
+        "num": 1525.2857142857142
       },
       "bytes": {
         "state": "measured",
@@ -8094,7 +8094,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 263554.48738872237,
+        "num": 131913.14747090705,
         "why": "planner-stats"
       },
       "oldest": {
@@ -8238,7 +8238,7 @@
       "rowsPerDay": {
         "state": "estimate",
         "kind": "per-day",
-        "num": 3422.3664659065976,
+        "num": 3363.9363941729484,
         "why": "young"
       },
       "bytes": {
@@ -8249,7 +8249,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 998885.4790083976,
+        "num": 981831.5045805888,
         "why": "young"
       },
       "oldest": {
@@ -8297,7 +8297,7 @@
             "window": {
               "state": "measured",
               "kind": "seconds",
-              "num": 442153
+              "num": 449833.00000000006
             }
           }
         }
@@ -8406,7 +8406,7 @@
       "rowsPerDay": {
         "state": "estimate",
         "kind": "per-day",
-        "num": 210.84466236800384,
+        "num": 207.24491088915218,
         "why": "young"
       },
       "bytes": {
@@ -8417,7 +8417,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 46422.56232571079,
+        "num": 45629.98979621326,
         "why": "young"
       },
       "oldest": {
@@ -8465,7 +8465,7 @@
             "window": {
               "state": "measured",
               "kind": "seconds",
-              "num": 442153
+              "num": 449833.00000000006
             }
           }
         }
@@ -8539,12 +8539,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 45455
+        "num": 45463.142857142855
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 277635072
+        "num": 277880832
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -8560,7 +8560,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:08:15Z"
+        "text": "2026-12-29T01:18:13Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -8744,7 +8744,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 48569
+        "num": 55501
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -8753,7 +8753,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 5996544
+        "num": 6987776
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -8837,7 +8837,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 0
+        "num": 35
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -8846,7 +8846,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 16384
+        "num": 32768
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -9308,7 +9308,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 1
+        "num": 2
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -9807,7 +9807,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 129.14285714285714
+        "num": 0
       },
       "bytes": {
         "state": "measured",
@@ -9817,7 +9817,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 2876.2814460609384,
+        "num": 0,
         "why": "planner-stats"
       },
       "oldest": {
@@ -9875,7 +9875,7 @@
             "lastSuccess": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-28T22:52:28Z"
+              "text": "2026-12-29T00:52:29Z"
             },
             "policy": {
               "state": "measured",
@@ -10245,12 +10245,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 1084889
+        "num": 1086898
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 164232267
+        "num": 157360267
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -10260,7 +10260,7 @@
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-14T00:00:00Z"
+        "text": "2026-12-15T00:00:00Z"
       },
       "newest": {
         "state": "n/a",
@@ -10285,7 +10285,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.05999020372524644
+          "num": 0.05766225745568383
         },
         "daysTo": {
           "state": "n/a",
@@ -10305,7 +10305,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes/day",
-              "num": 2774905604
+              "num": 2782356381
             }
           }
         },
@@ -10346,7 +10346,7 @@
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 184610816
+              "num": 177446912
             },
             "volume": {
               "state": "measured",
@@ -10410,7 +10410,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 8220
+              "num": 8219
             },
             "workload": {
               "state": "measured",
@@ -10426,7 +10426,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 458
+              "num": 976
             },
             "workload": {
               "state": "measured",
@@ -10442,7 +10442,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 664831
+              "num": 664164
             },
             "workload": {
               "state": "measured",
@@ -10458,7 +10458,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 53890
+              "num": 53826
             }
           }
         }
@@ -10469,17 +10469,17 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 342478
+        "num": 349187
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 1258329237
+        "num": 1258867209
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 7976709397
+        "num": 8008206293
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -10513,7 +10513,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.3814052234654574
+          "num": 0.38285129608635204
         },
         "daysTo": {
           "state": "n/a",
@@ -10549,12 +10549,12 @@
             "growth": {
               "state": "measured",
               "kind": "bytes",
-              "num": -1225191424
+              "num": -1294553088
             },
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 7986880512
+              "num": 8017162240
             },
             "volume": {
               "state": "measured",
@@ -10605,7 +10605,7 @@
             "series": {
               "state": "measured",
               "kind": "count",
-              "num": 41832
+              "num": 41856
             }
           }
         }
@@ -10621,13 +10621,13 @@
       "rowsPerDay": {
         "state": "estimate",
         "kind": "per-day",
-        "num": 1207962.503585935,
+        "num": 1252850.2741255437,
         "why": "since-start"
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 450243167
+        "num": 387122514
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -10661,7 +10661,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.2096458924934268
+          "num": 0.18024577805772424
         },
         "daysTo": {
           "state": "n/a",
@@ -10681,7 +10681,7 @@
             "bytes": {
               "state": "estimate",
               "kind": "bytes/day",
-              "num": 983954051.831575,
+              "num": 1012250250.9114314,
               "why": "since-start"
             }
           }
@@ -10692,7 +10692,7 @@
             "days": {
               "state": "measured",
               "kind": "days",
-              "num": 4.3169560185185185
+              "num": 4.405844907407407
             }
           }
         },
@@ -10733,7 +10733,7 @@
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 463646720
+              "num": 399740928
             },
             "volume": {
               "state": "measured",
@@ -11046,17 +11046,17 @@
       "messages": {
         "state": "measured",
         "kind": "count",
-        "num": 162815
+        "num": 165732
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 160819575
+        "num": 164169245
       },
       "firstTime": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-21T23:11:04Z"
+        "text": "2026-12-22T01:18:57Z"
       },
       "leader": {
         "state": "measured",
@@ -11113,7 +11113,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T22:50:08Z"
+            "text": "2026-12-29T00:45:06Z"
           },
           "paused": {
             "state": "measured",
@@ -11159,7 +11159,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:06:54Z"
+            "text": "2026-12-29T01:18:23Z"
           },
           "paused": {
             "state": "measured",
@@ -11205,7 +11205,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:10:45Z"
+            "text": "2026-12-29T01:18:43Z"
           },
           "paused": {
             "state": "measured",
@@ -11467,7 +11467,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T17:48:08Z"
+            "text": "2026-12-28T23:33:02Z"
           },
           "paused": {
             "state": "measured",
@@ -11598,7 +11598,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:10:47Z"
+            "text": "2026-12-29T01:17:19Z"
           },
           "paused": {
             "state": "measured",
@@ -11746,12 +11746,12 @@
       "messages": {
         "state": "measured",
         "kind": "count",
-        "num": 64839
+        "num": 65137
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 10828085
+        "num": 10877851
       },
       "firstTime": {
         "state": "measured",
@@ -11914,12 +11914,12 @@
       "messages": {
         "state": "measured",
         "kind": "count",
-        "num": 474
+        "num": 475
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 71083
+        "num": 71234
       },
       "firstTime": {
         "state": "measured",
@@ -12387,7 +12387,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T02:01:12Z"
+            "text": "2026-12-28T23:55:14Z"
           },
           "paused": {
             "state": "measured",
@@ -12582,17 +12582,17 @@
       "messages": {
         "state": "measured",
         "kind": "count",
-        "num": 92739
+        "num": 98340
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 118820517
+        "num": 135101420
       },
       "firstTime": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-26T23:14:24Z"
+        "text": "2026-12-27T01:19:24Z"
       },
       "leader": {
         "state": "measured",
@@ -12649,7 +12649,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:08:15Z"
+            "text": "2026-12-29T01:18:10Z"
           },
           "paused": {
             "state": "measured",
@@ -12731,7 +12731,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:09:04Z"
+            "text": "2026-12-29T01:18:13Z"
           },
           "paused": {
             "state": "measured",
@@ -12783,7 +12783,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-28T23:08:16Z"
+            "text": "2026-12-29T01:18:10Z"
           },
           "paused": {
             "state": "measured",
@@ -12829,7 +12829,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-24T23:45:31Z"
+            "text": "2026-12-28T23:45:29Z"
           },
           "paused": {
             "state": "measured",
@@ -13127,7 +13127,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 3817472
+        "num": 3833856
       },
       "rows": {
         "state": "withheld",
@@ -13324,7 +13324,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 183713792
+        "num": 183910400
       },
       "rows": {
         "state": "estimate",
@@ -13410,7 +13410,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 113582080
+        "num": 113696768
       },
       "rows": {
         "state": "n/a",
@@ -13467,7 +13467,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 2236137472
+        "num": 2240102400
       },
       "rows": {
         "state": "estimate",
@@ -13583,7 +13583,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1867046912
+        "num": 1872920576
       },
       "rows": {
         "state": "estimate",
@@ -13926,7 +13926,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 54394880
+        "num": 54444032
       },
       "rows": {
         "state": "estimate",
@@ -13984,12 +13984,12 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 18915328
+        "num": 28368896
       },
       "rows": {
         "state": "estimate",
         "kind": "count",
-        "num": 10821,
+        "num": 16327,
         "why": "planner-stats"
       },
       "rowSecurity": {
@@ -14044,7 +14044,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 339181568
+        "num": 355844096
       },
       "rows": {
         "state": "estimate",
@@ -14482,12 +14482,12 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 32964608
+        "num": 33210368
       },
       "rows": {
         "state": "estimate",
         "kind": "count",
-        "num": 1493752,
+        "num": 1497072,
         "why": "planner-stats"
       },
       "rowSecurity": {
@@ -14541,12 +14541,12 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 22536192
+        "num": 22667264
       },
       "rows": {
         "state": "estimate",
         "kind": "count",
-        "num": 1540051,
+        "num": 1543386,
         "why": "planner-stats"
       },
       "rowSecurity": {
@@ -14601,7 +14601,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 598114304
+        "num": 598204416
       },
       "rows": {
         "state": "estimate",
@@ -14661,7 +14661,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 321110016
+        "num": 321159168
       },
       "rows": {
         "state": "estimate",
@@ -14691,7 +14691,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 395952128
+        "num": 396869632
       },
       "rows": {
         "state": "estimate",
@@ -14777,7 +14777,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 21741568
+        "num": 21790720
       },
       "rows": {
         "state": "withheld",
@@ -15102,7 +15102,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 277635072
+        "num": 277880832
       },
       "rows": {
         "state": "estimate",
@@ -15132,12 +15132,12 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 5996544
+        "num": 6987776
       },
       "rows": {
         "state": "estimate",
         "kind": "count",
-        "num": 48569,
+        "num": 55501,
         "why": "planner-stats"
       },
       "rowSecurity": {
@@ -15190,7 +15190,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 16384
+        "num": 32768
       },
       "rows": {
         "state": "not-read",
@@ -15966,7 +15966,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:06:08Z"
+        "text": "2026-12-29T01:16:09Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16031,7 +16031,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T22:36:24Z"
+        "text": "2026-12-29T00:36:24Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16146,7 +16146,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:06:25Z"
+        "text": "2026-12-29T01:16:25Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16196,7 +16196,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T22:26:25Z"
+        "text": "2026-12-29T00:26:25Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16827,7 +16827,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T22:42:29Z"
+        "text": "2026-12-29T00:42:29Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16886,7 +16886,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T22:52:28Z"
+        "text": "2026-12-29T00:52:29Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -16936,7 +16936,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T23:10:28Z"
+        "text": "2026-12-29T01:15:28Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -17045,7 +17045,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-28T22:47:29Z"
+        "text": "2026-12-29T00:47:30Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -17173,12 +17173,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 321777664
+        "num": 336199680
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1389740032
+        "num": 1423294464
       },
       "replicas": {
         "state": "measured",
@@ -17210,7 +17210,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 129425408
+        "num": 140980224
       },
       "growth30d": {
         "state": "n/a",
@@ -17220,7 +17220,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 265.4587948604342
+        "num": 242.98556030099655
       }
     },
     {
@@ -17271,12 +17271,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 322379776
+        "num": 336404480
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1299050496
+        "num": 1348730880
       },
       "replicas": {
         "state": "measured",
@@ -17308,7 +17308,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 129937408
+        "num": 141594624
       },
       "growth30d": {
         "state": "n/a",
@@ -17318,7 +17318,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 264.38035494751443
+        "num": 241.9210853655009
       }
     },
     {
@@ -17369,12 +17369,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 321765376
+        "num": 336146432
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1360478208
+        "num": 1402548224
       },
       "replicas": {
         "state": "measured",
@@ -17406,7 +17406,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 129421312
+        "num": 140869632
       },
       "growth30d": {
         "state": "n/a",
@@ -17416,7 +17416,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 265.46786087286773
+        "num": 243.17896603861365
       }
     },
     {
@@ -17472,7 +17472,7 @@
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 801992704
+        "num": 804499456
       },
       "replicas": {
         "state": "measured",
@@ -17565,12 +17565,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 184610816
+        "num": 177446912
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 823754752
+        "num": 842932224
       },
       "replicas": {
         "state": "measured",
@@ -17663,12 +17663,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 463646720
+        "num": 399740928
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1503608832
+        "num": 1580261376
       },
       "replicas": {
         "state": "measured",
@@ -17761,12 +17761,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 7986880512
+        "num": 8017162240
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 13347516416
+        "num": 14013861888
       },
       "replicas": {
         "state": "measured",
@@ -17798,7 +17798,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": -1225191424
+        "num": -1294553088
       },
       "growth30d": {
         "state": "n/a",
@@ -18129,12 +18129,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 15139962880
+        "num": 15198060544
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 16436031488
+        "num": 16491155456
       },
       "replicas": {
         "state": "measured",
@@ -18166,7 +18166,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 5149876224
+        "num": 5195792384
       },
       "growth30d": {
         "state": "n/a",
@@ -18176,7 +18176,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 51.06237920486379
+        "num": 50.5328599673316
       }
     },
     {
@@ -18227,12 +18227,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 15111880704
+        "num": 15151509504
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 17043783680
+        "num": 17088536576
       },
       "replicas": {
         "state": "measured",
@@ -18264,7 +18264,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 5160181760
+        "num": 5189390336
       },
       "growth30d": {
         "state": "n/a",
@@ -18274,7 +18274,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 50.72502678975401
+        "num": 50.386064544442085
       }
     }
   ],
@@ -18300,7 +18300,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 136666402816
+        "num": 135472029696
       },
       "imageBytes": {
         "state": "not-read",
@@ -18320,7 +18320,7 @@
       "longhornUsage": {
         "state": "measured",
         "kind": "bytes",
-        "num": 104688816128
+        "num": 105947107328
       }
     },
     {
@@ -18344,7 +18344,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 151927369728
+        "num": 151271112704
       },
       "imageBytes": {
         "state": "not-read",
@@ -18364,7 +18364,7 @@
       "longhornUsage": {
         "state": "measured",
         "kind": "bytes",
-        "num": 89484464128
+        "num": 90113609728
       }
     },
     {
@@ -18388,7 +18388,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 101899526144
+        "num": 100661940224
       },
       "imageBytes": {
         "state": "not-read",
@@ -18408,7 +18408,7 @@
       "longhornUsage": {
         "state": "measured",
         "kind": "bytes",
-        "num": 139501539328
+        "num": 140759830528
       }
     },
     {
@@ -18432,7 +18432,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 60178280448
+        "num": 60173991936
       },
       "imageBytes": {
         "state": "measured",
@@ -18474,7 +18474,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 37726564352
+        "num": 37782831104
       },
       "imageBytes": {
         "state": "measured",
@@ -18516,7 +18516,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 193688788992
+        "num": 193715007488
       },
       "imageBytes": {
         "state": "not-read",
@@ -18550,12 +18550,12 @@
     "bytes": {
       "state": "measured",
       "kind": "bytes",
-      "num": 14495464471
+      "num": 14534827031
     },
     "growth7d": {
       "state": "measured",
       "kind": "bytes",
-      "num": 5164916736
+      "num": 5193965568
     },
     "volume": {
       "state": "measured",
@@ -18566,7 +18566,7 @@
     "daysToFull": {
       "state": "measured",
       "kind": "days",
-      "num": 51.06237920486379
+      "num": 50.5328599673316
     }
   }
 }
