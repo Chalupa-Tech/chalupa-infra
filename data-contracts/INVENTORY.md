@@ -9,16 +9,16 @@ The measurements and the claims behind each row are in `REPORT.md`; each column 
 |---|---|---:|
 | [corporate_actions](timescaledb/corporate_actions.yaml) | adjusting unadjusted bars for splits, and valuing a delisted pick. | 33 |
 | [finra_short_interest](timescaledb/finra_short_interest.yaml) | short-interest inputs, the round after the price-only model; nothing reads it yet. | ~3,938,921 |
-| [listing_snapshot_runs](timescaledb/listing_snapshot_runs.yaml) | saying which day's listing snapshot is whole and when it became known. | 42 |
+| [listing_snapshot_runs](timescaledb/listing_snapshot_runs.yaml) | saying which day's listing snapshot is whole and when it became known. | 44 |
 | [listing_snapshots](timescaledb/listing_snapshots.yaml) | which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources. | ~486,184 |
 | [price_daily](timescaledb/price_daily.yaml) | the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe. | ~24,548,657 |
 | [price_fetch_fingerprints](timescaledb/price_fetch_fingerprints.yaml) | proving that a price fetch still holds the rows a pin names, without reading them. | 17,514 |
 | [price_fetches](timescaledb/price_fetches.yaml) | saying which delivered version of a symbol's prices is whole and when it became known. | 35,044 |
 | [price_superseded_days](timescaledb/price_superseded_days.yaml) | finding days that a symbol's newer full price fetch lacks and an older one holds. | 1,079 |
-| [securities](timescaledb/securities.yaml) | telling one stock from another across sources and through ticker changes; the id the forward log records. | 13,370 |
-| [security_id_pointers](timescaledb/security_id_pointers.yaml) | following a renamed stock: from this day on, this id means that security. | 1 |
-| [security_id_runs](timescaledb/security_id_runs.yaml) | seeing what each day's listing changed in the security ids, the odd cases counted. | 20 |
-| [security_symbols](timescaledb/security_symbols.yaml) | joining one stock across prices, listings, the SEC and FINRA on a date. | 46,518 |
+| [securities](timescaledb/securities.yaml) | telling one stock from another across sources and through ticker changes; the id the forward log records. | 13,380 |
+| [security_id_pointers](timescaledb/security_id_pointers.yaml) | following a renamed stock: from this day on, this id means that security. | 4 |
+| [security_id_runs](timescaledb/security_id_runs.yaml) | seeing what each day's listing changed in the security ids, the odd cases counted. | 21 |
+| [security_symbols](timescaledb/security_symbols.yaml) | joining one stock across prices, listings, the SEC and FINRA on a date. | 46,558 |
 | [statement_fetch_counts](timescaledb/statement_fetch_counts.yaml) | which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole. | 18,299 |
 
 ## The other tables held
@@ -29,7 +29,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 |---|---|---:|
 | [account_message_rejects](timescaledb/account_message_rejects.yaml) | Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them. | withheld |
 | [account_snapshots](timescaledb/account_snapshots.yaml) | One row per account message (every 15 minutes): headline account values of the live account, from migration 026 (market-data phase 20) also its three balance blocks as published, its flags and the margin-call and cash values, the full account number not kept. | withheld |
-| [candles](timescaledb/candles.yaml) | OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`). | ~1,635,927 |
+| [candles](timescaledb/candles.yaml) | OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`). | ~1,682,432 |
 | [events](timescaledb/events.yaml) | Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises. | ~2,915,443 |
 | [finra_short_volume](timescaledb/finra_short_volume.yaml) | FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time. | ~7,102,299 |
 | [forward_log_entries](timescaledb/forward_log_entries.yaml) | One entry per period, book and model (or comparator fund), and one per book for the equal-weighted mix of the models' inputs: the month's recorded ranking, written before the period's first open, chained by hash. | 0 |
@@ -37,10 +37,10 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [forward_log_lines](timescaledb/forward_log_lines.yaml) | An entry's picks: rank, score, weight, and the reference close, its date and the fetch it came from. | 0 |
 | [forward_log_message_lines](timescaledb/forward_log_message_lines.yaml) | The rows of the monthly message (ranked names, the Roth book's names and changes), written only after the rig's gate(tags, 'discord', ...) passed them. | 0 |
 | [forward_log_rankings](timescaledb/forward_log_rankings.yaml) | The full month's ranking of the universe behind a model entry, so any holding's rank can be found later. | 0 |
-| [headline_tags](timescaledb/headline_tags.yaml) | Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version. | 169,547 |
+| [headline_tags](timescaledb/headline_tags.yaml) | Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version. | 170,254 |
 | [instrument_snapshots](timescaledb/instrument_snapshots.yaml) | Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a). | 16,327 |
-| [kalshi_book_sweeps](timescaledb/kalshi_book_sweeps.yaml) | One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at | 636 |
-| [kalshi_books](timescaledb/kalshi_books.yaml) | Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later | ~481,756 |
+| [kalshi_book_sweeps](timescaledb/kalshi_book_sweeps.yaml) | One row for each look at the order books of the open Kalshi company markets, so that a quiet stretch in kalshi_books can be told from one nobody looked at | 673 |
+| [kalshi_books](timescaledb/kalshi_books.yaml) | Order books of open Kalshi company markets, which Kalshi stops serving when a market settles, so that the depth behind a Kalshi price can be read later | ~526,860 |
 | [kalshi_trade_log](timescaledb/kalshi_trade_log.yaml) | One Kalshi trade the operator made: the market, our probability and where it came from, the price, the gap after fees, side, contracts and stake, recorded before the market settles. | withheld |
 | [movers](timescaledb/movers.yaml) | Top movers of three indices ($SPX, $DJI, $COMPX) as Schwab reports them, one row per mover per poll. | 12,080 |
 | [nyse_closures](timescaledb/nyse_closures.yaml) | Every weekday the NYSE does not trade, one row per date, so a service can tell a market day from a holiday without asking Schwab (notifications phase 3). | 418 |
@@ -49,9 +49,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [option_snapshots](timescaledb/option_snapshots.yaml) | Option chain snapshots of the watched underlyings, and of each S&P 500 stock once a day from a best-effort sweep that starts at 15:45 ET on days the market is open (go-schwab-feed 0.20.0 on), one row per contract per snapshot, kept as research history. | ~3,665,724 |
 | [order_status_history](timescaledb/order_status_history.yaml) | One row per change of a live order's status or filled quantity, keyed on the order's business key. | withheld |
 | [orders](timescaledb/orders.yaml) | Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes. | withheld |
-| [paper_cash](timescaledb/paper_cash.yaml) | Cash balance of each simulated paper book at each snapshot time, with the replay boundaries for fills and cash adjustments. | 1,752,167 |
+| [paper_cash](timescaledb/paper_cash.yaml) | Cash balance of each simulated paper book at each snapshot time, with the replay boundaries for fills and cash adjustments. | 1,753,102 |
 | [paper_cash_adjustments](timescaledb/paper_cash_adjustments.yaml) | Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits. | 0 |
-| [paper_equity](timescaledb/paper_equity.yaml) | Per-minute equity summary (cash, positions value, equity) of each simulated paper book, the read model behind every performance panel. | 1,755,309 |
+| [paper_equity](timescaledb/paper_equity.yaml) | Per-minute equity summary (cash, positions value, equity) of each simulated paper book, the read model behind every performance panel. | 1,756,244 |
 | [paper_fills](timescaledb/paper_fills.yaml) | Every execution of a simulated paper book; the source of truth the trader restores from. | ~107,474 |
 | [paper_order_events](timescaledb/paper_order_events.yaml) | Append-only log of every order state transition of a simulated paper book (Submitted, Acknowledged, Partial, Filled, Canceled, Rejected, Replaced). | ~1,124,331 |
 | [paper_order_terms](timescaledb/paper_order_terms.yaml) | What each filled order of a simulated paper book asked for: order type, time in force, limit and stop price, quantity and entry time. | 10,701 |
@@ -66,11 +66,11 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [quotes](timescaledb/quotes.yaml) | Every quote go-market-store receives for the watched symbols, stored as received. | ~4,449,886 |
 | [schema_migrations](timescaledb/schema_migrations.yaml) | The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file. | not read |
 | [schwab_asset_types](timescaledb/schwab_asset_types.yaml) | Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54). | 55,501 |
-| [sec_company_names](timescaledb/sec_company_names.yaml) | What the SEC's record of a company said its name and former names were, each time it was read, so that a renamed stock can be recognised as of a day. | 35 |
-| [security_rule_facts](timescaledb/security_rule_facts.yaml) | What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds. | 13,929 |
+| [sec_company_names](timescaledb/sec_company_names.yaml) | What the SEC's record of a company said its name and former names were, each time it was read, so that a renamed stock can be recognised as of a day. | 41 |
+| [security_rule_facts](timescaledb/security_rule_facts.yaml) | What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds. | 13,949 |
 | [security_rule_ids](timescaledb/security_rule_ids.yaml) | The rule's securities after the last list that can no longer change, 31 days ago. | 0 |
-| [security_rule_lists](timescaledb/security_rule_lists.yaml) | The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers. | 20 |
-| [security_rule_runs](timescaledb/security_rule_runs.yaml) | What each run of point_security_ids() read and wrote, and how many joins rest on each kind of proof. | 2 |
+| [security_rule_lists](timescaledb/security_rule_lists.yaml) | The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers. | 21 |
+| [security_rule_runs](timescaledb/security_rule_runs.yaml) | What each run of point_security_ids() read and wrote, and how many joins rest on each kind of proof. | 4 |
 | [security_rule_symbols](timescaledb/security_rule_symbols.yaml) | Which ticker each security of the rule held, after the last list that can no longer change. | 0 |
 | [sharadar_checks](timescaledb/sharadar_checks.yaml) | What the weekly comparison of our data with Sharadar's counts (security types, S&P 500 members, and coverage and prices day by day), and what the checks after each pull find in Sharadar's stored rows (broken invariants, what one pull changed from the one before, and securities that cannot be identified), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phases 3m and 3zo). | 12,891 |
 | [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it. | 14,119 |
