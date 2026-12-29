@@ -571,7 +571,7 @@ Limitations: The oldest filings go after seven days or past 128 MiB, whichever c
 | Clock | event: accepted_at of the filing in the message, receipt: received_at of the fetch in the message |
 | Policy | retention: (declared: limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig), live: limits, max_age 7 days, max_bytes 134217728, discard old, file, R3 (NATS jsz stream config, 2026-12-25)), compression: none |
 | Aging | tier: hot, until: 7 days; tier: deleted, after: 7 days |
-| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures, timeliness: within an hour of the SEC listing it, uniqueness: at least once; Nats-Msg-Id over the filer and the accession, dedup window 2 minutes, validity: none |
+| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures, timeliness: tried again until it is published or given up, each time after a quarter of the filing's age, at least 2 minutes and at most an hour; longer only while the SEC refuses our requests, uniqueness: at least once; Nats-Msg-Id over the filer and the accession, dedup window 2 minutes, validity: none |
 | Backup | none |
 | Loss signal | signal: statements_live_filings_total by outcome, alert: none: the tables are the record |
 | Alerts | NatsStreamAtByteCap |
