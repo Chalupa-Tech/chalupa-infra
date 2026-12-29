@@ -13,9 +13,13 @@ The app's key and secret cannot be changed, so the login itself has to die.
 
 | Action | Ends the old login? | Measured |
 |---|---|---|
-| A new login (step 3) | RESULT PENDING | RESULT PENDING |
+| A new login (step 3) | yes | refused when first tried, less than 8 hours after the new login (December 28, 2026); how much sooner it ended is not known |
 | Removing the app's access at Schwab | not tried, phase 193 | |
 | Waiting | yes, 7 days after it was made | |
+
+A new login does not end an access token already given out: that one works until 30 minutes after it was made.
+Measured on the same day: one still worked 24 minutes after the new login.
+So whoever has one can still place orders for up to 30 minutes after step 3.
 
 ## 1. Schwab, now
 
@@ -57,6 +61,17 @@ Tell Schwab about each one that is not yours.
 
 ## 5. Check that the old login is dead
 
-`k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml` tries an old login each minute and prints only accepted or refused.
-It has to be started before the new login, so it cannot help after step 3.
-Without it, count the old login as alive until the time in the table above has passed.
+`k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml` can try the login stored before the current one, beside the current one, and prints only accepted or refused.
+Run it after step 3, from a checkout of this repo, once the role from step 2 is back:
+
+```bash
+sed -e 's/name: schwab-old-login-check$/&-previous/' -e 's/value: watch/value: previous/' k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml | kubectl -n schwab-ddowell create -f -
+kubectl -n schwab-ddowell logs -f job/schwab-old-login-check-previous
+```
+
+- `old login REFUSED` with `new login accepted`: the old login is dead.
+- `old login accepted`: it is still alive. Tell Schwab so, and run the check again later.
+- `THE NEW LOGIN IS REFUSED`: do step 3 again.
+
+To run it again, first delete the finished Job: `kubectl -n schwab-ddowell delete job schwab-old-login-check-previous`
+It knows only the login just before the current one, so after two new logins it no longer tries the stolen one.
