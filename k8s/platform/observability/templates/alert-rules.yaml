@@ -2237,14 +2237,16 @@ spec:
         # reads as down (dpi2, 2026-12-29). The threshold is three quarters of
         # vmagent's promscrape.maxScrapeSize in values.yaml;
         # scrape-size-alert-test.sh fails when they are not in step. A dropped
-        # page is reported at about the limit, so this keeps firing then.
+        # page reports a size of 0, so the last hour's largest is read: a page
+        # that passes the threshold and then the limit still fires, and for an
+        # hour after. TargetDown says that it is dropped.
         - alert: ScrapePageNearLimit
-          expr: max by (job, instance) (scrape_response_size_bytes) > 50331648
-          for: 15m
+          expr: max by (job, instance) (max_over_time(scrape_response_size_bytes[1h])) > 50331648
+          for: 0m
           labels:
             severity: warning
           annotations:
-            summary: "The metrics page of {{ "{{" }} $labels.job {{ "}}" }} on {{ "{{" }} $labels.instance {{ "}}" }} is {{ "{{" }} $value | humanize1024 {{ "}}" }}B, over three quarters of vmagent's limit"
+            summary: "The metrics page of {{ "{{" }} $labels.job {{ "}}" }} on {{ "{{" }} $labels.instance {{ "}}" }} is {{ "{{" }} $value | humanize1024 {{ "}}" }}B at its largest in the last hour, over three quarters of vmagent's limit"
             description: "Past the limit vmagent drops the whole page and the target reads as down. Raise vmagent's promscrape.maxScrapeSize in k8s/platform/observability/values.yaml, and this rule's threshold with it, after checking vmagent's memory against its own limit. On a K3s server the page grows until K3s restarts, and the apiserver, kubelet, scheduler and controller-manager pages are the same one, so expect up to four of these for one node."
 
         # Phase-97's guard makes mkfs refuse a volume that holds data; the

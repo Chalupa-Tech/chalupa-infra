@@ -16,36 +16,50 @@ tests:
         values: '15336918 15375952 15585795 15943917 16108878 16216530 16549684 16585068 16626638 16629041 16715700 16747775 16766498 16768097 16769064'
       - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi3", metrics_path="/metrics"}'
         values: '6783709 6806691 7403424 7540879 7545139 9879752 9885794 9121705 9136428 9197799 9283078 9327420 9330999 9379694 9392209'
-    promql_expr_test:
-      - expr: max by (job, instance) (scrape_response_size_bytes) > 12582912
-        eval_time: 0d
-        exp_samples:
-          - labels: '{job="kubelet", instance="dpi2"}'
-            value: 15336918
-      - expr: max by (job, instance) (scrape_response_size_bytes) > 50331648
-        eval_time: 14d
-        exp_samples: []
-
-  - name: dpi2's page of December 14, held; dpi3's stays quiet; a small second page of the same target changes nothing
-    interval: 1m
-    input_series:
-      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi2", metrics_path="/metrics"}'
-        values: '15336918x60'
-      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi2", metrics_path="/metrics/cadvisor"}'
-        values: '2832137x60'
-      - series: 'scrape_response_size_bytes{job="kubelet", instance="dpi3", metrics_path="/metrics"}'
-        values: '9409310x60'
     alert_rule_test:
-      - eval_time: 10m
-        alertname: AtTheOldLimit
-        exp_alerts: []
-      - eval_time: 20m
+      - eval_time: 0d
         alertname: AtTheOldLimit
         exp_alerts:
           - exp_labels: {severity: warning, job: kubelet, instance: dpi2}
-      - eval_time: 60m
+      - eval_time: 14d
+        alertname: AtTheOldLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubelet, instance: dpi2}
+      - eval_time: 14d
         alertname: ScrapePageNearLimit
         exp_alerts: []
+
+  - name: a small second page of the same target changes nothing, and the alert ends an hour after the page shrinks
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics"}'
+        values: '60000000x9 9000000x120'
+      - series: 'scrape_response_size_bytes{job="kubelet", instance="a", metrics_path="/metrics/cadvisor"}'
+        values: '2832137x130'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kubelet, instance: a}
+      - eval_time: 80m
+        alertname: ScrapePageNearLimit
+        exp_alerts: []
+
+  - name: a page seen once over the threshold and then dropped (size 0, as on 2026-12-29) still fires
+    interval: 1m
+    input_series:
+      - series: 'scrape_response_size_bytes{job="apiserver", instance="a"}'
+        values: '40000000x9 60000000 0x60'
+      - series: 'up{job="apiserver", instance="a"}'
+        values: '1x10 0x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ScrapePageNearLimit
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ScrapePageNearLimit
+        exp_alerts:
+          - exp_labels: {severity: warning, job: apiserver, instance: a}
 
   - name: over three quarters of today's limit fires; at three quarters does not
     interval: 1m
