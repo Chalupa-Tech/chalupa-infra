@@ -221,6 +221,10 @@
     },
     {
       "kind": "view",
+      "name": "public.forward_log_picks_v"
+    },
+    {
+      "kind": "view",
       "name": "public.forward_log_ranking_v"
     },
     {
@@ -462,6 +466,10 @@
     {
       "kind": "hypertable",
       "name": "public.universe_quotes"
+    },
+    {
+      "kind": "table",
+      "name": "public.volatility_fifth_outcomes"
     }
   ],
   "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",

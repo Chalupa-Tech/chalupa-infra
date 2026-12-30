@@ -20,7 +20,10 @@ func TestWording(t *testing.T) {
 		t.Errorf("the page says %q", w)
 	}
 	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5",
-		"a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on"} {
+		"a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on",
+		// agreed with the operator, word for word (data-estate phase 3zza)
+		"Why the model placed it here.", "These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.",
+		"How stocks this volatile turned out from 1998 to 2019.", "It is history of the group, not a forecast for this stock."} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the page does not say %q", want)
 		}
@@ -54,8 +57,8 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if page.UID != "monthly-ranking" || len(page.Templating.List) != 1 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true}
-	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_]+)`)
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_outcomes": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true}
+	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
 	queries := []string{page.Templating.List[0].Query}
 	for _, p := range page.Panels {
 		if p.Type == "text" {
@@ -67,7 +70,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 6 {
+	if len(queries) != 8 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
@@ -202,6 +205,75 @@ func TestRankingPanels(t *testing.T) {
 		}
 		if !wraps {
 			t.Errorf("%s: a model's heading does not wrap", book)
+		}
+	}
+}
+
+// What counted for a pick and against it are apart, its history is shares and
+// returns in percent, and each width names a column of the query.
+func TestPicksPanels(t *testing.T) {
+	for _, book := range []string{"contribution", "roth_monthly"} {
+		p, err := picks(1, "t", book, 0).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var panel struct {
+			Targets     []struct{ RawSQL string }
+			FieldConfig struct {
+				Overrides []struct {
+					Matcher struct {
+						ID      string
+						Options string
+					}
+					Properties []struct {
+						ID    string
+						Value any
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(raw, &panel); err != nil {
+			t.Fatal(err)
+		}
+		query := panel.Targets[0].RawSQL
+		var columns []string
+		for _, m := range regexp.MustCompile(`AS "([^"]+)"`).FindAllStringSubmatch(query, -1) {
+			columns = append(columns, m[1])
+		}
+		want := "Model, Place, Symbol, Counted for it, Counted against it, Volatility fifth, 12m: doubled, 12m: lost half, 12m: middle, 12m: average," +
+			" 36m: doubled, 36m: lost half, 36m: middle, 36m: average, Note"
+		if got := strings.Join(columns, ", "); got != want {
+			t.Errorf("%s: columns %s", book, got)
+		}
+		if !strings.Contains(query, "p.book = '"+book+"'") {
+			t.Errorf("%s: another book's picks", book)
+		}
+		percent := map[string]bool{}
+		for _, o := range panel.FieldConfig.Overrides {
+			matched := 0
+			for _, c := range columns {
+				if o.Matcher.ID == "byName" && o.Matcher.Options == c ||
+					o.Matcher.ID == "byRegexp" && regexp.MustCompile(strings.Trim(o.Matcher.Options, "/")).MatchString(c) {
+					matched++
+					for _, prop := range o.Properties {
+						if prop.ID == "unit" && prop.Value == "percentunit" {
+							percent[c] = true
+						}
+					}
+				}
+			}
+			if matched == 0 {
+				t.Errorf("%s: the override %s names no column", book, o.Matcher.Options)
+			}
+		}
+		for _, c := range columns {
+			if history := strings.Contains(c, "m: "); history != percent[c] {
+				t.Errorf("%s: %s in percent is %v", book, c, percent[c])
+			}
 		}
 	}
 }

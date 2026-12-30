@@ -114,6 +114,383 @@
       "type": "table"
     },
     {
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "id": 2,
+      "options": {
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\n**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n*Counted for it* raised the stock's score and *Counted against it* lowered it. The same words can stand in either: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month.\n\nIn the industry's words: the past year is momentum (relative strength), the 12-month high is the 52-week high, last month is short-term reversal, how much a stock swung is volatility, and how easy it is to trade and how much is traded are liquidity.",
+        "mode": "markdown"
+      },
+      "repeatDirection": "h",
+      "title": "",
+      "transparent": false,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The names each model would hold, best first. The filter in a column's heading picks one model or symbol. The columns from 12m on are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts with what it paid out.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Counted against it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Counted for it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Note"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volatility fifth"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Place"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+m: /"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "id": 151,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
+          "refId": "A"
+        }
+      ],
+      "title": "New money: the picks and why, $period",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The names each model would hold, best first. The filter in a column's heading picks one model or symbol. The columns from 12m on are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts with what it paid out.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Counted against it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Counted for it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Note"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volatility fifth"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Place"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+m: /"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 152,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
+          "refId": "A"
+        }
+      ],
+      "title": "Roth: the picks and why, $period",
+      "transparent": false,
+      "type": "table"
+    },
+    {
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
@@ -167,7 +544,7 @@
         "h": 16,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 52
       },
       "id": 201,
       "repeatDirection": "h",
@@ -247,7 +624,7 @@
         "h": 16,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 68
       },
       "id": 202,
       "repeatDirection": "h",
@@ -352,7 +729,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 84
       },
       "id": 301,
       "repeatDirection": "h",
@@ -386,7 +763,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 57
+        "y": 96
       },
       "id": 401,
       "repeatDirection": "h",

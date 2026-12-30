@@ -1526,7 +1526,7 @@ page_sql() {  # month
 import json, os
 d = json.load(open(os.environ["DASH"]))
 queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in d["panels"] for t in p.get("targets", [])]
-assert len(queries) == 6, len(queries)
+assert len(queries) == 8, len(queries)
 for q in queries:
     q = q.replace("$period", os.environ["MONTH"])
     assert "$" not in q, q
@@ -1563,6 +1563,46 @@ for t in forward_log_entries forward_log_rankings forward_log_lines kalshi_trade
 done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '052'"
 out="$(migrate)" || fail "052 re-run: $out"
+
+echo "== the picks and why (067): in words, with the history of their fifth beside them"
+picks67="SELECT string_agg(concat_ws('|', name, rank, symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY book, number, rank) FROM forward_log_picks_v WHERE period ="
+is67() { [ "$2" = "$3" ] || fail "067: $1: $2"; }
+# E1 has a split, E3 a reason why there is none, and the entries of April were recorded without either.
+is67 "a split, and none" "$(page "$picks67 '2099-01'")" "1: 12m elastic net|1|AAA|a phrase|another|5|-,1: 1m elastic net|1|BBB|no reasons: why|-|-|no fifths recorded for this model"
+is67 "entries without reasons" "$(page "SELECT string_agg(DISTINCT concat_ws('|', counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',') FROM forward_log_picks_v WHERE period = '2099-04'")" "no reasons recorded|-|-|-"
+[ "$(page "SELECT count(*) FROM forward_log_picks_v")" = "$(sql "SELECT count(*) FROM forward_log_lines JOIN forward_log_entries USING (entry_id) WHERE book <> 'comparator'")" ] || fail "067: the view lost or doubled a pick"
+# Three names of a set made two days after its entry: small parts, too few trading days, and two reasons for with none against.
+is67 "small parts, no fifth, worked out later" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 BBB 10 "$r0"); $(line "$E66" 3 CCC 10 "$r0");
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 12:00:00-04');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL");
+  SET LOCAL ROLE grafana_schwab_ddowell; $picks67 '2099-09'; ROLLBACK")" \
+  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons worked out later, on 2099-08-31,1: 12m elastic net|2|BBB|one|two|-|reasons worked out later, on 2099-08-31; no fifth: too few trading days,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons worked out later, on 2099-08-31"
+# An entry with a tag that is not free gives no name here either.
+is67 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
+  $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "ARRAY['sharadar:x']"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
+  SET LOCAL ROLE grafana_schwab_ddowell; SELECT count(*) FROM forward_log_picks_v WHERE period = '2099-05'; ROLLBACK")" 0
+# The page's own query puts each holding period's history beside its fifth, and leaves the columns empty without one.
+out67() { echo "INSERT INTO volatility_fifth_outcomes VALUES ($1, $2, '1998-03', '2016-12', $3, 'a test')"; }
+{ echo "BEGIN; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 5 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 12 "0.9, 0.05, 0.6, 0.7"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } >"$work/page067.sql"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work/page067" || fail "067: a query of the page fails"
+grep -qxF '1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|0.12|0.13|-0.01|0.14|0.36|0.37|-0.02|0.38|' "$work/page067" || fail "067: the page's picks: $(cat "$work/page067")"
+grep -qxF '1: 1m elastic net|1|BBB|no reasons: why|||||||||||no fifths recorded for this model' "$work/page067" || fail "067: the page's picks without a fifth: $(cat "$work/page067")"
+for bad in "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 1.1, 0, 0, 0" "5 12 0.6, 0.6, 0, 0" "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
+  read -r f67 m67 rest67 <<<"$bad"
+  if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi
+  grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
+done
+is67 "a history in the migration" "$(sql "SELECT count(*) FROM volatility_fifth_outcomes")" 0
+for t in forward_log_picks_v volatility_fifth_outcomes; do
+  for role in marketstore grafana forward_log_writer; do
+    [ "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: $role has a right on $t"
+  done
+done
+[ "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'volatility_fifth_outcomes', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: the page's login writes the history"
+if out="$( (echo "BEGIN; ALTER TABLE volatility_fifth_outcomes OWNER TO marketstore;"; cat "$chart/migrations/067_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "067: adopts a table of the store's"; fi
+grep -q '067: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "067: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '067'"
+out="$(migrate 2>&1)" || fail "067 re-run: $out"
 
 echo "== early-close stamps (019): only full-fetch rows on early closes still at 16:00 move, to the close, compressed chunks too"
 # Fixture rows written past the guards (replica), as the store wrote them before phase 37.
@@ -1717,6 +1757,9 @@ g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|line
 # 066 takes the reasons of a ranking away from the store and the main grafana, as 052 does the log.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
+# 067 gives the monthly page's picks and the history of a fifth to neither.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_picks_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_picks_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.
@@ -2399,7 +2442,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_outcomes:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \

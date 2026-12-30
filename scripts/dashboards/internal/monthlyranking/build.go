@@ -1,8 +1,8 @@
-// Package monthlyranking composes the page the monthly message links to: a
-// month's whole ranking per model, every model's record against the S&P 500
+// Package monthlyranking composes the page the monthly message links to: why
+// each model placed its picks where it did, a month's whole ranking per model, every model's record against the S&P 500
 // fund, and the forward log's newest hash. It is served only in the tenant's
 // private Grafana organization (docs/runbooks/grafana-private-organization.md)
-// and reads the forward log's page views (migration 052),
+// and reads the forward log's page views (migrations 052 and 067),
 // nothing of the account and nothing of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
@@ -70,6 +70,16 @@ const (
 		" GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id" +
 		" ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2"
 
+	// whyText stands above the picks. Its first line and the line on the history
+	// were agreed with the operator (data-estate phase 3zza): change neither alone.
+	whyText = "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. " +
+		"It is not a forecast, and the model does not read news.\n\n" +
+		"**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n" +
+		"*Counted for it* raised the stock's score and *Counted against it* lowered it. The same words can stand in either: " +
+		"a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month.\n\n" +
+		"In the industry's words: the past year is momentum (relative strength), the 12-month high is the 52-week high, last month is short-term reversal, " +
+		"how much a stock swung is volatility, and how easy it is to trade and how much is traded are liquidity."
+
 	headQuery = "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v"
 )
 
@@ -123,6 +133,43 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 		NoValue("")
 }
 
+// outcomes are the columns of the history, the same for each holding period.
+var outcomes = []struct{ column, title string }{
+	{"doubled", "doubled"}, {"lost_half", "lost half"}, {"middle", "middle"}, {"average", "average"},
+}
+
+// picks says of each name a model would hold why it is there, what fifth of
+// volatility it is in, and how that fifth turned out in the past. What counted
+// for it and against it are columns of their own.
+func picks(id uint32, title, book string, y int) *table.PanelBuilder {
+	query := "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\"," +
+		" p.counted_against AS \"Counted against it\"," +
+		" CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\""
+	for _, months := range []string{"12", "36"} {
+		for _, o := range outcomes {
+			query += ", h" + months + "." + o.column + " AS \"" + months + "m: " + o.title + "\""
+		}
+	}
+	query += ", p.note AS \"Note\" FROM forward_log_picks_v p" +
+		" LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12" +
+		" LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36" +
+		" WHERE p.period = '$period' AND p.book = '" + book + "' ORDER BY p.number, p.rank"
+	return wide(grid(id, title, query, y, 16), map[string]int{
+		"Model": 150, "Counted for it": 300, "Counted against it": 200, "Volatility fifth": 100, "Note": 200,
+	}).
+		Description("The names each model would hold, best first. The filter in a column's heading picks one model or symbol. "+
+			"The columns from 12m on are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
+			"the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. "+
+			"A stock that stopped trading counts with what it paid out.").
+		OverrideByName("Place", []dashboard.DynamicConfigValue{{Id: "custom.width", Value: 60}}).
+		OverrideByName("Symbol", []dashboard.DynamicConfigValue{{Id: "custom.width", Value: 80}}).
+		OverrideByRegexp("/^\\d+m: /", []dashboard.DynamicConfigValue{
+			{Id: "unit", Value: "percentunit"}, {Id: "decimals", Value: 0}, {Id: "custom.width", Value: 75}, {Id: "custom.wrapHeaderText", Value: true},
+		}).
+		Filterable(true).
+		NoValue("")
+}
+
 func record(y int) *table.PanelBuilder {
 	p := grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
 		Description("Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. " +
@@ -147,10 +194,18 @@ func compose() (dashboard.Dashboard, error) {
 			Mode(text.TextModeMarkdown).
 			Content(intro)).
 		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, 4, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
-		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", 13)).
-		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", 29)).
-		WithPanel(record(45)).
-		WithPanel(grid(401, "Forward log", headQuery, 57, 4).
+		WithPanel(text.NewPanelBuilder().
+			Id(2).
+			Title("").
+			GridPos(layout.Pos(0, 13, layout.GridWidth, 7)).
+			Mode(text.TextModeMarkdown).
+			Content(whyText)).
+		WithPanel(picks(151, "New money: the picks and why, $period", "contribution", 20)).
+		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", 36)).
+		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", 52)).
+		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", 68)).
+		WithPanel(record(84)).
+		WithPanel(grid(401, "Forward log", headQuery, 96, 4).
 			Description("The monthly message shows the first 12 digits of the log head as it was when sent.")).
 		Build()
 }

@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_picks_v
+name: forward_log_picks_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Why each pick of a month is where it is, in words, with its fifth of volatility: one row per model and name it would hold."
+  usage: "The monthly page's picks, beside the history of their fifth (volatility_fifth_outcomes). An explanation, never an input."
+  limitations: "Entries on free data only."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_picks_v
+    physicalName: public.forward_log_picks_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: period, physicalType: text, description: "the month, YYYY-MM" }
+      - { name: book, physicalType: text, description: "contribution or roth_monthly" }
+      - { name: number, physicalType: int8, description: "the model's number in the book that month" }
+      - { name: name, physicalType: text, description: "the model as the page writes it" }
+      - { name: rank, physicalType: int4, description: "1 is the best" }
+      - { name: symbol, physicalType: text, description: "the symbol" }
+      - { name: counted_for, physicalType: text, description: "what raised its score most, in words; or why there are no reasons" }
+      - { name: counted_against, physicalType: text, description: "what lowered its score most, in words; NULL without reasons" }
+      - { name: fifth, physicalType: int2, description: "1 the calmest, 5 the most volatile; NULL when it has none" }
+      - { name: note, physicalType: text, description: "reasons worked out later, or why there is no fifth" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/067_monthly_page_picks.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/067_monthly_page_picks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "free entries only", timeliness: none, uniqueness: "(period, book, number, rank)", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_picks_v }

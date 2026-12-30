@@ -40,7 +40,7 @@ customProperties:
     value: direct # SQL insert by the writer role
   - property: readers
     value:
-      - none yet; the private Grafana's Monthly Ranking dashboard is to show them (data-estate phase 3zza)
+      - the private Grafana organization's Monthly Ranking dashboard, through forward_log_picks_v (scripts/dashboards/internal/monthlyranking)
   - property: clock
     value: { event: "the entry's period", receipt: "recorded_at of forward_log_reasons" }
   - property: policy
