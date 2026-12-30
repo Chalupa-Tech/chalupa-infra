@@ -46,7 +46,11 @@ for tag in v0.32.0 v0.33.0-rc.1; do
   grep -q "feed.optionsLongTime needs go-schwab-feed v0.33.0" "$work/refused.txt" || fail "feed $tag refused for another reason: $(cat "$work/refused.txt")"
 done
 long_off=(--set feed.optionsLongTime=)
+for env in OPTIONS_LONG_TIME OPTIONS_LONG_WATCHLIST; do
+  grep -q "name: $env\$" "$work/feed.yaml" || fail "the feed's pod does not get $env"
+done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true "${long_off[@]}" >"$work/feed-old.yaml"
+if grep -q OPTIONS_LONG_ "$work/feed-old.yaml"; then fail "OPTIONS_LONG_* rendered with the long run off"; fi
 # The month-end load, on by default, is refused on a feed before v0.26.0, and
 # a suspended one is not rendered beside it.
 for tag in v0.25.0 v0.25.1; do
