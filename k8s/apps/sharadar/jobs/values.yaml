@@ -1,6 +1,6 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `update`, `backup` and `recurring`
+# moved here from k8s/apps/schwab/sharadar. Only `update`, `weekly-held`, `backup` and `recurring`
 # (daily), `daily` (Saturdays) and `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
@@ -71,11 +71,31 @@ database:
 # The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
 # time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
 update:
-  # v0.21.0: a held weekly pull no longer holds back the nightly ones, and `load.py reject`.
-  tag: v0.21.0
+  # v0.25.0: a dropped download is tried again for longer, and a held weekly pull fails no night
+  # (`weeklyHeld` below says it instead: move the two tags together).
+  tag: v0.25.0
   schedule: "0 5 * * *"
   deadline: 21600
   suspend: false
+
+# Whether a weekly pull waits to be loaded or rejected (data-estate phase 3zt, templates/weekly-held.yaml;
+# `daily.py --held`). `update` exits 0 when that is its only trouble, so this Job's failure is what says it.
+weeklyHeld:
+  # v0.25.0 is the first release with `--held`: an earlier one would ignore it and run an update.
+  tag: v0.25.0
+  # 12:05 UTC: after the latest the scheduled `update` can end (12:00), so none of its pulls is mid-load.
+  # A run started by hand that is loading a weekly pull then is counted as waiting.
+  schedule: "5 12 * * *"
+  suspend: false
+  # It may start 10 minutes late and run 10: over by 12:25, before `backup` takes the volume.
+  startingDeadline: 600
+  deadline: 600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 # The weekly comparison with our own data (data-estate phase 3m; py-ranking-rig
 # scripts/sharadar_reconcile). Counts go to the market database's
