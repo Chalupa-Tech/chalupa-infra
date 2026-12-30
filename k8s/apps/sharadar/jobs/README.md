@@ -167,6 +167,8 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 1. Check that `ranking-rig` runs the release this checkout is at, v0.16.0 or later: an earlier one refuses `uncounted`, and its documents are refused by a later checkout.
 2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other than step 3's before step 5.
 3. Publish its ledger a last time, and merge that to py-ranking-rig's `main`. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
+   Then look at every line of that copy: `python3 -c 'import json; print([r["kind"] for r in map(json.loads, open("ledger/trials.jsonl")) if r["kind"] in ("seal", "opening") or r["kind"] == "run" and r.get("counted") is not False])'` must print `[]`.
+   Anything else is a look that was spent: such a chain can never be closed, so stop here, with its ledger still in use.
 4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
 5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
 6. Check that the live `rig-task` here shows `counted` and the release of your checkout (the two charts sync apart), and run `init-ledger` here. In the checkout that will take the copy, move the old chain's `identity.json` and `trials.jsonl` to `ledger/closed/<its id>/` first, and only then publish into it: with the old chain still in `ledger/`, a publish asks for the lines after its last and fails.

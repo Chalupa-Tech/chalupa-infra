@@ -20,6 +20,7 @@ import copy
 import glob
 import json
 import os
+import re
 import subprocess
 import unittest
 
@@ -30,17 +31,21 @@ CHARTS = {"ranking-rig": "k8s/apps/ranking-rig", "sharadar": "k8s/apps/sharadar/
 # A ledger is marked with its role for good, so the count moves only to a new chain on
 # another volume: change these with the steps of that move (the charts' READMEs).
 COUNTS = "sharadar"
+# As Argo CD renders them: the Application's name and its namespace (k8s/bootstrap).
+RELEASES = {"ranking-rig": "ranking-rig", "sharadar": "sharadar-jobs"}
 CLAIMS = {"ranking-rig": "ranking-rig-data", "sharadar": "sharadar-rig"}
 SOURCE = {"repoURL": "https://github.com/Chalupa-Tech/chalupa-infra.git", "targetRevision": "HEAD", "path": "{{path}}"}
 ROLE = "CHALUPA_RIG_LEDGER"
 # The daily and weekly checks read the database only and mount no volume.
 DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
 ROOTS = ("CHALUPA_RIG_EVAL_DIR", "CHALUPA_RIG_CACHE", "CHALUPA_RIG_STATE", "CHALUPA_RIG_FILES")
+# Each root's own directory and a chain's number, written out: Kubernetes would expand a $(NAME).
+PLACES = {root: re.compile(rf"/rig/{name}(-[0-9]+)?") for root, name in zip(ROOTS, ("eval", "cache", "state", "files"), strict=True)}
 
 
 def render(chart, *settings):
     args = [a for s in settings for a in ("--set", s)]
-    return subprocess.run(["helm", "template", "r", os.path.join(ROOT, CHARTS[chart]), *args],
+    return subprocess.run(["helm", "template", RELEASES[chart], os.path.join(ROOT, CHARTS[chart]), "--namespace", chart, *args],
                           capture_output=True, text=True)
 
 
@@ -81,9 +86,12 @@ def on_a_volume(pod, container, values, claim):
 
 def ledgers(docs, claim):
     """[(kind, workload, {setting: value})], one entry for each `rig` container, whose roots are on `claim`."""
-    found = []
+    found, seen = [], set()
     for doc in docs:
         where = (doc["kind"], doc["metadata"]["name"])
+        if where in seen:   # Argo CD would apply one of the two, and which is not said here
+            raise ValueError(f"{where}: the chart has it twice")
+        seen.add(where)
         for pod, key, container in containers(doc):
             if container.get("envFrom"):   # its names are not in the chart, so a role in it would go unseen
                 raise ValueError(f"{where}: the container {container['name']} takes settings by envFrom")
@@ -98,8 +106,8 @@ def ledgers(docs, claim):
             values = {e["name"]: e.get("value") for e in env if e["name"] in names}
             if values[ROLE] not in ("counted", "uncounted"):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
-            if not all(isinstance(value, str) for value in values.values()):
-                raise ValueError(f"{where}: a root is not in plain text")
+            if not all(PLACES[root].fullmatch(str(values[root])) for root in ROOTS):
+                raise ValueError(f"{where}: a root is not its own directory in plain text")
             if where in DATABASE_ONLY:
                 if any("persistentVolumeClaim" in v for v in pod.get("volumes") or []):
                     raise ValueError(f"{where}: it is listed as reading the database only, and has a claim")
@@ -242,6 +250,15 @@ class RigLedger(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not on the claim"):
             self.changed("ranking-rig", scratch)
 
+    def test_a_second_copy_of_the_template_is_refused(self):
+        def again(docs):
+            other = copy.deepcopy(next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task")))
+            rig_task([other])["containers"][0].update(name="main", env=[])
+            docs.append(other)
+        for chart in CHARTS:
+            with self.assertRaisesRegex(ValueError, "has it twice", msg=chart):
+                self.changed(chart, again)
+
     def test_the_role_is_on_the_container_that_runs_the_rig(self):
         def missing(docs):
             rig = rig_task(docs)["containers"][0]
@@ -299,6 +316,11 @@ class RigLedger(unittest.TestCase):
             del root["value"]
             root["valueFrom"] = {"configMapKeyRef": {"name": "x", "key": "y"}}
 
+        def expanded_root(docs):
+            env = rig_task(docs)["containers"][0]["env"]
+            env.insert(0, {"name": "BASE", "value": "cache-2/cache"})
+            next(e for e in env if e["name"] == ROOTS[1])["value"] = "/rig/$(BASE)-3"
+
         def empty_volume(docs):
             for volume in rig_task(docs)["volumes"]:
                 if volume.pop("persistentVolumeClaim", None):
@@ -312,7 +334,7 @@ class RigLedger(unittest.TestCase):
             rig_task(docs)["containers"].append({"name": "sidecar", "envFrom": [{"configMapRef": {"name": "x"}}]})
         for chart in CHARTS:
             for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, ephemeral, first_named_rig, renamed, first_only,
-                           no_volume, over_a_root, part_of_the_volume, read_only, another_claim, root_from_elsewhere, empty_volume,
+                           no_volume, over_a_root, part_of_the_volume, read_only, another_claim, expanded_root, root_from_elsewhere, empty_volume,
                            whole_config_map, whole_config_map_beside):
                 with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
                     self.changed(chart, change)
