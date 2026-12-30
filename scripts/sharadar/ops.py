@@ -26,6 +26,8 @@ SCRATCH = "sharadar-scratch"
 LH = "longhorn-system"
 CNPG, LHV = "clusters.postgresql.cnpg.io", "volumes.longhorn.io"
 EXTERNAL = "externalsecrets.external-secrets.io"
+LOCAL = "local-path"        # K3s's own storage class: a folder under LOCAL_DIR on the node of the first pod that used the claim
+LOCAL_DIR = "/var/lib/rancher/k3s/storage"
 KUBECTL = ("sudo", "-u", "k8sadmin", "kubectl", "--kubeconfig=/Users/k8sadmin/.kube/config")
 # CloudNativePG's claims: <cluster>-<n>, with -wal for a separate WAL volume.
 SCRATCH_CLAIM = re.compile(rf"{SCRATCH}-\d+(-wal)?")
@@ -205,12 +207,30 @@ def find_pvs(mode: str) -> tuple[list[dict], set[str]]:
     for pv in items("pv"):
         csi = pv["spec"].get("csi") or {}
         longhorn = csi.get("driver") == "driver.longhorn.io"
-        if in_scope(mode, *claim_of(pv)):
+        if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") != LOCAL:
             need(longhorn, f"{name(pv)} is not a Longhorn volume: delete it by hand first")
             ours.append(pv)
         elif longhorn:
             others.add(csi["volumeHandle"])
     return ours, others
+
+
+def on_a_nodes_disk(mode: str) -> list[dict]:
+    """The PVs in scope that are a folder on one node's own disk (the kept figures, on fw1). Their provisioner empties the
+    folder when the claim goes, and takes the PV away only after that: a PV still there is a folder still there."""
+    ours = [pv for pv in items("pv") if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") == LOCAL]
+    for pv in ours:
+        need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Delete", f"{name(pv)} would leave its folder behind: set its reclaim policy to Delete first")
+    return ours
+
+
+def folders_left(mode: str) -> list[str]:
+    """Those not gone five minutes after all else is: a node that is down holds up nothing but its own folder."""
+    try:
+        wait_for("the folders on a node's own disk to go", lambda: not on_a_nodes_disk(mode))
+    except Refused:
+        return [f"{name(pv)} IS STILL ON ITS NODE'S DISK: run this again when that node is up" for pv in on_a_nodes_disk(mode)]
+    return []
 
 
 def remembers(mode: str, status: str | dict | None) -> bool:
@@ -317,6 +337,7 @@ def delete_data(mode: str) -> int:
         print("The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
               "publish it (rig_job.py publish), commit and push first.")
         need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
+    on_a_nodes_disk(mode)       # refuses here, before anything is deleted
     remember(mode)
     stop_writers(mode)
     quiet = 0
@@ -337,6 +358,7 @@ def delete_data(mode: str) -> int:
     bad = delete_volumes(mode, known)
     print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
     bad += other_copies(mode, known)
+    bad += folders_left(mode)
     need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
     if bad:
         print("\n".join(bad))
@@ -345,6 +367,7 @@ def delete_data(mode: str) -> int:
     for handle, vol in known.items():
         print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
     if mode == "all":
+        print(f"Look on fw1: sudo ls {LOCAL_DIR} | grep _{NS}_   (nothing is right: the kept figures were there)")
         print("Still to do by hand: the encrypted backup on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`;\n"
               "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
               "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")

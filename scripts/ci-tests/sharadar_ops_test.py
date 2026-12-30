@@ -26,7 +26,7 @@ class Cluster:
         self.s: dict = {}
         self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
         self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
-        self.calls, self.fail_at, self.after, self.late = 0, None, False, []
+        self.calls, self.fail_at, self.after, self.late, self.node_down = 0, None, False, [], False
 
     def add(self, kind, name, ns="", **body):
         self.s[kind, ns, name] = {"metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
@@ -38,6 +38,11 @@ class Cluster:
             "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
         self.add("replicas.longhorn.io", name + "-r", LH, spec={"volumeName": name, "nodeID": "n1"})
         self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
+
+    def folder(self, name, ns, claim, **pv):
+        self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
+        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Delete", "storageClassName": "local-path", "local": {"path": "/x/" + name},
+                                   "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
 
     def kc(self, *args, stdin=None):
         self.calls += 1
@@ -92,7 +97,12 @@ class Cluster:
         return ""
 
     def drop(self, key):
-        if self.s.pop(key, None) and key[0] == "pvc" and self.late:
+        gone = self.s.pop(key, None)
+        if gone and key[0] == "pvc" and not self.node_down:
+            pv = self.s.get(("pv", "", gone["spec"].get("volumeName")))
+            if pv and pv["spec"].get("storageClassName") == "local-path":
+                self.s.pop(("pv", "", gone["spec"]["volumeName"]))
+        if gone and key[0] == "pvc" and self.late:
             late = self.late.pop()
             self.volume(*late)                      # provisioned just as its claim went: the volume stays
             self.s.pop(("pvc", late[1], late[2]))
@@ -193,6 +203,42 @@ class Ops(unittest.TestCase):
             c = self.every_interruption(make, "delete", "all")
             self.assertEqual(c.names("pv", ops.LHV), [("pv", "", "other"), (ops.LHV, LH, "other")])
             self.assertEqual(c.names("pvc"), [("pvc", OLD, "keep")])
+
+    def test_a_folder_on_a_nodes_disk(self):
+        """The kept figures: no Longhorn volume. The claim's deletion empties the folder, then the PV goes."""
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures")
+        c.folder("someone", "openbao", "data-openbao-0")
+        self.assertEqual(self.go(c, "delete", "scratch"), 0, self.out.getvalue())
+        self.assertIn(("pv", "", "kept"), c.names("pv"))
+        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
+        self.assertEqual([k for k in c.names("pv", "pvc") if k[2] in ("kept", "sharadar-rig-figures")], [])
+        self.assertIn(("pv", "", "someone"), c.names("pv"))
+        self.assertIn("Look on fw1", self.out.getvalue())
+
+    def test_a_folder_after_every_interruption(self):
+        def make():
+            c = after_the_move()
+            c.folder("kept", NS, "sharadar-rig-figures")
+            return c
+        self.assertNotIn(("pv", "", "kept"), self.every_interruption(make, "delete", "all").s)
+
+    def test_a_folder_whose_node_is_down_is_not_called_gone(self):
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures")
+        c.node_down = True
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("kept IS STILL ON ITS NODE'S DISK", self.out.getvalue())
+        self.assertEqual([k for k in c.names("pv", "pvc", ops.LHV) if k[1] == NS or k[2] == PV], [])     # nothing else waited for it
+        self.assertIn(("pv", "", "kept"), c.names("pv"))
+        c.node_down = False
+        c.s.pop(("pv", "", "kept"))         # the node is back, and its provisioner did what it owed
+        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
+
+    def test_a_folder_that_would_be_left_behind_is_refused(self):
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures", persistentVolumeReclaimPolicy="Retain")
+        self.refuses("leave its folder", c, "delete", "all")
 
     def test_delete_all_refusals(self):
         for kind, app in (("applicationsets", "sharadar"), ("applications", "sharadar-db"), ("applications", OLD + "-sharadar")):
