@@ -87,6 +87,8 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | Table | Used for | Rows |
 |---|---|---:|
 | [annual_report_wording](timescaledb/annual_report_wording.yaml) | a test of whether companies that reworded their annual report most fall behind (news-signals phase 2y); no model reads it. | - |
+| [forward_log_reason_names](timescaledb/forward_log_reason_names.yaml) | The reasons and the fifth of volatility of every name in a month's ranking. | - |
+| [forward_log_reasons](timescaledb/forward_log_reasons.yaml) | Why a model placed each stock of a month's ranking where it did: the inputs and the base of the split of its scores. | - |
 
 ## Bought, and not in a database this register reads
 

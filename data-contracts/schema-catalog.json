@@ -228,6 +228,14 @@
       "name": "public.forward_log_rankings"
     },
     {
+      "kind": "table",
+      "name": "public.forward_log_reason_names"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_reasons"
+    },
+    {
       "kind": "view",
       "name": "public.forward_log_record_v"
     },

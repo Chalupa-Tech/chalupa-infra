@@ -1391,7 +1391,7 @@ reads() {  # role privilege
           AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
           AND has_table_privilege('$1', c.oid, '$2')"
 }
-fl="forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings kalshi_trade_log"
+fl="forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
 [ "$(reads forward_log_writer SELECT)" = "$fl security_id_runs security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
@@ -1425,6 +1425,62 @@ out="$(migrate)" || fail "018 and 035 re-run: $out"
 [ "$(score m1 1)" = "12.89" ] || fail "the re-run left 018's report: $(score m1 1)"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
+
+echo "== why each name is where it is (066): after the entry, whole, once, and only with parts that add up to its score"
+# Of E1 (AAA alone, score 0.5), and of an entry of three names made here.
+E66=20000000-0000-0000-0000-000000000066
+head66="decode('$(sql "SELECT encode(entry_hash, 'hex') FROM forward_log_entries e WHERE NOT EXISTS (SELECT 1 FROM forward_log_entries n WHERE n.prev_hash = e.entry_hash)")', 'hex')"
+of66() { echo "INSERT INTO forward_log_reasons (entry_id, inputs, base, why_none, code_sha) VALUES ('$1', $2, $3, $4, 'c0de')"; }
+name66() { echo "INSERT INTO forward_log_reason_names (entry_id, symbol, fifth, parts, standings, in_favour, against) VALUES ('$1', '$2', $3)"; }
+two="ARRAY['return_1m', 'volatility_1m']"
+good="5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['a phrase'], 'another'"
+# The entry of three is rolled back with what is tried on it, so the log after this section is the log before it.
+three66="$(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx 66)"); $(line "$E66" 1 AAA 10 "$r0"); $(ranking "$E66" AAA 1); $(ranking "$E66" BBB 2); $(ranking "$E66" CCC 3)"
+before="$(snapshot)"
+bad66() {  # what, expected error text, statements
+  fw_refused "BEGIN; $3; COMMIT" "066: $1" "$2"
+  [ "$(sql "SELECT count(*) FROM forward_log_reasons")" = 0 ] || fail "066: $1 left a row"
+}
+bad66 "parts that miss the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.20000002], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a part that is not a number" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, 'NaN'], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a part missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a part that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4, NULL], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "no words said of a split" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], NULL, NULL")"
+bad66 "a standing above 1" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[1.1, 0.1], '{}', NULL")"
+bad66 "a sixth fifth" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "6, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "four reasons" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['a', 'b', 'c', 'd'], NULL")"
+bad66 "a name that was not ranked" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); $(name66 "$E1" BBB "$good")"
+bad66 "a name not ranked, without a split" "foreign key" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E1" BBB "5, NULL, NULL, NULL, NULL")"
+bad66 "parts without a split" "its fifth alone" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "$good")"
+bad66 "a split with a reason why there is none" "forward_log_reasons_split" "$(of66 "$E1" "$two" 0.1 "'why'")"
+bad66 "neither a split nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" NULL NULL)"
+bad66 "a split of no inputs" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" 0.5 NULL)"
+bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$two" 0.1 NULL)"
+bad66 "two names of three" "of every name a model ranked" "$three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL")"
+bad66 "a fund's reasons" "of every name a model ranked" "$(of66 "$E2" "'{}'" NULL "'why'")"
+bad66 "a time of its own" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() - INTERVAL '1 day')"
+if out="$(sql "SET ROLE marketstore; $(of66 "$E1" "'{}'" NULL "'why'")" 2>&1)"; then fail "066: the store writes reasons"; fi
+# One set with a split, one without, each after its entry; then nothing more of either.
+fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); COMMIT"
+fw "BEGIN; $(of66 "$E3" "'{}'" NULL "'why'"); $(name66 "$E3" BBB "NULL, NULL, NULL, NULL, NULL"); COMMIT"
+[ "$(sql "SELECT string_agg(concat_ws('|', n.symbol, n.fifth, n.parts, n.in_favour, n.against, r.why_none), ',' ORDER BY n.symbol) FROM forward_log_reason_names n JOIN forward_log_reasons r USING (entry_id)")" \
+  = 'AAA|5|{0.6,-0.2}|{"a phrase"}|another,BBB|why' ] || fail "066: stored: $(sql "SELECT * FROM forward_log_reason_names")"
+fw_refused "$(of66 "$E1" "'{}'" NULL "'why'")" "066: a second set for an entry" "duplicate key"
+fw_refused "$(name66 "$E1" AAA "$good")" "066: a name added to a set" "in the transaction that inserted it"
+for change in "UPDATE forward_log_reasons SET why_none = 'x'" "DELETE FROM forward_log_reason_names" "TRUNCATE forward_log_reasons CASCADE"; do
+  fw_refused "$change" "066: $change by the writer" "permission denied"
+  if out="$(sql "$change" 2>&1)"; then fail "066: the owner ran $change"; fi
+  grep -q "insert-only" <<<"$out" || fail "066: $change failed otherwise: $out"
+done
+[ "$(snapshot)" = "$before" ] || fail "066: the reasons changed the forward log"
+for role in grafana marketstore grafana_schwab_ddowell monthly_report rig_reader; do
+  for t in forward_log_reasons forward_log_reason_names; do
+    [ "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "066: $role has a right on $t"
+  done
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '066'"
+out="$(migrate 2>&1)" || fail "066 re-run: $out"
+[ "$(sql "SELECT count(*) FROM forward_log_reason_names")" = 2 ] || fail "066: the re-run changed the reasons"
 
 echo "== the monthly page (052): the private Grafana's login reads the month and the record, the main one's nothing of the forward log"
 page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -c "$1"; }
@@ -1637,6 +1693,9 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|ranking|head|record)_v:' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v|record_v)|monthly_report_v):' | paste -sd ' ' -)"
+# 066 takes the reasons of a ranking away from the store and the main grafana, as 052 does the log.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.

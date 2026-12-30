@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_reason_names
+name: forward_log_reason_names
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The reasons and the fifth of volatility of every name in a month's ranking."
+  usage: "Child rows of forward_log_reasons. The fifth is of the month's ranked list: 1 the calmest, 5 the most volatile."
+  limitations: "A reason says why the model placed the stock there; it is not a forecast, and inputs that move together share the credit. Models today read six price and volume inputs and no news."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_reason_names
+    physicalName: public.forward_log_reason_names
+    physicalType: table # plain table: about 29,000 rows a month
+    properties:
+      - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true }
+      - { name: fifth, physicalType: int2, description: "NULL when it has none" }
+      - { name: parts, physicalType: "numeric[]", description: "one for each input; with the base they add up to the recorded score" }
+      - { name: standings, physicalType: "numeric[]", description: "the share of the list below it on each input" }
+      - { name: in_favour, physicalType: "text[]", description: "the largest parts above 0 in words, three at most" }
+      - { name: against, physicalType: text, description: "the largest part below 0 in words" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # rig can work a month's reasons out again, if the scores it makes equal the recorded ones
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/reasons.py (rig record), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - none yet; the private Grafana's Monthly Ranking dashboard is to show them (data-estate phase 3zza)
+  - property: clock
+    value: { event: "the entry's period", receipt: "recorded_at of forward_log_reasons" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/066_forward_log_reasons.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every ranked name of its entry, at commit", timeliness: "moments after its entry", uniqueness: "(entry_id, symbol)", validity: "parts add up to the recorded score within 1e-8 (trigger); never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a note in the report of rig record when they could not be written; nothing tells when stored rows are lost", alert: "none" }
+  - property: alerts
+    value: "none: a month without reasons is still recorded, and the ranking has alerts of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.forward_log_reason_names }
