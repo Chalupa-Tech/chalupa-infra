@@ -77,13 +77,15 @@ class StandIn(urllib.request.HTTPSHandler):
                 return 400, {"errors": ["invalid username or password"]}
             new = f"s.made-up-{len(self.calls)}"
             self.signed_in[new] = api + "/"
-            return 200, {"auth": {"client_token": new}}
-        if api == "auth/token/revoke-self" and self.signed_in.pop(token, None):
-            return 204, None
+            return 200, {"auth": {"client_token": new, "accessor": "of-" + new}}
         if api == "auth/token/lookup-self" and token in self.signed_in:
             return 200, {"data": {"policies": ["default"]}}
         if token != ROOT:
             return 403, {"errors": ["permission denied"]}
+        if api == "auth/token/revoke-accessor":
+            return (204 if self.signed_in.pop(body["accessor"].removeprefix("of-"), None) else 403), None
+        if api == "auth/userpass/users" and method == "LIST":
+            return 200, {"data": {"keys": [a.split("/")[1] for a in self.accounts if a.startswith("userpass/")]}}
         if api.startswith("sys/leases/revoke-prefix/"):
             under = api.removeprefix("sys/leases/revoke-prefix/") + "/"
             self.signed_in = {t: p for t, p in self.signed_in.items() if not p.startswith(under)}
@@ -429,6 +431,10 @@ class Password(Case):
         super().setUp()
         for mount in ("userpass", "oidc") if DEV else ():       # accounts at auth/oidc too: they make the same kind of token there
             self.api("POST", f"sys/auth/{mount}", {"type": "userpass"})
+        if DEV:         # the cluster's own, which gives a token less than the one OpenBao comes with
+            policy = (REPO / "ansible/roles/openbao_setup/templates/policy-default.hcl.j2").read_text()
+            self.assertNotIn("{{", policy)
+            self.assertEqual(self.api("PUT", "sys/policies/acl/default", {"policy": policy})[0], 204)
         # A name of its own for each test: a real server closes an account for a while after some wrong passwords.
         self.who = "t" + re.sub("[^a-z]", "-", self._testMethodName)[-20:]
         for name in (self.who, self.who + "-b"):
@@ -453,7 +459,7 @@ class Password(Case):
         tokens = [self.sign_in(), self.sign_in(self.who.title()), self.sign_in(self.who.upper()), self.sign_in("someone", mount="oidc"), self.sign_in(self.who + "-b")]
         self.assertEqual([self.alive(t) for t in tokens], [True] * 5)
         text = self.change(OLD, NEW, NEW)
-        self.assertIn("the new password works, and the old one is refused", text)
+        self.assertIn("The old one worked before, and is refused now", text)
         self.assertTrue(text.endswith(f"ALL DONE for {self.who}.\n"), text)
         self.assertEqual([self.alive(t) for t in tokens], [False] * 5)
         self.assertIsNone(self.sign_in())
@@ -463,7 +469,9 @@ class Password(Case):
     def test_it_can_be_run_again_with_the_same_new_password(self):
         self.change(OLD, NEW, NEW)
         token = self.sign_in(password=NEW)
-        self.assertIn("ALL DONE", self.change(OLD, NEW, NEW, answers=("yes", "repeat")))
+        text = self.change(OLD, NEW, NEW, answers=("yes", "repeat"))
+        self.assertIn("ALL DONE", text)
+        self.assertIn("this run did not see it work before", text)
         self.assertFalse(self.alive(token))
 
     def test_a_password_in_use_already_is_not_called_a_change(self):
@@ -480,14 +488,18 @@ class Password(Case):
         self.assertTrue(self.sign_in())
         self.assertIn("does not work now", self.change("made-up-wrong", flags=["--generate"], code=1))
 
-    def test_16_characters_are_enough(self):
+    def test_the_shortest_and_the_longest(self):
         self.change(OLD, "x" * 16, "x" * 16)
         self.assertTrue(self.sign_in(password="x" * 16))
+        self.change("x" * 16, "y" * 72, "y" * 72)
+        self.assertTrue(self.sign_in(password="y" * 72))
+        for long in ("z" * 73, "\u00e9" * 37):
+            self.assertIn("16 to 72 characters: nothing was changed", self.change("y" * 72, long, code=1))
 
     def test_an_unknown_old_password_is_said_not_to_have_been_tried(self):
         text = self.change("", NEW, NEW)
         self.assertIn("was NOT tried", text)
-        self.assertNotIn("refused", text)
+        self.assertNotIn("is refused", text)
         self.assertIsNone(self.sign_in())
 
     def test_a_random_password_is_told_to_nobody(self):
@@ -499,7 +511,7 @@ class Password(Case):
         self.assertTrue(self.sign_in(password="made-up-random" * 2))
 
     def test_what_changes_nothing(self):
-        for typed, why in (((OLD, NEW, NEW + "x"), "differ"), ((OLD, "x" * 15), "16 characters"), ((OLD, OLD), "is the old one"),
+        for typed, why in (((OLD, NEW, NEW + "x"), "differ"), ((OLD, "x" * 15), "16 to 72 characters"), ((OLD, OLD), "is the old one"),
                            ((OLD, ""), "is empty"), ((OLD, " " + NEW), "a space at an end")):
             self.assertIn(why, self.change(*typed, code=1))
         self.assertIn("the admin token was not read", self.change(code=1, answers=["no"]))
@@ -510,6 +522,7 @@ class Password(Case):
     def test_an_account_that_is_not_there_is_not_made(self):
         self.assertIn("no account of that name", self.run_it("password", "nobody-here", answers=["yes"], code=1))
         self.assertEqual(self.api("GET", "auth/userpass/users/nobody-here")[0], 404)
+        self.assertNotIn("nobody-here", self.run_it("password", "nobody-here", answers=["yes"], code=1))
         for name in ("SECRETVALUE", "a/b", "../x", "a b", "", self.who + "/../x", self.who + "?x"):
             text = self.run_it("password", name, code=1)
             self.assertIn("an account is a short name", text)
@@ -531,18 +544,20 @@ class Password(Case):
             def lost(method, api):
                 raise error
             return lost
-        for api in ("/password", "revoke-prefix/auth/userpass", "revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-self"):
+        for api in ("/password", "revoke-prefix/auth/userpass", "revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-accessor"):
             for answer in (lambda *_: (500, {"errors": ["repeats " + NEW]}), lambda *_: (202, None), lambda *_: (403, {}), lambda *_: (400, [NEW]),
                            lambda *_: (200, {"auth": NEW}), raises(TimeoutError), raises(KeyboardInterrupt)):
                 self.api("POST", f"auth/userpass/users/{self.who}", {"password": OLD})
                 token = self.sign_in()
                 self.after_the_change(api, answer)
                 text = self.change(OLD, NEW, NEW, code=1)
+                self.assertIn("the password is changed, and" if api != "/password" else "the password may be changed or not, and", text)
+                self.assertNotIn(". .", text)
                 self.assertIn("may still work. Run the same command again, with the same new password", text)
                 self.assertNotIn("ALL DONE", text)
                 self.assertNotIn("othing was changed", text)
                 self.assertEqual("1 of 4" in text, api != "/password")
-                if api in ("auth/userpass/login/", "auth/token/revoke-self"):
+                if api in ("auth/userpass/login/", "auth/token/revoke-accessor"):
                     self.assertNotIn(token, self.bao.signed_in, "what was signed in must be ended before the checks")
                 self.bao.before = lambda *_: None
 
@@ -571,10 +586,14 @@ class Password(Case):
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_server_error_is_not_called_a_missing_account(self):
-        self.bao.before = lambda method, api: (503, {}) if "/users/" in api else None
+        self.bao.before = lambda method, api: (503, {}) if api.endswith("/users") else None
         text = self.change(code=1)
         self.assertIn("answered 503, and nothing was changed", text)
         self.assertNotIn("no account", text)
+
+    def test_an_admin_token_that_is_no_longer_valid(self):
+        with mock.patch.dict(globals(), VAULT="vault_openbao_root_token: made-up-ended-token"):
+            self.assertIn("or is no longer valid: then put the new one in Ansible Vault", self.change(code=1))
 
     def test_a_closed_account_is_said_to_be_closed(self):
         """On a real server too: five wrong passwords close it, and a sign-in then answers 403 whatever the password."""
