@@ -77,6 +77,21 @@ name: Reusable Python CI
 # request (another label, a new title) runs everything too. A caller that sets test_map triggers on `labeled` too. Only a full run
 # is recorded for Change Scope, so a selected pass never lets a later full run
 # be skipped.
+#
+# The tests in parts (fw-infra phase 25), with `test_parts: 2` to 4: as many
+# "Test Part" jobs run side by side, on CI_RUNNER's label, and Tests joins
+# them. test_command is the same in all of them; the workflow gives it
+#   CI_TEST_PART    k/n in a part: run the k-th of n shares
+#   CI_TEST_REPORT  in a part: the file it writes when its share passed
+#   CI_TEST_JOIN    in Tests: the directory of the reports. Run no test; pass
+#                   only when the parts together ran every test once
+# and CI_TEST_MAP, CI_TEST_SELECT and CI_TEST_RAN as above. Tests fails when a
+# part failed, was cancelled or left no report. A command that knows none of
+# this leaves no report, so it cannot pass by accident. When a part of a run
+# that selected its tests failed, re-run all the jobs: a re-run runs everything,
+# so a part run again alone does not fit the others, and Tests says so. Tests
+# runs the whole command itself when no part ran at all: one part asked for, or
+# a re-run of the failed jobs after Change Scope had skipped the parts.
 
 on:
   workflow_call:
@@ -110,6 +125,11 @@ on:
         required: false
         type: boolean
         default: false
+      test_parts:
+        description: 'Run test_command as this many jobs side by side, 1 to 4 (header comment): the command shares its tests out and joins the reports. Tests stays the one check that says whether all of them passed'
+        required: false
+        type: number
+        default: 1
       changelog_files:
         description: 'A changelog entry is a file of its own, changes/<branch>.md, and lines under [Unreleased] are refused. Set it only where release-reusable.yml cuts the releases: another release would not read the files (docs/changelog-entries.md)'
         required: false
@@ -208,13 +228,14 @@ jobs:
             --job "tests=Tests" --job "lint=Lint"
 
   # The job always runs: check_command does, whatever Change Scope decides;
-  # only the test command is skipped.
+  # only the test command is skipped. With test_parts it runs the command to
+  # join them, on an ordinary runner: the parts did the work.
   tests:
     name: Tests
-    needs: scope
-    # !cancelled(): runs when Change Scope failed or was skipped too.
+    needs: [scope, test-part]
+    # !cancelled(): runs when Change Scope or a part failed or was skipped too.
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.test_parts == 1 && vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -249,11 +270,32 @@ jobs:
           key: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-
 
+      # Another call of this workflow in the same run (another Python version,
+      # say) hands over reports too: this call's are named by its inputs.
+      - name: Name this call
+        id: call
+        if: inputs.test_parts != 1
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+        run: echo "id=$(sha256sum <<< "$INPUTS" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Clear earlier parts' reports
+        run: rm -rf "$RUNNER_TEMP/test-parts"
+
+      - name: Fetch the parts' reports
+        if: needs.test-part.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-part-${{ steps.call.outputs.id }}-*
+          path: ${{ runner.temp }}/test-parts
+          merge-multiple: true
+
       - name: Tests
         id: tests
         if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1'
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
+          CI_WF_PARTS_RESULT: ${{ needs.test-part.result }}
           CI_WF_TEST_MAP: ${{ inputs.test_map }}
           CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
           CI_WF_ATTEMPT: ${{ github.run_attempt }}
@@ -262,10 +304,21 @@ jobs:
           CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
-        run: |
+        run: &run-tests |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
             echo "::error::test_command is empty: give the command that runs the tests."
+            exit 1
+          fi
+          # Which run this is: a part, the join of the parts, or, when no part ran, all of it.
+          if [ -n "${CI_WF_PART:-}" ]; then
+            rm -rf "$RUNNER_TEMP/test-report"
+            mkdir "$RUNNER_TEMP/test-report"
+            export CI_TEST_PART="$CI_WF_PART" CI_TEST_REPORT="$RUNNER_TEMP/test-report/part-${CI_WF_PART%/*}.json"
+          elif [ "$CI_WF_PARTS_RESULT" = success ]; then
+            export CI_TEST_JOIN="$RUNNER_TEMP/test-parts"
+          elif [ "$CI_WF_PARTS_RESULT" != skipped ]; then
+            echo "::error::A Test Part job ended $CI_WF_PARTS_RESULT, so not every test passed."
             exit 1
           fi
           # Before the caller's code runs: what it is about to test. The outputs are this step's alone:
@@ -274,7 +327,7 @@ jobs:
           if [ "$CI_WF_TEST_MAP" != true ]; then
             unset "${!CI_WF_@}"   # the workflow's own, not the command's
             GITHUB_OUTPUT=/dev/null bash -euo pipefail -c "$TEST_COMMAND"
-            echo "full=true" >> "$GITHUB_OUTPUT"
+            if [ -z "${CI_TEST_PART:-}" ]; then echo "full=true" >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
           export CI_TEST_MAP="$RUNNER_TEMP/test-map.json" CI_TEST_RAN="$RUNNER_TEMP/test-ran" CI_TEST_SELECT=1
@@ -290,6 +343,7 @@ jobs:
           fi
           unset "${!CI_WF_@}"
           GITHUB_OUTPUT=/dev/null bash -euo pipefail -c "$TEST_COMMAND"
+          if [ -n "${CI_TEST_PART:-}" ]; then exit 0; fi   # Tests says what ran, once the parts are joined
           # Anything but the word `full` is not a full run, a command that said nothing included.
           # Decided here once: an expression compares without regard to case.
           RAN=$(cat "$CI_TEST_RAN" 2>/dev/null || true)
@@ -325,6 +379,76 @@ jobs:
         with:
           path: ${{ runner.temp }}/test-map.json
           key: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # One share of the tests (header comment). Skipped as a whole when Change
+  # Scope says they passed on this tree, and when no parts are asked for.
+  test-part:
+    name: Test Part ${{ matrix.part }}
+    needs: scope
+    if: ${{ !cancelled() && inputs.test_parts != 1 && (needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1') }}
+    strategy:
+      fail-fast: false   # a failure in one part does not hide another's
+      matrix:
+        # The list at that place; any other number finds none, and the job fails.
+        part: ${{ fromJSON('[[], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4]]')[inputs.test_parts] }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Clear an earlier test map
+        if: inputs.test_map
+        run: rm -f "$RUNNER_TEMP/test-map.json"
+
+      # The map Tests restores too: the parts share the tests out by its times.
+      - name: Restore the test map
+        if: inputs.test_map && github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-map.json
+          key: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-
+
+      - name: Tests
+        env:
+          TEST_COMMAND: ${{ inputs.test_command }}
+          CI_WF_PART: ${{ matrix.part }}/${{ inputs.test_parts }}
+          CI_WF_TEST_MAP: ${{ inputs.test_map }}
+          CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
+          CI_WF_ATTEMPT: ${{ github.run_attempt }}
+          CI_WF_EVENT: ${{ github.event_name }}
+          CI_WF_ACTION: ${{ github.event.action }}
+          CI_WF_LABEL: ${{ github.event.label.name }}
+          CI_WF_HEAD_REF: ${{ github.head_ref }}
+          CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
+        run: *run-tests
+
+      # Another call of this workflow in the same run (another Python version,
+      # say) hands over reports too: this call's are named by its inputs.
+      - name: Name this call
+        id: call
+        if: inputs.test_parts != 1
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+        run: echo "id=$(sha256sum <<< "$INPUTS" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # No report is an error here: the command did not take itself for a part.
+      - name: Hand the report to Tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-part-${{ steps.call.outputs.id }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/test-report/
+          if-no-files-found: error
+          overwrite: true   # by a re-run of this job
+          retention-days: 1
 
   # What a merge waits for when the Tests job may select (header comment).
   full-suite:

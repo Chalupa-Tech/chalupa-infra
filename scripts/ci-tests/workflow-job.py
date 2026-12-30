@@ -9,7 +9,7 @@ would have), and so are steps named with --skip.
 
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
-'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
+'single-quoted' strings, whole numbers, true/false/null, ==, !=, &&, ||, !, parentheses and
 the status functions success(), failure(), always() and cancelled() (a job
 run here is never cancelled), and toJSON(<context path>), where a path may end in
 `.*.<name>` over a list. As on GitHub, a step whose `if:` names no status function
@@ -66,6 +66,7 @@ STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
+  | (?P<num>\d+)(?![\w.])
   | (?P<op>==|!=|&&|\|\||!|\(|\))
   | (?i:tojson)\(\s*(?P<tojson>[A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)\s*\)
   | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
@@ -168,6 +169,9 @@ class Ctx:
                 want_operand = False
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
+                operand_done()
+            elif m["num"]:
+                out.append(str(int(m["num"])))
                 operand_done()
             elif m["op"] == "!":
                 out.append("NOT(")

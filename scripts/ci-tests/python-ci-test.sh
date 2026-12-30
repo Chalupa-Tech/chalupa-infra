@@ -44,12 +44,13 @@ run_job() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
  "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"action": "${ACTION:-synchronize}", "label": {"name": "${LABEL:-}"}, "pull_request": {"labels": ${LABELS:-[]}}}},
- "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
+ "matrix": {"part": "${PART:-1}"},
+ "needs": {"test-part": {"result": "${PARTS_RESULT:-skipped}"}, "scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
   set +e
-  (cd "$CASE_DIR/repo" && RUNNER_TEMP="$CASE_DIR/runner" GITHUB_PATH="$CASE_DIR/github-path" \
+  (cd "$CASE_DIR/repo" && JOB_OUTPUTS="$CASE_DIR/outputs" RUNNER_TEMP="$CASE_DIR/runner" GITHUB_PATH="$CASE_DIR/github-path" \
     python3 "$RUNNER" "$WF" "$job" "$CASE_DIR/ctx.json" "$@") > "$CASE_DIR/log" 2>&1
   RC=$?
   set -e
@@ -61,7 +62,7 @@ tests_case() {
   git init -q "$CASE_DIR/repo"
   git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
   if [ -n "${SEED_MAP:-}" ]; then echo '{}' > "$CASE_DIR/runner/test-map.json"; fi
-  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}}"
+  run_job "${JOB:-tests}" "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}, \"test_parts\": ${PARTS:-1}}"
 }
 
 # lint_case <name> <python_version>: the case's
@@ -203,6 +204,69 @@ TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
 check "  another branch that names one selects" has "select=1"
 TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
 check "a map another run left on the runner is not read" has "no-map"
+
+# The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
+TOLD='echo "part=${CI_TEST_PART:-no} report=${CI_TEST_REPORT##*/} join=${CI_TEST_JOIN##*/} select=${CI_TEST_SELECT:-unset}"'
+REPORT='echo r > "$CI_TEST_REPORT"; ls "$(dirname "$CI_TEST_REPORT")"'
+JOB=test-part PARTS=3 PART=2 TEST_MAP=true tests_case part "$TOLD; $REPORT" ''
+check "a part is told which it is, where its report goes, and whether to select" has "part=2/3 report=part-2.json join= select=1"
+check "  and passes" rc_is 0
+check "  and records no tree: it is not the whole suite" lacks "::notice title=ci-tested-tree"
+JOB=test-part PARTS=3 PART=2 TEST_MAP=true ACTION=labeled LABELS="$FULL_LABEL" tests_case part-label "$TOLD" ''
+check "the label full-tests reaches a part" has "part=2/3 report=part-2.json join= select=0"
+JOB=test-part PARTS=2 PART=1 tests_case part-no-map "$TOLD" ''
+check "a part of a caller without test_map is told which it is" has "part=1/2 report=part-1.json join= select=unset"
+JOB=test-part PARTS=3 tests_case part-fails 'false' ''
+check "a failing part fails its job" rc_is 1
+JOB=test-part PARTS=3 tests_case part-empty '' ''
+check "an empty test command fails a part" has "test_command is empty"
+
+PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join "$TOLD; echo full > \"\$CI_TEST_RAN\"" 'echo checks-ran'
+check "Tests joins the parts that passed" has "part=no report= join=test-parts"
+check "  and records the tree when the join says full" has "ci-tested-tree::tests tree="
+check "  and the repository's checks run" has "checks-ran"
+PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join-selected "echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
+check "a selected run in parts is not recorded" lacks "::notice title=ci-tested-tree"
+PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join-refused 'false' ''
+check "Tests fails when the join refuses the parts" rc_is 1
+check "  and records nothing" lacks "::notice title=ci-tested-tree"
+for result in failure cancelled ''; do
+  for map in true false; do
+    PARTS=3 PARTS_RESULT="${result:-none}" TEST_MAP=$map tests_case "join-${result:-none}-$map" 'echo command-ran' 'echo checks-ran'
+    check "Tests fails when a part ended '${result:-none}' (test_map $map)" rc_is 1
+    check "  without running the command" lacks "command-ran"
+    check "  and records nothing" lacks "::notice title=ci-tested-tree"
+    check "  and the repository's checks still run" has "checks-ran"
+  done
+done
+PARTS=3 PARTS_RESULT=skipped ATTEMPT=2 TEST_MAP=true tests_case join-skipped "$TOLD; echo full > \"\$CI_TEST_RAN\"" ''
+check "Tests runs the whole suite itself when no part ran" has "part=no report= join= select=0"
+check "  and records it" has "ci-tested-tree::tests tree="
+
+# call_name <case> <job> <python version>: what the job names its call's reports by.
+call_name() {
+  new_case "$1"
+  git init -q "$CASE_DIR/repo"
+  git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
+  PARTS_RESULT=success run_job "$2" "{\"python_version\": \"$3\", \"test_command\": \"true\", \"check_command\": \"\", \"test_map\": false, \"test_parts\": 2}"
+  NAME=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["call"]["outputs"]["id"])' "$CASE_DIR/outputs")
+}
+call_name call-part test-part 3.13; ONE=$NAME
+call_name call-join tests 3.13; TWO=$NAME
+call_name call-other tests 3.12; OTHER=$NAME
+check "a part and Tests name their call alike" test "$ONE" = "$TWO"
+check "  by a hash" grep -qE '^[0-9a-f]{16}$' <<< "$ONE"
+check "  and a call with other inputs otherwise" test "$ONE" != "$OTHER"
+
+new_case parts-matrix
+check "test_parts names as many parts as it says" python3 -I - "$WF" <<'PY'
+import json, re, sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+m = re.fullmatch(r"\$\{\{ fromJSON\('(.*)'\)\[inputs\.test_parts\] \}\}", wf["jobs"]["test-part"]["strategy"]["matrix"]["part"])
+lists = json.loads(m[1])
+sys.exit(0 if len(lists) == 5 and all(l == list(range(1, n + 1)) for n, l in enumerate(lists))
+         and wf[True]["workflow_call"]["inputs"]["test_parts"]["default"] == 1 else 1)
+PY
 
 # full_case <name> <tests result> <what ran>: the check a merge waits for.
 full_case() {
@@ -355,13 +419,14 @@ check "  tests/ is not" lacks "tests/t.py"
 # is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
 # which narrowed the scan; ruff_version, which pip could resolve to a project
 # in the caller's checkout. test_map lets a run test less, and adds the check
-# Full Test Suite, which fails until everything has run on the commit.)
+# Full Test Suite, which fails until everything has run on the commit; test_parts
+# runs the same tests in several jobs, and Tests fails unless they add up.)
 new_case inputs-exact
-check "the workflow's inputs are exactly the known seven" python3 -I - "$WF" <<'PY'
+check "the workflow's inputs are exactly the known ones" python3 -I - "$WF" <<'PY'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map"} else 1)
+                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map", "test_parts"} else 1)
 PY
 
 new_case no-exclude-input
