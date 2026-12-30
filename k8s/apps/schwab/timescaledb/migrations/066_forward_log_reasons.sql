@@ -9,8 +9,9 @@
 -- later than its entry was worked out afterwards.
 --
 -- What the triggers and checks hold:
---   - a name's parts and the set's base add up to its recorded score within 1e-8 (each is kept to ten decimal places), so a
---     wrong split is never stored. A set without a split says why, and its names have their fifth alone;
+--   - a name's parts and the set's base add up to its recorded score within 1e-8 (each is kept to ten decimal places). That is
+--     all the database can check: which part belongs to which input is the rig's to get right, and its tests'. A set without
+--     a split says why, and its names have their fifth alone;
 --   - a set is written whole, once: its names in the transaction that inserted it, one for every ranked name at commit;
 --   - nothing is updated, deleted or truncated (018's trigger), and only forward_log_writer or the owner writes (018's guard).
 -- An entry holds free data only (018), and these are made of what it read, so no purge is ever owed.

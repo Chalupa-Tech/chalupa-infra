@@ -1459,7 +1459,9 @@ bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$t
 bad66 "two names of three" "of every name a model ranked" "$three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL")"
 bad66 "a fund's reasons" "of every name a model ranked" "$(of66 "$E2" "'{}'" NULL "'why'")"
 bad66 "a time of its own" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() - INTERVAL '1 day')"
-if out="$(sql "SET ROLE marketstore; $(of66 "$E1" "'{}'" NULL "'why'")" 2>&1)"; then fail "066: the store writes reasons"; fi
+# A whole set that the log's writer could store, so only the role is what is refused.
+if out="$(sql "BEGIN; SET LOCAL ROLE marketstore; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); COMMIT" 2>&1)"; then fail "066: the store writes reasons"; fi
+grep -q 'permission denied for table forward_log_reasons' <<<"$out" || fail "066: the store was refused for another reason: $out"
 # One set with a split, one without, each after its entry; then nothing more of either.
 fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); COMMIT"
 fw "BEGIN; $(of66 "$E3" "'{}'" NULL "'why'"); $(name66 "$E3" BBB "NULL, NULL, NULL, NULL, NULL"); COMMIT"
