@@ -70,7 +70,7 @@ Usage:
 Environment (set by Actions or the step): GITHUB_REPOSITORY, GITHUB_EVENT_NAME,
 GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_API_URL, GH_TOKEN, PR_HEAD_SHA, and
 the configuration: SCOPE_INPUTS (toJSON(inputs)), SCOPE_RUNNER (the runner
-label), SCOPE_HAS_TOKEN (whether a private-module token was given).
+label, or labels), SCOPE_HAS_TOKEN (whether a private-module token was given).
 """
 import argparse
 import difflib
