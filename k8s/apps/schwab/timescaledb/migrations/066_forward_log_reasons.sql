@@ -46,8 +46,9 @@ BEGIN
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'reasons are recorded at their transaction''s own time' USING ERRCODE = 'check_violation';
   END IF;
-  -- An entry's ranking can grow until its transaction ends (018), and its recorded_at is that transaction's time.
-  IF EXISTS (SELECT 1 FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id AND e.recorded_at >= now()) THEN
+  -- An entry's ranking can grow until its transaction ends (018), and its recorded_at is that transaction's time. An entry not
+  -- there yet, one the same statement is still to insert, is refused too.
+  IF NOT EXISTS (SELECT 1 FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id AND e.recorded_at < now()) THEN
     RAISE EXCEPTION 'reasons are written after their entry''s own transaction' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -97,7 +98,9 @@ END;
 $$;
 
 -- As in 018: refuse to adopt a table or function of these names that an application role made first. Asked once they are all
--- there, and before anything is granted or bound to one: until this commits nobody else can make or replace one of these names.
+-- there, and before anything is granted or bound to one. The tables are locked first, since IF NOT EXISTS locks nothing it skips,
+-- and the functions are this transaction's own rows by now: until it ends nobody else can drop, rename or replace any of them.
+LOCK TABLE public.forward_log_reasons, public.forward_log_reason_names IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE
   bad text;

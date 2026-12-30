@@ -1457,6 +1457,8 @@ bad66 "neither a split nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "
 bad66 "a split of no inputs" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" 0.5 NULL)"
 bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$two" 0.1 NULL)"
 bad66 "reasons in their entry's own transaction" "after their entry's own transaction" "$three66; $(of66 "$E66" "'{}'" NULL "'why'")"
+bad66 "reasons in their entry's own statement" "after their entry's own transaction" "WITH e AS ($(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx c6)")) $(of66 "$E66" "'{}'" NULL "'why'")"
+bad66 "reasons of no entry" "after their entry's own transaction" "$(of66 "$E66" "'{}'" NULL "'why'")"
 # Two names of three: as the owner and without that guard, since the entry of three is never committed here.
 if out="$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL"); COMMIT" 2>&1)"; then fail "066: two names of three"; fi
 grep -q "of every name a model ranked" <<<"$out" || fail "066: two names of three: wrong failure: $out"
@@ -1483,7 +1485,12 @@ for role in grafana marketstore grafana_schwab_ddowell monthly_report rig_reader
     [ "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "066: $role has a right on $t"
   done
 done
-# One of these names under another owner is not taken for this file's.
+# One of these names under another owner is not taken for this file's. It is asked of locked tables, after everything is made and
+# before anything is bound or granted: another session's change between two statements cannot be tried here, so the order is read.
+[ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt|CREATE TRIGGER a_writer" \
+  "$chart/migrations/066_forward_log_reasons.sql" | uniq | paste -sd ',' -)" \
+  = "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER a_writer,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT" ] \
+  || fail "066: ownership is not asked between making the objects and using them"
 for theirs in "TABLE public.forward_log_reason_names" "FUNCTION public.forward_log_reasons_whole()"; do
   if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/066_forward_log_reasons.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "066: adopted $theirs"; fi
   grep -q '066: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "066: $theirs: $out"
