@@ -88,6 +88,7 @@ WORKFLOWS = {
 # Jobs whose command can run less than everything (test_map): only they know
 # after it whether the whole suite ran, so their record comes after it.
 SAYS_WHAT_RAN = {("python-ci-reusable.yml", "tests"): "steps.tests.outputs.full == 'true'"}
+NEEDS = {("python-ci-reusable.yml", "tests"): ["scope", "test-part"]}
 errors = []
 def err(wf, msg): errors.append(f"{wf}: {msg}")
 
@@ -127,7 +128,9 @@ for wf, (keys, always) in WORKFLOWS.items():
         else "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
     # The one job that asks for a runner with more cores, by a variable of its
     # own (fw-infra phase 22); Change Scope records both labels.
+    # Tests in parts needs no such runner: the parts and their join run on the other label.
     large = {"python-ci-reusable.yml": {"tests": "${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}"}}.get(wf, {})
+    runs_on = {jid: l.replace("${{ ", "${{ inputs.test_parts == 1 && ", 1) for jid, l in large.items()}
     if wf == "go-ci-reusable.yml":
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
@@ -144,7 +147,7 @@ for wf, (keys, always) in WORKFLOWS.items():
         if str(denv.get(k)) != v:
             err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
     for jid, job in jobs.items():
-        if job.get("runs-on") != large.get(jid, label):
+        if job.get("runs-on") != runs_on.get(jid, label):
             err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records for it")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
@@ -176,7 +179,7 @@ for wf, (keys, always) in WORKFLOWS.items():
         job = jobs[jid]
         if given.get(key) != job.get("name"):
             err(wf, f"--job {key} names {given.get(key)!r}, the job is named {job.get('name')!r}")
-        if job.get("needs") != "scope":
+        if job.get("needs") != NEEDS.get((wf, jid), "scope"):
             err(wf, f"{jid} does not need scope")
         cond = str(job.get("if", ""))
         # workflow-job.py does not model a failed need, so the status function
@@ -244,12 +247,61 @@ for wf, (keys, always) in WORKFLOWS.items():
         if jobs["tests"].get("outputs", {}).get("full") != \
                 "${{ steps.tests.outcome == 'skipped' && 'true' || steps.tests.outputs.full }}":
             err(wf, "the Tests job does not say what ran")
+        # The parts: run when asked for and Change Scope did not say skip, with the very script, map and
+        # checkout Tests has, and joined by it.
+        part = jobs["test-part"]
+        def step(job, name):
+            return next(s for s in jobs[job]["steps"] if name in (s.get("name"), str(s.get("uses", "")).split("@")[0]))
+        for result, answer, attempt, n in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""), ("1", "2"), (1, 2, 3)):
+            got = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {"tests": answer}}}, "inputs": {"test_parts": n, "test_map": True},
+                          "github": {"run_attempt": attempt, "head_ref": "feat/x", "event": {"label": {"name": ""}}}}).condition(part["if"])
+            if got != (n != 1 and not (result == "success" and answer == "skip" and attempt == "1")):
+                err(wf, f"the parts {'run' if got else 'are skipped'} with test_parts {n} when Change Scope ended {result} with {answer!r} on attempt {attempt}")
+        # A release pull request nobody asked to test: one text wherever it is read, true for nothing else.
+        waits = str(step("tests", "Tests")["env"].get("CI_WF_WAITS"))[4:-3]
+        readers = {"the parts": part["if"], "Database Tests": jobs["db-tests"]["if"],
+                   "a part's step": "!(" + str(step("test-part", "Tests")["env"].get("CI_WF_WAITS"))[4:-3] + ")",
+                   "Full Test Suite": "!(" + str(full["steps"][0]["env"].get("WAITS"))[4:-3] + ")"}
+        for who, text in readers.items():
+            if str(text).count(f"!({waits})") != 1:
+                err(wf, f"{who} does not wait on a release pull request as Tests does")
+        for has_map, ref, attempt, label in itertools.product((True, False), ("ci/promote-v1.2.3", "feat/ci/promote-v1", ""), ("1", "2"), ("", "other", "full-tests")):
+            ctx = wj.Ctx({"needs": {"scope": {"result": "success", "outputs": {"tests": "run"}}},
+                          "inputs": {"test_map": has_map, "test_parts": 3, "timescaledb_image": "x", "db_test_command": "x"},
+                          "github": {"head_ref": ref, "run_attempt": attempt, "event": {"label": {"name": label}}}})
+            want = has_map and ref == "ci/promote-v1.2.3" and attempt == "1" and label != "full-tests"
+            if [ctx.condition(waits), not ctx.condition(part["if"]), not ctx.condition(jobs["db-tests"]["if"])] != [want] * 3:
+                err(wf, f"test_map {has_map}, branch {ref!r}, attempt {attempt}, label {label!r}: the tests should {'wait' if want else 'run'}")
+        if part.get("needs") != "scope" or not str(part["if"]).startswith("${{ !cancelled() && "):
+            err(wf, "a failed or skipped Change Scope would skip the parts")
+        if part["strategy"].get("fail-fast") is not False:
+            err(wf, "a failing part would cancel the others")
+        for name in ("actions/checkout", "actions/setup-python", "Clear an earlier test map", "Restore the test map", "Name this call"):
+            if step("tests", name) != step("test-part", name):
+                err(wf, f"a part's step {name!r} is not the one Tests has")
+        whole, one = step("tests", "Tests"), step("test-part", "Tests")
+        if whole["run"] != one["run"] or {k: v for k, v in whole["env"].items() if k not in ("CI_WF_PART", "CI_WF_PARTS_RESULT")} \
+                != {k: v for k, v in one["env"].items() if k != "CI_WF_PART"}:
+            err(wf, "a part's tests are not run as Tests runs them")
+        if one["env"].get("CI_WF_PART") != "${{ matrix.part }}" or whole["env"].get("CI_WF_PART") != "" \
+                or one["env"].get("CI_WF_PARTS") != "${{ inputs.test_parts }}" or whole["env"].get("CI_WF_PARTS_RESULT") != "${{ needs.test-part.result }}":
+            err(wf, "a part does not know which it is, or Tests how the parts ended")
+        sent, got = step("test-part", "Hand the report to Tests")["with"], step("tests", "Fetch the parts' reports")["with"]
+        if sent["path"] != "${{ runner.temp }}/test-report/part-${{ matrix.part }}.json":
+            err(wf, "a part hands over more, or other, than its own report")
+        if sent.get("if-no-files-found") != "error" or sent["name"] != got["pattern"].rstrip("*") + "${{ matrix.part }}" \
+                or "${{ steps.call.outputs.id }}" not in sent["name"]:
+            err(wf, "a part without a report passes, or its report is not the one Tests fetches for this call")
         checks = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Repository checks")
         if "scope" in str(checks.get("if", "")):
             err(wf, "check_command must run whatever Change Scope decides")
         last = jobs["tests"]["steps"][-1]
         if last.get("name") != "Keep the test map" or "cancelled()" in str(last["if"]) or "always()" in str(last["if"]):
             err(wf, "the test map is kept before the job is known to be green")
+        for has_map, outcome, ran in itertools.product((True, False), ("success", "failure", "skipped"), ("full", "selected 3 of 9 tests", "waits")):
+            ctx = wj.Ctx({"inputs": {"test_map": has_map}, "github": {"event_name": "pull_request"}, "steps": {"tests": {"outcome": outcome, "outputs": {"ran": ran}}}})
+            if ctx.condition(last["if"]) != (has_map and outcome == "success" and ran != "waits"):
+                err(wf, f"the test map: test_map {has_map}, Tests ended {outcome} and ran {ran!r}: kept when it should not be, or not kept")
         maps = [s["with"] for s in jobs["tests"]["steps"] if "actions/cache" in str(s.get("uses", ""))]
         if len(maps) != 2 or any("needs.scope.outputs.config" not in w["key"] for w in maps) \
                 or any(not w["restore-keys"].endswith("config }}-") for w in maps if "restore-keys" in w):
@@ -447,9 +499,9 @@ fi
 # answer for tests and its own result; sets LOG and RC.
 tests_job() {
   cat > "$WORK/ctx.json" <<EOF
-{"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN", "test_map": false},
- "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
- "github": {"event_name": "pull_request", "head_ref": "feat/x", "run_attempt": $(json "${3:-1}"), "event": {"pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+{"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN", "test_map": false, "test_parts": 1},
+ "needs": {"test-part": {"result": "skipped"}, "scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
+ "github": {"event_name": "pull_request", "head_ref": "feat/x", "run_attempt": $(json "${3:-1}"), "event": {"action": "synchronize", "label": {"name": ""}, "pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
   set +e
   LOG=$(cd "$REPO" && python3 "$RUNNER" "$ROOT/.github/workflows/python-ci-reusable.yml" tests "$WORK/ctx.json" 2>&1)
