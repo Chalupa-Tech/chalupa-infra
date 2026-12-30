@@ -13,7 +13,7 @@ market="$root/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-db-test.XXXXXX")"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 db="sharadartest_$$_$(date +%s)"
-roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_rig, sharadar_owner, sharadar_findings_owner, st_outsider"
+roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_rig, sharadar_owner, sharadar_findings_owner, sharadar_figures, sharadar_figures_owner, st_outsider"
 roles_made=0
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
@@ -307,6 +307,29 @@ out="$(job)" || fail "003 run again over its own table: $out"
 [ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "003 run again changed the findings"
 refused sharadar_checks "UPDATE sharadar_findings.check_findings SET symbol = 'T2'"
 refused sharadar_checks "DELETE FROM sharadar_findings.check_findings"
+
+echo "== the kept figures: one login adds and deletes sets, changes none, and reads nothing else"
+[ "$(as sharadar_figures "INSERT INTO sharadar_figures.sets (kind, lookup_sha256, body) VALUES ('figures', repeat('a', 64), '{}') RETURNING set_no")" = 1 ] || fail "sharadar_figures cannot add a set"
+for t in raw_month_levels raw_month_dollar_volume raw_delistings month_returns month_features; do
+  as sharadar_figures "INSERT INTO sharadar_figures.$t (set_no, row_no) VALUES (1, 0), (2, 0)"
+  [ "$(as sharadar_figures "DELETE FROM sharadar_figures.$t WHERE set_no = 2; SELECT count(*) FROM sharadar_figures.$t")" = 1 ] || fail "sharadar_figures cannot delete a set's rows of $t"
+  refused sharadar_figures "UPDATE sharadar_figures.$t SET row_no = 1"
+  refused sharadar_figures "TRUNCATE sharadar_figures.$t"
+  for r in sharadar_loader sharadar_checks sharadar_derived sharadar_rig st_outsider; do refused "$r" "SELECT * FROM sharadar_figures.$t"; done
+done
+[ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r' AND relpersistence <> 'u'")" = 0 ] || fail "one table of the kept figures is logged: a crash would empty the others alone"
+for s in "UPDATE sharadar_figures.sets SET body = '{}'" "CREATE TABLE sharadar_figures.copy (x int)" "CREATE TEMPORARY TABLE c (x int)" \
+         "SELECT * FROM sharadar.stocks" "SELECT * FROM sharadar_findings.check_findings" "SELECT lo_create(0)" "SELECT sharadar.drop_unloaded_pull('p2')"; do
+  refused sharadar_figures "$s"
+done
+for other in postgres template1; do
+  [ "$(sql "SELECT has_database_privilege('sharadar_figures', '$other', 'CONNECT')")" = f ] || fail "sharadar_figures reaches $other"
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '007'"
+out="$(job)" || fail "007 run again over its own tables: $out"
+[ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "007 was not run again: $out"
+[ "$(as sharadar_figures "SELECT count(*) FROM sharadar_figures.sets")" = 1 ] || fail "007 run again changed the sets"
+refused sharadar_figures "UPDATE sharadar_figures.sets SET body = '{}'"
 
 echo "== the grants check passes, and finds a breach"
 check() { PGDATABASE="$db" EXPECT_DB="$db" "$market/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1; }
