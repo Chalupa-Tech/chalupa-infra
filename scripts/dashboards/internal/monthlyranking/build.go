@@ -1,8 +1,10 @@
 // Package monthlyranking composes the page the monthly message links to: why
-// each model placed its picks where it did, a month's whole ranking per model, every model's record against the S&P 500
-// fund, and the forward log's newest hash. It is served only in the tenant's
-// private Grafana organization (docs/runbooks/grafana-private-organization.md)
-// and reads the forward log's page views (migrations 052 and 067),
+// each model placed its picks where it did and how stocks as volatile turned
+// out, a month's whole ranking per model, every model's record against the
+// S&P 500 fund, and the forward log's newest hash. It is served only in the
+// tenant's private Grafana organization
+// (docs/runbooks/grafana-private-organization.md) and reads the forward log's
+// page views (migrations 052 and 067) and the table of that history (067),
 // nothing of the account and nothing of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
@@ -158,7 +160,7 @@ func picks(id uint32, title, book string, y int) *table.PanelBuilder {
 		"Model": 150, "Counted for it": 300, "Counted against it": 200, "Volatility fifth": 100, "Note": 200,
 	}).
 		Description("The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. "+
-			"The columns from 12m on are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
+			"The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
 			"the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. "+
 			"A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
 		OverrideByName("Place", []dashboard.DynamicConfigValue{{Id: "custom.width", Value: 60}}).

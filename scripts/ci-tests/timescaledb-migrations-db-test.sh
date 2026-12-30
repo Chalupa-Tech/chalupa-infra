@@ -1442,6 +1442,15 @@ bad66() {  # what, expected error text, statements
   [ "$(sql "SELECT count(*) FROM forward_log_reasons")" = 0 ] || fail "066: $1 left a row"
 }
 bad66 "parts that miss the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.20000002], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "parts that pass the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.19999998], ARRAY[0.9, 0.1], '{}', NULL")"
+fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.200000005], ARRAY[0.9, 0.1], '{}', NULL"); ROLLBACK"   # what rounding leaves is taken
+bad66 "a standing missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9], '{}', NULL")"
+bad66 "a standing that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, NULL], '{}', NULL")"
+bad66 "a standing below 0" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, -0.1], '{}', NULL")"
+bad66 "a reason for that is null" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY[NULL]::text[], NULL")"
+bad66 "an input that is null" "check constraint" "$(of66 "$E1" "ARRAY['return_1m', NULL]" 0.1 NULL)"
+bad66 "a base that is not a number" "check constraint" "$(of66 "$E1" "$two" "'NaN'" NULL)"
+bad66 "a blank commit" "check constraint" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha) VALUES ('$E1', '{}', 'why', ' ')"
 bad66 "a part that is not a number" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, 'NaN'], ARRAY[0.9, 0.1], '{}', NULL")"
 bad66 "a part missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4], ARRAY[0.9, 0.1], '{}', NULL")"
 bad66 "a part that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4, NULL], ARRAY[0.9, 0.1], '{}', NULL")"
@@ -1455,9 +1464,12 @@ bad66 "an input without a name" "check constraint" "$(of66 "$E1" "ARRAY['return_
 bad66 "a blank reason why there is none" "check constraint" "$(of66 "$E1" "'{}'" NULL "E'\\n'")"
 bad66 "a name that was not ranked" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); $(name66 "$E1" BBB "$good")"
 bad66 "a name not ranked, without a split" "foreign key" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E1" BBB "5, NULL, NULL, NULL, NULL")"
-bad66 "parts without a split" "its fifth alone" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "$good")"
+for one66 in "ARRAY[0.6, -0.2], NULL, NULL, NULL" "NULL, ARRAY[0.9, 0.1], NULL, NULL" "NULL, NULL, '{}', NULL" "NULL, NULL, NULL, 'another'"; do
+  bad66 "without a split, $one66" "its fifth alone" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, $one66")"
+done
 bad66 "a split with a reason why there is none" "forward_log_reasons_split" "$(of66 "$E1" "$two" 0.1 "'why'")"
 bad66 "neither a split nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" NULL NULL)"
+bad66 "inputs with neither a base nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "$two" NULL NULL)"
 bad66 "a split of no inputs" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" 0.5 NULL)"
 bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$two" 0.1 NULL)"
 bad66 "reasons in their entry's own transaction" "after their entry's own transaction" "$three66; $(of66 "$E66" "'{}'" NULL "'why'")"
@@ -1574,11 +1586,17 @@ is67 "entries without reasons" "$(page "SELECT string_agg(DISTINCT concat_ws('|'
 # Four names ranked and three held, so a pick's place is not its position among the picks and BBB is no pick. The set is of a
 # later day: small parts, two reasons for with none against, and a name without a fifth.
 is67 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(ranking "$E66" DDD 4); $(line "$E66" 2 CCC 10 "$r0"); $(line "$E66" 3 DDD 10 "$r0");
-  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 12:00:00-04');
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 23:00:00-04');
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "2, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['not held'], NULL");
   $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SET LOCAL ROLE grafana_schwab_ddowell; $picks67 '2099-09'; ROLLBACK")" \
   "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth: no volatility for this stock that month"
+# Later is more than a day after the entry.
+for h67 in "23 0" "25 1"; do
+  is67 "recorded ${h67% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
+    INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', 'why', 'c0de', now() + INTERVAL '${h67% *} hours');
+    $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); SELECT count(note) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h67#* }"
+done
 # An entry with a tag that is not free gives no name here either.
 is67 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
   $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "ARRAY['sharadar:x']"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
@@ -1590,14 +1608,20 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work
 grep -qxF '1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|0.12|0.13|-0.01|0.14|0.36|0.37|-0.02|0.38|' "$work/page067" || fail "067: the page's picks: $(cat "$work/page067")"
 grep -qxF '1: 1m elastic net|1|BBB|no reasons: why|||||||||||no fifths recorded for this model' "$work/page067" || fail "067: the page's picks without a fifth: $(cat "$work/page067")"
 # A mix has no split and still has its fifths, with their history beside them.
-{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 1 36 "0.36, 0.37, -0.02, 0.38"); $three66; $(line "$E66" 2 CCC 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
-  $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" BBB "2, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } >"$work/page067.sql"
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 3 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 36 "0.46, 0.47, -0.03, 0.48"); $three66; $(ranking "$E66" DDD 4); $(line "$E66" 2 CCC 10 "$r0"); $(line "$E66" 3 DDD 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
+  $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" BBB "2, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "3, NULL, NULL, NULL, NULL"); $(name66 "$E66" DDD "1, NULL, NULL, NULL, NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } >"$work/page067.sql"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work/page067" || fail "067: a query of the page fails for a mix"
 [ "$(grep -F '|no reasons: why|' "$work/page067")" = '1: 12m elastic net|1|AAA|no reasons: why||5, most volatile|0.12|0.13|-0.01|0.14|||||
-1: 12m elastic net|3|CCC|no reasons: why||1, calmest|||||0.36|0.37|-0.02|0.38|' ] || fail "067: the page's picks of a mix: $(cat "$work/page067")"
-for bad in "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 1.1, 0, 0, 0" "5 12 0.6, 0.6, 0, 0" "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
+1: 12m elastic net|3|CCC|no reasons: why||3|||||0.36|0.37|-0.02|0.38|
+1: 12m elastic net|4|DDD|no reasons: why||1, calmest|||||0.46|0.47|-0.03|0.48|' ] || fail "067: the page's picks of a mix: $(cat "$work/page067")"
+for bad in "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 -0.1, 0.1, 0, 0" "5 12 0.1, -0.1, 0, 0" "5 12 0.6, 0.6, 0, 0" \
+           "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, -1.1" "5 12 0.1, 0.1, 'NaN', 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
   read -r f67 m67 rest67 <<<"$bad"
   if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi
+  grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
+done
+for bad in "'1998-13', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016', 0.1, 0.1, 0, 0, 'a'" "'2016-12', '1998-03', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-12', 0.1, 0.1, 0, 0, ' '"; do
+  if out="$(sql "INSERT INTO volatility_fifth_outcomes VALUES (5, 12, $bad)" 2>&1)"; then fail "067: history of $bad"; fi
   grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
 done
 is67 "a history in the migration" "$(sql "SELECT count(*) FROM volatility_fifth_outcomes")" 0
@@ -1607,8 +1631,10 @@ for t in forward_log_picks_v volatility_fifth_outcomes; do
   done
 done
 [ "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'volatility_fifth_outcomes', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: the page's login writes the history"
-if out="$( (echo "BEGIN; ALTER TABLE volatility_fifth_outcomes OWNER TO marketstore;"; cat "$chart/migrations/067_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "067: adopts a table of the store's"; fi
-grep -q '067: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "067: $out"
+for theirs in "TABLE volatility_fifth_outcomes" "VIEW forward_log_picks_v"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/067_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "067: adopts the store's $theirs"; fi
+  grep -q "067: refusing to adopt objects not owned by .*: ${theirs#* } owned by marketstore" <<<"$out" || fail "067: $theirs: $out"
+done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '067'"
 out="$(migrate 2>&1)" || fail "067 re-run: $out"
 

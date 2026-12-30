@@ -277,3 +277,35 @@ func TestPicksPanels(t *testing.T) {
 		}
 	}
 }
+
+// Each panel of names is of the book its title says.
+func TestPanelsOfABook(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Panels []struct {
+			Title   string
+			Targets []struct{ RawSQL string }
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, p := range page.Panels {
+		title, _, found := strings.Cut(p.Title, ": ")
+		book := map[string]string{"New money": "contribution", "Roth": "roth_monthly"}[title]
+		if !found || book == "" {
+			continue
+		}
+		seen[book]++
+		if !strings.Contains(p.Targets[0].RawSQL, "book = '"+book+"'") {
+			t.Errorf("%s reads another book: %s", p.Title, p.Targets[0].RawSQL)
+		}
+	}
+	if seen["contribution"] != 2 || seen["roth_monthly"] != 2 {
+		t.Errorf("panels of each book: %v", seen)
+	}
+}

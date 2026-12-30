@@ -82,5 +82,5 @@ COMMENT ON COLUMN public.forward_log_picks_v.rank IS 'its place in the model''s 
 COMMENT ON COLUMN public.forward_log_picks_v.symbol IS 'the symbol';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its score most, in words, the largest first; or why there are no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the entry has no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, and note says so';
-COMMENT ON COLUMN public.forward_log_picks_v.note IS 'the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model has no fifth; NULL when there is nothing to say';
+COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
+COMMENT ON COLUMN public.forward_log_picks_v.note IS 'the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';

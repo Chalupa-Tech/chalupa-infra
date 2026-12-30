@@ -61,6 +61,6 @@ customProperties:
   - property: alerts
     value: "none: ten rows that do not change"
   - property: sensitivity
-    value: public market data
+    value: public market data # figures of whole groups derived from Sharadar's licensed data; where they may be kept is the operator's to say
   - property: measure
     value: { kind: table, target: public.volatility_fifth_outcomes }

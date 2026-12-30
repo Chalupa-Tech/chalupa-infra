@@ -2553,7 +2553,7 @@ Limitations: A reason says why the model placed the stock there; it is not a for
 | Clock | event: the entry's period, receipt: recorded_at of forward_log_reasons |
 | Policy | retention: (declared: none (migrations/066_forward_log_reasons.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: every ranked name of its entry, at commit, timeliness: moments after its entry, uniqueness: (entry_id, symbol), validity: parts add up to the recorded score within 1e-8 (trigger); never updated or deleted (triggers) |
+| Quality | completeness: every ranked name of its entry, at commit, timeliness: in the run that wrote its entry, after its last entry, uniqueness: (entry_id, symbol), validity: parts add up to the recorded score within 1e-8 (trigger); never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a note in the report of rig record when they could not be written; nothing tells when stored rows are lost, alert: none |
 | Alerts | none: a month without reasons is still recorded, and the ranking has alerts of its own |
@@ -2590,7 +2590,7 @@ Limitations: Not part of the entry or its hash. Written after the entry, so an e
 | Clock | event: the entry's period, receipt: recorded_at of forward_log_reasons |
 | Policy | retention: (declared: none (migrations/066_forward_log_reasons.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: one for each entry whose reasons could be written, timeliness: moments after its entry, uniqueness: (entry_id), validity: a set is whole at commit and never updated or deleted (triggers) |
+| Quality | completeness: one for each entry whose reasons could be written, timeliness: in the run that wrote its entry, after its last entry, uniqueness: (entry_id), validity: a set is whole at commit and never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a note in the report of rig record when they could not be written; nothing tells when stored rows are lost, alert: none |
 | Alerts | none: a month without reasons is still recorded, and the ranking has alerts of its own |

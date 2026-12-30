@@ -5,8 +5,8 @@
 --
 -- They explain a ranking and are no part of it: the entry and its hash (018) do not cover them, and nothing reads them to
 -- choose, rank or weigh a stock. `rig record` writes them in a transaction of its own after the entry's, because an entry can
--- never be recorded again: whatever goes wrong here costs the reasons alone. So recorded_at is their own time; a set much
--- later than its entry was worked out afterwards.
+-- never be recorded again: whatever goes wrong here costs the reasons alone. So recorded_at is their own time. The
+-- rig writes them in the run that wrote the entry, after the last entry of that run, and has no command that adds them later.
 --
 -- What the triggers and checks hold:
 --   - a name's parts and the set's base add up to its recorded score within 1e-8 (each is kept to ten decimal places). That is
@@ -145,13 +145,13 @@ COMMENT ON COLUMN public.forward_log_reasons.inputs IS 'the model''s inputs, by 
 COMMENT ON COLUMN public.forward_log_reasons.base IS 'what a name''s parts are added to; the same for every name of the entry; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reasons.why_none IS 'why the scores have no split into the inputs, or NULL when they have';
 COMMENT ON COLUMN public.forward_log_reasons.code_sha IS 'the rig''s commit that made them';
-COMMENT ON COLUMN public.forward_log_reasons.recorded_at IS 'when they were written: moments after the entry, or later when they were worked out afterwards';
+COMMENT ON COLUMN public.forward_log_reasons.recorded_at IS 'when they were written: in the run that wrote the entry, after its last entry';
 COMMENT ON TABLE public.forward_log_reason_names IS
 'Used for: the reasons and the fifth of volatility of any ranked name. One row per name of an entry''s ranking, about 29,000 a month.';
 COMMENT ON COLUMN public.forward_log_reason_names.entry_id IS 'the forward log''s entry';
 COMMENT ON COLUMN public.forward_log_reason_names.symbol IS 'the symbol, as the ranking has it';
-COMMENT ON COLUMN public.forward_log_reason_names.fifth IS 'its fifth, by the last month''s daily volatility, of every stock on the month''s list that has one, ranked by the model or not: 1 the calmest, 5 the most volatile; NULL when it has none (too few trading days, or a model that reads no volatility)';
+COMMENT ON COLUMN public.forward_log_reason_names.fifth IS 'its fifth, by the last month''s daily volatility, of every stock on the month''s list that has one, ranked by the model or not: 1 the calmest, 5 the most volatile; NULL when no volatility was read for the model, or there is none for this stock that month';
 COMMENT ON COLUMN public.forward_log_reason_names.parts IS 'how much each input raised (above 0) or lowered its score; with the base they add up to it; NULL without a split';
-COMMENT ON COLUMN public.forward_log_reason_names.standings IS 'where it stands on each input: the share of the month''s list below it, a tie counted half; NULL without a split';
-COMMENT ON COLUMN public.forward_log_reason_names.in_favour IS 'the largest parts above 0 in words, the largest first, three at most; empty when all are small; NULL without a split';
-COMMENT ON COLUMN public.forward_log_reason_names.against IS 'the largest part below 0 in words; NULL when there is none that is not small';
+COMMENT ON COLUMN public.forward_log_reason_names.standings IS 'where it stands on each input: the share of the names the model scored below it, a tie counted half; NULL without a split';
+COMMENT ON COLUMN public.forward_log_reason_names.in_favour IS 'the largest parts above 0 in words, the largest first, three at most; empty when none of them is large enough to name; NULL without a split';
+COMMENT ON COLUMN public.forward_log_reason_names.against IS 'the largest part below 0 in words; NULL when none is large enough to name, and without a split';

@@ -26,12 +26,12 @@ schema:
       - { name: base, physicalType: numeric, description: "NULL without a split" }
       - { name: why_none, physicalType: text, description: "why there is no split" }
       - { name: code_sha, physicalType: text, required: true }
-      - { name: recorded_at, physicalType: timestamptz, required: true, description: "later than the entry's; much later when worked out afterwards" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "later than the entry's: after the last entry of the same run" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:
   - property: replaceability
-    value: derived # rig can work a month's reasons out again, if the scores it makes equal the recorded ones
+    value: derived # from the same reads and fit as the scores; no command makes them again today
   - property: replay
     value: "none (written straight to the database: no stream carries it)"
   - property: producer
@@ -50,7 +50,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "one for each entry whose reasons could be written", timeliness: "moments after its entry", uniqueness: "(entry_id)", validity: "a set is whole at commit and never updated or deleted (triggers)" }
+    value: { completeness: "one for each entry whose reasons could be written", timeliness: "in the run that wrote its entry, after its last entry", uniqueness: "(entry_id)", validity: "a set is whole at commit and never updated or deleted (triggers)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
