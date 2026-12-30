@@ -25,7 +25,6 @@ class Cluster:
     def __init__(self):
         self.s: dict = {}
         self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
-        self.add("nodes", "fw1")
         self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
         self.calls, self.fail_at, self.after, self.late, self.node_down = 0, None, False, [], False
 
@@ -41,6 +40,7 @@ class Cluster:
         self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
 
     def folder(self, name, ns, claim, **pv):
+        self.add("nodes", "fw1")
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
         self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Delete", "storageClassName": "local-path", "local": {"path": "/x/" + name},
                                    "nodeAffinity": {"required": {"nodeSelectorTerms": [{"matchExpressions": [
@@ -358,7 +358,7 @@ class Ops(unittest.TestCase):
             self.assertNotIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
         c = self.every_interruption(empty, "scratch-up")
         self.assertEqual(c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"], "23Gi")
-        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "fw1", "rebuild") for k in c.s), c.names())
+        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s), c.names())
         # Another size than the rebuild's loader counts on is refused, and changes nothing.
         c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"] = "40Gi"
         before = copy.deepcopy(c.s)
