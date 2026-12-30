@@ -1593,11 +1593,13 @@ is67 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALT
   $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SET LOCAL ROLE grafana_schwab_ddowell; $picks67 '2099-09'; ROLLBACK")" \
   "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth recorded for this stock"
-# A held name that its ranking lacks (018 does not ask for it) is shown, without a place, reasons or a fifth, and never as neutral.
-is67 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 ZZZ 10 "$r0"); $(of66 "$E66" "$two" 0.1 NULL);
+# A held name that its ranking lacks (018 does not ask for it) is shown, without a place, reasons or
+# a fifth, never as neutral, and without the day the others' reasons were recorded.
+is67 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 ZZZ 10 "$r0"); 
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 23:00:00-04');
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SELECT string_agg(concat_ws('|', coalesce(rank::text, '-'), symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" \
-  "1|AAA|one|two|5|-,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking; no fifth recorded for this stock"
+  "1|AAA|one|two|5|reasons recorded later, on 2099-08-31,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking; no fifth recorded for this stock"
 # Later is more than a day after the entry.
 for h67 in "23 0" "25 1"; do
   is67 "recorded ${h67% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;

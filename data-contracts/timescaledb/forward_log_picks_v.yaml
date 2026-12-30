@@ -54,7 +54,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]
   - property: quality
-    value: { completeness: "free entries only", timeliness: none, uniqueness: "(period, book, number, rank)", validity: "a view over insert-only tables (migrations DB test)" }
+    value: { completeness: "free entries only", timeliness: none, uniqueness: "(period, book, number, symbol)", validity: "a view over insert-only tables (migrations DB test)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

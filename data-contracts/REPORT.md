@@ -2439,7 +2439,7 @@ Limitations: Entries on free data only.
 | Clock | event: period, receipt: none |
 | Policy | retention: (declared: none (migrations/067_monthly_page_picks.sql), live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
-| Quality | completeness: free entries only, timeliness: none, uniqueness: (period, book, number, rank), validity: a view over insert-only tables (migrations DB test) |
+| Quality | completeness: free entries only, timeliness: none, uniqueness: (period, book, number, symbol), validity: a view over insert-only tables (migrations DB test) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
