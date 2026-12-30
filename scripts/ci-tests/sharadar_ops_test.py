@@ -326,6 +326,19 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "delete", "all"), 1)
         self.assertIn("AN ORPHANED REPLICA EXISTS", self.out.getvalue())
 
+    def test_what_was_found_is_said_though_the_next_read_fails(self):
+        c = after_the_move()
+        c.add("backupvolumes.longhorn.io", "b", LH, spec={"volumeName": PV})
+        answer = c.run
+
+        def run(a, stdin):
+            if a[:2] == ["get", "orphans.longhorn.io"]:
+                raise subprocess.CalledProcessError(1, "kubectl")
+            return answer(a, stdin)
+        c.run = run
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("A LONGHORN BACKUP EXISTS, BackupVolume b", self.out.getvalue())
+
     def test_a_backup_is_reported_until_it_is_gone(self):
         c = after_the_move()
         c.add("backupvolumes.longhorn.io", "b", LH, spec={"volumeName": PV})

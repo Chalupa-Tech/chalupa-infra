@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -231,14 +232,14 @@ def folders_can_go(mode: str) -> None:
                  "on that machine by hand, then the claim and this PV")
 
 
-def folders_left(mode: str) -> list[str]:
+def folders_left(mode: str) -> Iterator[str]:
     """Those not gone five minutes after all else is: a node that is down holds up nothing but its own folder."""
     try:
         wait_for("the folders on a node's own disk to go", lambda: not on_a_nodes_disk(mode))
     except Refused:
-        return [f"{name(pv)} IS STILL THERE, and so may be its folder on the node's disk: when that node is up and "
-                "kube-system's local-path-provisioner works, run this again" for pv in on_a_nodes_disk(mode)]
-    return []
+        for pv in on_a_nodes_disk(mode):
+            yield (f"{name(pv)} IS STILL THERE, and so may be its folder on the node's disk: when that node is up and "
+                   "kube-system's local-path-provisioner works, run this again")
 
 
 def remembers(mode: str, status: str | dict | None) -> bool:
@@ -270,22 +271,20 @@ def remember(mode: str) -> dict[str, dict]:
     return known
 
 
-def delete_volumes(mode: str, known: dict[str, dict]) -> list[str]:
+def delete_volumes(mode: str, known: dict[str, dict]) -> Iterator[str]:
     """Delete the Longhorn volumes on the list, each only while it is the one that was listed."""
-    bad = []
     for handle, seen in known.items():
         vol = get(LHV, handle, LH)
         if vol is None:
             continue
         if vol["metadata"]["uid"] != seen["uid"] or handle in find_pvs(mode)[1]:
-            bad.append(f"NOT TOUCHED: {handle} is another volume now, or someone else's; look at it by hand")
+            yield f"NOT TOUCHED: {handle} is another volume now, or someone else's; look at it by hand"
             continue
         delete_seen(f"/apis/longhorn.io/v1beta2/namespaces/{LH}/volumes/{handle}", vol)
         wait_for(f"{handle} to go", lambda h=handle: get(LHV, h, LH) is None)
-    return bad
 
 
-def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
+def other_copies(mode: str, known: dict[str, dict]) -> Iterator[str]:
     """Backups and orphaned replicas, after Longhorn has read its backup store again (every 5 minutes):
     its list is a cache, and a copy it has not read yet would pass for none."""
     asked = datetime.now(UTC)
@@ -295,19 +294,17 @@ def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
         targets = [t["status"] for t in items("backuptargets.longhorn.io", LH)]
         return bool(targets) and all(t.get("available") and datetime.fromisoformat(t["lastSyncedAt"]) > asked for t in targets)
     wait_for("Longhorn to read its backup store", read_again, 600)
-    bad = []
     for b in items("backupvolumes.longhorn.io", LH):
         if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(mode, (b["status"].get("labels") or {}).get("KubernetesStatus")):
-            bad.append(f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again")
+            yield f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again"
         elif not (b["status"].get("labels") or {}).get("KubernetesStatus"):
-            bad.append(f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again")
+            yield f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again"
     ready = {name(n) for n in items("nodes.longhorn.io", LH) for c in n["status"]["conditions"] if (c["type"], c["status"]) == ("Ready", "True")}
     for node in sorted({n for v in known.values() for n in v.get("nodes", [])} - ready):
-        bad.append(f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk")
+        yield f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk"
     for o in items("orphans.longhorn.io", LH):
         if any(h in json.dumps(o) for h in known):
-            bad.append(f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again")
-    return bad
+            yield f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again"
 
 
 def claims(mode: str) -> list[tuple[str, str]]:
@@ -335,11 +332,13 @@ def stop_writers(mode: str) -> None:
         raise Refused(f"{OLD}/{pod} still uses the pull files: stop it first")
 
 
-def said(found: list[str]) -> list[str]:
-    """What a check found, printed at once: the next check may stop the run."""
+def said(found: Iterator[str]) -> list[str]:
+    """What a check finds, each printed as it is found: what comes next may stop the run."""
+    lines = []
     for line in found:
         print(line)
-    return found
+        lines.append(line)
+    return lines
 
 
 def delete_data(mode: str) -> int:
