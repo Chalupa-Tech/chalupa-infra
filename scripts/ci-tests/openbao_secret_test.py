@@ -73,7 +73,7 @@ class StandIn(urllib.request.HTTPSHandler):
     def account(self, method, api, token, body):
         """auth/<mount>/users/<name>[/password], auth/<mount>/login/<name>, and ending tokens."""
         if made := re.fullmatch(r"auth/(\w+)/login/([\w-]+)", api):
-            if self.accounts.get(f"{made[1]}/{made[2]}") != body["password"]:
+            if self.accounts.get(f"{made[1]}/{made[2].lower()}") != body["password"]:     # any capitals, but the token is filed as typed
                 return 400, {"errors": ["invalid username or password"]}
             new = f"s.made-up-{len(self.calls)}"
             self.signed_in[new] = api + "/"
@@ -450,19 +450,35 @@ class Password(Case):
         return self.run_it("password", self.who, *flags, hidden=typed, answers=answers, code=code)
 
     def test_the_password_changes_and_what_was_signed_in_ends(self):
-        mine, browser, other = self.sign_in(), self.sign_in("someone", mount="oidc"), self.sign_in(self.who + "-b")
-        self.assertEqual([self.alive(t) for t in (mine, browser, other)], [True] * 3)
+        tokens = [self.sign_in(), self.sign_in(self.who.title()), self.sign_in(self.who.upper()), self.sign_in("someone", mount="oidc"), self.sign_in(self.who + "-b")]
+        self.assertEqual([self.alive(t) for t in tokens], [True] * 5)
         text = self.change(OLD, NEW, NEW)
         self.assertIn("the new password works, and the old one is refused", text)
         self.assertTrue(text.endswith(f"ALL DONE for {self.who}.\n"), text)
-        self.assertEqual([self.alive(t) for t in (mine, browser, other)], [False, False, True])
+        self.assertEqual([self.alive(t) for t in tokens], [False] * 5)
         self.assertIsNone(self.sign_in())
         self.assertTrue(self.sign_in(password=NEW))
         self.assertTrue(self.sign_in(self.who + "-b"), "another account's password must stay")
 
     def test_it_can_be_run_again_with_the_same_new_password(self):
         self.change(OLD, NEW, NEW)
-        self.assertIn("ALL DONE", self.change(OLD, NEW, NEW))
+        token = self.sign_in(password=NEW)
+        self.assertIn("ALL DONE", self.change(OLD, NEW, NEW, answers=("yes", "repeat")))
+        self.assertFalse(self.alive(token))
+
+    def test_a_password_in_use_already_is_not_called_a_change(self):
+        """Left unsaid, the old password typed as the new one would end in ALL DONE."""
+        token = self.sign_in()
+        text = self.change("", OLD, OLD, answers=("yes", ""), code=1)
+        self.assertIn("the password of " + self.who + " already", text)
+        self.assertIn("choose another password: nothing was changed", text)
+        self.assertTrue(self.alive(token))
+
+    def test_a_wrong_old_password_changes_nothing(self):
+        """It would be refused afterwards whatever happened, which proves nothing."""
+        self.assertIn("does not work now, and nothing was changed", self.change("made-up-wrong", NEW, NEW, code=1))
+        self.assertTrue(self.sign_in())
+        self.assertIn("does not work now", self.change("made-up-wrong", flags=["--generate"], code=1))
 
     def test_16_characters_are_enough(self):
         self.change(OLD, "x" * 16, "x" * 16)
@@ -499,26 +515,59 @@ class Password(Case):
             self.assertIn("an account is a short name", text)
             self.assertNotIn("SECRETVALUE", text)
 
+    def after_the_change(self, api, answer):
+        """Calls to `api` get `answer`, from the change of the password on. The change itself may be such a call."""
+        self.changed = False
+
+        def before(method, called):
+            self.changed = self.changed or called.endswith("/password")
+            return answer(method, called) if self.changed and api in called else None
+        self.bao.before = before
+
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_step_that_fails_is_never_called_done(self):
-        """Each call after the change fails in turn: refused by the server, or no answer at all."""
-        def lost(method, api):
-            raise TimeoutError
-        for api in ("sys/leases/revoke-prefix/auth/userpass/login/", "sys/leases/revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-self"):
-            for answer in (lambda *_: (500, {"errors": ["repeats " + NEW]}), lambda *_: (202, None), lambda *_: (403, {}), lost):
-                self.bao.before = lambda method, called, api=api, answer=answer: answer(method, called) if called.startswith(api) else None
+        """Each call from the change on fails in turn: refused, answered oddly, unanswered, or stopped by the operator."""
+        def raises(error):
+            def lost(method, api):
+                raise error
+            return lost
+        for api in ("/password", "revoke-prefix/auth/userpass", "revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-self"):
+            for answer in (lambda *_: (500, {"errors": ["repeats " + NEW]}), lambda *_: (202, None), lambda *_: (403, {}), lambda *_: (400, [NEW]),
+                           lambda *_: (200, {"auth": NEW}), raises(TimeoutError), raises(KeyboardInterrupt)):
+                self.api("POST", f"auth/userpass/users/{self.who}", {"password": OLD})
+                token = self.sign_in()
+                self.after_the_change(api, answer)
                 text = self.change(OLD, NEW, NEW, code=1)
                 self.assertIn("may still work. Run the same command again, with the same new password", text)
                 self.assertNotIn("ALL DONE", text)
+                self.assertNotIn("othing was changed", text)
+                self.assertEqual("1 of 4" in text, api != "/password")
+                if api in ("auth/userpass/login/", "auth/token/revoke-self"):
+                    self.assertNotIn(token, self.bao.signed_in, "what was signed in must be ended before the checks")
                 self.bao.before = lambda *_: None
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_a_sign_in_under_way_during_the_change_is_ended_too(self):
+        self.after_the_change("auth/userpass/login/", lambda *_: self.bao.signed_in.update(late="auth/userpass/login/x/"))
+        self.change(OLD, NEW, NEW)
+        self.assertEqual(self.bao.signed_in, {})
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_a_stop_before_the_change_says_so(self):
+        def stop(prompt):
+            raise KeyboardInterrupt
+        with mock.patch.object(secret, "hidden", stop):
+            self.assertIn("STOPPED. Nothing was changed", self.change(code=130))
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_only_the_servers_own_words_count_as_a_refused_password(self):
         for answer in ((400, {"errors": ["missing password"]}), (400, {}), (500, {"errors": ["invalid username or password"]})):
-            self.bao.before = lambda method, api, answer=answer: answer if api.startswith("auth/userpass/login/") else None
+            self.api("POST", f"auth/userpass/users/{self.who}", {"password": OLD})
+            self.after_the_change("auth/userpass/login/", lambda *_, answer=answer: answer)
             text = self.change(OLD, NEW, NEW, code=1)
             self.assertIn(f"a test sign-in as {self.who} answered {answer[0]}", text)
             self.assertNotIn("is refused", text)
+            self.bao.before = lambda *_: None
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_server_error_is_not_called_a_missing_account(self):
@@ -535,23 +584,21 @@ class Password(Case):
         else:
             self.bao.before = lambda method, api: (403, {}) if api.startswith("auth/userpass/login/") else None
         text = self.change(OLD, NEW, NEW, code=1)
-        self.assertIn("wait 15 minutes first", text)
+        self.assertIn("wait 15 minutes first. Nothing was changed", text)
+        self.assertEqual(self.api("GET", f"auth/userpass/users/{self.who}")[0], 200)
         self.assertNotIn("the admin token may not", text)
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_change_that_did_not_take_is_noticed(self):
         self.bao.before = lambda method, api: (204, None) if api.endswith("/password") else None
         self.assertIn("the new password is refused", self.change(OLD, NEW, NEW, code=1))
-        for answer in ((500, {}), (403, {})):
-            self.bao.before = lambda method, api, answer=answer: answer if api.endswith("/password") else None
-            self.assertNotIn("1 of 4", self.change(OLD, NEW, NEW, code=1))
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_an_old_password_that_still_works_is_said_and_leaves_no_token(self):
         real = self.bao.account
 
         def both(method, api, token, body):
-            if api.startswith("auth/userpass/login/"):
+            if api.startswith("auth/userpass/login/") and body["password"] == OLD:
                 body = {"password": self.bao.accounts[f"userpass/{self.who}"]}
             return real(method, api, token, body)
         self.bao.account = both

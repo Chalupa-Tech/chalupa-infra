@@ -6,7 +6,7 @@
     secret.py copy FROM TO                    copy a whole path and compare the two
     secret.py delete OLD --replacement NEW    delete every version of OLD, once NEW holds the same
     secret.py password ACCOUNT                give a person's OpenBao account a new password (asked for, hidden),
-                                              end what was signed in with the old one, and check both passwords
+                                              check both, and end every person's sign-in to OpenBao itself
     secret.py password ACCOUNT --generate     the same with a random password that nobody is told: closes the account
 
 PATH is secret/<namespace that reads it>/<vendor or service>, one credential per path.
@@ -141,10 +141,12 @@ class Bao:
         need(status == 204, f"deleting {path} answered {status}")
         need(settles(lambda: self.call("GET", f"{MOUNT}/metadata/{path}")[0] == 404), f"{path} is still there after the delete. {self.again}")
 
-    def end_logins(self, under: str) -> None:
-        """End every token made by signing in under auth/<under>. With sync, the answer comes when they are ended."""
-        status, _ = self.call("POST", f"sys/leases/revoke-prefix/auth/{under}", {"sync": True})
-        need(status == 204, f"ending the sign-ins under auth/{under} answered {status}")
+    def end_logins(self) -> None:
+        """End every token that a person's sign-in made. Not for one account: a token is filed under the name as it was typed,
+        and OpenBao takes any capitals (path_login.go of userpass). With sync, the answer comes when they are ended."""
+        for under in ("userpass", "oidc"):
+            status, _ = self.call("POST", f"sys/leases/revoke-prefix/auth/{under}", {"sync": True})
+            need(status == 204, f"ending the sign-ins under auth/{under} answered {status}")
 
     def lets_in(self, account: str, password: str) -> bool:
         """Whether the password signs in. The token that gives is ended at once."""
@@ -152,11 +154,11 @@ class Bao:
             status, answer = self.call("POST", f"auth/userpass/login/{account}", {"password": password})
         except Refused as e:
             raise Refused(f"OpenBao did not try the test sign-in as {account} (403). It closes an account for a while after several wrong "
-                          "passwords: wait 15 minutes first" if "(403)" in str(e) else str(e)) from None
+                          f"passwords: wait 15 minutes first. {self.again}" if "(403)" in str(e) else str(e)) from None
         if status == 400 and "invalid username or password" in (answer.get("errors") or []):
             return False
         token = (answer.get("auth") or {}).get("client_token")
-        need(status == 200 and token, f"a test sign-in as {account} answered {status}")
+        need(status == 200 and token, f"a test sign-in as {account} answered {status}. {self.again}")
         status, _ = Bao(token, "the test sign-in").call("POST", "auth/token/revoke-self", {})
         need(status == 204, f"ending the test sign-in answered {status}")
         return True
@@ -434,7 +436,8 @@ def new_password(account: str, *, generate: bool) -> None:
     status, _ = bao.call("GET", f"auth/userpass/users/{account}")
     need(status != 404, "OpenBao has no account of that name, and nothing was changed")
     need(status == 200, f"looking up the account answered {status}, and nothing was changed")
-    old = hidden(f"Old password of {account}, to check afterwards that it is refused (hidden; only Enter if you do not know it):")
+    old = hidden(f"Old password of {account}, to check that it works now and is refused afterwards (hidden; only Enter if you do not know it):")
+    repeated = False
     if generate:
         new = secrets.token_hex(24)
     else:
@@ -442,20 +445,31 @@ def new_password(account: str, *, generate: bool) -> None:
         need(len(new) >= SHORTEST, f"use {SHORTEST} characters or more: nothing was changed")
         need(new != old, "the new password is the old one: nothing was changed")
         need(hidden("The new password again (hidden):") == new, "the two entries differ: nothing was changed")
-    status, _ = bao.call("POST", f"auth/userpass/users/{account}/password", {"password": new})
-    need(status == 204, f"changing the password answered {status}, so it may be changed or not. {bao.again}")
-    print("1 of 4: the password is changed.")
+        repeated = bao.lets_in(account, new)
+    if repeated:
+        print(f"That is the password of {account} already.")
+        need(ask("Type repeat if an earlier run of this command set it:") == "repeat", "choose another password: nothing was changed")
+    elif old:
+        need(bao.lets_in(account, old), "the old password you gave does not work now, and nothing was changed. If you do not know it, or an earlier run changed it, press only Enter there")
+    # From here on every stop, whatever it is, must say what may still be open.
     try:
-        bao.end_logins(f"userpass/login/{account}")
-        print("2 of 4: what was signed in with the old password is ended.")
-        bao.end_logins("oidc")
-        print("3 of 4: every `bao login` made through the browser is ended, for every account.")
+        Bao.again = ""      # of the class: the test sign-ins are a Bao of their own
+        status, _ = bao.call("POST", f"auth/userpass/users/{account}/password", {"password": new})
+        need(status == 204, f"changing the password answered {status}")
+        print("1 of 4: the password is changed.")
+        bao.end_logins()
+        print("2 of 4: every sign-in to OpenBao with a password, and every `bao login` through the browser, is ended, for every account.")
         need(bao.lets_in(account, new), "the new password is refused")
         need(not old or not bao.lets_in(account, old), "THE OLD PASSWORD STILL WORKS")
-    except Refused as e:
-        raise Refused(f"{e}. The password was changed, but this did not finish: the old password or what was signed in with it may still work. {bao.again}") from None
-    print("4 of 4: the new password works, and the old one is refused." if old else "4 of 4: the new password works. The old one was not given, so it was NOT tried.")
-    print("Grafana, Gitea and Argo CD keep sign-ins of their own, which this does not end: sign out there too if someone else had the password.")
+        print("3 of 4: the new password works, and the old one is refused." if old else "3 of 4: the new password works. The old one was not given, so it was NOT tried.")
+        bao.end_logins()
+        print("4 of 4: the same sign-ins are ended once more, for one that was under way during the change.")
+    except (Exception, KeyboardInterrupt) as e:
+        what = str(e) if isinstance(e, Refused) else "stopped" if isinstance(e, KeyboardInterrupt) else type(e).__name__
+        raise Refused(f"{what}. This did not finish: the password may be changed or not, and the old one, or what was signed in with it, may still work. "
+                      "Run the same command again" + ("" if generate else ", with the same new password")) from None
+    print("If someone else had the old password: a browser sign-in they had under way can still finish for 5 minutes, so run this once more after that.\n"
+          "Grafana, Gitea and Argo CD keep sign-ins of their own, which this does not end: end those there.")
     print(f"ALL DONE for {account}" + (": nobody knows its password now." if generate else "."))
 
 
@@ -490,7 +504,7 @@ def main(argv: list[str]) -> int:
     if getattr(a, "replace", False):        # a repeat would replace what someone saved since
         Bao.again = "Run it again WITHOUT --replace: it says what is there, and writes only where nothing is"
     if a.command == "password":
-        Bao.again = "Run the same command again" + ("" if a.generate else ", with the same new password")
+        Bao.again = "Nothing was changed"
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
