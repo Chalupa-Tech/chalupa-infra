@@ -147,7 +147,7 @@ COMMENT ON TABLE public.forward_log_reason_names IS
 'Used for: the reasons and the fifth of volatility of any ranked name. One row per name of an entry''s ranking, about 29,000 a month.';
 COMMENT ON COLUMN public.forward_log_reason_names.entry_id IS 'the forward log''s entry';
 COMMENT ON COLUMN public.forward_log_reason_names.symbol IS 'the symbol, as the ranking has it';
-COMMENT ON COLUMN public.forward_log_reason_names.fifth IS 'its fifth of the month''s ranked list by the last month''s daily volatility: 1 the calmest, 5 the most volatile; NULL when it has none (too few trading days, or a model that reads no volatility)';
+COMMENT ON COLUMN public.forward_log_reason_names.fifth IS 'its fifth, by the last month''s daily volatility, of every stock on the month''s list that has one, ranked by the model or not: 1 the calmest, 5 the most volatile; NULL when it has none (too few trading days, or a model that reads no volatility)';
 COMMENT ON COLUMN public.forward_log_reason_names.parts IS 'how much each input raised (above 0) or lowered its score; with the base they add up to it; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.standings IS 'where it stands on each input: the share of the month''s list below it, a tie counted half; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.in_favour IS 'the largest parts above 0 in words, the largest first, three at most; empty when all are small; NULL without a split';

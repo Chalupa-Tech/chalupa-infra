@@ -7,7 +7,7 @@ status: proposed
 domain: data-estate
 description:
   purpose: "The reasons and the fifth of volatility of every name in a month's ranking."
-  usage: "Child rows of forward_log_reasons. The fifth is of the month's ranked list: 1 the calmest, 5 the most volatile."
+  usage: "Child rows of forward_log_reasons. The fifth is of every stock on the month's list with a volatility, ranked by the model or not: 1 the calmest, 5 the most volatile."
   limitations: "A reason says why the model placed the stock there; it is not a forecast, and inputs that move together share the credit. Models today read six price and volume inputs and no news."
 servers:
   - server: timescaledb

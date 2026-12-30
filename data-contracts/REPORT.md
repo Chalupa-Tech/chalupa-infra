@@ -2496,7 +2496,7 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 <a id="timescaledb-market-public-forward-log-reason-names"></a>`timescaledb.market.public.forward_log_reason_names` · `data-contracts/timescaledb/forward_log_reason_names.yaml` · proposed
 
 The reasons and the fifth of volatility of every name in a month's ranking.
-Child rows of forward_log_reasons. The fifth is of the month's ranked list: 1 the calmest, 5 the most volatile.
+Child rows of forward_log_reasons. The fifth is of every stock on the month's list with a volatility, ranked by the model or not: 1 the calmest, 5 the most volatile.
 Limitations: A reason says why the model placed the stock there; it is not a forecast, and inputs that move together share the credit. Models today read six price and volume inputs and no news.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
