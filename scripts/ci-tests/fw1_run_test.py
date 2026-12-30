@@ -148,13 +148,13 @@ class TestRun(unittest.TestCase):
         self.assertIn("1 that git tracks are not here", r.stderr)
 
     def test_only_a_run_that_took_its_time_was_stopped(self):
-        self.assertIn("ended with 124", self.run_it("--", "sh", "-c", "exit 124").stderr)
+        self.assertNotIn("were over", self.run_it("--", "sh", "-c", "exit 124").stderr)
         source = RUN.read_text().replace("minutes * 60", "minutes")
         early = self.tmp / "run.py"
         early.write_text(source)
         r = subprocess.run([sys.executable, str(early), "--minutes", "1", "--", "true"], cwd=self.repo, capture_output=True, text=True,
                            timeout=60, env=self.env(LATE="1"))
-        self.assertIn("was stopped after 1 min", r.stderr)
+        self.assertIn("ended with 124, 1 s: its 1 min were over", r.stderr)
 
     def test_an_output_that_breaks_off_anywhere_comes_back_whole_and_once(self):
         whole = "one\n\ntwo\nno end"
@@ -237,7 +237,8 @@ class TestRun(unittest.TestCase):
                 r = self.run_it("--", "true", REFUSE=refuse)
                 self.assertEqual((r.returncode, r.stdout), (98, ""))
                 self.assertIn(says, r.stderr)
-                self.assertEqual("is stopped and gone" in r.stderr, refuse != "get")  # a create refused may have made it
+                self.assertEqual("is stopped and gone" in r.stderr, refuse == "exec")
+                self.assertEqual("if it comes up after all" in r.stderr, refuse == "create")  # the answer can be lost, not the Job
 
     def test_a_size_out_of_bounds_makes_no_job(self):
         for bad in (["--cores", "11"], ["--cores", "0"], ["--minutes", "721"], ["--memory", "6"], ["--memory", "600Gi"]):

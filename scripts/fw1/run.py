@@ -59,7 +59,7 @@ while not os.path.exists('/work/.sent'):
         sys.exit('the files never came')
     time.sleep(0.5)
 os.chdir('/work/repo')
-began, size = time.monotonic(), 0
+began, size, name = time.monotonic(), 0, os.environ.pop('RUN_NAME')
 run = subprocess.Popen(['timeout', '-k', '30', os.environ['RUN_SECONDS'], *sys.argv[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 while part := os.read(run.stdout.fileno(), 65536):
     sys.stdout.buffer.write(part)
@@ -67,7 +67,7 @@ while part := os.read(run.stdout.fileno(), 65536):
     size += len(part)
 code = run.wait()
 code = code if code >= 0 else 128 - code
-print(f"\\n{{os.environ['RUN_NAME']}} ended {{code}} {{int(time.monotonic() - began)}} {{size}}", flush=True)
+print(f"\\n{{name}} ended {{code}} {{int(time.monotonic() - began)}} {{size}}", flush=True)
 os._exit(code)
 """
 
@@ -249,7 +249,7 @@ def follow(pod: str, name: str) -> tuple[int, int]:
     raise Stopped(f"the log broke off too often, so what is above is not all of it. {name} may still run; {LOOK % {'name': name}}")
 
 
-def stop(name: str) -> str:
+def stop(name: str, made: bool) -> str:
     """Delete the Job, and say what is known of it. Not to be broken off by a second Ctrl-C."""
     for s in STOPS:
         signal.signal(s, signal.SIG_IGN)
@@ -263,7 +263,7 @@ def stop(name: str) -> str:
             time.sleep(1)
     except (Stopped, OSError, ValueError, subprocess.SubprocessError) as e:
         return f"{name} could NOT be stopped and may still run ({e}); {LOOK % {'name': name}}"
-    return f"{name} is stopped and gone"
+    return f"{name} is stopped and gone" if made else f"{name} was not seen; if it comes up after all, {LOOK % {'name': name}}"
 
 
 def main(argv: list[str]) -> int:
@@ -281,7 +281,7 @@ def main(argv: list[str]) -> int:
     repo = Path(os.fsdecode(top.stdout.removesuffix(b"\n")))
     sid = os.environ.get("BRAIN_SESSION_ID", "")
     name = f"run-{sid if sid.isdigit() else 'x'}-{secrets.token_hex(4)}"
-    asked_for = following = False
+    asked_for = made = following = False
     for s in STOPS:
         signal.signal(s, signal.default_int_handler)
     try:
@@ -292,23 +292,23 @@ def main(argv: list[str]) -> int:
             print(f"fw1: {name}, {sent}, {a.cores} cores, at most {a.minutes} min: {shlex.join(a.command)}", file=sys.stderr)
             asked_for = True  # from here a Job may be there, whatever the answer
             asked("create", "-f", "-", input=json.dumps(job(name, image, a.command, a.cores, a.minutes, a.memory)))
+            made = True
             pod = pod_of(name)
             send(pod, archive)
         following = True
         code, seconds = follow(pod, name)
-        at_its_time = code in (124, 137) and seconds >= a.minutes * 60
-        print(f"fw1: {name} " + (f"was stopped after {a.minutes} min" if at_its_time else f"ended with {code}") + f", {seconds} s", file=sys.stderr)
+        print(f"fw1: {name} ended with {code}, {seconds} s" + (f": its {a.minutes} min were over" if seconds >= a.minutes * 60 else ""), file=sys.stderr)
         return code
     except (Stopped, OSError, subprocess.SubprocessError) as e:
         print(f"fw1: no whole result: {e}", file=sys.stderr)
         # A run that was being followed stays: its log can still be read. One that nobody reads, or that never began, goes.
         if asked_for and (not following or isinstance(e, BrokenPipeError)):
-            print(f"fw1: {stop(name)}", file=sys.stderr)
+            print(f"fw1: {stop(name, made)}", file=sys.stderr)
         elif following and not isinstance(e, Stopped):
             print(f"fw1: {name} may still run; {LOOK % {'name': name}}", file=sys.stderr)
         return 98
     except KeyboardInterrupt:
-        print(f"fw1: {stop(name) if asked_for else 'nothing was started'}", file=sys.stderr)
+        print(f"fw1: {stop(name, made) if asked_for else 'nothing was started'}", file=sys.stderr)
         return 130
 
 
