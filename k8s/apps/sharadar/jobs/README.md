@@ -159,12 +159,7 @@ cd ansible && BAO_ADDR=https://openbao.chalupatech.com bash -euo pipefail -c 't=
 It takes the admin token from Ansible Vault for that one call: no `bao login` may write under `secret/sharadar/`, so that no session can read it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
 The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish, commit and push after each counted trial.
-The claim `sharadar-rig-figures` is for the monthly figures that a practice run keeps for the next one (data-estate phase 3zq): a folder on fw1's own disk, `/var/lib/rancher/k3s/storage/<volume>_sharadar_sharadar-rig-figures`.
-It is empty until py-ranking-rig's gate table lets such figures be kept and its practice runner mounts it, and the template `rig-task` does not mount it.
-**No backup of fw1 may take that folder in**: the figures are licensed, and the vendor allows only encrypted backups. Today the machine has no backup at all; one that is added leaves the folder out.
-Losing the folder costs one run's time: a run that finds no figures makes them.
-`ops.py delete all` deletes it with the rest, says so when fw1 is down and the folder still there, and refuses to start when fw1 has left the cluster, since the folder would then be left behind unsaid.
-`ops.py delete all` deletes `sharadar-rig` too, the ledger with it: first let every rig Job here end and start no other, then publish, commit and push, or a line written after the publish is lost.
+`ops.py delete all` deletes this volume too: first let every rig Job here end and start no other, then publish, commit and push, or a line written after the publish is lost.
 `rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
 Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
 

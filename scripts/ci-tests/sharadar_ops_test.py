@@ -26,7 +26,7 @@ class Cluster:
         self.s: dict = {}
         self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
         self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
-        self.calls, self.fail_at, self.after, self.late, self.node_down = 0, None, False, [], False
+        self.calls, self.fail_at, self.after, self.late = 0, None, False, []
 
     def add(self, kind, name, ns="", **body):
         self.s[kind, ns, name] = {"metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
@@ -38,14 +38,6 @@ class Cluster:
             "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
         self.add("replicas.longhorn.io", name + "-r", LH, spec={"volumeName": name, "nodeID": "n1"})
         self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
-
-    def folder(self, name, ns, claim, **pv):
-        self.add("nodes", "fw1")
-        self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
-        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Delete", "storageClassName": "local-path", "local": {"path": "/x/" + name},
-                                   "nodeAffinity": {"required": {"nodeSelectorTerms": [{"matchExpressions": [
-                                       {"key": "kubernetes.io/hostname", "operator": "In", "values": ["fw1"]}]}]}},
-                                   "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
 
     def kc(self, *args, stdin=None):
         self.calls += 1
@@ -100,12 +92,7 @@ class Cluster:
         return ""
 
     def drop(self, key):
-        gone = self.s.pop(key, None)
-        if gone and key[0] == "pvc" and not self.node_down:
-            pv = self.s.get(("pv", "", gone["spec"].get("volumeName")))
-            if pv and pv["spec"].get("storageClassName") == "local-path":
-                self.s.pop(("pv", "", gone["spec"]["volumeName"]))
-        if gone and key[0] == "pvc" and self.late:
+        if self.s.pop(key, None) and key[0] == "pvc" and self.late:
             late = self.late.pop()
             self.volume(*late)                      # provisioned just as its claim went: the volume stays
             self.s.pop(("pvc", late[1], late[2]))
@@ -207,91 +194,6 @@ class Ops(unittest.TestCase):
             self.assertEqual(c.names("pv", ops.LHV), [("pv", "", "other"), (ops.LHV, LH, "other")])
             self.assertEqual(c.names("pvc"), [("pvc", OLD, "keep")])
 
-    def test_a_folder_on_a_nodes_disk(self):
-        """The kept figures: no Longhorn volume. The claim's deletion empties the folder, then the PV goes."""
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures")
-        c.folder("someone", "openbao", "data-openbao-0")
-        self.assertEqual(self.go(c, "delete", "scratch"), 0, self.out.getvalue())
-        self.assertIn(("pv", "", "kept"), c.names("pv"))
-        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
-        self.assertEqual([k for k in c.names("pv", "pvc") if k[2] in ("kept", "sharadar-rig-figures")], [])
-        self.assertIn(("pv", "", "someone"), c.names("pv"))
-        self.assertIn("Look on fw1", self.out.getvalue())
-
-    def test_a_folder_after_every_interruption(self):
-        def make():
-            c = after_the_move()
-            c.folder("kept", NS, "sharadar-rig-figures")
-            return c
-        self.assertNotIn(("pv", "", "kept"), self.every_interruption(make, "delete", "all").s)
-
-    def test_a_folder_whose_node_is_down_is_not_called_gone(self):
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures")
-        c.node_down = True
-        self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("kept IS STILL THERE", self.out.getvalue())
-        self.assertEqual([k for k in c.names("pv", "pvc", ops.LHV) if k[1] == NS or k[2] == PV], [])     # nothing else waited for it
-        self.assertIn(("pv", "", "kept"), c.names("pv"))
-        c.node_down = False
-        c.s.pop(("pv", "", "kept"))         # the node is back, and its provisioner did what it owed
-        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
-
-    def test_a_folder_left_is_said_where_the_backup_store_is_down_too(self):
-        """Both are on fw1: the store's check then stops the run."""
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures")
-        c.node_down = True
-        c.s["backuptargets.longhorn.io", LH, "default"]["status"]["available"] = False
-        self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("timed out waiting for Longhorn to read its backup store", self.out.getvalue())
-        self.assertIn("kept IS STILL THERE", self.out.getvalue())
-
-    def test_a_folder_whose_node_has_left_the_cluster_is_refused(self):
-        """The provisioner would take the PV away and never look at the folder."""
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures")
-        del c.s["nodes", "", "fw1"]
-        self.refuses("delete /x/kept on that machine by hand", c, "delete", "all")
-
-    def when(self, c, seen, happens):
-        """`happens` once, just before the call that starts with `seen` is answered."""
-        answer, todo = c.run, [happens]
-
-        def run(a, stdin):
-            if a[:len(seen)] == seen and todo:
-                todo.pop()()
-            return answer(a, stdin)
-        c.run = run
-
-    def test_a_folder_whose_node_leaves_meanwhile_is_not_called_gone(self):
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures")
-        self.when(c, ["delete", "pvc"], lambda: c.s.pop(("nodes", "", "fw1")))
-        self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("/x/kept may still be on that machine", self.out.getvalue())
-
-    def test_a_folder_made_while_its_claim_went_is_not_called_gone(self):
-        def late():
-            c.folder("late", NS, "sharadar-rig-figures")
-            del c.s["pvc", NS, "sharadar-rig-figures"]
-        c = after_the_move()
-        self.when(c, ["get", "backupvolumes.longhorn.io"], late)
-        self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("came back", self.out.getvalue())
-        self.assertIn(("configmaps", NS, "sharadar-deletion-all"), c.s)
-
-    def test_a_folder_the_provisioner_calls_a_host_path(self):
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures", local=None, hostPath={"path": "/x/kept"})
-        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
-
-    def test_a_folder_that_would_be_left_behind_is_refused(self):
-        c = after_the_move()
-        c.folder("kept", NS, "sharadar-rig-figures", persistentVolumeReclaimPolicy="Retain")
-        self.refuses("leave its folder", c, "delete", "all")
-
     def test_delete_all_refusals(self):
         for kind, app in (("applicationsets", "sharadar"), ("applications", "sharadar-db"), ("applications", OLD + "-sharadar")):
             c = after_the_move()
@@ -357,19 +259,6 @@ class Ops(unittest.TestCase):
         c.add("orphans.longhorn.io", "o", LH, spec={"parameters": {"DataName": PV + "-ab12"}})
         self.assertEqual(self.go(c, "delete", "all"), 1)
         self.assertIn("AN ORPHANED REPLICA EXISTS", self.out.getvalue())
-
-    def test_what_was_found_is_said_though_the_next_read_fails(self):
-        c = after_the_move()
-        c.add("backupvolumes.longhorn.io", "b", LH, spec={"volumeName": PV})
-        answer = c.run
-
-        def run(a, stdin):
-            if a[:2] == ["get", "orphans.longhorn.io"]:
-                raise subprocess.CalledProcessError(1, "kubectl")
-            return answer(a, stdin)
-        c.run = run
-        self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("A LONGHORN BACKUP EXISTS, BackupVolume b", self.out.getvalue())
 
     def test_a_backup_is_reported_until_it_is_gone(self):
         c = after_the_move()

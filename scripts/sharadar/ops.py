@@ -16,7 +16,6 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,8 +26,6 @@ SCRATCH = "sharadar-scratch"
 LH = "longhorn-system"
 CNPG, LHV = "clusters.postgresql.cnpg.io", "volumes.longhorn.io"
 EXTERNAL = "externalsecrets.external-secrets.io"
-LOCAL = "local-path"        # K3s's own storage class: a folder under LOCAL_DIR on the node of the first pod that used the claim
-LOCAL_DIR = "/var/lib/rancher/k3s/storage"
 KUBECTL = ("sudo", "-u", "k8sadmin", "kubectl", "--kubeconfig=/Users/k8sadmin/.kube/config")
 # CloudNativePG's claims: <cluster>-<n>, with -wal for a separate WAL volume.
 SCRATCH_CLAIM = re.compile(rf"{SCRATCH}-\d+(-wal)?")
@@ -208,48 +205,12 @@ def find_pvs(mode: str) -> tuple[list[dict], set[str]]:
     for pv in items("pv"):
         csi = pv["spec"].get("csi") or {}
         longhorn = csi.get("driver") == "driver.longhorn.io"
-        if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") != LOCAL:
+        if in_scope(mode, *claim_of(pv)):
             need(longhorn, f"{name(pv)} is not a Longhorn volume: delete it by hand first")
             ours.append(pv)
         elif longhorn:
             others.add(csi["volumeHandle"])
     return ours, others
-
-
-def on_a_nodes_disk(mode: str) -> list[dict]:
-    """The PVs in scope that are a folder on one node's own disk (the kept figures, on fw1). Their provisioner empties the
-    folder when the claim goes, and takes the PV away only after that: a PV still there is a folder still there."""
-    return [pv for pv in items("pv") if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") == LOCAL]
-
-
-def folders_can_go(mode: str) -> dict[str, str]:
-    """{folder: its node}. Refuses where the provisioner would take the PV away and leave the folder: told to keep it, or its node
-    no longer in the cluster."""
-    where = {}
-    for pv in on_a_nodes_disk(mode):
-        spec = pv["spec"]
-        need(spec["persistentVolumeReclaimPolicy"] == "Delete", f"{name(pv)} would leave its folder behind: set its reclaim policy to Delete first")
-        path = (spec.get("local") or spec["hostPath"])["path"]
-        for term in ((spec.get("nodeAffinity") or {}).get("required") or {}).get("nodeSelectorTerms", []):
-            for node in (v for e in term["matchExpressions"] for v in e["values"]):
-                need(get("nodes", node), f"{node} has left the cluster, and {name(pv)} would leave its folder behind: delete {path} "
-                     "on that machine by hand, then the claim and this PV")
-                where[path] = node
-    return where
-
-
-def folders_left(mode: str, where: dict[str, str]) -> Iterator[str]:
-    """Those not gone five minutes after all else is: a node that is down holds up nothing but its own folder.
-    `where`: folders_can_go's, from before the deletion; a node that has left since had its folder forgotten, not emptied."""
-    try:
-        wait_for("the folders on a node's own disk to go", lambda: not on_a_nodes_disk(mode))
-    except Refused:
-        for pv in on_a_nodes_disk(mode):
-            yield (f"{name(pv)} IS STILL THERE, and so may be its folder on the node's disk: when that node is up and "
-                   "kube-system's local-path-provisioner works, run this again")
-    for path, node in where.items():
-        if get("nodes", node) is None:
-            yield f"{node} HAS LEFT THE CLUSTER since this began: {path} may still be on that machine, delete it by hand"
 
 
 def remembers(mode: str, status: str | dict | None) -> bool:
@@ -281,20 +242,22 @@ def remember(mode: str) -> dict[str, dict]:
     return known
 
 
-def delete_volumes(mode: str, known: dict[str, dict]) -> Iterator[str]:
+def delete_volumes(mode: str, known: dict[str, dict]) -> list[str]:
     """Delete the Longhorn volumes on the list, each only while it is the one that was listed."""
+    bad = []
     for handle, seen in known.items():
         vol = get(LHV, handle, LH)
         if vol is None:
             continue
         if vol["metadata"]["uid"] != seen["uid"] or handle in find_pvs(mode)[1]:
-            yield f"NOT TOUCHED: {handle} is another volume now, or someone else's; look at it by hand"
+            bad.append(f"NOT TOUCHED: {handle} is another volume now, or someone else's; look at it by hand")
             continue
         delete_seen(f"/apis/longhorn.io/v1beta2/namespaces/{LH}/volumes/{handle}", vol)
         wait_for(f"{handle} to go", lambda h=handle: get(LHV, h, LH) is None)
+    return bad
 
 
-def other_copies(mode: str, known: dict[str, dict]) -> Iterator[str]:
+def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
     """Backups and orphaned replicas, after Longhorn has read its backup store again (every 5 minutes):
     its list is a cache, and a copy it has not read yet would pass for none."""
     asked = datetime.now(UTC)
@@ -304,17 +267,19 @@ def other_copies(mode: str, known: dict[str, dict]) -> Iterator[str]:
         targets = [t["status"] for t in items("backuptargets.longhorn.io", LH)]
         return bool(targets) and all(t.get("available") and datetime.fromisoformat(t["lastSyncedAt"]) > asked for t in targets)
     wait_for("Longhorn to read its backup store", read_again, 600)
+    bad = []
     for b in items("backupvolumes.longhorn.io", LH):
         if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(mode, (b["status"].get("labels") or {}).get("KubernetesStatus")):
-            yield f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again"
+            bad.append(f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again")
         elif not (b["status"].get("labels") or {}).get("KubernetesStatus"):
-            yield f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again"
+            bad.append(f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again")
     ready = {name(n) for n in items("nodes.longhorn.io", LH) for c in n["status"]["conditions"] if (c["type"], c["status"]) == ("Ready", "True")}
     for node in sorted({n for v in known.values() for n in v.get("nodes", [])} - ready):
-        yield f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk"
+        bad.append(f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk")
     for o in items("orphans.longhorn.io", LH):
         if any(h in json.dumps(o) for h in known):
-            yield f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again"
+            bad.append(f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again")
+    return bad
 
 
 def claims(mode: str) -> list[tuple[str, str]]:
@@ -342,15 +307,6 @@ def stop_writers(mode: str) -> None:
         raise Refused(f"{OLD}/{pod} still uses the pull files: stop it first")
 
 
-def said(found: Iterator[str]) -> list[str]:
-    """What a check finds, each printed as it is found: what comes next may stop the run."""
-    lines = []
-    for line in found:
-        print(line)
-        lines.append(line)
-    return lines
-
-
 def delete_data(mode: str) -> int:
     start = time.monotonic()
     if mode == "all":
@@ -361,7 +317,6 @@ def delete_data(mode: str) -> int:
         print("The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
               "publish it (rig_job.py publish), commit and push first.")
         need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
-    where = folders_can_go(mode)        # refuses here, before anything is deleted
     remember(mode)
     stop_writers(mode)
     quiet = 0
@@ -379,19 +334,17 @@ def delete_data(mode: str) -> int:
                 wait_for(f"{name(pv)} to go", lambda n=name(pv): get("pv", n) is None)
         quiet = 0 if left or present else quiet + 1
     known = remember(mode)
-    bad = said(delete_volumes(mode, known))
+    bad = delete_volumes(mode, known)
     print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
-    bad += said(folders_left(mode, where))         # before the backup store, which is on fw1 too: with fw1 down that check only times out
-    bad += said(other_copies(mode, known))
+    bad += other_copies(mode, known)
+    need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
     if bad:
+        print("\n".join(bad))
         return 1
-    need(not find_pvs(mode)[0] and not on_a_nodes_disk(mode) and not claims(mode) and remember(mode) == known,
-         "a volume or claim came back; run this again")
     delete("configmaps", ledger(mode), NS)
     for handle, vol in known.items():
         print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
     if mode == "all":
-        print(f"Look on fw1: sudo ls {LOCAL_DIR} | grep _{NS}_   (nothing is right: the kept figures were there)")
         print("Still to do by hand: the encrypted backup on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`;\n"
               "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
               "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")

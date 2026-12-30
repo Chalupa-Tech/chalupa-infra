@@ -190,13 +190,6 @@ rig:
     size: 5Gi
     storageClassName: longhorn-single
     mountPath: /rig
-  # The kept monthly figures, on the disk of the node where practice Jobs calculate. K3s's own class:
-  # `size` is asked for and not held to, so the rig itself limits how many sets it keeps (0.23 GB each).
-  # Nothing here is needed again: a run that finds no figures makes them.
-  figures:
-    size: 5Gi
-    storageClassName: local-path
-    node: fw1
   deadline: 21600
   tmpSizeLimit: 2Gi
   # As in ranking-rig, measured there on 5,371 names. A run on Sharadar's securities has

@@ -27,27 +27,6 @@ spec:
     requests:
       storage: {{ $r.storage.size }}
 ---
-# The monthly figures a practice run keeps for the next one (data-estate phase 3zq): licensed, so in
-# this namespace alone and deleted with it (ops.py). A folder on {{ $r.figures.node }}'s own disk, which nothing backs up:
-# a backup of that machine would hold them unencrypted, so none may take it in.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: sharadar-rig-figures
-  labels:
-    app.kubernetes.io/name: sharadar
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-    # The scheduler's own note, written here: the folder is made at once and on this node. Without it the
-    # claim stays Pending (PVCPending) until a first Job, and lies for good on whichever node that Job ran.
-    volume.kubernetes.io/selected-node: {{ $r.figures.node }}
-spec:
-  accessModes: ["ReadWriteOnce"]
-  storageClassName: {{ $r.figures.storageClassName }}
-  resources:
-    requests:
-      storage: {{ $r.figures.size }}
----
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
