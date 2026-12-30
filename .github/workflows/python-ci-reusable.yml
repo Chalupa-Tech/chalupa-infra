@@ -88,10 +88,12 @@ name: Reusable Python CI
 # and CI_TEST_MAP, CI_TEST_SELECT and CI_TEST_RAN as above. Tests fails when a
 # part failed, was cancelled or left no report. A command that knows none of
 # this leaves no report, so it cannot pass by accident. When a part of a run
-# that selected its tests failed, re-run all the jobs: a re-run runs everything,
-# so a part run again alone does not fit the others, and Tests says so. Tests
-# runs the whole command itself when no part ran at all: one part asked for, or
-# a re-run of the failed jobs after Change Scope had skipped the parts.
+# that selected its tests failed, re-run all the jobs, not the failed ones: a
+# part run again runs its share of everything, which does not fit the others,
+# and Tests says so. Tests runs the whole command itself when no part ran at
+# all: one part asked for, or a re-run of the failed jobs after Change Scope had
+# skipped the parts. A run that is cancelled while its parts run ends with Tests
+# skipped, as Full Test Suite always was: a merge must ask for success there.
 
 on:
   workflow_call:
@@ -418,6 +420,7 @@ jobs:
           restore-keys: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-
 
       - name: Tests
+        id: tests
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
           CI_WF_PART: ${{ matrix.part }}/${{ inputs.test_parts }}

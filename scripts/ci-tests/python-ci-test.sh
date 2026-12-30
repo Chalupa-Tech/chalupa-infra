@@ -205,13 +205,17 @@ check "  another branch that names one selects" has "select=1"
 TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
 check "a map another run left on the runner is not read" has "no-map"
 
+# step_outputs: the names of what the Tests step put out.
+step_outputs() {
+  python3 -I -c 'import json, sys; steps = json.load(open(sys.argv[1])); print(*sorted(steps["tests"]["outputs"]))' "$CASE_DIR/outputs"
+}
 # The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
 TOLD='echo "part=${CI_TEST_PART:-no} report=${CI_TEST_REPORT##*/} join=${CI_TEST_JOIN##*/} select=${CI_TEST_SELECT:-unset}"'
 REPORT='echo r > "$CI_TEST_REPORT"; ls "$(dirname "$CI_TEST_REPORT")"'
 JOB=test-part PARTS=3 PART=2 TEST_MAP=true tests_case part "$TOLD; $REPORT" ''
 check "a part is told which it is, where its report goes, and whether to select" has "part=2/3 report=part-2.json join= select=1"
 check "  and passes" rc_is 0
-check "  and records no tree: it is not the whole suite" lacks "::notice title=ci-tested-tree"
+check "  and says nothing of what ran: it is not the whole suite" test "$(step_outputs)" = tree
 JOB=test-part PARTS=3 PART=2 TEST_MAP=true ACTION=labeled LABELS="$FULL_LABEL" tests_case part-label "$TOLD" ''
 check "the label full-tests reaches a part" has "part=2/3 report=part-2.json join= select=0"
 JOB=test-part PARTS=2 PART=1 tests_case part-no-map "$TOLD" ''
@@ -226,7 +230,9 @@ check "Tests joins the parts that passed" has "part=no report= join=test-parts"
 check "  and records the tree when the join says full" has "ci-tested-tree::tests tree="
 check "  and the repository's checks run" has "checks-ran"
 PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join-selected "echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
-check "a selected run in parts is not recorded" lacks "::notice title=ci-tested-tree"
+check "a selected run in parts passes" rc_is 0
+check "  says what ran" test "$(step_outputs)" = "ran tree"
+check "  and is not recorded" lacks "::notice title=ci-tested-tree"
 PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join-refused 'false' ''
 check "Tests fails when the join refuses the parts" rc_is 1
 check "  and records nothing" lacks "::notice title=ci-tested-tree"
