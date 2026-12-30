@@ -43,7 +43,7 @@ run_job() {
   local job="$1" inputs="$2"; shift 2
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
- "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
+ "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"action": "${ACTION:-synchronize}", "pull_request": {"labels": ${LABELS:-[]}}}},
  "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
@@ -178,10 +178,17 @@ TEST_MAP=true tests_case map-full-fails "echo full > \"\$CI_TEST_RAN\"; false" '
 check "a failing command fails the job" rc_is 1
 check "  and is not recorded" lacks "::notice title=ci-tested-tree"
 
-TEST_MAP=true LABELS='[{"name": "other"}]' tests_case map-other-label "$SAY" ''
+TEST_MAP=true ACTION=labeled LABELS='[{"name": "other"}]' tests_case map-other-label "$SAY" ''
 check "another label still selects" has "select=1"
-TEST_MAP=true LABELS='[{"name": "other"}, {"name": "full-tests"}]' tests_case map-label "$SAY" ''
-check "the label full-tests runs everything" has "select=0"
+FULL_LABEL='[{"name": "other"}, {"name": "full-tests"}]'
+for action in labeled opened edited reopened unlabeled; do
+  TEST_MAP=true ACTION=$action LABELS="$FULL_LABEL" tests_case "map-label-$action" "$SAY" ''
+  check "the label full-tests runs everything ($action)" has "select=0"
+done
+TEST_MAP=true ACTION=synchronize LABELS="$FULL_LABEL" tests_case map-label-push "$SAY" ''
+check "  but not on a later push, which it was not put on" has "select=1"
+TEST_MAP=true ACTION=synchronize ATTEMPT=2 LABELS="$FULL_LABEL" tests_case map-label-push-rerun "$SAY" ''
+check "  whose re-run runs everything" has "select=0"
 TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
 check "a re-run runs everything" has "select=0"
 TEST_MAP=true EVENT=push tests_case map-push "$SAY" ''
@@ -210,6 +217,7 @@ check "Full Test Suite passes when everything ran" rc_is 0
 full_case full-suite-selected success 'selected 3 of 9 tests'
 check "Full Test Suite fails on a selected run" rc_is 1
 check "  and names the label" has "add the label full-tests"
+check "  and says what to do when it is on already" has "take it off and add it again"
 full_case full-suite-unknown success unknown
 check "Full Test Suite fails when the command did not say" rc_is 1
 check "  and does not claim a selection" has "did not say what it ran"
