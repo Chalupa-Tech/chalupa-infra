@@ -140,9 +140,9 @@ var outcomes = []struct{ column, title string }{
 	{"doubled", "doubled"}, {"lost_half", "lost half"}, {"middle", "middle"}, {"average", "average"},
 }
 
-// newestHistory is the result the page shows: the rig adds a new count beside
-// the old one.
-const newestHistory = "(SELECT source FROM volatility_fifth_outcomes ORDER BY recorded_at DESC, source DESC LIMIT 1)"
+// newestHistory is the result the page shows, the one made last: the rig adds
+// a new count beside the old one.
+const newestHistory = "(SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1)"
 
 // picks says of each name a model would hold why it is there, what fifth of
 // volatility it is in, and how that fifth turned out in the past. What counted

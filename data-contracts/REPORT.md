@@ -5406,7 +5406,7 @@ Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, o
 
 How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average.
 Beside each pick on the monthly page. History of a group, never an input: nothing reads it to choose, rank or weigh a stock.
-Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the newest. Empty until a rig that writes them has recorded a month.
+Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. Empty until a rig that writes them has recorded a month.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

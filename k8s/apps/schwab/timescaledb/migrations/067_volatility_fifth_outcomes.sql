@@ -2,13 +2,14 @@
 -- period, for the monthly page (068). Figures of a whole group over many months, none of one stock.
 --
 -- The rows are not here: `rig record` copies them from the rig's own saved result, whole and once, as forward_log_writer. A new
--- count is a new result beside the old one, under its own source, and the page shows the newest. Nothing is updated or deleted.
+-- count is a new result beside the old one, under its own source, and the page shows the one made last, whichever was copied last. Nothing is updated or deleted.
 -- Nothing reads them to choose, rank or weigh a stock.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS public.volatility_fifth_outcomes (
   source      text        NOT NULL CHECK (source ~ '\S'),
+  made_at     timestamptz NOT NULL,
   fifth       smallint    NOT NULL CHECK (fifth BETWEEN 1 AND 5),
   months      smallint    NOT NULL CHECK (months IN (12, 36)),
   first_month text        NOT NULL CHECK (first_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
@@ -19,7 +20,8 @@ CREATE TABLE IF NOT EXISTS public.volatility_fifth_outcomes (
   average     numeric     NOT NULL CHECK (average >= -1 AND average < 'Infinity'::numeric),
   recorded_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source, fifth, months),
-  CHECK (first_month <= last_month AND doubled + lost_half <= 1)
+  CHECK (first_month <= last_month AND doubled + lost_half <= 1),
+  CHECK (made_at <= recorded_at)   -- 'infinity' too: it would be the newest for ever
 );
 
 CREATE OR REPLACE FUNCTION public.volatility_fifth_outcomes_guard() RETURNS trigger
@@ -36,8 +38,8 @@ $$;
 CREATE OR REPLACE FUNCTION public.volatility_fifth_outcomes_whole() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  IF (SELECT count(*) FROM public.volatility_fifth_outcomes o WHERE o.source = NEW.source) <> 10 THEN
-    RAISE EXCEPTION 'a result has five fifths at 12 and at 36 months' USING ERRCODE = 'check_violation';
+  IF (SELECT count(*) <> 10 OR min(o.made_at) <> max(o.made_at) FROM public.volatility_fifth_outcomes o WHERE o.source = NEW.source) THEN
+    RAISE EXCEPTION 'a result has five fifths at 12 and at 36 months, all made at one time' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;
 END;
@@ -80,6 +82,7 @@ GRANT SELECT, INSERT ON public.volatility_fifth_outcomes TO forward_log_writer;
 
 COMMENT ON TABLE public.volatility_fifth_outcomes IS
 'Used for: how the stocks of each fifth of volatility turned out, beside a pick on the private monthly page. Figures of a whole group over many months, none of one stock; history, not a forecast.';
+COMMENT ON COLUMN public.volatility_fifth_outcomes.made_at IS 'when the rig''s run that made the result started; the page shows the result made last';
 COMMENT ON COLUMN public.volatility_fifth_outcomes.fifth IS '1 the calmest fifth of the month''s list, 5 the most volatile, as forward_log_reason_names.fifth';
 COMMENT ON COLUMN public.volatility_fifth_outcomes.months IS 'how long each stock was held: 12 or 36 months';
 COMMENT ON COLUMN public.volatility_fifth_outcomes.first_month IS 'the first month the stocks were placed in fifths, YYYY-MM';
@@ -89,4 +92,4 @@ COMMENT ON COLUMN public.volatility_fifth_outcomes.lost_half IS 'the share that 
 COMMENT ON COLUMN public.volatility_fifth_outcomes.middle IS 'the average return of the middle twentieth, 0.1 for 10%: a typical stock, where the average is pulled up by a few large gains';
 COMMENT ON COLUMN public.volatility_fifth_outcomes.average IS 'the average return, 0.1 for 10%';
 COMMENT ON COLUMN public.volatility_fifth_outcomes.source IS 'the rig''s saved result the row was copied from: its file in py-ranking-rig''s practice folder';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.recorded_at IS 'when the result was copied here; the page shows the newest';
+COMMENT ON COLUMN public.volatility_fifth_outcomes.recorded_at IS 'when the result was copied here';
