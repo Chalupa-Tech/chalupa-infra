@@ -311,13 +311,16 @@ refused sharadar_checks "DELETE FROM sharadar_findings.check_findings"
 echo "== the kept figures: one login adds and deletes sets, changes none, and reads nothing else"
 [ "$(as sharadar_figures "INSERT INTO sharadar_figures.sets (kind, content_sha256) VALUES ('figures', repeat('a', 64)), ('figures', repeat('b', 64)) RETURNING set_no" | xargs)" = "1 2" ] || fail "sharadar_figures cannot add a set"
 as sharadar_figures "INSERT INTO sharadar_figures.lookups (kind, lookup_sha256, set_no, body) VALUES ('figures', repeat('c', 64), 1, '{}'), ('figures', repeat('d', 64), 2, '{}')"
-[ "$(as sharadar_figures "DELETE FROM sharadar_figures.sets WHERE set_no = 2; SELECT count(*) FROM sharadar_figures.lookups")" = 1 ] || fail "a deleted set is still looked up"
 for t in raw_month_levels raw_month_dollar_volume raw_delistings month_returns month_features; do
   as sharadar_figures "INSERT INTO sharadar_figures.$t (set_no, row_no) VALUES (1, 0), (2, 0)"
-  [ "$(as sharadar_figures "DELETE FROM sharadar_figures.$t WHERE set_no = 2; SELECT count(*) FROM sharadar_figures.$t")" = 1 ] || fail "sharadar_figures cannot delete a set's rows of $t"
   refused sharadar_figures "UPDATE sharadar_figures.$t SET row_no = 1"
   refused sharadar_figures "TRUNCATE sharadar_figures.$t"
   for r in sharadar_loader sharadar_checks sharadar_derived sharadar_rig st_outsider; do refused "$r" "SELECT * FROM sharadar_figures.$t"; done
+done
+as sharadar_figures "DELETE FROM sharadar_figures.sets WHERE set_no = 2"
+# Every table there is but `sets`, so one that a later migration adds and the trigger forgets is found too.
+for t in $(sql "SELECT relname FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r' AND relname <> 'sets'"); do
+  [ "$(as sharadar_figures "SELECT string_agg(DISTINCT set_no::text, ',') FROM sharadar_figures.$t")" = 1 ] || fail "$t does not hold set 1 alone once set 2 is deleted"
 done
 [ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r' AND relpersistence <> 'u'")" = 0 ] || fail "one table of the kept figures is logged: a crash would empty the others alone"
 for s in "UPDATE sharadar_figures.sets SET kind = 'endings'" "UPDATE sharadar_figures.lookups SET body = '{}'" "CREATE TABLE sharadar_figures.copy (x int)" "CREATE TEMPORARY TABLE c (x int)" \

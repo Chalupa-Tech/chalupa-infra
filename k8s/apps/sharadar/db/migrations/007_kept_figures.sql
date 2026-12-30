@@ -27,9 +27,9 @@ SET LOCAL ROLE sharadar_figures_owner;
 -- A set is written once and deleted whole, never changed.
 ALTER DEFAULT PRIVILEGES IN SCHEMA sharadar_figures REVOKE UPDATE ON TABLES FROM sharadar_figures;
 
--- One row per kept set, in the same transaction as its rows in the tables below. They have no foreign key to it:
--- checking one for each of three million rows would cost more than writing them, and only whole sets are ever
--- written or deleted.
+-- One row per kept set, in the same transaction as its rows in the tables below. They have no foreign key to it,
+-- since checking one for each of three million rows would cost more than writing them: the trigger at the end
+-- deletes them with their set.
 CREATE UNLOGGED TABLE IF NOT EXISTS sharadar_figures.sets (
   set_no         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   kind           text NOT NULL CHECK (kind IN ('figures', 'endings')),
@@ -76,4 +76,18 @@ CREATE UNLOGGED TABLE IF NOT EXISTS sharadar_figures.month_features (
   accruals double precision, operating_profitability double precision, known_at timestamptz,
   PRIMARY KEY (set_no, row_no)
 );
+
+-- Runs with the rights of whoever deletes the set.
+CREATE OR REPLACE FUNCTION sharadar_figures.delete_rows_of_set() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  DELETE FROM sharadar_figures.raw_month_levels WHERE set_no = OLD.set_no;
+  DELETE FROM sharadar_figures.raw_month_dollar_volume WHERE set_no = OLD.set_no;
+  DELETE FROM sharadar_figures.raw_delistings WHERE set_no = OLD.set_no;
+  DELETE FROM sharadar_figures.month_returns WHERE set_no = OLD.set_no;
+  DELETE FROM sharadar_figures.month_features WHERE set_no = OLD.set_no;
+  RETURN NULL;
+END $fn$;
+CREATE OR REPLACE TRIGGER rows_go_with_their_set AFTER DELETE ON sharadar_figures.sets
+  FOR EACH ROW EXECUTE FUNCTION sharadar_figures.delete_rows_of_set();
 RESET ROLE;

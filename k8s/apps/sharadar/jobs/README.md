@@ -143,7 +143,7 @@ RIG_NAMESPACE=sharadar python3 rig_job.py publish
 
 `check-login` passes when it prints `"login": "sharadar_rig"`, `"read": 2`, `"ways": 0` and `"allowed": 0`.
 It connects to this namespace's database as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
-A practice run (py-ranking-rig `scripts/practice/run.py`) has a second login of this database, `sharadar_figures` (Sharadar migration 007), under `FIGURES_PG*`: it keeps the run's monthly figures in the schema `sharadar_figures` for the next run, and can read and write nothing else.
+A practice run (py-ranking-rig `scripts/practice/run.py`) has a second login of this database, `sharadar_figures` (Sharadar migration 007), under `FIGURES_PG*`: it keeps the run's monthly figures in the schema `sharadar_figures` for the next run, and can read and write no other table of ours.
 The rig deletes the oldest sets, and `ops.py delete all` deletes them with the database.
 A Job here also has the market database's login `rig_reader`, under `FINRA_PG*` (Secret `sharadar-rig-market-db`, `rig.market` in `values.yaml`; data-estate phase 3o).
 The rig reads one table with it, FINRA's short interest (py-ranking-rig `rig/short_interest.py`), from the first release that has that file; an earlier image ignores the settings.
