@@ -85,6 +85,7 @@ name: Reusable Python CI
 #   CI_TEST_REPORT  in a part: the file it writes when its share passed
 #   CI_TEST_JOIN    in Tests: the directory of the reports. Run no test; pass
 #                   only when the parts together ran every test once
+#   CI_TEST_PARTS   in Tests: how many parts there have to be
 # and CI_TEST_MAP, CI_TEST_SELECT and CI_TEST_RAN as above. Tests fails when a
 # part failed, was cancelled or left no report. A command that knows none of
 # this leaves no report, so it cannot pass by accident. When a part of a run
@@ -282,6 +283,7 @@ jobs:
         run: echo "id=$(sha256sum <<< "$INPUTS" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Clear earlier parts' reports
+        if: inputs.test_parts != 1
         run: rm -rf "$RUNNER_TEMP/test-parts"
 
       - name: Fetch the parts' reports
@@ -297,6 +299,8 @@ jobs:
         if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1'
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
+          CI_WF_PART: ''
+          CI_WF_PARTS: ${{ inputs.test_parts }}
           CI_WF_PARTS_RESULT: ${{ needs.test-part.result }}
           CI_WF_TEST_MAP: ${{ inputs.test_map }}
           CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
@@ -312,13 +316,15 @@ jobs:
             echo "::error::test_command is empty: give the command that runs the tests."
             exit 1
           fi
-          # Which run this is: a part, the join of the parts, or, when no part ran, all of it.
-          if [ -n "${CI_WF_PART:-}" ]; then
+          # Which run this is: a part, the join of the parts, or, when no part ran, all of it. Only the
+          # workflow says so, never what the runner's own environment holds.
+          unset CI_TEST_PART CI_TEST_REPORT CI_TEST_JOIN CI_TEST_PARTS
+          if [ -n "$CI_WF_PART" ]; then
             rm -rf "$RUNNER_TEMP/test-report"
             mkdir "$RUNNER_TEMP/test-report"
-            export CI_TEST_PART="$CI_WF_PART" CI_TEST_REPORT="$RUNNER_TEMP/test-report/part-${CI_WF_PART%/*}.json"
+            export CI_TEST_PART="$CI_WF_PART/$CI_WF_PARTS" CI_TEST_REPORT="$RUNNER_TEMP/test-report/part-$CI_WF_PART.json"
           elif [ "$CI_WF_PARTS_RESULT" = success ]; then
-            export CI_TEST_JOIN="$RUNNER_TEMP/test-parts"
+            export CI_TEST_JOIN="$RUNNER_TEMP/test-parts" CI_TEST_PARTS="$CI_WF_PARTS"
           elif [ "$CI_WF_PARTS_RESULT" != skipped ]; then
             echo "::error::A Test Part job ended $CI_WF_PARTS_RESULT, so not every test passed."
             exit 1
@@ -423,7 +429,8 @@ jobs:
         id: tests
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
-          CI_WF_PART: ${{ matrix.part }}/${{ inputs.test_parts }}
+          CI_WF_PART: ${{ matrix.part }}
+          CI_WF_PARTS: ${{ inputs.test_parts }}
           CI_WF_TEST_MAP: ${{ inputs.test_map }}
           CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
           CI_WF_ATTEMPT: ${{ github.run_attempt }}
@@ -448,7 +455,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-part-${{ steps.call.outputs.id }}-${{ matrix.part }}
-          path: ${{ runner.temp }}/test-report/
+          path: ${{ runner.temp }}/test-report/part-${{ matrix.part }}.json
           if-no-files-found: error
           overwrite: true   # by a re-run of this job
           retention-days: 1

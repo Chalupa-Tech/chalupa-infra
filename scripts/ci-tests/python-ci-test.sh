@@ -210,23 +210,23 @@ step_outputs() {
   python3 -I -c 'import json, sys; steps = json.load(open(sys.argv[1])); print(*sorted(steps["tests"]["outputs"]))' "$CASE_DIR/outputs"
 }
 # The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
-TOLD='echo "part=${CI_TEST_PART:-no} report=${CI_TEST_REPORT##*/} join=${CI_TEST_JOIN##*/} select=${CI_TEST_SELECT:-unset}"'
+TOLD='echo "part=${CI_TEST_PART:-no} report=${CI_TEST_REPORT##*/} join=${CI_TEST_JOIN##*/}:${CI_TEST_PARTS:-} select=${CI_TEST_SELECT:-unset}"'
 REPORT='echo r > "$CI_TEST_REPORT"; ls "$(dirname "$CI_TEST_REPORT")"'
 JOB=test-part PARTS=3 PART=2 TEST_MAP=true tests_case part "$TOLD; $REPORT" ''
-check "a part is told which it is, where its report goes, and whether to select" has "part=2/3 report=part-2.json join= select=1"
+check "a part is told which it is, where its report goes, and whether to select" has "part=2/3 report=part-2.json join=: select=1"
 check "  and passes" rc_is 0
 check "  and says nothing of what ran: it is not the whole suite" test "$(step_outputs)" = tree
 JOB=test-part PARTS=3 PART=2 TEST_MAP=true ACTION=labeled LABELS="$FULL_LABEL" tests_case part-label "$TOLD" ''
-check "the label full-tests reaches a part" has "part=2/3 report=part-2.json join= select=0"
+check "the label full-tests reaches a part" has "part=2/3 report=part-2.json join=: select=0"
 JOB=test-part PARTS=2 PART=1 tests_case part-no-map "$TOLD" ''
-check "a part of a caller without test_map is told which it is" has "part=1/2 report=part-1.json join= select=unset"
+check "a part of a caller without test_map is told which it is" has "part=1/2 report=part-1.json join=: select=unset"
 JOB=test-part PARTS=3 tests_case part-fails 'false' ''
 check "a failing part fails its job" rc_is 1
 JOB=test-part PARTS=3 tests_case part-empty '' ''
 check "an empty test command fails a part" has "test_command is empty"
 
 PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join "$TOLD; echo full > \"\$CI_TEST_RAN\"" 'echo checks-ran'
-check "Tests joins the parts that passed" has "part=no report= join=test-parts"
+check "Tests joins the parts that passed" has "part=no report= join=test-parts:3"
 check "  and records the tree when the join says full" has "ci-tested-tree::tests tree="
 check "  and the repository's checks run" has "checks-ran"
 PARTS=3 PARTS_RESULT=success TEST_MAP=true tests_case join-selected "echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
@@ -245,8 +245,14 @@ for result in failure cancelled ''; do
     check "  and the repository's checks still run" has "checks-ran"
   done
 done
+for map in true false; do
+  CI_WF_PART=1 CI_WF_PARTS=2 CI_TEST_PART=1/2 CI_TEST_REPORT=/tmp/r CI_TEST_JOIN=/tmp/j CI_TEST_PARTS=2 TEST_MAP=$map \
+    tests_case "one-job-runner-env-$map" "$TOLD; if [ -n \"\${CI_TEST_RAN:-}\" ]; then echo full > \"\$CI_TEST_RAN\"; fi" ''
+  check "a caller without parts runs whole, whatever the runner's environment holds (test_map $map)" has "part=no report= join=: "
+  check "  and is recorded" has "ci-tested-tree::tests tree="
+done
 PARTS=3 PARTS_RESULT=skipped ATTEMPT=2 TEST_MAP=true tests_case join-skipped "$TOLD; echo full > \"\$CI_TEST_RAN\"" ''
-check "Tests runs the whole suite itself when no part ran" has "part=no report= join= select=0"
+check "Tests runs the whole suite itself when no part ran" has "part=no report= join=: select=0"
 check "  and records it" has "ci-tested-tree::tests tree="
 
 # call_name <case> <job> <python version>: what the job names its call's reports by.

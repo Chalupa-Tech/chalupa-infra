@@ -265,13 +265,15 @@ for wf, (keys, always) in WORKFLOWS.items():
             if step("tests", name) != step("test-part", name):
                 err(wf, f"a part's step {name!r} is not the one Tests has")
         whole, one = step("tests", "Tests"), step("test-part", "Tests")
-        if whole["run"] != one["run"] or {k: v for k, v in whole["env"].items() if k != "CI_WF_PARTS_RESULT"} \
+        if whole["run"] != one["run"] or {k: v for k, v in whole["env"].items() if k not in ("CI_WF_PART", "CI_WF_PARTS_RESULT")} \
                 != {k: v for k, v in one["env"].items() if k != "CI_WF_PART"}:
             err(wf, "a part's tests are not run as Tests runs them")
-        if one["env"].get("CI_WF_PART") != "${{ matrix.part }}/${{ inputs.test_parts }}" \
-                or whole["env"].get("CI_WF_PARTS_RESULT") != "${{ needs.test-part.result }}":
+        if one["env"].get("CI_WF_PART") != "${{ matrix.part }}" or whole["env"].get("CI_WF_PART") != "" \
+                or one["env"].get("CI_WF_PARTS") != "${{ inputs.test_parts }}" or whole["env"].get("CI_WF_PARTS_RESULT") != "${{ needs.test-part.result }}":
             err(wf, "a part does not know which it is, or Tests how the parts ended")
         sent, got = step("test-part", "Hand the report to Tests")["with"], step("tests", "Fetch the parts' reports")["with"]
+        if sent["path"] != "${{ runner.temp }}/test-report/part-${{ matrix.part }}.json":
+            err(wf, "a part hands over more, or other, than its own report")
         if sent.get("if-no-files-found") != "error" or sent["name"] != got["pattern"].rstrip("*") + "${{ matrix.part }}" \
                 or "${{ steps.call.outputs.id }}" not in sent["name"]:
             err(wf, "a part without a report passes, or its report is not the one Tests fetches for this call")
