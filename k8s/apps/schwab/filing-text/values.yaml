@@ -12,10 +12,14 @@ image:
 
 # About 206,000 reports of 120 KB each compressed, and their word counts (2.4 GB): sized from 312 real ones. Kept until
 # the hand check of 100 pairs has passed, so that a corrected parser need not ask the SEC again for a day.
-# In no backup group: the SEC serves all of it again.
+# One copy, on dpi3: the second its class makes was removed by hand on 2026-12-29, since dpi2 had no room to promise.
+# Backed up to the NAS each night until it is deleted (operator, 2026-12-29). The backups are not encrypted, which is
+# fine for files the SEC serves to anyone. The group is the one without the weekly trim, which fails on a volume that
+# is attached only while a Job runs (docs/runbooks/longhorn-backups.md).
 storage:
   size: 40Gi
   storageClassName: longhorn-single
+  backupGroup: backup-14d-detached
 
 database:
   host: "timescaledb.schwab-ddowell.svc.cluster.local"

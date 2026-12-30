@@ -9,10 +9,10 @@ would have), and so are steps named with --skip.
 
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
-'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
+'single-quoted' strings, whole numbers, true/false/null, ==, !=, &&, ||, !, parentheses and
 the status functions success(), failure(), always() and cancelled() (a job
-run here is never cancelled), and toJSON(<context path>), where a path may end in
-`.*.<name>` over a list. As on GitHub, a step whose `if:` names no status function
+run here is never cancelled), toJSON(<context path>), where a path may end in
+`.*.<name>` over a list, and startsWith(<context path>, '<text>'). As on GitHub, a step whose `if:` names no status function
 runs only while every step before it succeeded, and one that names one, such
 as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
 is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does; GitHub's coercion of null and numbers in a comparison (null == '' is true there) is not modelled. A `}}` inside a
@@ -66,8 +66,10 @@ STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
+  | (?P<num>\d+)(?![\w.])
   | (?P<op>==|!=|&&|\|\||!|\(|\))
   | (?i:tojson)\(\s*(?P<tojson>[A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)\s*\)
+  | (?i:startswith)\(\s*(?P<starts>[A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*,\s*'(?P<prefix>[^']*)'\s*\)
   | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
   | (?P<ref>[A-Za-z_][\w-]*(?:\.[\w-]+)*)
 )""", re.X)
@@ -169,6 +171,9 @@ class Ctx:
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
                 operand_done()
+            elif m["num"]:
+                out.append(str(int(m["num"])))
+                operand_done()
             elif m["op"] == "!":
                 out.append("NOT(")
                 pending.append(depth)
@@ -184,6 +189,10 @@ class Ctx:
             elif m["tojson"]:
                 # GitHub's toJSON pretty-prints with two spaces.
                 out.append(f"CIStr({json.dumps(self.lookup(m['tojson']), indent=2)!r})")
+                operand_done()
+            elif m["starts"]:
+                # Without regard to case, as GitHub's.
+                out.append(str(str(self.lookup(m["starts"]) or "").lower().startswith(m["prefix"].lower())))
                 operand_done()
             elif m["call"]:
                 # Function names are case-insensitive on GitHub.
