@@ -1449,7 +1449,9 @@ bad66 "a standing that is null" "a part and a standing for each input" "$(of66 "
 bad66 "a standing below 0" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, -0.1], '{}', NULL")"
 bad66 "a reason for that is null" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY[NULL]::text[], NULL")"
 bad66 "an input that is null" "check constraint" "$(of66 "$E1" "ARRAY['return_1m', NULL]" 0.1 NULL)"
-bad66 "a base that is not a number" "check constraint" "$(of66 "$E1" "$two" "'NaN'" NULL)"
+for base66 in NaN Infinity -Infinity; do bad66 "a base of $base66" "forward_log_reasons_base_check" "$(of66 "$E1" "$two" "'$base66'" NULL)"; done
+bad66 "a fifth of 0" "forward_log_reason_names_fifth_check" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "0, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a time to come" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() + INTERVAL '1 day'); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL")"
 bad66 "a blank commit" "check constraint" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha) VALUES ('$E1', '{}', 'why', ' ')"
 bad66 "a part that is not a number" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, 'NaN'], ARRAY[0.9, 0.1], '{}', NULL")"
 bad66 "a part missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4], ARRAY[0.9, 0.1], '{}', NULL")"
@@ -1590,7 +1592,12 @@ is67 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALT
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "2, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['not held'], NULL");
   $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SET LOCAL ROLE grafana_schwab_ddowell; $picks67 '2099-09'; ROLLBACK")" \
-  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth: no volatility for this stock that month"
+  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth recorded for this stock"
+# A held name that its ranking lacks (018 does not ask for it) is shown, without a place, reasons or a fifth, and never as neutral.
+is67 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 ZZZ 10 "$r0"); $(of66 "$E66" "$two" 0.1 NULL);
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
+  SELECT string_agg(concat_ws('|', coalesce(rank::text, '-'), symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" \
+  "1|AAA|one|two|5|-,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking; no fifth recorded for this stock"
 # Later is more than a day after the entry.
 for h67 in "23 0" "25 1"; do
   is67 "recorded ${h67% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
@@ -1614,7 +1621,7 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work
 [ "$(grep -F '|no reasons: why|' "$work/page067")" = '1: 12m elastic net|1|AAA|no reasons: why||5, most volatile|0.12|0.13|-0.01|0.14|||||
 1: 12m elastic net|3|CCC|no reasons: why||3|||||0.36|0.37|-0.02|0.38|
 1: 12m elastic net|4|DDD|no reasons: why||1, calmest|||||0.46|0.47|-0.03|0.48|' ] || fail "067: the page's picks of a mix: $(cat "$work/page067")"
-for bad in "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 -0.1, 0.1, 0, 0" "5 12 0.1, -0.1, 0, 0" "5 12 0.6, 0.6, 0, 0" \
+for bad in "0 12 0.1, 0.1, 0, 0" "5 12 0.1, 0.1, 'Infinity', 0" "5 12 0.1, 0.1, 0, 'Infinity'" "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 -0.1, 0.1, 0, 0" "5 12 0.1, -0.1, 0, 0" "5 12 0.6, 0.6, 0, 0" \
            "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, -1.1" "5 12 0.1, 0.1, 'NaN', 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
   read -r f67 m67 rest67 <<<"$bad"
   if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi
