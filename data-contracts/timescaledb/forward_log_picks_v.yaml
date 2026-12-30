@@ -25,12 +25,12 @@ schema:
       - { name: book, physicalType: text, description: "contribution or roth_monthly" }
       - { name: number, physicalType: int8, description: "the model's number in the book that month" }
       - { name: name, physicalType: text, description: "the model as the page writes it" }
-      - { name: rank, physicalType: int4, description: "1 is the best" }
+      - { name: rank, physicalType: int4, description: "its place in the model's whole ranking, 1 the best" }
       - { name: symbol, physicalType: text, description: "the symbol" }
       - { name: counted_for, physicalType: text, description: "what raised its score most, in words; or why there are no reasons" }
       - { name: counted_against, physicalType: text, description: "what lowered its score most, in words; NULL without reasons" }
       - { name: fifth, physicalType: int2, description: "1 the calmest, 5 the most volatile; NULL when it has none" }
-      - { name: note, physicalType: text, description: "reasons worked out later, or why there is no fifth" }
+      - { name: note, physicalType: text, description: "reasons recorded later, or that there is no fifth" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:

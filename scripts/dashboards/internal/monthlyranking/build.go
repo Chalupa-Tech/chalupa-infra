@@ -157,10 +157,10 @@ func picks(id uint32, title, book string, y int) *table.PanelBuilder {
 	return wide(grid(id, title, query, y, 16), map[string]int{
 		"Model": 150, "Counted for it": 300, "Counted against it": 200, "Volatility fifth": 100, "Note": 200,
 	}).
-		Description("The names each model would hold, best first. The filter in a column's heading picks one model or symbol. "+
+		Description("The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. "+
 			"The columns from 12m on are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
 			"the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. "+
-			"A stock that stopped trading counts with what it paid out.").
+			"A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
 		OverrideByName("Place", []dashboard.DynamicConfigValue{{Id: "custom.width", Value: 60}}).
 		OverrideByName("Symbol", []dashboard.DynamicConfigValue{{Id: "custom.width", Value: 80}}).
 		OverrideByRegexp("/^\\d+m: /", []dashboard.DynamicConfigValue{

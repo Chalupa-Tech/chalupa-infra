@@ -1571,12 +1571,14 @@ is67() { [ "$2" = "$3" ] || fail "067: $1: $2"; }
 is67 "a split, and none" "$(page "$picks67 '2099-01'")" "1: 12m elastic net|1|AAA|a phrase|another|5|-,1: 1m elastic net|1|BBB|no reasons: why|-|-|no fifths recorded for this model"
 is67 "entries without reasons" "$(page "SELECT string_agg(DISTINCT concat_ws('|', counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',') FROM forward_log_picks_v WHERE period = '2099-04'")" "no reasons recorded|-|-|-"
 [ "$(page "SELECT count(*) FROM forward_log_picks_v")" = "$(sql "SELECT count(*) FROM forward_log_lines JOIN forward_log_entries USING (entry_id) WHERE book <> 'comparator'")" ] || fail "067: the view lost or doubled a pick"
-# Three names of a set made two days after its entry: small parts, too few trading days, and two reasons for with none against.
-is67 "small parts, no fifth, worked out later" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 BBB 10 "$r0"); $(line "$E66" 3 CCC 10 "$r0");
+# Four names ranked and three held, so a pick's place is not its position among the picks and BBB is no pick. The set is of a
+# later day: small parts, two reasons for with none against, and a name without a fifth.
+is67 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(ranking "$E66" DDD 4); $(line "$E66" 2 CCC 10 "$r0"); $(line "$E66" 3 DDD 10 "$r0");
   INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 12:00:00-04');
-  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL");
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "2, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['not held'], NULL");
+  $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SET LOCAL ROLE grafana_schwab_ddowell; $picks67 '2099-09'; ROLLBACK")" \
-  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons worked out later, on 2099-08-31,1: 12m elastic net|2|BBB|one|two|-|reasons worked out later, on 2099-08-31; no fifth: too few trading days,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons worked out later, on 2099-08-31"
+  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth: no volatility for this stock that month"
 # An entry with a tag that is not free gives no name here either.
 is67 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
   $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "ARRAY['sharadar:x']"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
@@ -1587,6 +1589,12 @@ out67() { echo "INSERT INTO volatility_fifth_outcomes VALUES ($1, $2, '1998-03',
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work/page067" || fail "067: a query of the page fails"
 grep -qxF '1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|0.12|0.13|-0.01|0.14|0.36|0.37|-0.02|0.38|' "$work/page067" || fail "067: the page's picks: $(cat "$work/page067")"
 grep -qxF '1: 1m elastic net|1|BBB|no reasons: why|||||||||||no fifths recorded for this model' "$work/page067" || fail "067: the page's picks without a fifth: $(cat "$work/page067")"
+# A mix has no split and still has its fifths, with their history beside them.
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 1 36 "0.36, 0.37, -0.02, 0.38"); $three66; $(line "$E66" 2 CCC 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
+  $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" BBB "2, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } >"$work/page067.sql"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page067.sql" >"$work/page067" || fail "067: a query of the page fails for a mix"
+[ "$(grep -F '|no reasons: why|' "$work/page067")" = '1: 12m elastic net|1|AAA|no reasons: why||5, most volatile|0.12|0.13|-0.01|0.14|||||
+1: 12m elastic net|3|CCC|no reasons: why||1, calmest|||||0.36|0.37|-0.02|0.38|' ] || fail "067: the page's picks of a mix: $(cat "$work/page067")"
 for bad in "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 1.1, 0, 0, 0" "5 12 0.6, 0.6, 0, 0" "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
   read -r f67 m67 rest67 <<<"$bad"
   if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi

@@ -38,7 +38,7 @@ END $$;
 -- A view reads its tables with its owner's rights, so the page's login gets no right on them. As in 052, an entry with a tag
 -- that is not free gives no name.
 CREATE OR REPLACE VIEW public.forward_log_picks_v AS
-SELECT m.period, m.book, m.number, m.name, l.rank, l.symbol,
+SELECT m.period, m.book, m.number, m.name, k.rank, l.symbol,
        CASE WHEN r.entry_id IS NULL THEN 'no reasons recorded'
             WHEN r.why_none IS NOT NULL THEN 'no reasons: ' || r.why_none
             WHEN cardinality(n.in_favour) = 0 THEN 'nothing stands out'
@@ -46,12 +46,13 @@ SELECT m.period, m.book, m.number, m.name, l.rank, l.symbol,
        CASE WHEN r.why_none IS NULL AND r.entry_id IS NOT NULL THEN coalesce(n.against, 'nothing stands out') END AS counted_against,
        n.fifth,
        nullif(concat_ws('; ',
-         CASE WHEN r.recorded_at > m.recorded_at + INTERVAL '1 day' THEN 'reasons worked out later, on ' || to_char(r.recorded_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') END,
+         CASE WHEN r.recorded_at > m.recorded_at + INTERVAL '1 day' THEN 'reasons recorded later, on ' || to_char(r.recorded_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') END,
          CASE WHEN r.entry_id IS NOT NULL AND n.fifth IS NULL THEN
            CASE WHEN EXISTS (SELECT 1 FROM public.forward_log_reason_names o WHERE o.entry_id = r.entry_id AND o.fifth IS NOT NULL)
-                THEN 'no fifth: too few trading days' ELSE 'no fifths recorded for this model' END END), '') AS note
+                THEN 'no fifth: no volatility for this stock that month' ELSE 'no fifths recorded for this model' END END), '') AS note
   FROM public.forward_log_models_v m
   JOIN public.forward_log_lines l ON l.entry_id = m.entry_id
+  LEFT JOIN public.forward_log_rankings k ON k.entry_id = l.entry_id AND k.symbol = l.symbol
   LEFT JOIN public.forward_log_reasons r ON r.entry_id = m.entry_id
   LEFT JOIN public.forward_log_reason_names n ON n.entry_id = m.entry_id AND n.symbol = l.symbol
  WHERE m.names_shown;
@@ -77,9 +78,9 @@ COMMENT ON COLUMN public.forward_log_picks_v.period IS 'the month, YYYY-MM';
 COMMENT ON COLUMN public.forward_log_picks_v.book IS 'contribution or roth_monthly';
 COMMENT ON COLUMN public.forward_log_picks_v.number IS 'the model''s number in the book that month (forward_log_models_v)';
 COMMENT ON COLUMN public.forward_log_picks_v.name IS 'the model as the page writes it (forward_log_models_v)';
-COMMENT ON COLUMN public.forward_log_picks_v.rank IS '1 is the best';
+COMMENT ON COLUMN public.forward_log_picks_v.rank IS 'its place in the model''s whole ranking, 1 the best (forward_log_ranking_v): places of names it would not hold are left out';
 COMMENT ON COLUMN public.forward_log_picks_v.symbol IS 'the symbol';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its score most, in words, the largest first; or why there are no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the entry has no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, and note says why';
-COMMENT ON COLUMN public.forward_log_picks_v.note IS 'when the reasons were worked out later than the ranking, and why a name has no fifth; NULL when there is nothing to say';
+COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, and note says so';
+COMMENT ON COLUMN public.forward_log_picks_v.note IS 'the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model has no fifth; NULL when there is nothing to say';
