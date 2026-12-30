@@ -28,8 +28,7 @@ ledger: uncounted
 # nightly backup to MinIO on fw1, 14 kept (platform phase 98b), in the group the
 # weekly trim leaves out: it fails on a detached volume. Those backups are
 # not encrypted, which is allowed because this volume holds synthetic and free
-# data only: no Sharadar login here, and every Sharadar gate of the rig is
-# closed. Licensed rows on this volume would have to leave the group first.
+# data only: there is no Sharadar login in this namespace. Licensed rows on this volume would have to leave the group first.
 # `rig_job.py publish` still writes the ledger's Git copy into py-ranking-rig.
 storage:
   size: 5Gi

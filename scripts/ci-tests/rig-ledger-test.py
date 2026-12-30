@@ -31,6 +31,7 @@ CHARTS = {"ranking-rig": "k8s/apps/ranking-rig", "sharadar": "k8s/apps/sharadar/
 # another volume: change these with the steps of that move (the charts' READMEs).
 COUNTS = "sharadar"
 CLAIMS = {"ranking-rig": "ranking-rig-data", "sharadar": "sharadar-rig"}
+SOURCE = {"repoURL": "https://github.com/Chalupa-Tech/chalupa-infra.git", "targetRevision": "HEAD", "path": "{{path}}"}
 ROLE = "CHALUPA_RIG_LEDGER"
 # The daily and weekly checks read the database only and mount no volume.
 DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
@@ -99,7 +100,10 @@ def ledgers(docs, claim):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
             if not all(isinstance(value, str) for value in values.values()):
                 raise ValueError(f"{where}: a root is not in plain text")
-            if where not in DATABASE_ONLY and not on_a_volume(pod, container, values, claim):
+            if where in DATABASE_ONLY:
+                if any("persistentVolumeClaim" in v for v in pod.get("volumes") or []):
+                    raise ValueError(f"{where}: it is listed as reading the database only, and has a claim")
+            elif not on_a_volume(pod, container, values, claim):
                 raise ValueError(f"{where}: its four roots are not on the claim {claim}, mounted whole")
             found.append((*where, values))
     return found
@@ -126,6 +130,17 @@ def rig_task(docs):
     return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
 
+def argo_cd_changes(node):
+    """What in an ApplicationSet, at any depth, makes Argo CD deploy something else than main's chart with its own values."""
+    if isinstance(node, list):
+        return [found for value in node for found in argo_cd_changes(value)]
+    if not isinstance(node, dict):
+        return []
+    here = [key for key in node if key in ("helm", "kustomize", "plugin", "sources", "templatePatch", "ignoreDifferences")]
+    here += ["source"] if "source" in node and node["source"] != SOURCE else []
+    return here + [found for value in node.values() for found in argo_cd_changes(value)]
+
+
 class RigLedger(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -139,9 +154,13 @@ class RigLedger(unittest.TestCase):
 
     def test_the_one_ledger_that_counts_is_sharadars(self):
         self.assertEqual(counting(self.charts), [COUNTS])
+        # On the one chain there: other directories would be a new, empty count.
+        (_, _, values), = ledgers(self.charts[COUNTS], CLAIMS[COUNTS])
+        self.assertEqual([values[root] for root in ROOTS], ["/rig/eval", "/rig/cache", "/rig/state", "/rig/files"])
 
-    def test_argo_cd_renders_the_charts_as_this_test_does(self):
-        """With the chart's own values: no ApplicationSet that names one, and no file in the chart, sets others."""
+    def test_argo_cd_deploys_the_charts_as_this_test_renders_them(self):
+        """From this repository's main, with the chart's own values: nothing in an ApplicationSet that names one, in a
+        generator's own template either, and no file in the chart, says otherwise."""
         seen = set()
         for path in glob.glob(os.path.join(ROOT, "k8s/bootstrap/*.yaml")):
             with open(path, encoding="utf-8") as fh:
@@ -149,14 +168,31 @@ class RigLedger(unittest.TestCase):
             for doc in docs:
                 named = {chart for chart, folder in CHARTS.items() if folder in json.dumps(doc)}
                 if named:
-                    self.assertEqual(doc["kind"], "ApplicationSet", path)
-                    self.assertNotIn("templatePatch", doc["spec"], path)
-                    self.assertLessEqual(set(doc["spec"]["template"]["spec"]["source"]), {"repoURL", "targetRevision", "path"}, path)
-                    self.assertNotIn("sources", doc["spec"]["template"]["spec"], path)
                     seen |= named
+                    self.assertEqual(argo_cd_changes(doc), [], path)
         self.assertEqual(seen, set(CHARTS))
         for folder in CHARTS.values():
             self.assertEqual(glob.glob(os.path.join(ROOT, folder, ".argocd-source*")), [])
+
+    def test_the_rule_for_argo_cd_sees_a_change(self):
+        with open(os.path.join(ROOT, "k8s/bootstrap/user-apps-appset.yaml"), encoding="utf-8") as fh:
+            whole = yaml.safe_load(fh)
+
+        def template(doc):
+            return doc["spec"]["template"]["spec"]
+
+        def generator(doc):
+            return next(g["list"] for g in doc["spec"]["generators"] if "template" in g.get("list", {}))["template"]["spec"]
+        for change in (lambda d: template(d)["source"].update(helm={"parameters": [{"name": "ledger", "value": "counted"}]}),
+                       lambda d: generator(d).update(source={**SOURCE, "helm": {"valuesObject": {"ledger": "counted"}}}),
+                       lambda d: generator(d).update(source={**SOURCE, "targetRevision": "v1"}),
+                       lambda d: template(d)["source"].update(targetRevision="859f4fb7"),
+                       lambda d: template(d).update(sources=[template(d).pop("source")]),
+                       lambda d: template(d).update(ignoreDifferences=[{"kind": "CronJob"}]),
+                       lambda d: d["spec"].update(templatePatch="spec: {}")):
+            doc = copy.deepcopy(whole)
+            change(doc)
+            self.assertNotEqual(argo_cd_changes(doc), [])
 
     def test_the_rule_sees_two_and_none(self):
         ours, theirs = (lambda r: manifests("ranking-rig", f"ledger={r}")), (lambda r: manifests("sharadar", f"rig.ledger={r}"))
@@ -197,6 +233,10 @@ class RigLedger(unittest.TestCase):
             for volume in pod(docs, "rig-monthly")["volumes"]:
                 if volume.pop("persistentVolumeClaim", None):
                     volume["emptyDir"] = {}
+        def volume_on_a_check(docs):
+            pod(docs, "rig-verify-log").setdefault("volumes", []).append({"name": "data", "persistentVolumeClaim": {"claimName": "ranking-rig-data"}})
+        with self.assertRaisesRegex(ValueError, "has a claim"):
+            self.changed("ranking-rig", volume_on_a_check)
         with self.assertRaisesRegex(ValueError, "different roots"):
             self.changed("ranking-rig", another_chain)
         with self.assertRaisesRegex(ValueError, "not on the claim"):
