@@ -1,37 +1,20 @@
--- What the monthly page says beside each pick (data-estate phase 3zza): why the model placed it there, its fifth of
--- volatility, and how the stocks of that fifth turned out in the past.
+-- What the monthly page says beside each pick (data-estate phase 3zza): forward_log_picks_v, a month's picks, the names a model
+-- would hold, each with why the model placed it there, in words (066), and its fifth of volatility. The page puts the history of
+-- that fifth beside it (067).
 --
---   volatility_fifth_outcomes  the history: one row per fifth and holding period, of the whole group and never of one stock
---   forward_log_picks_v        a month's picks, the names a model would hold, each with its reasons in words and its fifth
---
--- The history is shown beside a pick. Nothing reads it, or the reasons, to choose, rank or weigh one.
--- It has no rows here: this repository is public, and whether the figures are published in it is the operator's to say.
+-- Nothing reads any of it to choose, rank or weigh a stock.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
-CREATE TABLE IF NOT EXISTS public.volatility_fifth_outcomes (
-  fifth       smallint NOT NULL CHECK (fifth BETWEEN 1 AND 5),
-  months      smallint NOT NULL CHECK (months IN (12, 36)),
-  first_month text     NOT NULL CHECK (first_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
-  last_month  text     NOT NULL CHECK (last_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
-  doubled     numeric  NOT NULL CHECK (doubled BETWEEN 0 AND 1),
-  lost_half   numeric  NOT NULL CHECK (lost_half BETWEEN 0 AND 1),
-  middle      numeric  NOT NULL CHECK (middle >= -1 AND middle < 'Infinity'::numeric),
-  average     numeric  NOT NULL CHECK (average >= -1 AND average < 'Infinity'::numeric),
-  source      text     NOT NULL CHECK (source ~ '\S'),
-  PRIMARY KEY (fifth, months),
-  CHECK (first_month <= last_month AND doubled + lost_half <= 1)
-);
-LOCK TABLE public.volatility_fifth_outcomes IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE
   bad text;
 BEGIN
   SELECT string_agg(c.relname || ' owned by ' || pg_get_userbyid(c.relowner), ', ') INTO bad FROM pg_class c
-   WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('volatility_fifth_outcomes', 'forward_log_picks_v')
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'forward_log_picks_v'
      AND pg_get_userbyid(c.relowner) <> current_user;
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION '067: refusing to adopt objects not owned by %: %', current_user, bad;
+    RAISE EXCEPTION '068: refusing to adopt objects not owned by %: %', current_user, bad;
   END IF;
 END $$;
 
@@ -58,21 +41,10 @@ SELECT m.period, m.book, m.number, m.name, k.rank, l.symbol,
   LEFT JOIN public.forward_log_reason_names n ON n.entry_id = m.entry_id AND n.symbol = l.symbol
  WHERE m.names_shown;
 
--- 020's default privileges give a new table or view to the store and to the main Grafana's login: neither has these (052).
-REVOKE ALL ON public.volatility_fifth_outcomes, public.forward_log_picks_v FROM marketstore, grafana;
+-- 020's default privileges give a new view to the store and to the main Grafana's login: neither has this one (052).
+REVOKE ALL ON public.forward_log_picks_v FROM marketstore, grafana;
 GRANT SELECT ON public.volatility_fifth_outcomes, public.forward_log_picks_v TO grafana_schwab_ddowell;
 
-COMMENT ON TABLE public.volatility_fifth_outcomes IS
-'Used for: how the stocks of each fifth of volatility turned out, beside a pick on the private monthly page. Figures of a whole group over many months, none of one stock; history, not a forecast.';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.fifth IS '1 the calmest fifth of the month''s list, 5 the most volatile, as forward_log_reason_names.fifth';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.months IS 'how long each stock was held: 12 or 36 months';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.first_month IS 'the first month the stocks were placed in fifths, YYYY-MM';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.last_month IS 'the last month they were, YYYY-MM; the holding period runs on after it';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.doubled IS 'the share that doubled or more, from 0 to 1';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.lost_half IS 'the share that lost half or more, from 0 to 1';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.middle IS 'the average return of the middle twentieth, 0.1 for 10%: a typical stock, where the average is pulled up by a few large gains';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.average IS 'the average return, 0.1 for 10%';
-COMMENT ON COLUMN public.volatility_fifth_outcomes.source IS 'the published result the row was copied from';
 COMMENT ON VIEW public.forward_log_picks_v IS
 'Used for: why each pick of a month is where it is, in words, on the private monthly page. One row per model and name it would hold. Entries on free data only.';
 COMMENT ON COLUMN public.forward_log_picks_v.period IS 'the month, YYYY-MM';

@@ -4,7 +4,7 @@
 // S&P 500 fund, and the forward log's newest hash. It is served only in the
 // tenant's private Grafana organization
 // (docs/runbooks/grafana-private-organization.md) and reads the forward log's
-// page views (migrations 052 and 067) and the table of that history (067),
+// page views (migrations 052 and 068) and the table of that history (067),
 // nothing of the account and nothing of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
@@ -140,6 +140,10 @@ var outcomes = []struct{ column, title string }{
 	{"doubled", "doubled"}, {"lost_half", "lost half"}, {"middle", "middle"}, {"average", "average"},
 }
 
+// newestHistory is the result the page shows: the rig adds a new count beside
+// the old one.
+const newestHistory = "(SELECT source FROM volatility_fifth_outcomes ORDER BY recorded_at DESC, source DESC LIMIT 1)"
+
 // picks says of each name a model would hold why it is there, what fifth of
 // volatility it is in, and how that fifth turned out in the past. What counted
 // for it and against it are columns of their own.
@@ -153,8 +157,8 @@ func picks(id uint32, title, book string, y int) *table.PanelBuilder {
 		}
 	}
 	query += ", p.note AS \"Note\" FROM forward_log_picks_v p" +
-		" LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12" +
-		" LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36" +
+		" LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = " + newestHistory +
+		" LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = " + newestHistory +
 		" WHERE p.period = '$period' AND p.book = '" + book + "' ORDER BY p.number, p.rank"
 	return wide(grid(id, title, query, y, 16), map[string]int{
 		"Model": 150, "Counted for it": 300, "Counted against it": 200, "Volatility fifth": 100, "Note": 200,

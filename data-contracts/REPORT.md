@@ -127,7 +127,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | withheld | withheld | 104 KiB | withheld | unlimited | - | - | 1 | not alerted |
 | [universe_quote_passes](#timescaledb-market-public-universe-quote-passes) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | alerted |
 | [universe_quotes](#timescaledb-market-public-universe-quotes) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | alerted |
-| [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
+| [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,091,069 | 152 MiB | - | 14 d | 6% | - | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 349,187 | 1,260,240,833 | 7.5 GiB | - | 14 d | 39% | - | 3 | alerted |
 | [victoriatraces](#victoriatraces-vt-single-observability-traces) | observability | operational | - | ~1,247,779 | 390 MiB | - | 3 d | 19% | - | 2 | not alerted |
@@ -410,7 +410,6 @@ By its contract, nothing would show rows or messages lost; not checked against t
 - [pg_stat_statements](#timescaledb-market-public-pg-stat-statements) (timescaledb)
 - [pg_stat_statements_info](#timescaledb-market-public-pg-stat-statements-info) (timescaledb)
 - [schema_migrations](#timescaledb-market-migrations-schema-migrations) (timescaledb)
-- [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) (timescaledb)
 - [grafana](#grafana-observability-grafana-observability-sqlite) (platform)
 - [openbao](#openbao-openbao-raft-secrets) (platform)
 
@@ -439,6 +438,7 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [security_symbols](#timescaledb-market-public-security-symbols) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
 - [statement_facts](#timescaledb-market-public-statement-facts) (timescaledb): the contract records the signal as: derived: a view; statement_values holds the rows
 - [transactions](#timescaledb-market-public-transactions) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
+- [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) (timescaledb): the contract records the signal as: a note in the report of rig record when they could not be written; the page's columns are empty
 - [victorialogs](#victorialogs-victoria-logs-single-observability-logs) (observability): the contract records its alerts as: none: LogIngestSpike fires on too many lines, not on lost ones
 - [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): the contract records the signal as: vt_rows_dropped_total, scraped by VictoriaMetrics (k8s/platform/observability/templates/victoriatraces-scrape.yaml)
 
@@ -2437,7 +2437,7 @@ Limitations: Entries on free data only.
 | Transport | direct |
 | Readers | the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking) |
 | Clock | event: period, receipt: none |
-| Policy | retention: (declared: none (migrations/067_monthly_page_picks.sql), live: none), compression: none |
+| Policy | retention: (declared: none (migrations/068_monthly_page_picks.sql), live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
 | Quality | completeness: free entries only, timeliness: none, uniqueness: (period, book, number, symbol), validity: a view over insert-only tables (migrations DB test) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
@@ -5406,7 +5406,7 @@ Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, o
 
 How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average.
 Beside each pick on the monthly page. History of a group, never an input: nothing reads it to choose, rank or weigh a stock.
-Limitations: Ten rows at most, copied from a published result of the rig (1998 to 2019). Empty until the operator says where the figures may be kept.
+Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the newest. Empty until a rig that writes them has recorded a month.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -5414,16 +5414,16 @@ Limitations: Ten rows at most, copied from a published result of the rig (1998 t
 |---|---|
 | Objects | volatility_fifth_outcomes (`public.volatility_fifth_outcomes`) |
 | Replaceability | derived |
-| Replay from NATS | none (copied by hand from a published result: no stream carries it) |
-| Producer | Chalupa-Tech/py-ranking-rig scripts/published/returns.py (its result shape), copied once by the database's owner |
+| Replay from NATS | none (written straight to the database: no stream carries it) |
+| Producer | Chalupa-Tech/py-ranking-rig rig/outcomes.py (rig record), as forward_log_writer, from a saved result of scripts/published/returns.py |
 | Transport | direct |
 | Readers | the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking) |
-| Clock | event: first_month to last_month, receipt: none |
-| Policy | retention: (declared: none (migrations/067_monthly_page_picks.sql), live: none), compression: none |
+| Clock | event: first_month to last_month, receipt: recorded_at |
+| Policy | retention: (declared: none (migrations/067_volatility_fifth_outcomes.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: five fifths by two holding periods, timeliness: none, uniqueness: (fifth, months), validity: shares from 0 to 1, returns of -1 or more (checks) |
+| Quality | completeness: five fifths by two holding periods, timeliness: with the first month recorded after the rig has a new result, uniqueness: (source, fifth, months), validity: shares from 0 to 1, returns of -1 or more (checks); a result is whole at commit and never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none; the page's columns are empty, alert: none |
+| Loss signal | signal: a note in the report of rig record when they could not be written; the page's columns are empty, alert: none |
 | Alerts | none: ten rows that do not change |
 | Sensitivity | public market data |
 | Retention | unlimited |

@@ -39,7 +39,7 @@ customProperties:
   - property: replay
     value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
   - property: producer
-    value: none # a view (migrations/067_monthly_page_picks.sql)
+    value: none # a view (migrations/068_monthly_page_picks.sql)
   - property: transport
     value: direct # SQL view, no transport
   - property: readers
@@ -49,7 +49,7 @@ customProperties:
     value: { event: "period", receipt: none }
   - property: policy
     value:
-      retention: { declared: none (migrations/067_monthly_page_picks.sql), live: none }
+      retention: { declared: none (migrations/068_monthly_page_picks.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]
