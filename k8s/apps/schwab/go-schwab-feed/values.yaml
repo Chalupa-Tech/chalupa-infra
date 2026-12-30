@@ -52,7 +52,7 @@ feed:
   optionsWideRate: "70"
   # The run of long-dated option chains (market-data phase 59): the New York
   # time, 09:45 to 12:30, at which go-schwab-feed takes the S&P 500's chains
-  # that expire 270 days out or more, every strike. Empty is off. Setting it needs
+  # that expire 270 to 1095 days out, strikes to 6x the price. Empty is off. Needs
   # go-schwab-feed v0.33.0 or later: the chart refuses an older image.
   # optionsLongDays is mon to fri, comma-separated (empty: all five);
   # optionsLongRate chain requests a minute (empty: 40; at most rateLimit less
