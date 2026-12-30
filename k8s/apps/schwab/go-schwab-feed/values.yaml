@@ -58,7 +58,7 @@ feed:
   # optionsLongRate chain requests a minute (empty: 40; at most rateLimit less
   # 30, or the new pod stops at start); optionsLongWatchlist "true" takes the
   # watchlist too.
-  optionsLongTime: ""
+  optionsLongTime: "11:00"
   optionsLongDays: ""
   optionsLongRate: ""
   optionsLongWatchlist: "true"
