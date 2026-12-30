@@ -37,28 +37,35 @@ d = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Cro
 print(d[0]["spec"].get("suspend") if d else "absent")' "$1" "$2"
 }
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
-helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true >"$work/feed-old.yaml"
+# The long-dated option run, on by default, is refused on a feed before v0.33.0,
+# so the older feeds below are rendered with it off.
+if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.32.0 >/dev/null 2>"$work/refused.txt"; then
+  fail "the long option run renders on feed v0.32.0, which does not know OPTIONS_LONG_TIME"
+fi
+grep -q "feed.optionsLongTime needs go-schwab-feed v0.33.0" "$work/refused.txt" || fail "feed v0.32.0 refused for another reason: $(cat "$work/refused.txt")"
+long_off=(--set feed.optionsLongTime=)
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true "${long_off[@]}" >"$work/feed-old.yaml"
 # The month-end load, on by default, is refused on a feed before v0.26.0, and
 # a suspended one is not rendered beside it.
 for tag in v0.25.0 v0.25.1; do
-  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" "${long_off[@]}" >/dev/null 2>"$work/refused.txt"; then
     fail "the month-end load renders on feed $tag, which does not know PRICES_MONTH_END"
   fi
   grep -q "image.tag $tag does not know PRICES_MONTH_END" "$work/refused.txt" || fail "feed $tag refused for another reason: $(cat "$work/refused.txt")"
-  helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend=true >"$work/feed-off.yaml"
+  helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend=true "${long_off[@]}" >"$work/feed-off.yaml"
   [ "$(suspended "$work/feed-off.yaml" go-schwab-feed-prices-month-end)" = absent ] || fail "a suspended month-end CronJob beside feed $tag"
 done
 # From v0.26.0 the switch is obeyed both ways.
 for tag in v0.26.0 v0.29.0; do
   for want in True False; do
     flag=$([ "$want" = True ] && echo true || echo false)
-    helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend="$flag" >"$work/feed-switch.yaml"
+    helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend="$flag" "${long_off[@]}" >"$work/feed-switch.yaml"
     [ "$(suspended "$work/feed-switch.yaml" go-schwab-feed-prices-month-end)" = "$want" ] || fail "feed $tag: month-end suspend is not $want"
   done
 done
-helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
-helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 >"$work/feed-29.yaml"
-helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 >"$work/feed-30.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 "${long_off[@]}" >"$work/feed-new.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 "${long_off[@]}" >"$work/feed-29.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 "${long_off[@]}" >"$work/feed-30.yaml"
 # A switch that is no boolean is refused: the string "false" would render the CronJob.
 for switch in enabled suspend; do
   if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set-string instruments."$switch"=false >/dev/null 2>"$work/refused.txt"; then
