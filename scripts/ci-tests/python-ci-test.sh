@@ -96,7 +96,7 @@ spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
 wj = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wj)
 job = yaml.safe_load(open(sys.argv[2]))["jobs"][sys.argv[3]]
-print("true" if wj.Ctx({"inputs": json.loads(sys.argv[4])}).condition(job.get("if")) else "false")
+print("true" if wj.Ctx({"inputs": {"test_map": False, **json.loads(sys.argv[4])}, "github": {"head_ref": "feat/x", "run_attempt": "1", "event": {"label": {"name": ""}}}}).condition(job.get("if")) else "false")
 PY
 }
 
@@ -139,6 +139,10 @@ tests_case no-checks 'echo tests-ran' ''
 check "no check command: the job passes" rc_is 0
 check "  and the checks step is not run" has "--- not run (if): Repository checks"
 
+# step_outputs: the names of what the Tests step put out.
+step_outputs() {
+  python3 -I -c 'import json, sys; steps = json.load(open(sys.argv[1])); print(*sorted(steps["tests"]["outputs"]))' "$CASE_DIR/outputs"
+}
 # Tests a change reaches (test_map): what the command is told, and what of its
 # answer is recorded. A tree is recorded only when everything ran on it.
 SAY='echo "select=$CI_TEST_SELECT map=$(basename "$CI_TEST_MAP")"'
@@ -198,17 +202,30 @@ TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
 check "a re-run runs everything" has "select=0"
 TEST_MAP=true EVENT=push tests_case map-push "$SAY" ''
 check "a run that is no pull request's runs everything" has "select=0"
-TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 tests_case map-promote "$SAY" ''
-check "a release pull request runs everything" has "select=0"
+for action in opened synchronize labeled edited; do
+  TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 ACTION=$action LABEL="$([ "$action" != labeled ] || echo other)" LABELS="$FULL_LABEL" SEED_MAP=1 \
+    tests_case "map-promote-$action" 'echo command-ran' 'echo checks-ran'
+  check "a release pull request nobody asked to test runs no test ($action)" lacks "command-ran"
+  check "  and is not recorded" lacks "::notice title=ci-tested-tree"
+  check "  and the repository's checks run" has "checks-ran"
+  check "  and pass" rc_is 0
+  check "  and says that nothing ran" test "$(step_outputs)" = ran
+done
+for action in labeled unlabeled; do
+  TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 ACTION=$action LABEL=full-tests tests_case "map-promote-asked-$action" "$SAY; echo full > \"\$CI_TEST_RAN\"" ''
+  check "the label full-tests, $action, runs everything on a release pull request" has "select=0"
+  check "  and it is recorded" has "ci-tested-tree::tests tree="
+done
+TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 ATTEMPT=2 tests_case map-promote-rerun "$SAY" ''
+check "  and so does a re-run" has "select=0"
+HEAD_REF=ci/promote-v1.2.3 tests_case no-map-promote 'echo command-ran' ''
+check "a caller without test_map tests its release pull requests as before" has "command-ran"
 TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
 check "  another branch that names one selects" has "select=1"
 TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
 check "a map another run left on the runner is not read" has "no-map"
 
-# step_outputs: the names of what the Tests step put out.
-step_outputs() {
-  python3 -I -c 'import json, sys; steps = json.load(open(sys.argv[1])); print(*sorted(steps["tests"]["outputs"]))' "$CASE_DIR/outputs"
-}
+
 # The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
 # Two steps: bash 5 refuses ${X##*/} of an unset X under set -u, and the Mac's bash 3.2 does not.
 TOLD='r=${CI_TEST_REPORT:-} j=${CI_TEST_JOIN:-}; echo "part=${CI_TEST_PART:-no} report=${r##*/} join=${j##*/}:${CI_TEST_PARTS:-} select=${CI_TEST_SELECT:-unset}"'
@@ -302,6 +319,15 @@ check "  and says what to do when it is on already" has "take it off and add it 
 full_case full-suite-unknown success unknown
 check "Full Test Suite fails when the command did not say" rc_is 1
 check "  and does not claim a selection" has "did not say what it ran"
+for event in "1 " "2 waits"; do
+  HEAD_REF=ci/promote-v1.2.3 ATTEMPT=${event%% *} DB=x DB_RESULT=skipped full_case "full-suite-waits-${event%% *}" success "${event#* }"
+  check "Full Test Suite fails on a release pull request nobody asked to test (attempt ${event%% *})" rc_is 1
+  check "  and says how to ask" has "add the label full-tests"
+done
+HEAD_REF=ci/promote-v1.2.3 DB=x DB_RESULT=skipped full_case full-suite-waits-passed success full
+check "  also when Change Scope found an earlier pass: the Database Tests did not run" rc_is 1
+HEAD_REF=ci/promote-v1.2.3 LABEL=full-tests ACTION=labeled DB=x DB_RESULT=success full_case full-suite-asked success full
+check "Full Test Suite passes on one that was asked and ran everything" rc_is 0
 full_case full-suite-failed failure full
 check "Full Test Suite fails with the Tests job" rc_is 1
 
