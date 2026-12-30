@@ -1,0 +1,58 @@
+# Cases for alert-series-test.py: the certificate and ExternalSecret alerts,
+# against series shaped as cert-manager 1.13 and External Secrets 0.9 export
+# them. AlertRuleHasNoSeries' cases are written by the script from its list.
+rule_files:
+  - rules.yaml
+evaluation_interval: 5m
+tests:
+  - name: 'a certificate 5 days from expiry: both rules'
+    interval: 5m
+    input_series:
+      # Expires at 120h (432000 s), seen from time 0.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="argocd", name="argocd-tls"}'
+        values: '432000x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CertificateExpiringSoon
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: CertificateExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: argocd, name: argocd-tls}
+      - eval_time: 90m
+        alertname: CertificateExpiring30d
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: argocd, name: argocd-tls}
+
+  - name: 'a certificate 31 days from expiry, the day before it renews: none'
+    interval: 5m
+    input_series:
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="argocd", name="pi-k3s-tls"}'
+        values: '2678400x30'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: CertificateExpiringSoon
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: CertificateExpiring30d
+        exp_alerts: []
+
+  - name: 'an ExternalSecret that is not ready for 10 minutes'
+    interval: 5m
+    input_series:
+      - series: 'externalsecret_status_condition{namespace="schwab-ddowell", name="broken", condition="Ready", status="False"}'
+        values: '1x12'
+      - series: 'externalsecret_status_condition{namespace="schwab-ddowell", name="broken", condition="Ready", status="True"}'
+        values: '0x12'
+      - series: 'externalsecret_status_condition{namespace="schwab-ddowell", name="fine", condition="Ready", status="False"}'
+        values: '0x12'
+      - series: 'externalsecret_status_condition{namespace="schwab-ddowell", name="fine", condition="Ready", status="True"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExternalSecretSyncFailure
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ExternalSecretSyncFailure
+        exp_alerts:
+          - exp_labels: {severity: error, namespace: schwab-ddowell, name: broken, condition: Ready, status: "False"}

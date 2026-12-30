@@ -20,11 +20,12 @@ const (
 // the y-units this row consumed (so the orchestrator can advance).
 type rowFunc func(db *dashboard.DashboardBuilder, yBase int) int
 
-// orderedRows defines the top-to-bottom row order. Order matches the
+// orderedRows defines the top-to-bottom row order. The first two match the
 // pre-port hand-written JSON.
 var orderedRows = []rowFunc{
 	rows.FeedHealth,
 	rows.MarketData,
+	rows.UniverseQuotes,
 }
 
 // crossDashLinks reproduces the pre-port navigation strip. These are

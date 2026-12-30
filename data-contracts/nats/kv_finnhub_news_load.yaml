@@ -7,8 +7,29 @@ status: active
 domain: market-data
 description:
   purpose: "The key-value bucket FINNHUB_NEWS_LOAD, in which go-event-feed's one-time headline load records the days left to ask for of each symbol."
-  usage: "Written and read by headlines-history only: key <load>.<symbol>, value the first and last day left (nothing is left when the first is after the last). A run with the same load name goes on from it."
-  limitations: "It says what the stream took, not what the table holds: the headline_coverage events say what Finnhub answered, and the rows are counted against them once the store has drained. Of no use once the load is done. History 1, file storage, no age limit."
+  usage: "Written and read by headlines-history only: key <load>.<symbol>, value the first and last day left (nothing is left when the first is after the last). A run with the same load name goes on from it. The load ran on 2026-12-24 and 2026-12-25 (market-data phase 57) and ended with nothing left; its CronJob is no longer in the chart (market-data phase 58), so nothing writes or reads the bucket now."
+  limitations: >-
+    It says what the stream took, not what the table holds: the headline_coverage events say what Finnhub answered,
+    and the rows are counted against them once the store has drained. History 1, file storage, no age limit.
+
+    Reading the load: its rows went to EVENTS_HISTORY and so to the events table as source finnhub_history, event type
+    headline, and headline_coverage for what Finnhub answered ("sent" in the "headline load summary" log line
+    counts the headlines the stream took in that run). The last run of load y1 ended 2026-12-25 14:39 UTC with
+    symbols 5104, done 5104 (5041 of them done before it), calls 205, rows 24168, sent 23276, dropped 0, nothing
+    failed; the trial load trial1 (3 symbols, 2026-12-24) ended with rows 5676, sent 5342. The load is taken as stored once the consumer market-store-events-history has drained
+    (num_pending and num_ack_pending both 0, read as k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml says) and
+    every symbol has coverage rows for all its days and as many headlines as its coverage rows give, less the days
+    asked twice. This compares counts, not headline ids, so it does not prove that each headline is stored. The store's counters only help to look into a difference.
+
+    Taking the headline loads out (all of them, y1 and trial1: the statement does not tell them apart): with no headline load Job running or stopping, and that consumer drained, run
+    DELETE FROM events WHERE source = 'finnhub_history' AND event_type IN ('headline', 'headline_coverage');
+    (earnings_quarter rows of the same source are another load's). The records of the load stay in this bucket, so
+    loading again needs a new load name, and gets only what Finnhub still serves that day.
+
+    Loading again needs the CronJob back, as chalupa-infra #859 added it: templates/headlines-history.yaml, the
+    headlinesHistory block of values.yaml and values.schema.json, and its part of the condition on the go-event-feed-db
+    secret in templates/external-secret.yaml. Run it under one Job name, so that a second run cannot start beside the first: together with
+    the live feed the two would pass the Finnhub key's limit of 60 calls a minute.
 servers:
   - server: nats
     type: custom
@@ -25,6 +46,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # losing it only makes a load ask again; the store drops the rows it holds unchanged
+  - property: replay
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
   - property: producer
     value: "go-event-feed headlines-history, NewsLoadState (internal/publisher/history.go)"
   - property: transport

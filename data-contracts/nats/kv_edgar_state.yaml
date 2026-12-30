@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # statement_fetch_counts holds the same
+  - property: replay
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
   - property: producer
     value: "go-event-feed statements-history, RecordStatements (internal/publisher/history.go)"
   - property: transport

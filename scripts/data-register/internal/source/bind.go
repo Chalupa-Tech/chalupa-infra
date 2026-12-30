@@ -31,15 +31,80 @@ func PinTo(p Pod, port int) *Pin {
 	return &Pin{instance: net.JoinHostPort(p.ip, strconv.Itoa(port)), set: true}
 }
 
-// Proxy is the API server's path to a port of this very pod. A Service's
-// path is resolved again for every call, to any endpoint and port behind it
-// at that moment, so nothing read around a call says which pod answered it
-// (Codex review 591/3 #4).
-func (p Pod) Proxy(port int) string {
-	if p.name == "" {
-		return "" // no pod: PromQL refuses it
+// Endpoint is a Service's path to the one pod proven to be behind it. The
+// API server resolves a Service again for every call, so the path alone
+// does not say which pod answered (Codex review 591/3 #4). What says it is
+// the Service's Endpoints object, from which the API server's proxy takes
+// the address it calls (the Service's EndpointSlices, written by another
+// controller, are not asked: Codex review 650/4 #1). It named this pod and
+// no other (EndpointOf), and is the same object at the same version after
+// the reads (Held), so it named no other pod between.
+//
+// A pod's own path would say it by itself, and Claude sessions, which run
+// the collection, are refused it (data-estate phase 3zu).
+type Endpoint struct {
+	service string
+	port    int
+	pod     Pod
+	uid, at string // the Endpoints object's uid and version
+}
+
+// EndpointOf is the Service named, proven to lead to p's address and port
+// and nowhere else.
+func (f *Fetcher) EndpointOf(read, service string, port int, p Pod) (Endpoint, *Problem) {
+	var none Endpoint
+	d, prob := f.KubeGet(read, Endpoints, p.ns, service)
+	if prob != nil {
+		return none, prob
 	}
-	return "/api/v1/namespaces/" + p.ns + "/pods/" + p.name + ":" + strconv.Itoa(port) + "/proxy"
+	refuse := func(k ProblemKind, why string) (Endpoint, *Problem) {
+		f.logf("%s: Service %s: %s", read, service, why)
+		return none, f.failed(&Problem{Read: read, Kind: k})
+	}
+	o, ok := readObject(d)
+	at, ok2 := d.str("metadata.resourceVersion")
+	if !ok || !ok2 || at == "" {
+		return refuse(Shape, "its endpoints do not say which object they are")
+	}
+	// left out when the Service has no ready pod
+	subsets := d.OptItems("subsets")
+	if len(subsets) != 1 {
+		return refuse(Mismatch, "not exactly one set of endpoints")
+	}
+	addrs, ports := subsets[0].OptItems("addresses"), subsets[0].OptItems("ports")
+	if len(addrs) != 1 || len(ports) != 1 {
+		return refuse(Mismatch, "not exactly one address and one port")
+	}
+	ip, ok := addrs[0].str("ip")
+	kind, ok1 := addrs[0].str("targetRef.kind")
+	uid, ok2 := addrs[0].str("targetRef.uid")
+	n, ok3 := ports[0].integer("port")
+	switch {
+	case !ok || !ok1 || !ok2 || !ok3 || !d.OK():
+		return refuse(Shape, "its endpoint does not say what it is")
+	case kind != "Pod" || uid != p.uid || ip != p.ip || n != int64(port):
+		return refuse(Mismatch, "its endpoint is not the store's pod and port")
+	}
+	return Endpoint{service: service, port: port, pod: p, uid: o.uid, at: at}, nil
+}
+
+// Held is the flag "e's Endpoints object is the one it was, unchanged, and
+// still leads to e's pod alone": the second read is held to all the first
+// was.
+func (f *Fetcher) Held(read string, e Endpoint) value.Value {
+	now, prob := f.EndpointOf(read, e.service, e.port, e.pod)
+	if prob != nil {
+		return value.Unread(value.Flag, value.ReadFailed)
+	}
+	return value.Bool(now == e)
+}
+
+// Proxy is the API server's path to the endpoint, or "" for none.
+func (e Endpoint) Proxy() string {
+	if e.service == "" {
+		return "" // no endpoint: PromQL refuses it
+	}
+	return "/api/v1/namespaces/" + e.pod.ns + "/services/" + e.service + ":" + strconv.Itoa(e.port) + "/proxy"
 }
 
 // Same is the flag "the pod of p's name is still p": no uid is used twice,

@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.orders
 name: orders
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -39,6 +39,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: refetchable-until 7 days after entry # the feed's poll window (go-schwab-feed internal/schwab/client.go:536); what Schwab itself serves further back was not checked
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET; a poll carries older entries too)"
   - property: producer
     value: go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388)
   - property: transport
@@ -56,7 +58,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain", timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150)", validity: none }
+    value: { completeness: "checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain", timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time, and fills quantity and price where none is stored (internal/store/store.go)", validity: none }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

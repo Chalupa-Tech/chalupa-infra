@@ -35,6 +35,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # as securities
+  - property: replay
+    value: "none (made inside the database by the hourly job assign_security_ids: it follows listing_snapshots and listing_snapshot_runs)"
   - property: producer
     value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql)
   - property: transport
@@ -43,6 +45,7 @@ customProperties:
     value:
       - the guard on the forward log's rows, as forward_log_writer (migration 031)
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031)
+      - the identifiers check after each Sharadar pull, the symbol and its dates only, as sharadar_compare (migration 056)
   - property: clock
     value: { event: "valid_from and valid_to, snapshot dates", receipt: "recorded_at" }
   - property: policy

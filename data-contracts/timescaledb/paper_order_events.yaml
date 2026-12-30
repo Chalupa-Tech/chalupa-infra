@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.paper_order_events
 name: paper_order_events
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: paper-trading
 description:
@@ -33,7 +33,9 @@ slaProperties:
   - { property: retention, value: unlimited, description: "no retention job in the live database" }
 customProperties:
   - property: replaceability
-    value: "irreplaceable" # the canonical lifecycle log; paper_orders is rebuildable from it, not the reverse (schema.sql:210-218)
+    value: "irreplaceable" # the canonical lifecycle log; only filled rows of paper_orders can be built again, and from paper_fills (schema.sql:210-218)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.AppendOrderEvent and AppendOrderEventAndProjection (go-schwab-accounts-and-trading internal/store/store.go:749, :856)"
   - property: transport

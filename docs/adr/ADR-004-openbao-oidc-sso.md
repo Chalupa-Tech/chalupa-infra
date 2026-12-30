@@ -110,9 +110,9 @@ The `cli` OIDC client in `vars.yml` uses `http://localhost:8250/oidc/callback` a
 **Tenant write policies**: The user policy template (`policy-user.hcl.j2`) dynamically grants write access to `secret/data/<app>/*` for any `managed_apps` entry matching the `*-<username>` convention. This lets users seed their own tenant secrets without the root token.
 
 ```bash
-export BAO_ADDR=https://openbao.tailbecff0.ts.net
-bao login -method=oidc
-bao kv put secret/schwab-ddowell/schwab api_key=... api_secret=...
+export BAO_ADDR=https://openbao.chalupatech.com
+bao login -method=oidc -no-print
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/schwab api_key api_secret   # asks for each value
 ```
 
 ---

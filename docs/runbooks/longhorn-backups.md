@@ -55,6 +55,11 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "
 If the size did not fall, look for purge errors in the Job's log and for snapshots that are still there (`kubectl -n longhorn-system get snapshots.longhorn.io`).
 The filesystem may also remember the skipped blocks as trimmed; then they go only after the volume is unmounted and mounted again (restart its pod) and trimmed once more.
 
+One snapshot marked removed, just under the live data, stays after a trim, and that is not a failure.
+Longhorn 1.7.2 does not merge a snapshot into the live data: it only drops the blocks the live data has overwritten (`processPrepareRemoveDisks` in longhorn-engine).
+A later snapshot would not get rid of it: the next purge (the trim job runs one) folds the two into one, which then sits in the same place.
+So no volume needs to join a snapshot group for this.
+
 The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
 `storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
 
@@ -82,7 +87,8 @@ KUBECTL="sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config" scr
 
 Logs and Grafana are copied and compared by hash, and the old volume stays until you run the command it prints last; until then its size is still promised.
 The script takes that old volume out of its backup group, because the weekly trim fails on a detached volume; its backups stay.
-The new volume's first backup is that night's, so `LonghornBackupMissing` can fire for the claim until then.
+The new volume's first backup is that night's.
+`LonghornBackupMissing` leaves a volume under 28 hours old out, so it fires only if there is still no backup when the volume is about 30 hours old.
 Traces start empty, and the old volume goes at once.
 The store is down for some minutes, and the log lines of those minutes are lost.
 Between the merge and the run, the logs and traces apps can read `Unknown` with the `ComparisonError` described below.
@@ -106,9 +112,14 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
 | `ranking-rig/ranking-rig-data` | `backup-14d-detached` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's uncounted ledger, and its closed counted chains |
+| `schwab-ddowell/filing-text` | `backup-14d-detached` | git: filing-text values, `storage.backupGroup`: annual reports from the SEC, until the volume is deleted after news-signals phase 2y; `LonghornBackupMissing` does not watch it |
 | `sharadar/sharadar-db-1` | `trim-only` | git: sharadar db chart, `inheritedMetadata` on the Cluster |
 | `schwab-ddowell/timescaledb-1`, `-2` | `trim-only` | git: timescaledb chart, `inheritedMetadata` on the Cluster |
 | `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |
+
+To take a volume out of its group, use two merges: first remove the group's label and keep `recurring-job.longhorn.io/source: enabled`, then, once the volume no longer has the group (`kubectl -n longhorn-system get volumes.longhorn.io <volume> --show-labels`), remove that one too.
+With both removed at once Longhorn 1.7.2 stops copying the claim's labels, and the volume stays in the group.
+While a backup of a volume runs, do not start a Job that mounts it: on another node than the last one it can wait until the backup is done.
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:

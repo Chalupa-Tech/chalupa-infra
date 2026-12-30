@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-market-store
-  tag: v0.30.1
+  tag: v0.33.0
 
 metrics:
   port: 9090
@@ -35,6 +35,11 @@ database:
 # would type part of it each way.
 listings:
   typesFromSources: true
+
+# EVENTS_HISTORY_SOURCES: the sources market-store-events-history stores from the stream EVENTS_HISTORY. Each is one
+# whose keys no live source writes. A load whose source is not here waits in the queue, unstored.
+eventsHistory:
+  sources: [sec_history, finnhub_history, kalshi_history]
 
 # A market-store-prices batch (20 messages of up to 2,000 rows each) is decoded and staged at once:
 # 64Mi was OOMKilled on the first watchlist load (session 397), with 11Mi in use at rest.

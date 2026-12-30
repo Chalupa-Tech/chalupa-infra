@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.sec_companies_to_read
+name: sec_companies_to_read
+version: 0.1.0
+status: active
+domain: data-estate
+description:
+  purpose: "The companies whose SEC record can still say that a new share without a company number is an old one renamed."
+  usage: "go-event-feed reads each once a day."
+  limitations: "It lists candidates, not renames."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: sec_companies_to_read
+    physicalName: public.sec_companies_to_read
+    physicalType: view # over the rule's lists and sec_company_names
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows sec_company_names, security_rule_facts and security_rule_lists)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "go-event-feed as pricereader: poller company_names (internal/widelist/companies.go)"
+  - property: clock
+    value: { event: "read_until", receipt: "last_read_at" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "none", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["none"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.sec_companies_to_read }

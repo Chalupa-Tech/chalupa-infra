@@ -1,0 +1,75 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.universe_quotes
+name: universe_quotes
+version: 0.1.0
+status: active
+domain: market-data
+description:
+  purpose: "The best bid and ask of every listed stock through the regular session, which Schwab serves only for the present moment, so that what trading a stock costs can be measured by size of company and time of day (market-data phase 60)"
+  usage: "Written by go-market-store from stream QUOTES while go-schwab-feed's UNIVERSE_QUOTES_INTERVAL is set. The spread is ask - bid only where both are above 0 and ask is not below bid. No reader yet; meant for the ranking rig's trading costs."
+  limitations: "Created by migration 063_universe_quotes.sql. Regular hours only, one look a pass: nothing says what the quote was between two passes. The stocks are the price universe (common stocks, closed-end funds, business development companies; no ADRs or preferred shares) and the watchlist. A stock missing from a pass that is whole (universe_quote_passes) had no quote that could be read, if the pass has as many rows here (by pass_at and started_at) as its published. Two copies of the feed can each take one pass during a release: for one row a stock read DISTINCT ON (symbol, pass_at) ordered by started_at. A quote can be old, above all of a stock that trades little: compare quote_time with received_at. Values are Schwab's as sent: null is not sent and a bid, ask or size of 0 is its own 0. The watchlist's 10-second quotes are in quotes, another table."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: universe_quotes
+    physicalName: public.universe_quotes
+    physicalType: hypertable # partitioned by pass_at, 7-day chunks
+    properties:
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "as the listing snapshot writes it (BRK.B)" }
+      - { name: pass_at, physicalType: timestamptz, required: true, primaryKey: true, description: "the pass's own time on the clock, the same for every stock; the quote was read up to a minute or so later" }
+      - { name: started_at, physicalType: timestamptz, required: true, primaryKey: true, description: "when its pass started, as in universe_quote_passes: with pass_at it names the pass" }
+      - { name: bid, physicalType: float8, description: "best bid across exchanges, dollars; 0 is no bid" }
+      - { name: ask, physicalType: float8, description: "best ask across exchanges, dollars; 0 is no ask" }
+      - { name: bid_size, physicalType: int8, description: "shares wanted at the bid" }
+      - { name: ask_size, physicalType: int8, description: "shares offered at the ask" }
+      - { name: last, physicalType: float8, description: "last trade price, dollars" }
+      - { name: volume, physicalType: int8, description: "shares traded so far that day" }
+      - { name: quote_time, physicalType: timestamptz, description: "when the bid or ask last changed, by Schwab" }
+      - { name: trade_time, physicalType: timestamptz, description: "when the last trade was, by Schwab" }
+      - { name: bid_mic, physicalType: text, description: "the exchange with the best bid (market identifier code)" }
+      - { name: ask_mic, physicalType: text, description: "the exchange with the best ask" }
+      - { name: status, physicalType: text, description: "Schwab's word for the stock's trading: Normal, Halted" }
+      - { name: realtime, physicalType: bool, description: "whether Schwab says the quote is real-time and not delayed" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: "when go-schwab-feed had Schwab's answer; a value is known from then" }
+      - { name: source, physicalType: text, required: true, description: "the Schwab registration it was read under" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 063 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab serves the present quote only
+  - property: replay
+    value: "none (stream QUOTES is a work queue: an acknowledged message is deleted)"
+  - property: producer
+    value: go-market-store, Store.InsertUniverseQuotes (internal/store/universe_quotes.go) from the market-store-universe-quotes consumer (internal/consumer/universe_quotes.go); originates in go-schwab-feed (internal/feed/universe_quotes.go)
+  - property: transport
+    value: NATS stream QUOTES, subject quotes.universe, durable market-store-universe-quotes
+  - property: readers
+    value: "none yet; the operator, as the owner"
+  - property: clock
+    value: { event: "quote_time and trade_time, Schwab's clock; pass_at, the time the pass was due", receipt: "received_at, when go-schwab-feed had Schwab's answer" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/063_universe_quotes.sql), live: none }
+      compression: "after 3 days, by symbol"
+  - property: aging
+    value: [{ tier: hot, until: "3 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every stock of the price universe and the watchlist, as universe_quote_passes counts them; a refused message leaves fewer rows of a pass than published", timeliness: "UniverseQuotesStopped", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "a message with an empty or repeated symbol or without its times is terminated whole; a price is not judged" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "schwab_feed_universe_quote_passes_total by outcome; marketstore_universe_quotes_messages_skipped_total{reason}", alert: "UniverseQuotesStopped; UniverseQuotePassMissed; NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value:
+      - "UniverseQuotesStopped, UniverseQuotePassMissed (alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Schwab's data for personal, non-business use, as quotes and price_daily
+  - property: measure
+    value: { kind: hypertable, target: public.universe_quotes, timeColumn: pass_at }

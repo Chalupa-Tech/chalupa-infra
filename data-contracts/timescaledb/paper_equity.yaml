@@ -31,6 +31,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "derived" # a read model; backfill-equity rebuilds missing minutes from paper_cash and paper_positions only while those raw rows exist (docs/paper-equity.md)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader mark-to-market loop, Store.WriteEquity (go-schwab-accounts-and-trading internal/store/equity.go:19, sim.go:2690); gaps repaired by the backfill-equity CronJob go-paper-trader-equity-backfill (k8s/apps/schwab/go-paper-trader/templates/equity-backfill-cronjob.yaml, ships suspended)"
   - property: transport

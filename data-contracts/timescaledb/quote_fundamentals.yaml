@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.quote_fundamentals
 name: quote_fundamentals
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -47,6 +47,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current block only, no history of it
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
     value: go-market-store, Store.AppendFundamental (internal/store/fundamentals.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's quote poll (internal/feed/fundamentals.go)
   - property: transport
@@ -66,7 +68,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
-    value: { signal: "marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total", alert: "none" }
+    value: { signal: "marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total", alert: "NatsMarketStoreSkippedMessage for a message the consumer refuses (alert-rules.yaml); none on the table" }
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml)"

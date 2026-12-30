@@ -33,6 +33,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the tables are the store
+  - property: replay
+    value: "none (stream PRICES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go), each of which declares the stream with CreateOrUpdateStream
   - property: transport

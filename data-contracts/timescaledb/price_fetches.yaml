@@ -40,6 +40,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # which version of a series was known when; a re-download is a new fetch, not the old one
+  - property: replay
+    value: "none (stream PRICES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go)
   - property: transport

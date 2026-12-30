@@ -406,12 +406,18 @@ func build(root string) (*state, error) {
 	ids := map[string]string{}
 	covered := map[string]bool{}
 	streams := map[string]bool{}
+	s.problems = append(s.problems, contract.CheckReplay(cs)...)
 	for _, c := range cs {
 		r, _ := filepath.Rel(root, c.Path)
 		for _, p := range contract.Validate(c) {
 			s.problems = append(s.problems, r+": "+p)
 		}
 		ms := c.Measure()
+		if ms.Kind == "nats-stream" && !c.Proposed() && offersReplay(c) {
+			for _, p := range replayUnproven(c, s.measured) {
+				s.problems = append(s.problems, r+": replay rests on "+p)
+			}
+		}
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
@@ -649,4 +655,49 @@ func liveTargets(m *snapshot.Snapshot, c *contract.Contract) []string {
 		}
 	}
 	return out
+}
+
+// offersReplay: the stream's contract states a window, so its claims are the
+// proof of it.
+func offersReplay(c *contract.Contract) bool {
+	v, _ := c.Label("replay")
+	return strings.HasPrefix(contract.Text(v), "window ")
+}
+
+// replayUnproven is what the collection does not show of a stream that offers a
+// window. No claim may be contradicted, a consumer's filter included, since a
+// writer replays only what its durable accepts. Retention, max age, subjects
+// and filters must also have been read: copies that disagree are not proof.
+// The stream's own entry in the snapshot must say the same as the dataset's
+// facts.
+func replayUnproven(c *contract.Contract, m *snapshot.Snapshot) []string {
+	d := m.Datasets[c.ID]
+	if d == nil {
+		return []string{"a stream the collection has not read"}
+	}
+	var out []string
+	var age float64
+	for _, x := range report.CheckClaims(c, d) {
+		need := false
+		switch x.Claim.Measure {
+		case "stream.config.maxAge":
+			age, _, _ = contract.Seconds(contract.Text(x.Claim.Equals))
+			need = true
+		case "stream.config.retention", "stream.subjects.subjects", "consumer.filters":
+			need = true
+		}
+		if need && x.Verdict != report.Matches || x.Verdict == report.Differs {
+			out = append(out, "a claim the collection does not confirm: "+x.Says())
+		}
+	}
+	for _, st := range m.Streams {
+		if st.Name.Text != c.Measure().Target {
+			continue
+		}
+		if st.Retention.State != value.Measured || st.Retention.Text != "limits" || st.MaxAge.State != value.Measured || st.MaxAge.Num == nil || *st.MaxAge.Num != age {
+			out = append(out, "limits the collection's stream list does not confirm")
+		}
+		return out
+	}
+	return append(out, "a stream the collection's stream list does not hold")
 }

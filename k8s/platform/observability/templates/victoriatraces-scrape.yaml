@@ -1,0 +1,19 @@
+# Scrape VictoriaTraces' own /metrics (vt_rows_ingested_total and the rest).
+# The dataset register reads the store's size, ingest and disk cap from
+# these series (data-estate phase 3zu): a session may read VictoriaMetrics
+# and is given no path to the trace store itself, which holds the traces.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: victoria-traces
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      app: server
+      app.kubernetes.io/instance: victoria-traces
+      app.kubernetes.io/name: vt-single
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

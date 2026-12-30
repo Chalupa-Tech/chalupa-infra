@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_id_joins
+name: security_id_joins
+version: 0.1.0
+status: active
+domain: data-estate
+description:
+  purpose: "Every pointer as a person reads it: both tickers, both names, both company numbers and the SEC's page of the company."
+  usage: "Look at the newest rows after a list; in_force is false for a row a later one replaced."
+  limitations: "The names and numbers are those of the lists, not the SEC's."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_id_joins
+    physicalName: public.security_id_joins
+    physicalType: view # over security_id_pointers and security_rule_facts
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/064_security_id_pointers.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows security_id_pointers, security_rule_facts and security_rule_lists)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "none: a person"
+  - property: clock
+    value: { event: "from_day, inherited", receipt: "recorded_at, inherited" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "none", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["none"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.security_id_joins }

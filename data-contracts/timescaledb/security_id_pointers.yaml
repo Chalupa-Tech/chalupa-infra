@@ -1,0 +1,69 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_id_pointers
+name: security_id_pointers
+version: 0.1.0
+status: active
+domain: data-estate
+description:
+  purpose: "Which security a published id means from a day on, so that a renamed stock keeps its id though the id it was first given is never changed."
+  usage: "Do not read it directly: security_id_meant(id, day, as_of) and security_listings_as_of(as_of) take the last recorded row for each day and one step only. A withdrawn join is a later row whose means_id is the id itself."
+  limitations: "In use only once the operator has switched the readers to it; until then it runs beside the ids to be compared. Two weak sides are accepted: a number the SEC has wrong for good, and shares listed new after a bankruptcy, both join to the wrong security. View security_id_joins lists every row for a person."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_id_pointers
+    physicalName: public.security_id_pointers
+    physicalType: table # plain table: a few rows a week
+    properties:
+      - { name: pointer_id, physicalType: int8, required: true, primaryKey: true, description: "the order the rows were written in: of two for one id and day, the later counts" }
+      - { name: security_id, physicalType: int8, required: true, description: "the published id (securities)" }
+      - { name: from_day, physicalType: date, required: true, description: "the listing date from which it holds, until the next from_day of the same id" }
+      - { name: means_id, physicalType: int8, required: false, description: "the security it means; the id itself where a pointer was withdrawn or the id names its own security again; NULL: another security, which has no id yet" }
+      - { name: because, physicalType: text, required: true, description: "late_number (the SEC gave the new ticker the old one's company number), company_record (its record has the new name after the old), same_ending (it follows its company's share), replay (the rule on the lists read again, none of those), withdrawn (a later fact spoke against the pointer), itself_again (from this day the id names its own security)" }
+      - { name: symbol, physicalType: text, required: true, description: "the ticker the id was published under on from_day" }
+      - { name: means_symbol, physicalType: text, required: false, description: "the ticker the security it means had before that day" }
+      - { name: cik, physicalType: int8, required: false, description: "the company number the join rests on" }
+      - { name: names_read_at, physicalType: timestamptz, required: false, description: "for company_record: when the record that proves it was read" }
+      - { name: snapshot_date, physicalType: date, required: true, description: "the newest list known when the row was written" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the row was written: before it, nobody could know" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # when each join was made and withdrawn; a second run would give the joins and not the times
+  - property: replay
+    value: "none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables)"
+  - property: producer
+    value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "security_id_meant() and security_listings_as_of(), which rig_reader may run (Chalupa-Tech/py-ranking-rig does not yet)"
+      - "view security_id_joins, for a person"
+  - property: clock
+    value: { event: "from_day", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a row wherever the lists read again and the published id differ", timeliness: "within two hours of a complete list", uniqueness: "pointer_id; of two rows for one id and day the later counts", validity: "rows cannot be changed or deleted (trigger); more than 100 in one run are refused whole" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "security_id_jobs.waiting_seconds", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["SecurityIdsNotRead (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.security_id_pointers }

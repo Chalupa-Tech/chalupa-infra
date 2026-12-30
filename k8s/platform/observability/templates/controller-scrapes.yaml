@@ -1,0 +1,51 @@
+# Scrape cert-manager and External Secrets for the series CertificateExpiringSoon,
+# CertificateExpiring30d and ExternalSecretSyncFailure read. Until this existed
+# none of the three could fire (alert-triage phase-30).
+#
+# Only those series are kept: one per Certificate and about three per
+# ExternalSecret. honorLabels: each series names the namespace of the object it
+# is about, which without it would become the controller's own.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: cert-manager
+  namespace: observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - cert-manager
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  podMetricsEndpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 60s
+      honorLabels: true
+      metricRelabelConfigs:
+        - action: keep
+          source_labels: [__name__]
+          regex: certmanager_certificate_expiration_timestamp_seconds
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: external-secrets
+  namespace: observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - external-secrets
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: external-secrets
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
+      honorLabels: true
+      metricRelabelConfigs:
+        - action: keep
+          source_labels: [__name__]
+          regex: externalsecret_status_condition

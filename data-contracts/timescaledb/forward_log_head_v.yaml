@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_head_v
 name: forward_log_head_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The forward log's entry count and its newest hash, one row."
@@ -29,6 +29,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the forward log
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
   - property: producer
     value: none # a view (migrations/052_monthly_page.sql)
   - property: transport

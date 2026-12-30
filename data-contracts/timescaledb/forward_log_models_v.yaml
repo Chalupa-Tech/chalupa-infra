@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_models_v
 name: forward_log_models_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What each month of the forward log recorded: one row per model or mix, with its stage and how many names it ranked and would hold."
@@ -38,6 +38,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the forward log
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
   - property: producer
     value: none # a view (migrations/052_monthly_page.sql)
   - property: transport

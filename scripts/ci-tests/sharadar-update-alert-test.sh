@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Unit tests for SharadarUpdateMissing (data-estate phase 3fb): renders alert-rules.yaml, takes the rule
-# out and runs it against the series in sharadar-update-alert.test.yaml. Also: the update must be over
-# before the backup of the same files starts.
+# Unit tests for SharadarUpdateMissing (data-estate phase 3fb) and SharadarWeeklyCheckNotPassed (phase
+# 3zt): renders alert-rules.yaml, takes the rules out and runs them against the series in
+# sharadar-update-alert.test.yaml. Also: the update must be over before the check for a held weekly pull
+# and before the backup of the same files starts, and that check runs the update's release.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path). No cluster.
 set -euo pipefail
 
@@ -23,8 +24,9 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rule"
 import os, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") == "SharadarUpdateMissing"]
-assert len(rules) == 1 and rules[0].pop("annotations")["summary"]
+names = ["SharadarUpdateMissing", "SharadarWeeklyCheckNotPassed"]
+rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
+assert [r["alert"] for r in rules] == names and all(r.pop("annotations")["summary"] for r in rules)
 yaml.safe_dump({"groups": [{"name": "sharadar-update", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 cron = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(os.path.join(work, "jobs.yaml"))) if d and d["kind"] == "CronJob"}
 def minutes(name):
@@ -34,9 +36,17 @@ def minutes(name):
 late = cron["update"]["startingDeadlineSeconds"]
 end = minutes("update") + (late + cron["update"]["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
 assert end < minutes("backup"), ("the update can still be running when the backup starts", end, minutes("backup"))
+held = cron["weekly-held"]
+assert end < minutes("weekly-held"), ("a pull can be mid-load when weekly-held looks", end)
+over = minutes("weekly-held") + (held["startingDeadlineSeconds"] + held["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
+assert over < minutes("backup"), ("weekly-held can hold the volume when the backup starts", over, minutes("backup"))
+def container(name):
+    return cron[name]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+assert container("weekly-held")["command"] == [*container("update")["command"], "--held"]
+assert container("weekly-held")["image"] == container("update")["image"], "move the two tags together"
 PY
 
 cp "$root/scripts/ci-tests/sharadar-update-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: SharadarUpdateMissing, and the update ends before the backup"
+echo "PASS: SharadarUpdateMissing and SharadarWeeklyCheckNotPassed, and the jobs' order"

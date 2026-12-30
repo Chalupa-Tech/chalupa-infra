@@ -14,3 +14,9 @@ migrations:
   - "045_k1_issuers"
   # The tables that market-store-edgar writes.
   - "047_statement_values"
+  # The tables that market-store-kalshi writes.
+  - "060_kalshi_books"
+  # The tables that market-store-universe-quotes writes.
+  - "063_universe_quotes"
+  # The table that market-store-listings writes company names to.
+  - "064_security_id_pointers"

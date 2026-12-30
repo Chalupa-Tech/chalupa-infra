@@ -38,10 +38,10 @@ The tenant needs two secret paths seeded in OpenBao before deployment. Each user
 ### Authenticate
 
 ```bash
-export BAO_ADDR=https://openbao.tailbecff0.ts.net
+export BAO_ADDR=https://openbao.chalupatech.com
 
 # OIDC login — opens browser, reuses existing OpenBao session if active
-bao login -method=oidc
+bao login -method=oidc -no-print
 
 # Alternative: direct userpass login
 # bao login -method=userpass username=<your-username>
@@ -49,17 +49,16 @@ bao login -method=oidc
 
 ### Schwab credentials
 
+Run this from a checkout of this repository. It asks for each value without showing it, so none ends up in the shell's history: `api_key` is the client ID, `api_secret` the client secret.
+
 ```bash
-bao kv put secret/schwab-<tenant>/schwab \
-  api_key=<schwab_client_id> \
-  api_secret=<schwab_client_secret>
+python3 scripts/openbao/secret.py save secret/schwab-<tenant>/schwab api_key api_secret
 ```
 
 ### Discord webhook
 
 ```bash
-bao kv put secret/schwab-<tenant>/discord \
-  webhook_url=<discord_webhook_url>
+python3 scripts/openbao/secret.py save secret/schwab-<tenant>/discord webhook_url
 ```
 
 The token path (`secret/schwab-<tenant>/tokens/<registration>`) is written automatically by go-schwab-auth after the first OAuth flow completes.

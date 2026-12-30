@@ -57,6 +57,13 @@
       "table": "public.events"
     },
     {
+      "interval": "3 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.kalshi_books"
+    },
+    {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
@@ -90,6 +97,13 @@
       "scheduled": true,
       "setting": "compress_after",
       "table": "public.statement_values"
+    },
+    {
+      "interval": "3 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.universe_quotes"
     }
   ],
   "relations": [
@@ -108,6 +122,10 @@
     {
       "kind": "table",
       "name": "public.account_snapshots"
+    },
+    {
+      "kind": "table",
+      "name": "public.annual_report_wording"
     },
     {
       "kind": "view",
@@ -231,6 +249,14 @@
     },
     {
       "kind": "table",
+      "name": "public.kalshi_book_sweeps"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.kalshi_books"
+    },
+    {
+      "kind": "table",
       "name": "public.kalshi_trade_log"
     },
     {
@@ -338,12 +364,52 @@
       "name": "public.schwab_asset_types"
     },
     {
+      "kind": "view",
+      "name": "public.sec_companies_to_read"
+    },
+    {
+      "kind": "table",
+      "name": "public.sec_company_names"
+    },
+    {
       "kind": "table",
       "name": "public.securities"
     },
     {
+      "kind": "view",
+      "name": "public.security_id_jobs"
+    },
+    {
+      "kind": "view",
+      "name": "public.security_id_joins"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_id_pointers"
+    },
+    {
       "kind": "table",
       "name": "public.security_id_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_facts"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_ids"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_lists"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_rule_symbols"
     },
     {
       "kind": "table",
@@ -380,6 +446,14 @@
     {
       "kind": "hypertable",
       "name": "public.transactions"
+    },
+    {
+      "kind": "table",
+      "name": "public.universe_quote_passes"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.universe_quotes"
     }
   ],
   "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",

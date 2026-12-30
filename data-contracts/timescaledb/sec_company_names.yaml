@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.sec_company_names
+name: sec_company_names
+version: 0.1.0
+status: active
+domain: data-estate
+description:
+  purpose: "What the SEC's record of a company said its name and former names were, each time it was read, so that a renamed stock can be recognised as of a day."
+  usage: "Written by go-market-store from stream LISTINGS, subject listings.company. Read with read_at at or before your moment. Only companies the view sec_companies_to_read lists are read, about 40 in December 2026, once a day each."
+  limitations: "Not every company, and not every day: a company is read only while a share of its own that left the lists could be a new one. The SEC can record a rename days after it happened."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: sec_company_names
+    physicalName: public.sec_company_names
+    physicalType: table # plain table: about 40 rows a day
+    properties:
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the SEC's number of the company" }
+      - { name: read_at, physicalType: timestamptz, required: true, primaryKey: true, description: "when the record was received: what it says was not known to us before" }
+      - { name: name, physicalType: text, required: true, description: "the company's name in the record on that day" }
+      - { name: former_names, physicalType: jsonb, required: true, description: "its earlier names as the SEC gives them: [{name, from, to}], empty when it never had another; \"to\" is when the SEC changed it" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the row was written" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the SEC serves the present record only: what it said on a past day cannot be asked for again
+  - property: replay
+    value: "none (stream LISTINGS is a work queue: an acknowledged message is deleted)"
+  - property: producer
+    value: "go-market-store, Store.InsertCompanyNames (internal/store/company_names.go) from the market-store-listings consumer (internal/consumer/listings.go); originates in go-event-feed's poller company_names (internal/pollers/company_names.go)"
+  - property: transport
+    value: "NATS stream LISTINGS, subject listings.company, durable market-store-listings"
+  - property: readers
+    value:
+      - "public.point_security_ids(): a new ticker takes the company's number when its record says it was renamed"
+  - property: clock
+    value: { event: "none: a record says when a name ended, not when we could know it", receipt: "read_at, when go-event-feed had the record whole" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a row a day for each company the view lists", timeliness: "EventFeedPollerStale for poller company_names", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "a record without a name or a list of former names is refused by go-event-feed" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the poller's failed runs; marketstore_listing_company_names_total{outcome}", alert: "EventFeedPollerStale; NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value: ["EventFeedPollerStale (alert-rules.yaml)", "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage: rules over every durable (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.sec_company_names }

@@ -145,11 +145,14 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	c.hop(d, k, g)
 	// Both ends of the window are bounded: a row stamped in the future is
-	// not a row of the last 7 days.
+	// not a row of the last 7 days. to_char has null for an infinite time
+	// and no era for a year before 1: the text is kept, which is no row's
+	// time, so that neither reads as no rows or as a year of ours (Codex
+	// reviews 650/4 #4, 650/18 #2).
 	res, _ := c.src.Query("sql:time-range", c.Cfg.DB, g,
 		fmt.Sprintf(`select (select count(*) from %[1]s where %[2]s > now() - interval '7 days' and %[2]s <= now()) as last7,
-  (select to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as oldest,
-  (select to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as newest`, t, col))
+  (select case when isfinite(min(%[2]s)) and extract(year from min(%[2]s)) > 0 then to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') else min(%[2]s)::text end from %[1]s) as oldest,
+  (select case when isfinite(max(%[2]s)) and extract(year from max(%[2]s)) > 0 then to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') else max(%[2]s)::text end from %[1]s) as newest`, t, col))
 	if res == nil {
 		return
 	}
@@ -158,7 +161,16 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	last7 := row.Num("last7", value.Count)
-	d.Oldest, d.Newest = row.OptTime("oldest"), row.OptTime("newest")
+	d.Oldest, d.Newest = row.OptRowTime("oldest"), row.OptRowTime("newest")
+	if none := d.Oldest.State == value.NotApplicable; none != (d.Newest.State == value.NotApplicable) || none && value.Positive(last7).True() {
+		// a table has both ends or neither, and neither has no recent rows
+		problem(d, "sql:time-range", source.Shape)
+		d.Oldest, d.Newest = value.Unread(value.Time, value.Missing), value.Unread(value.Time, value.Missing)
+	}
+	// judged whatever became of the oldest time
+	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
+		d.Facts = append(d.Facts, value.F("time.future"))
+	}
 	// Rows a day over the last 7 days, or over the table's age when it is
 	// younger than that.
 	window := 7.0
@@ -180,9 +192,6 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 			d.RowsPerDay = value.As(d.RowsPerDay, value.Estimate, value.Young)
 		}
 		d.Facts = append(d.Facts, value.F("rows.window", "window", value.Of(value.Seconds, window*86400)))
-	}
-	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
-		d.Facts = append(d.Facts, value.F("time.future"))
 	}
 	// Bytes a day: what a day costs once compressed when chunks are
 	// compressed, else rows a day at the table's current bytes per row.
@@ -538,7 +547,7 @@ func (c *Collector) upADay(s store) value.Value {
 }
 
 // store is one observability store: the job its own metrics are scraped
-// under, the port it answers on, and the claim its data is on. The pod that holds the claim is the store:
+// under, which is its Service's name, the port it answers on, and the claim its data is on. The pod that holds the claim is the store:
 // every number of the dataset is that pod's.
 type store struct {
 	job, claim string
@@ -547,11 +556,11 @@ type store struct {
 
 const obsNS = "observability"
 
-// promQL asks the pod that is the metrics store, by its name. Collect
-// checks after the last of them that the pod of the name is still that pod.
+// promQL asks the metrics store, through the Service Collect proved to lead
+// to its pod before the first of them and after the last. A store with no
+// pod has no path, and nothing is asked.
 func (c *Collector) promQL(read, q string) (*source.Vector, *source.Problem) {
-	pod, _ := c.storePod(vmStoreOf.claim) // none has no path, and nothing is asked
-	return c.src.PromQL(read, pod.Proxy(vmStoreOf.port), q)
+	return c.src.PromQL(read, c.inv.metrics.Proxy(), q)
 }
 
 // scraped is the flag "the metrics store holds job's scrape of the time
@@ -571,14 +580,14 @@ func (c *Collector) scraped(read, job, offset string) value.Value {
 var (
 	vmStoreOf = store{job: vmJob, claim: obsNS + "/vmsingle-vmstack", port: 8428}
 	vlStoreOf = store{job: vlJob, claim: obsNS + "/server-volume-victoria-logs-victoria-logs-single-server-0", port: 9428}
-	vtStoreOf = store{claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
+	vtStoreOf = store{job: vtJob, claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
 )
 
 // pin is the instance a store job's metric reads must come from: the pod
 // that holds the store's claim. When that pod is not known the pin matches
 // nothing.
 func (c *Collector) pin(job string) *source.Pin {
-	for _, s := range []store{vmStoreOf, vlStoreOf} {
+	for _, s := range []store{vmStoreOf, vlStoreOf, vtStoreOf} {
 		if s.job != job {
 			continue
 		}
@@ -598,10 +607,11 @@ func (c *Collector) keptSince(s store, t time.Time) value.Value {
 	return c.reaches(v.Created, time.Unix(c.src.At, 0).Sub(t).Hours()/24)
 }
 
-// through is one direct read of a store, asked of the pod that holds its
-// claim by that pod's own name. A StatefulSet gives a new pod the old one's
-// name, so the answer is used only when the pod of the name is still that
-// pod after it.
+// through is one direct read of a store, asked through its Service while
+// that is proven to lead to the pod that holds its claim and nowhere else.
+// The answer is used only when, after it, the Service's endpoints have not
+// changed and the pod of the name is still that pod: a StatefulSet gives a
+// new pod the old one's name.
 func through[T any](c *Collector, d *snapshot.Dataset, s store, read func(base string) (T, *source.Problem)) (T, bool) {
 	var none T
 	pod, ok := c.storePod(s.claim)
@@ -609,9 +619,20 @@ func through[T any](c *Collector, d *snapshot.Dataset, s store, read func(base s
 		problem(d, "kube:store-pod", source.Missing)
 		return none, false
 	}
-	v, p := read(pod.Proxy(s.port))
+	at, p := c.src.EndpointOf("kube:store-endpoint", s.job, s.port, pod)
 	if p != nil {
 		return none, false
+	}
+	v, p := read(at.Proxy())
+	if p != nil {
+		return none, false
+	}
+	switch held := c.src.Held("kube:store-endpoint", at); {
+	case value.Not(held).True():
+		problem(d, "kube:store-endpoint", source.Moved)
+		return none, false
+	case !held.Known():
+		return none, false // the read's own problem says why
 	}
 	switch same := c.src.Same("kube:store-pod", pod); {
 	case value.Not(same).True():
@@ -631,6 +652,7 @@ func (c *Collector) flag(d *snapshot.Dataset, job string) {
 const (
 	vmJob = "vmsingle-vmstack"
 	vlJob = "victoria-logs-victoria-logs-single-server"
+	vtJob = "victoria-traces-vt-single-server"
 )
 
 func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
@@ -818,25 +840,46 @@ func onlyRunningOwner(owners map[string]bool) bool {
 	return false
 }
 
+// vtSeries is what the recipe reads of the traces store's own metrics.
+var vtSeries = []string{"flag", "process_start_time_seconds", "vt_bytes_ingested_total", "vt_compressed_data_size_bytes",
+	"vt_data_size_bytes", "vt_max_disk_space_usage_bytes", "vt_rows_dropped_total", "vt_rows_ingested_total"}
+
 func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows = value.NA(value.Count, value.NotExposed)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
-	// an exposition names no instance: it is asked of the pod that holds the
-	// store's claim
-	fs, ok := through(c, d, vtStoreOf, func(base string) (*source.Families, *source.Problem) {
-		return c.src.Text("vt-metrics", base+"/metrics")
-	})
-	if !ok {
+	// the metrics store's scrape of the pod that holds the store's claim:
+	// sessions have no path to the store itself, which holds the traces
+	// (data-estate phase 3zu)
+	if _, ok := c.storePod(vtStoreOf.claim); !ok {
+		problem(d, "kube:store-pod", source.Missing) // no one pod's metrics are the store's
+		return
+	}
+	fs, p := c.src.Scraped("promql:vt-store", c.inv.metrics.Proxy(), vtJob, c.pin(vtJob), vtSeries...)
+	if p != nil {
+		return
+	}
+	// An address is used again, and a set's pod has its predecessor's name:
+	// samples of a process older than the pod are the pod's before it
+	// (Codex review 650/4 #2). A sample can be as old as the lookback, so a
+	// process younger than that is not told from the one before it, nor its
+	// volume from the last (650/18 #1): a later run reads it.
+	since := fs.Sum("process_start_time_seconds", "", "", value.Seconds)
+	start := value.UnixTime(since)
+	began, ran := start.Time()
+	made, ok := c.inv.holders[vtStoreOf.claim][0].Time("metadata.creationTimestamp").Time()
+	switch {
+	case !since.Known():
+		return // the sum's own problem says why
+	case !ran:
+		problem(d, "promql:vt-store", source.Shape) // a number that is no time
+		return
+	case !ok || began.Before(made) || !c.reaches(start, 0).True():
+		problem(d, "promql:vt-store", source.Mismatch)
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
-	start := value.UnixTime(fs.Sum("process_start_time_seconds", "", "", value.Seconds))
-	if !start.Known() {
-		return
-	}
 	const otlp = "opentelemetry"
-	// the counters are read minutes after the instant the age is counted to,
-	// and hours are not a day
+	// hours are not a day
 	if upDays, ok := c.ageDays(start); ok && c.reaches(start, 1).True() {
 		up := value.Of(value.Days, upDays)
 		d.RowsPerDay = value.As(value.Div(value.PerDay, fs.Sum("vt_rows_ingested_total", "type", otlp, value.Count), up), value.Estimate, value.SinceStart)
@@ -847,7 +890,11 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		d.RowsPerDay = value.Unread(value.PerDay, value.UnderADay)
 	}
 	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", "reason", "", value.Count, "debug", "too_many_fields", "too_big_timestamp", "too_small_timestamp")))
-	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")))
+	keeps := fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")
+	if !keeps.Known() {
+		problem(d, "promql:vt-store", source.Shape) // it has the flag once, with a value
+	}
+	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", keeps))
 	c.storeVolume(d, "observability/server-volume-victoria-traces-vt-single-server-0")
 	// The store's own disk cap binds before the volume's: report against it.
 	// It is held against what the store has on disk, index, small and big
@@ -869,7 +916,9 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	case capB.State == value.NotApplicable && value.Not(value.Or(asked("retention.maxDiskSpaceUsageBytes"), asked("retention.maxDiskUsagePercent"))).True():
 		d.Facts = append(d.Facts, value.F("store.cap-unset"))
 	default:
-		problem(d, "vt-metrics", source.Shape)
+		// which of the two limits binds is not known, so neither is stated
+		problem(d, "promql:vt-store", source.Shape)
+		d.Limit = limit(value.UnreadWord("limit", value.Missing), disk, value.Unread(value.Bytes, value.Missing), value.Unread(value.Days, value.Missing))
 	}
 }
 

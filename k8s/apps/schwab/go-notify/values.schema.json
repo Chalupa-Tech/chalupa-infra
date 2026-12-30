@@ -31,7 +31,8 @@
         "closeFailure",
         "tokenAlert",
         "morning",
-        "monthly"
+        "monthly",
+        "order"
       ],
       "additionalProperties": false,
       "properties": {
@@ -49,6 +50,45 @@
         },
         "monthly": {
           "$ref": "#/definitions/route"
+        },
+        "order": {
+          "$ref": "#/definitions/route"
+        }
+      }
+    },
+    "orders": {
+      "type": "object",
+      "required": [
+        "webhook",
+        "helpUrl"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "webhook": {
+          "type": "object",
+          "required": [
+            "enabled",
+            "secretPath",
+            "property"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "secretPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "property": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "helpUrl": {
+          "type": "string",
+          "pattern": "^(https://[^/?@() ]+(/[^?() ]*)?)?$"
         }
       }
     },

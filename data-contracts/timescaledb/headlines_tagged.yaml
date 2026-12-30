@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from events_current and headline_tags
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows events and headline_tags)"
   - property: producer
     value: none # a view, defined in migrations/023_headline_tags.sql
   - property: transport

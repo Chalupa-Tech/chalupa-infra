@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_kalshi_load
+name: KV_KALSHI_LOAD
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: "The key-value bucket KALSHI_LOAD, in which go-event-feed's load of settled Kalshi markets records each market it has loaded."
+  usage: "Written and read by kalshi-history only: key <load>.<market ticker>, value the number of trades and candles sent and when. A run with the same load name leaves those markets out."
+  limitations: "It says what the stream took, not what the table holds: the market_loaded events say how many trades and candles each market has, and the rows are counted against them once the store has drained. History 1, file storage, no age limit."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_KALSHI_LOAD
+schema:
+  - name: <load>.<market>
+    physicalName: "*.>"
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.KALSHI_LOAD.<key>
+    description: "One key per loaded market."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; one small key per market" }
+customProperties:
+  - property: replaceability
+    value: derived # losing it only makes a load ask again; the store drops the rows it holds unchanged
+  - property: replay
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
+  - property: producer
+    value: "go-event-feed kalshi-history, KalshiLoadState (internal/publisher/kalshiload.go)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "go-event-feed kalshi-history (cmd/kalshi-history)"
+  - property: clock
+    value: { event: none, receipt: "the entry's own time" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/kalshiload.go)", live: "history 1, no max_age, no byte cap, limits retention, discard new, file, R3 (NATS jsz stream config, read 2026-12-28)" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }]
+  - property: quality
+    value: { completeness: "written after the stream has taken the market's last event", timeliness: none, uniqueness: "one value per key", validity: none }
+  - property: backup
+    value: "the three NATS volumes are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); there is no stream-level backup. After a restore of either side: a record here whose market_loaded event is not in the events table is a market the next run would leave out, so delete those keys or load under a new name; a market in the table without a record is only asked for again"
+  - property: lossSignal
+    value: { signal: "none: a lost record is loaded again", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_KALSHI_LOAD }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.KALSHI_LOAD.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: unlimited }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

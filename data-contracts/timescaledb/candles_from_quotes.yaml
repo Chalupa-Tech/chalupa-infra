@@ -35,6 +35,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # recomputed from the quotes hypertable (price > 0) while it holds the rows; quotes are irreplaceable
+  - property: replay
+    value: "none (computed inside the database: it follows quotes)"
   - property: producer
     value: "TimescaleDB continuous aggregate refresh policy candles_from_quotes, refreshed every 5 minutes, start_offset 1 day, end_offset 5 minutes (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_continuous_aggregate_policy)"
   - property: transport

@@ -120,3 +120,91 @@ func TestStreamWithNoName(t *testing.T) {
 		}
 	}
 }
+
+// storePodOf is the pod a Service's Endpoints object is held against.
+var storePodOf = Pod{ns: "ns1", name: "store-0", uid: "p1", ip: "10.0.0.9"}
+
+// endpointsOf is the Endpoints object of the Service "svc".
+func endpointsOf(meta, addresses, ports string) string {
+	return `{"apiVersion":"v1","kind":"Endpoints","metadata":{"namespace":"ns1","name":"svc"` + meta + `},"subsets":[{"addresses":[` + addresses + `],"ports":[` + ports + `]}]}`
+}
+
+const (
+	epMeta = `,"uid":"e1","resourceVersion":"7"`
+	epPod  = `{"ip":"10.0.0.9","targetRef":{"kind":"Pod","name":"store-0","uid":"p1"}}`
+	epPort = `{"name":"http","port":8428}`
+)
+
+// A Service's answer is the store's only while the Endpoints object the API
+// server routes it by holds the store's pod and port and nothing else.
+func TestEndpointIsTheStoresPodAlone(t *testing.T) {
+	good := endpointsOf(epMeta, epPod, epPort)
+	pod := func(old, with string) string {
+		return endpointsOf(epMeta, strings.Replace(epPod, old, with, 1), epPort)
+	}
+	set := good[strings.Index(good, `[{"addresses"`)+1 : len(good)-2]
+	for name, c := range map[string]struct {
+		body string
+		want ProblemKind // "" for an endpoint
+	}{
+		"the store's pod alone": {good, ""},
+		"no ready pod":          {`{"apiVersion":"v1","kind":"Endpoints","metadata":{"namespace":"ns1","name":"svc"` + epMeta + `}}`, Mismatch},
+		"two sets":              {strings.Replace(good, set, set+","+set, 1), Mismatch},
+		"no address":            {endpointsOf(epMeta, "", epPort), Mismatch},
+		"a second address":      {endpointsOf(epMeta, epPod+","+strings.Replace(epPod, "p1", "p2", 1), epPort), Mismatch},
+		"a second port":         {endpointsOf(epMeta, epPod, epPort+`,{"name":"x","port":9}`), Mismatch},
+		"another pod":           {pod("p1", "p2"), Mismatch},
+		"another address":       {pod("10.0.0.9", "10.0.0.8"), Mismatch},
+		"another port":          {endpointsOf(epMeta, epPod, `{"name":"http","port":8429}`), Mismatch},
+		"not a pod":             {pod(`"Pod"`, `"Node"`), Mismatch},
+		"no target":             {endpointsOf(epMeta, `{"ip":"10.0.0.9"}`, epPort), Shape},
+		"no port number":        {endpointsOf(epMeta, epPod, `{"name":"http"}`), Shape},
+		"no version":            {endpointsOf(`,"uid":"e1"`, epPod, epPort), Shape},
+		"an empty version":      {endpointsOf(`,"uid":"e1","resourceVersion":""`, epPod, epPort), Shape},
+	} {
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}
+		m := f.Mark()
+		e, p := f.EndpointOf("kube:ep", "svc", 8428, storePodOf)
+		if c.want != "" {
+			if p == nil || p.Kind != c.want || e.Proxy() != "" || len(f.ProblemsSince(m)) == 0 {
+				t.Errorf("%s: %q, %v, want %s", name, e.Proxy(), p, c.want)
+			}
+			continue
+		}
+		if p != nil || e.Proxy() != "/api/v1/namespaces/ns1/services/svc:8428/proxy" {
+			t.Errorf("%s: %q, %v", name, e.Proxy(), p)
+		}
+	}
+	f := &Fetcher{R: on(&fakeRunner{err: fmt.Errorf("refused")})}
+	if e, p := f.EndpointOf("kube:ep", "svc", 8428, storePodOf); p == nil || e.Proxy() != "" {
+		t.Errorf("a refused read: %q, %v", e.Proxy(), p)
+	}
+}
+
+// The endpoints are held only as the same object at the same version.
+func TestEndpointHeld(t *testing.T) {
+	good := endpointsOf(epMeta, epPod, epPort)
+	e, p := (&Fetcher{R: on(&fakeRunner{body: []byte(good)})}).EndpointOf("kube:ep", "svc", 8428, storePodOf)
+	if p != nil {
+		t.Fatal(p)
+	}
+	yes, no := value.Bool(true), value.Bool(false)
+	for name, c := range map[string]struct {
+		body string
+		want value.Value
+	}{
+		"unchanged":       {good, yes},
+		"another version": {strings.Replace(good, `"7"`, `"8"`, 1), no},
+		"made again":      {strings.Replace(good, `"e1"`, `"e2"`, 1), no},
+		"no version":      {strings.Replace(good, `,"resourceVersion":"7"`, "", 1), value.Unread(value.Flag, value.Missing)},
+		"another pod":     {strings.Replace(good, `"p1"`, `"p2"`, 1), value.Unread(value.Flag, value.ReadFailed)},
+		"no ready pod":    {strings.Replace(good, `"addresses"`, `"notReadyAddresses"`, 1), value.Unread(value.Flag, value.ReadFailed)},
+	} {
+		if got := (&Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}).Held("kube:ep", e); got.State != c.want.State || got.True() != c.want.True() {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	if got := (&Fetcher{R: on(&fakeRunner{err: fmt.Errorf("refused")})}).Held("kube:ep", e); got.Known() {
+		t.Errorf("a refused read: %v", got)
+	}
+}

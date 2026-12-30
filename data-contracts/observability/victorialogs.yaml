@@ -6,7 +6,7 @@ version: 1.0.0
 status: active
 domain: observability
 description:
-  purpose: Container logs of every pod in the cluster, shipped by the Vector DaemonSet.
+  purpose: Container logs of the cluster's pods, but for those in namespaces sharadar and openbao, shipped by the Vector DaemonSet.
   usage: Read through the VictoriaLogs Grafana datasource, the victorialogs-explorer and storage-logs dashboards, and the Grafana MCP.
   limitations: No backup. Vector drops what its 1000-event memory buffer cannot hold and what the per-container throttle (200 lines/s) refuses, so completeness is not guaranteed. Health-probe lines and Vector's own lines are filtered out.
 servers:
@@ -19,7 +19,7 @@ schema:
   - name: kubernetes container logs
     physicalName: _stream_fields pod,namespace,container,node,level # k8s/platform/vector/values.yaml:316
     physicalType: log-stream
-    description: One stream per pod, namespace, container, node and level. Namespaces seen in the last hour with data, read live - schwab-ddowell, argocd, observability, longhorn-system, kube-system, argo-rollouts, openbao, external-secrets, external-dns, telemetry-mesh, cnpg-system. No namespace is excluded in the Vector config.
+    description: One stream per pod, namespace, container, node and level. Namespaces seen in the last hour with data, read live - schwab-ddowell, argocd, observability, longhorn-system, kube-system, argo-rollouts, external-secrets, external-dns, telemetry-mesh, cnpg-system. Vector leaves out sharadar and openbao (exclude_paths_glob_patterns); openbao's lines from before that, in late December 2026, age out in 14 days.
   - name: flood summary lines
     physicalName: throttled=true
     physicalType: log-stream

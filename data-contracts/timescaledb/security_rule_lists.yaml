@@ -1,0 +1,60 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_rule_lists
+name: security_rule_lists
+version: 0.1.0
+status: active
+domain: data-estate
+description:
+  purpose: "The daily listings point_security_ids() has read, numbered: other tables of the rule count in these numbers."
+  usage: "The rule's own state; read security_id_pointers instead. To have it made again, empty security_rule_symbols, _ids, _facts and _lists together and run point_security_ids(NULL, {again: true})."
+  limitations: "A date assign_security_ids() passed over by hand is not here."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_rule_lists
+    physicalName: public.security_rule_lists
+    physicalType: table # one row a day
+    properties:
+      - { name: list_no, physicalType: int4, required: true, primaryKey: true, description: "the list's number, 1 for the first of 2026-12-08, without gaps" }
+      - { name: snapshot_date, physicalType: date, required: true, description: "the listing date" }
+      - { name: run_id, physicalType: uuid, required: true, description: "the listing run read for it, the one assign_security_ids() read (security_id_runs)" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: derived # from the listing runs (listing_snapshots, security_id_runs): point_security_ids() makes it again
+  - property: replay
+    value: "none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables)"
+  - property: producer
+    value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "public.point_security_ids(), as its own state"
+  - property: clock
+    value: { event: "the listing date, by its number in security_rule_lists", receipt: "none: security_rule_runs says when a list was read" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every list assign_security_ids() read", timeliness: "within two hours of a complete list", uniqueness: "the primary key", validity: "point_security_ids() stops when a listing run no longer holds the symbols it was read with" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "security_id_jobs.waiting_seconds", alert: "SecurityIdsNotRead" }
+  - property: alerts
+    value: ["SecurityIdsNotRead (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.security_rule_lists }

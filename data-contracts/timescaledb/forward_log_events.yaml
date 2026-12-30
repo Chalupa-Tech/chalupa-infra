@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_events
 name: forward_log_events
-version: 1.0.1
+version: 1.1.0
 status: active
 domain: data-estate
 description:
@@ -32,9 +32,13 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:
   - property: replaceability
-    value: derived # from public filings, which can be read again
+    value:
+      seeded: irreplaceable (migration 018 can insert the two events again, but with a new recorded_at, so a comparison as of an earlier time misses them)
+      added: irreplaceable # typed by hand; recorded_at, which decides what was known at a date (rig/forwardlog.py _comparator_live), cannot be entered again
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
-    value: the migration's seed rows; Chalupa-Tech/py-ranking-rig rig event add, as forward_log_writer
+    value: migration 018's two seed rows; Chalupa-Tech/py-ranking-rig rig event add, as forward_log_writer
   - property: transport
     value: direct # SQL insert by the writer role
   - property: readers
