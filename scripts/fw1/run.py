@@ -7,7 +7,9 @@ Start it in the repository the command belongs to. It sends that checkout's
 tracked files as they are now, an edit not committed yet too, runs the command
 there and prints what it prints, and ends with its exit code. A file that git
 does not track is never sent: it can be data. Only what the command prints
-comes back, so have it print its result.
+comes back, so have it print its result, at most a few megabytes: the machine
+keeps no more of a log. When the output did not come back whole, it says so and
+ends with 98.
 
 For made-up data only. The Job holds no credential, reads no database, and its
 output is in the cluster's logs, which every session can read: no licensed row.
@@ -28,8 +30,11 @@ import os
 import re
 import secrets
 import shlex
+import signal
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
@@ -39,10 +44,14 @@ IMAGE_OF = "rig-monthly"  # the CronJob whose image is used
 MOST_CORES, MOST_MINUTES = 10, 720
 #: Seconds until the pod runs (a new image is pulled first), and until the files are in it.
 STARTS_IN, SENT_IN = 600, 300
-#: The pod waits for its files, then runs the command as the arguments of this script.
+END = "fw1-run-ended"
+#: The pod waits for its files, then runs the command: the arguments of this script. Its last line
+#: says that the output is whole, the exit code and the seconds it took.
 INSIDE = f"""i=0
 until [ -e /work/.sent ]; do i=$((i+1)); [ $i -gt {SENT_IN} ] && echo 'the files never came' >&2 && exit 97; sleep 1; done
-cd /work/repo && exec timeout -k 30 "$RUN_SECONDS" "$@"
+cd /work/repo; began=$(date +%s)
+timeout -k 30 "$RUN_SECONDS" "$@" 2>&1; code=$?
+printf '\\n{END} %s %s\\n' "$code" "$(($(date +%s) - began))"; exit "$code"
 """
 
 
@@ -54,11 +63,16 @@ def kubectl(*args: str, **kw) -> subprocess.CompletedProcess:
     return subprocess.run(["kubectl", "-n", NAMESPACE, *args], text=True, capture_output=True, timeout=kw.pop("timeout", 60), **kw)
 
 
-def asked(*args: str) -> str:
-    r = kubectl(*args)
+def asked(*args: str, **kw) -> str:
+    r = kubectl(*args, **kw)
     if r.returncode != 0:
         raise Stopped(f"kubectl {args[0]} {args[1]}: {(r.stderr or r.stdout).strip()[:300]}")
     return r.stdout
+
+
+def literal(word: str) -> str:
+    """`word` as Kubernetes must be given it: it puts variables into `$(NAME)`, and `$$` is one `$`."""
+    return word.replace("$", "$$")
 
 
 def job(name: str, image: str, command: list[str], cores: int, minutes: int, memory: str) -> dict:
@@ -76,6 +90,7 @@ def job(name: str, image: str, command: list[str], cores: int, minutes: int, mem
                 "metadata": {"labels": {"app.kubernetes.io/part-of": "session-run"}},
                 "spec": {
                     "restartPolicy": "Never",
+                    "terminationGracePeriodSeconds": 5,
                     "automountServiceAccountToken": False,
                     "enableServiceLinks": False,
                     "nodeSelector": {"compute-class": "framework"},
@@ -84,7 +99,7 @@ def job(name: str, image: str, command: list[str], cores: int, minutes: int, mem
                                         "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
                         "name": "run", "image": image,
-                        "command": ["sh", "-c", INSIDE, "run", *command],
+                        "command": [literal(w) for w in ("sh", "-c", INSIDE, "run", *command)],
                         "env": [{"name": k, "value": v} for k, v in env.items()],
                         "resources": {"requests": {"cpu": "1", "memory": "1Gi"}, "limits": {"cpu": few, "memory": memory}},
                         "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
@@ -99,12 +114,28 @@ def job(name: str, image: str, command: list[str], cores: int, minutes: int, mem
 
 
 def pack(repo: Path, to: Path) -> int:
-    """The tracked files that are there now, as an archive; how many."""
-    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True).stdout
-    names = [n for n in listed.split(b"\0") if n and os.path.lexists(os.path.join(os.fsencode(repo), n))]
-    subprocess.run(["tar", "-c", "-z", "-f", str(to), "-C", str(repo), "--null", "-T", "-"], input=b"\0".join(names) + b"\0",
-                   check=True, env={**os.environ, "COPYFILE_DISABLE": "1"})
-    return len(names)
+    """An archive of the tracked files that are there now; how many. Each is a
+    file or a link where git has one: what stands in a folder in its place, in a
+    submodule or behind a linked folder is not tracked here."""
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-s", "-z"], capture_output=True, check=True).stdout
+    count = 0
+    real = {Path()}
+    with tarfile.open(to, "w:gz") as tar:
+        for entry in filter(None, listed.split(b"\0")):
+            about, _, raw = entry.partition(b"\t")
+            name = Path(os.fsdecode(raw))
+            if about.startswith(b"160000 ") or not os.path.lexists(repo / name):
+                continue
+            for folder in name.parents:
+                if folder not in real and not stat.S_ISDIR(os.lstat(repo / folder).st_mode):
+                    raise Stopped(f"{folder} is not a folder of this checkout but a link, so {name} is not what git tracks; nothing was sent")
+                real.add(folder)
+            mode = os.lstat(repo / name).st_mode
+            if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                raise Stopped(f"{name} is a file in git and something else here; nothing was sent")
+            tar.add(repo / name, arcname=str(name), recursive=False)
+            count += 1
+    return count
 
 
 def pod_of(name: str) -> str:
@@ -131,29 +162,59 @@ def send(pod: str, archive: Path) -> None:
         raise Stopped(f"the files could not be sent: {r.stderr.decode(errors='replace').strip()[:300]}")
 
 
-def ended(pod: str) -> int | None:
-    """The command's exit code, or None while it runs."""
-    state = json.loads(asked("get", "pod", pod, "-o", "json"))["status"].get("containerStatuses", [{}])[0].get("state", {})
-    done = state.get("terminated")
-    if done and done.get("reason") == "OOMKilled":
-        print("fw1: it took more memory than --memory allows", file=sys.stderr)
-    return done["exitCode"] if done else None
+def state_of(pod: str) -> dict | None:
+    """How the pod's container ended, or None while it runs."""
+    statuses = json.loads(asked("get", "pod", pod, "-o", "json"))["status"].get("containerStatuses") or [{}]
+    return statuses[0].get("state", {}).get("terminated")
 
 
-def follow(pod: str, name: str) -> int:
-    """Print what the command prints until it has ended. A log that breaks off is taken up again
-    from a little before, so a line can come twice and none is left out."""
-    since: list[str] = []
-    for lost in range(20):
-        subprocess.run(["kubectl", "-n", NAMESPACE, "logs", "-f", pod, *since])
-        broke = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
-        for _ in range(10):
-            if (code := ended(pod)) is not None:
-                return code
-            time.sleep(1)
-        print(f"fw1: the log broke off; taking it up again ({lost + 1})", file=sys.stderr)
-        since = [f"--since-time={broke}"]
-    raise Stopped(f"the log broke off too often. It may still run: kubectl -n {NAMESPACE} logs -f job/{name}")
+def show(stream, seen: int) -> tuple[int, tuple[int, int] | None]:
+    """Pass a log on, but for its first `seen` bytes, which were passed on before. Gives how much
+    has been now, and (exit code, seconds) from its last line, or None when that has not come."""
+    at, held = 0, b""  # `held`: a line's end, passed on only when more follows, since the last line brings one of its own
+    for line in stream:
+        if not line.endswith(b"\n"):
+            break  # broken off within a line, maybe the last one
+        if m := re.fullmatch(rb"%s (\d+) (\d+)\n" % END.encode(), line):
+            return seen, (int(m[1]), int(m[2]))
+        new, held = held + line[:-1], b"\n"
+        if at + len(new) > seen:
+            sys.stdout.buffer.write(new[max(seen - at, 0):])
+            sys.stdout.buffer.flush()
+            seen = at + len(new)
+        at += len(new)
+    return seen, None
+
+
+def follow(pod: str, name: str) -> tuple[int, int]:
+    """Pass on what the command prints until its last line: (exit code, seconds). A log that breaks
+    off is read again from its start, and what was passed on is left out."""
+    seen = 0
+    for again in range(20):
+        time.sleep(min(again, 5))
+        done = state_of(pod)  # before the log is read: what an ended pod says is all there is
+        log = subprocess.Popen(["kubectl", "-n", NAMESPACE, "logs", "-f", pod], stdout=subprocess.PIPE)
+        try:
+            seen, last = show(log.stdout, seen)
+        finally:
+            log.kill()  # it follows for as long as the pod runs
+            log.wait()
+        if last is not None:
+            return last
+        if done:
+            why = "it took more memory than --memory allows" if done.get("reason") == "OOMKilled" else f"{done.get('reason')}, exit code {done.get('exitCode')}"
+            raise Stopped(f"{name} was cut short ({why}); what is above is not all of it")
+    raise Stopped(f"the log broke off too often, so what is above is not all of it. {name} may still run")
+
+
+def stop(name: str) -> str:
+    """Delete the Job, and say what is known of it."""
+    try:
+        r = kubectl("delete", "job", name, "--ignore-not-found", "--cascade=foreground", "--timeout=60s", timeout=90)
+        why = "" if r.returncode == 0 else r.stderr.strip()[:300]
+    except subprocess.SubprocessError as e:
+        why = str(e)
+    return f"{name} is stopped and gone" if not why else f"{name} could NOT be stopped and may still run ({why})"
 
 
 def main(argv: list[str]) -> int:
@@ -171,30 +232,28 @@ def main(argv: list[str]) -> int:
     repo = Path(top.stdout.strip())
     sid = os.environ.get("BRAIN_SESSION_ID", "")
     name = f"run-{sid if sid.isdigit() else 'x'}-{secrets.token_hex(4)}"
-    made = False
+    tell = f"to look: kubectl -n {NAMESPACE} logs job/{name}; to stop it: kubectl -n {NAMESPACE} delete job {name}"
+    asked_for = False
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         image = asked("get", "cronjob", IMAGE_OF, "-o", "jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}")
         with tempfile.TemporaryDirectory() as td:
             archive = Path(td) / "files.tar.gz"
             count = pack(repo, archive)
-            r = kubectl("create", "-f", "-", input=json.dumps(job(name, image, a.command, a.cores, a.minutes, a.memory)))
-            if r.returncode != 0:
-                raise Stopped(f"the Job was not made: {r.stderr.strip()[:300]}")
-            made = True
             print(f"fw1: {name}, {count} files of {repo.name}, {a.cores} cores, at most {a.minutes} min: {shlex.join(a.command)}", file=sys.stderr)
+            asked_for = True  # from here a Job may be there, whatever the answer
+            asked("create", "-f", "-", input=json.dumps(job(name, image, a.command, a.cores, a.minutes, a.memory)))
             pod = pod_of(name)
             send(pod, archive)
-        code = follow(pod, name)
-        print(f"fw1: {name} " + (f"was stopped after {a.minutes} min" if code == 124 else f"ended with {code}"), file=sys.stderr)
+        code, seconds = follow(pod, name)
+        at_its_time = code in (124, 137) and seconds >= a.minutes * 60
+        print(f"fw1: {name} " + (f"was stopped after {a.minutes} min" if at_its_time else f"ended with {code}") + f", {seconds} s", file=sys.stderr)
         return code
-    except (Stopped, subprocess.SubprocessError) as e:
-        print(f"fw1: {e}", file=sys.stderr)
-        if made:
-            print(f"fw1: to stop it: kubectl -n {NAMESPACE} delete job {name}", file=sys.stderr)
+    except (Stopped, OSError, subprocess.SubprocessError) as e:
+        print(f"fw1: no whole result: {e}" + (f"\nfw1: {tell}" if asked_for else ""), file=sys.stderr)
         return 98
     except KeyboardInterrupt:
-        kubectl("delete", "job", name, "--wait=false") if made else None
-        print(f"fw1: stopped, and {name} with it", file=sys.stderr)
+        print(f"fw1: {stop(name) if asked_for else 'nothing was started'}", file=sys.stderr)
         return 130
 
 
