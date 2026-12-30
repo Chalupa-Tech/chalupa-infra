@@ -68,10 +68,15 @@ name: Reusable Python CI
 # not a pull request's, and a release pull request (ci/promote-*), which nobody
 # labels. A selected run is not enough to merge: "Full Test Suite" fails until
 # everything has run on the pull request's last commit, which the label
-# `full-tests` (it stays on: every later push runs everything too) or a re-run
-# of all the jobs (not "failed jobs", which skips Tests) does. A caller that
-# sets test_map triggers on `labeled` too. Only a full run is recorded for
-# Change Scope, so a selected pass never lets a later full run be skipped.
+# `full-tests` or a re-run of all the jobs (not "failed jobs", which skips
+# Tests) does. A later push selects again, label or not, so one put on early
+# does not make every push run everything (27 of 38 labelled pull requests had
+# later commits, 2026-12-26 to 12-29; fw-infra phase 25). For the new commit,
+# take it off and put it on again: both events run everything, so it does not
+# matter which run cancels the other. Any other event of a labelled pull
+# request (another label, a new title) runs everything too. A caller that sets test_map triggers on `labeled` too. Only a full run
+# is recorded for Change Scope, so a selected pass never lets a later full run
+# be skipped.
 
 on:
   workflow_call:
@@ -253,6 +258,8 @@ jobs:
           CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
           CI_WF_ATTEMPT: ${{ github.run_attempt }}
           CI_WF_EVENT: ${{ github.event_name }}
+          CI_WF_ACTION: ${{ github.event.action }}
+          CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
         run: |
@@ -272,9 +279,13 @@ jobs:
           fi
           export CI_TEST_MAP="$RUNNER_TEMP/test-map.json" CI_TEST_RAN="$RUNNER_TEMP/test-ran" CI_TEST_SELECT=1
           rm -f "$CI_TEST_RAN"
-          if [ "$CI_WF_ATTEMPT" != 1 ] || [ -z "$CI_WF_CONFIG" ] || [ "$CI_WF_EVENT" != pull_request ] || [[ "$CI_WF_HEAD_REF" == ci/promote-* ]] || python3 -I -c '
+          if [ "$CI_WF_ATTEMPT" != 1 ] || [ -z "$CI_WF_CONFIG" ] || [ "$CI_WF_EVENT" != pull_request ] || [[ "$CI_WF_HEAD_REF" == ci/promote-* ]]; then
+            CI_TEST_SELECT=0
+          # The label itself, put on or taken off, asks for everything; one that is on does too, but for a push
+          # (synchronize), whose commit it was not put on.
+          elif [ "$CI_WF_LABEL" = full-tests ] || { [ "$CI_WF_ACTION" != synchronize ] && python3 -I -c '
           import json, sys
-          sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$CI_WF_LABELS"; then
+          sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$CI_WF_LABELS"; }; then
             CI_TEST_SELECT=0
           fi
           unset "${!CI_WF_@}"
@@ -345,7 +356,7 @@ jobs:
             exit 1
           fi
           if [ "$FULL" != true ]; then
-            echo "::error title=Not ready to merge::The tests this change reaches passed ($RAN). Before the merge, run the full suite on this commit: add the label full-tests to the pull request."
+            echo "::error title=Not ready to merge::The tests this change reaches passed ($RAN). Before the merge, run the full suite on this commit: add the label full-tests to the pull request. If it is on already, from before the last push, take it off and add it again."
             exit 1
           fi
           echo "Every test passed on this code."
