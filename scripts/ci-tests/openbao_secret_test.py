@@ -470,7 +470,7 @@ class Password(Case):
         self.change(OLD, NEW, NEW)
         token = self.sign_in(password=NEW)
         text = self.change(OLD, NEW, NEW, answers=("yes", "repeat"))
-        self.assertIn("ALL DONE", text)
+        self.assertIn("ALL DONE for", text)
         self.assertIn("this run did not see it work before", text)
         self.assertFalse(self.alive(token))
 
@@ -533,7 +533,9 @@ class Password(Case):
         self.changed = False
 
         def before(method, called):
-            self.changed = self.changed or called.endswith("/password")
+            if called.endswith("/password"):
+                self.changed = True
+                self.assertIn("Until ALL DONE appears", secret.sys.stdout.getvalue(), "said before the change, for a run that is killed")
             return answer(method, called) if self.changed and api in called else None
         self.bao.before = before
 
@@ -554,7 +556,7 @@ class Password(Case):
                 self.assertIn("the password is changed, and" if api != "/password" else "the password may be changed or not, and", text)
                 self.assertNotIn(". .", text)
                 self.assertIn("may still work. Run the same command again, with the same new password", text)
-                self.assertNotIn("ALL DONE", text)
+                self.assertNotIn("ALL DONE for", text)
                 self.assertNotIn("othing was changed", text)
                 self.assertEqual("1 of 4" in text, api != "/password")
                 if api in ("auth/userpass/login/", "auth/token/revoke-accessor"):
@@ -623,7 +625,7 @@ class Password(Case):
         self.bao.account = both
         text = self.change(OLD, NEW, NEW, code=1)
         self.assertIn("THE OLD PASSWORD STILL WORKS", text)
-        self.assertNotIn("ALL DONE", text)
+        self.assertNotIn("ALL DONE for", text)
         self.assertEqual(self.bao.signed_in, {})
 
 

@@ -455,6 +455,7 @@ def new_password(account: str, *, generate: bool) -> None:
         need(bao.lets_in(account, old), "the old password you gave does not work now, and nothing was changed. If you do not know it, or an earlier run changed it, press only Enter there")
     # From here on every stop, whatever it is, must say what may still be open.
     state = "may be changed or not"
+    print("Changing it now. Until ALL DONE appears below, the old password and what was signed in with it may still work.", flush=True)     # a killed run says no more
     try:
         Bao.again = ""
         status, _ = bao.call("POST", f"auth/userpass/users/{account}/password", {"password": new})
