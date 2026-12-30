@@ -14,7 +14,7 @@ image:
 # namespace `sharadar`, beside the licensed rows (k8s/apps/sharadar/jobs), and the
 # rig refuses a counted run, a seal and an opening here. Two ledgers that count
 # would each miss the other's looks, so CI (scripts/ci-tests/rig-ledger-test.py)
-# requires exactly one of the two charts to render `counted`.
+# requires sharadar's chart, and no other, to render `counted`.
 ledger: uncounted
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exactly one of the two rig charts has the ledger that counts (data-estate phase 3zf).
+"""The rig ledger in `sharadar` counts, and the one in `ranking-rig` does not (data-estate phase 3zf).
 
 py-ranking-rig runs in two namespaces, `ranking-rig` (free data) and `sharadar`
 (licensed rows), and `CHALUPA_RIG_LEDGER` names the role of the ledger each one
@@ -17,6 +17,8 @@ It reads the charts' settings, not a command's own, and not what the cluster run
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
 import copy
+import glob
+import json
 import os
 import subprocess
 import unittest
@@ -25,6 +27,10 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHARTS = {"ranking-rig": "k8s/apps/ranking-rig", "sharadar": "k8s/apps/sharadar/jobs"}
+# A ledger is marked with its role for good, so the count moves only to a new chain on
+# another volume: change these with the steps of that move (the charts' READMEs).
+COUNTS = "sharadar"
+CLAIMS = {"ranking-rig": "ranking-rig-data", "sharadar": "sharadar-rig"}
 ROLE = "CHALUPA_RIG_LEDGER"
 # The daily and weekly checks read the database only and mount no volume.
 DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
@@ -61,17 +67,19 @@ def containers(doc):
     return [(pod, key, c) for pod in pods(doc) for key in ("containers", "initContainers", "ephemeralContainers") for c in pod.get(key) or []]
 
 
-def on_a_volume(pod, container, values):
-    """Whether the four roots are directories of one claim that the container mounts, with nothing mounted over them."""
-    claims = {v["name"] for v in pod.get("volumes") or [] if "persistentVolumeClaim" in v}
+def on_a_volume(pod, container, values, claim):
+    """Whether the four roots are directories of `claim`, mounted whole and writable, with nothing mounted over them."""
+    claims = {v["name"] for v in pod.get("volumes") or [] if v.get("persistentVolumeClaim") == {"claimName": claim}}
     mounts = container.get("volumeMounts") or []
+    if any(set(m) != {"name", "mountPath"} for m in mounts if m["name"] in claims):   # subPath, readOnly
+        return False
     mounted = {m["mountPath"] for m in mounts if m["name"] in claims}
     over = [m["mountPath"] for m in mounts if any(m["mountPath"].startswith(root.rstrip("/") + "/") for root in mounted)]
     return {os.path.dirname(values[root]) for root in ROOTS} == mounted and not over
 
 
-def ledgers(docs):
-    """[(kind, workload, {setting: value})], one entry for each `rig` container."""
+def ledgers(docs, claim):
+    """[(kind, workload, {setting: value})], one entry for each `rig` container, whose roots are on `claim`."""
     found = []
     for doc in docs:
         where = (doc["kind"], doc["metadata"]["name"])
@@ -91,8 +99,8 @@ def ledgers(docs):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
             if not all(isinstance(value, str) for value in values.values()):
                 raise ValueError(f"{where}: a root is not in plain text")
-            if where not in DATABASE_ONLY and not on_a_volume(pod, container, values):
-                raise ValueError(f"{where}: its four roots are not on a claim it mounts")
+            if where not in DATABASE_ONLY and not on_a_volume(pod, container, values, claim):
+                raise ValueError(f"{where}: its four roots are not on the claim {claim}, mounted whole")
             found.append((*where, values))
     return found
 
@@ -101,7 +109,7 @@ def counting(by_chart):
     """The charts whose ledger counts. Each has the template every Job is copied from, one role and one chain."""
     out = []
     for chart, docs in by_chart.items():
-        found = ledgers(docs)
+        found = ledgers(docs, CLAIMS[chart])
         if [f[:2] for f in found].count(("CronJob", "rig-task")) != 1:
             raise ValueError(f"{chart}: no one CronJob rig-task with a ledger")
         roles = {values[ROLE] for _, _, values in found}
@@ -129,8 +137,26 @@ class RigLedger(unittest.TestCase):
         change(docs[chart])
         return counting(docs)
 
-    def test_exactly_one_chart_counts(self):
-        self.assertEqual(len(counting(self.charts)), 1)
+    def test_the_one_ledger_that_counts_is_sharadars(self):
+        self.assertEqual(counting(self.charts), [COUNTS])
+
+    def test_argo_cd_renders_the_charts_as_this_test_does(self):
+        """With the chart's own values: no ApplicationSet that names one, and no file in the chart, sets others."""
+        seen = set()
+        for path in glob.glob(os.path.join(ROOT, "k8s/bootstrap/*.yaml")):
+            with open(path, encoding="utf-8") as fh:
+                docs = [d for d in yaml.safe_load_all(fh) if d]
+            for doc in docs:
+                named = {chart for chart, folder in CHARTS.items() if folder in json.dumps(doc)}
+                if named:
+                    self.assertEqual(doc["kind"], "ApplicationSet", path)
+                    self.assertNotIn("templatePatch", doc["spec"], path)
+                    self.assertLessEqual(set(doc["spec"]["template"]["spec"]["source"]), {"repoURL", "targetRevision", "path"}, path)
+                    self.assertNotIn("sources", doc["spec"]["template"]["spec"], path)
+                    seen |= named
+        self.assertEqual(seen, set(CHARTS))
+        for folder in CHARTS.values():
+            self.assertEqual(glob.glob(os.path.join(ROOT, folder, ".argocd-source*")), [])
 
     def test_the_rule_sees_two_and_none(self):
         ours, theirs = (lambda r: manifests("ranking-rig", f"ledger={r}")), (lambda r: manifests("sharadar", f"rig.ledger={r}"))
@@ -173,7 +199,7 @@ class RigLedger(unittest.TestCase):
                     volume["emptyDir"] = {}
         with self.assertRaisesRegex(ValueError, "different roots"):
             self.changed("ranking-rig", another_chain)
-        with self.assertRaisesRegex(ValueError, "not on a claim"):
+        with self.assertRaisesRegex(ValueError, "not on the claim"):
             self.changed("ranking-rig", scratch)
 
     def test_the_role_is_on_the_container_that_runs_the_rig(self):
@@ -216,6 +242,18 @@ class RigLedger(unittest.TestCase):
             rig = rig_task(docs)["containers"][0]
             rig["volumeMounts"].append({"name": "tmp", "mountPath": next(e["value"] for e in rig["env"] if e["name"] == ROOTS[0])})
 
+        def mount(docs):
+            return next(m for m in rig_task(docs)["containers"][0]["volumeMounts"] if m["mountPath"] == "/rig")
+
+        def part_of_the_volume(docs):
+            mount(docs)["subPath"] = "eval-2"
+
+        def read_only(docs):
+            mount(docs)["readOnly"] = True
+
+        def another_claim(docs):
+            next(v for v in rig_task(docs)["volumes"] if "persistentVolumeClaim" in v)["persistentVolumeClaim"]["claimName"] = "new"
+
         def root_from_elsewhere(docs):
             root = next(e for e in rig_task(docs)["containers"][0]["env"] if e["name"] == ROOTS[0])
             del root["value"]
@@ -234,13 +272,13 @@ class RigLedger(unittest.TestCase):
             rig_task(docs)["containers"].append({"name": "sidecar", "envFrom": [{"configMapRef": {"name": "x"}}]})
         for chart in CHARTS:
             for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, ephemeral, first_named_rig, renamed, first_only,
-                           no_volume, over_a_root, root_from_elsewhere, empty_volume,
+                           no_volume, over_a_root, part_of_the_volume, read_only, another_claim, root_from_elsewhere, empty_volume,
                            whole_config_map, whole_config_map_beside):
                 with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
                     self.changed(chart, change)
 
     def test_ranking_rig_uses_one_chain_that_is_not_closed(self):
-        for kind, name, values in ledgers(self.charts["ranking-rig"]):
+        for kind, name, values in ledgers(self.charts["ranking-rig"], CLAIMS["ranking-rig"]):
             suffixes = {values[root].rpartition("/")[2].partition("-")[2] for root in ROOTS}
             self.assertEqual(len(suffixes), 1, (kind, name, values))
             self.assertGreaterEqual(int(suffixes.pop()), 3, (kind, name, values))

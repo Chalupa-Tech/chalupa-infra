@@ -55,7 +55,7 @@ It finds a changed row, and a missing one anywhere but at the end of the log: wi
 
 `ledger: uncounted` in `values.yaml` sets `CHALUPA_RIG_LEDGER` in every rig Job here: trials on free data run, and the rig refuses a counted run, a seal and an opening.
 The one ledger that counts is in the namespace `sharadar` (`k8s/apps/sharadar/jobs/README.md`, "rig-task").
-`scripts/ci-tests/rig-ledger-test.py` fails a pull request after which both charts, or neither, render `counted`.
+`scripts/ci-tests/rig-ledger-test.py` fails a pull request after which any chart but `sharadar`'s renders `counted`, or `sharadar`'s does not.
 It reads the charts, not the cluster: a Job keeps the setting it was made with, so let every Job end before the setting changes.
 A ledger is marked with one role for good, so a change of `ledger` needs a new `storage.chainSuffix` and `rig_job.py init-ledger` with it.
 **Do not revert the change that made it `uncounted`** once the ledger in `sharadar` is initialized: a revert brings back `counted`, the `-2` directories and no test, and the old chain's own mark still says `counted`, so both ledgers would count.
