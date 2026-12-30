@@ -112,9 +112,14 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
 | `ranking-rig/ranking-rig-data` | `backup-14d-detached` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's counted ledger |
+| `schwab-ddowell/filing-text` | `backup-14d-detached` | git: filing-text values, `storage.backupGroup`: annual reports from the SEC, until the volume is deleted after news-signals phase 2y; `LonghornBackupMissing` does not watch it |
 | `sharadar/sharadar-db-1` | `trim-only` | git: sharadar db chart, `inheritedMetadata` on the Cluster |
 | `schwab-ddowell/timescaledb-1`, `-2` | `trim-only` | git: timescaledb chart, `inheritedMetadata` on the Cluster |
 | `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |
+
+To take a volume out of its group, use two merges: first remove the group's label and keep `recurring-job.longhorn.io/source: enabled`, then, once the volume no longer has the group (`kubectl -n longhorn-system get volumes.longhorn.io <volume> --show-labels`), remove that one too.
+With both removed at once Longhorn 1.7.2 stops copying the claim's labels, and the volume stays in the group.
+While a backup of a volume runs, do not start a Job that mounts it: on another node than the last one it can wait until the backup is done.
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
