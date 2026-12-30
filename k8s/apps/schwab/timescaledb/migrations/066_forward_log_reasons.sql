@@ -20,10 +20,10 @@ SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS public.forward_log_reasons (
   entry_id    uuid        PRIMARY KEY REFERENCES public.forward_log_entries (entry_id),
-  inputs      text[]      NOT NULL CHECK (array_position(inputs, NULL) IS NULL),
+  inputs      text[]      NOT NULL CHECK (array_position(inputs, NULL) IS NULL AND array_position(inputs, '') IS NULL),
   base        numeric     CHECK (base > '-Infinity'::numeric AND base < 'Infinity'::numeric),   -- finite
-  why_none    text        CHECK (btrim(why_none) <> ''),
-  code_sha    text        NOT NULL,
+  why_none    text        CHECK (why_none ~ '\S'),
+  code_sha    text        NOT NULL CHECK (code_sha ~ '\S'),
   recorded_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT forward_log_reasons_split CHECK ((why_none IS NULL) = (base IS NOT NULL) AND (why_none IS NULL) = (cardinality(inputs) > 0))
 );
@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS public.forward_log_reason_names (
   fifth     smallint  CHECK (fifth BETWEEN 1 AND 5),
   parts     numeric[],
   standings numeric[] CHECK (0 <= ALL (standings) AND 1 >= ALL (standings)),
-  in_favour text[]    CHECK (cardinality(in_favour) <= 3 AND array_position(in_favour, NULL) IS NULL),
-  against   text,
+  in_favour text[]    CHECK (cardinality(in_favour) <= 3 AND array_position(in_favour, NULL) IS NULL AND array_position(in_favour, '') IS NULL),
+  against   text      CHECK (against ~ '\S'),
   PRIMARY KEY (entry_id, symbol),
   FOREIGN KEY (entry_id, symbol) REFERENCES public.forward_log_rankings (entry_id, symbol)
 );
