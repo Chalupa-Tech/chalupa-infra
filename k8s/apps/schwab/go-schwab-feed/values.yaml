@@ -50,6 +50,16 @@ feed:
   # minutes, which leaves time to retry refusals before 16:00. The most
   # rateLimit 100 allows (the feed wants 30 left for the other pollers).
   optionsWideRate: "70"
+  # The run of long-dated option chains (market-data phase 59): the New York
+  # time, 09:45 to 12:30, at which go-schwab-feed takes the S&P 500's chains
+  # that expire 270 to 730 days out. Empty is off, and older images ignore it.
+  # optionsLongDays is mon to fri, comma-separated (empty: wed);
+  # optionsLongRate chain requests a minute (empty: 40); optionsLongWatchlist
+  # "true" takes the watchlist too.
+  optionsLongTime: ""
+  optionsLongDays: ""
+  optionsLongRate: ""
+  optionsLongWatchlist: ""
   # How often in regular hours the quote of every listed stock is kept
   # (market-data phase 60), 1m to 5m (the feed takes up to 30m, the alert
   # UniverseQuotesStopped does not); about 12 of the

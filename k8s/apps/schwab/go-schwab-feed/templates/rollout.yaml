@@ -78,6 +78,16 @@ spec:
             - name: OPTIONS_WIDE_RATE
               value: {{ .Values.feed.optionsWideRate | quote }}
             {{- end }}
+            {{- if .Values.feed.optionsLongTime }}
+            - name: OPTIONS_LONG_TIME
+              value: {{ .Values.feed.optionsLongTime | quote }}
+            {{- range $env, $value := dict "OPTIONS_LONG_DAYS" .Values.feed.optionsLongDays "OPTIONS_LONG_RATE" .Values.feed.optionsLongRate "OPTIONS_LONG_WATCHLIST" .Values.feed.optionsLongWatchlist }}
+            {{- if $value }}
+            - name: {{ $env }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: POSITION_INTERVAL
               value: {{ .Values.feed.positionInterval | quote }}
             - name: HISTORY_INTERVAL

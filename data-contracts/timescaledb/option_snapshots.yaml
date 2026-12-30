@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.option_snapshots
 name: option_snapshots
-version: 1.0.0
+version: 1.1.0
 status: active
 domain: market-data
 description:
-  purpose: Option chain snapshots of the watched underlyings, and of each S&P 500 stock once a day from a best-effort sweep that starts at 15:45 ET on days the market is open (go-schwab-feed 0.20.0 on), one row per contract per snapshot, kept as research history.
-  usage: Shown as a row count on the Schwab Trading dashboard; no service or backtest reads it yet.
-  limitations: "The 1545 trigger names the slot, not the time of the prices. Each chain is fetched in turn and snapshot_at is its own fetch time, up to 16:00 ET, so read as-of by snapshot_at. A chain Schwab refused until the sweep ended is missing for that day, and the S&P 500 list is a copy inside go-schwab-feed. Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals. bid and ask of every contract are NULL in rows from 2026-11-27 to 2026-12-15 (first rows with them 14:56 UTC, go-schwab-feed 0.20.1), because the Schwab SDK dropped Schwab's bid and ask fields (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D1). Those rows stay as stored."
+  purpose: "Option chain snapshots, one row per contract per snapshot, kept as research history. Two kinds of rows, told apart by trigger. Near chains (interval, 1545, close), expiries up to 60 days: the watched underlyings, and each S&P 500 stock once a day from a best-effort sweep that starts at 15:45 ET on days the market is open (go-schwab-feed 0.20.0 on). Long chains (long), expiries from 270 days out: each S&P 500 stock on the days go-schwab-feed OPTIONS_LONG_DAYS names; off, with no such rows, until chalupa-infra sets its time."
+  usage: "Read the near chains with trigger IN ('interval', '1545', 'close') and the long ones with trigger = 'long'. A query with no trigger condition mixes them. Shown as a row count on the Schwab Trading dashboard, and the Sharadar comparison takes the symbols of a day's 1545 run from it; no backtest reads it yet."
+  limitations: "Which rows come from which run. interval: the watchlist, every 30 minutes in regular hours, 30 strikes asked for, those within 20% of the price kept. 1545: the watchlist and the S&P 500, the same filter. close: the watchlist at 16:05, the same filter. long: the S&P 500, and the watchlist only if the feed is set to (OPTIONS_LONG_WATCHLIST), expiries 270 to 730 days, every strike asked for, those within 30% of the price kept; a restart within 15 minutes of the run's time takes it again, so one day can hold two snapshots of a symbol. A stock with no rows is not always a fault: NVR (S&P 500), and RNMBY and GTBIF (watchlist), have no listed options (looked 2026-12-28: Schwab sent no contract for each at the 3:45 PM run, and OCC's series search had no series). The 1545 trigger names the slot, not the time of the prices. Each chain is fetched in turn and snapshot_at is its own fetch time, up to 16:00 ET, so read as-of by snapshot_at. A chain Schwab refused until the sweep ended is missing for that day, and the S&P 500 list is a copy inside go-schwab-feed. Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals. bid and ask of every contract are NULL in rows from 2026-11-27 to 2026-12-15 (first rows with them 14:56 UTC, go-schwab-feed 0.20.1), because the Schwab SDK dropped Schwab's bid and ask fields (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D1). Those rows stay as stored."
 servers:
   - server: timescaledb
     type: postgresql
@@ -36,7 +36,7 @@ schema:
       - { name: underlying_bid, physicalType: float4 }
       - { name: underlying_ask, physicalType: float4 }
       - { name: underlying_last, physicalType: float4 }
-      - { name: trigger, physicalType: text, required: true, description: interval or 1545 or close }
+      - { name: trigger, physicalType: text, required: true, description: "interval, 1545, close (expiries up to 60 days) or long (expiries from 270 days); see limitations" }
       - { name: source, physicalType: text, required: true, classification: internal } # the Schwab registration name
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job in the live database }
@@ -46,12 +46,13 @@ customProperties:
   - property: replay
     value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
-    value: go-market-store, Store.InsertOptionSnapshots (internal/store/store.go:247) from OptionsConsumer.Handle (internal/consumer/options.go:99); chains fetched by go-schwab-feed (internal/feed/scheduler.go:276)
+    value: go-market-store, Store.InsertOptionSnapshots (internal/store/store.go:247) from OptionsConsumer.Handle (internal/consumer/options.go:99); chains fetched by go-schwab-feed (internal/feed/option_runs.go fetchChain; the long run in internal/feed/option_long.go)
   - property: transport
     value: NATS stream SCHWAB_MARKET, subjects market.options.>, durable market-store-options; published by go-schwab-feed
   - property: readers
     value:
-      - Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+      - "Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json): every trigger, each as its own series"
+      - "py-ranking-rig scripts/sharadar_reconcile/reconcile.py option_run, login sharadar_compare (market migration 038): the symbols of one day with a 1545 row, so a symbol with only long rows is not counted"
   - property: clock
     value: { event: "snapshot_at, the envelope timestamp: go-schwab-feed's fetchedAt, taken before the chain is fetched (internal/feed/scheduler.go:276, options.go:151); Schwab gives no quote time per contract", receipt: "received_at, go-market-store's clock when it consumes the message (internal/consumer/options.go:106)" }
   - property: policy
