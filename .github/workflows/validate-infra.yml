@@ -17,6 +17,7 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'scripts/ci/**'
+      - 'scripts/fw1/**'
       - 'scripts/openbao/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
@@ -38,6 +39,7 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'scripts/ci/**'
+      - 'scripts/fw1/**'
       - 'scripts/openbao/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
@@ -240,6 +242,10 @@ jobs:
             sessionaccess:
               - 'k8s/platform/session-access/**'
               - 'scripts/ci-tests/lockout-probe-rbac-test.py'
+              # What a session runs on fw1, with those rights and the rig's image.
+              - 'scripts/fw1/**'
+              - 'scripts/ci-tests/fw1_run_test.py'
+              - 'k8s/apps/ranking-rig/**'
               # The namespaces it leaves out are compared with the probe's.
               - 'k8s/platform/vector/values.yaml'
               - '.github/workflows/validate-infra.yml'
@@ -508,6 +514,10 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           python3 scripts/ci-tests/lockout-probe-rbac-test.py
+
+      # Same job (its name is a status check).
+      - name: Run a command through scripts/fw1/run.py on a stand-in cluster
+        run: python3 scripts/ci-tests/fw1_run_test.py
 
   chart-images-test:
     name: Chart Images Check
