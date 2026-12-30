@@ -1584,15 +1584,23 @@ out67() {  # fifth months figures [source] [day it was made]
   echo "INSERT INTO volatility_fifth_outcomes (fifth, months, first_month, last_month, doubled, lost_half, middle, average, source, made_at) VALUES ($1, $2, '1998-03', '2016-12', $3, '${4:-a test}', TIMESTAMPTZ '2020-01-0${5:-1} 00:00:00+00')"
 }
 day67="TIMESTAMPTZ '2020-01-01 00:00:00+00'"
-set67() {  # [when it was made]
+set67() {  # [when it was made] [source]
   echo "INSERT INTO volatility_fifth_outcomes (source, made_at, fifth, months, first_month, last_month, doubled, lost_half, middle, average)
-        SELECT 'a result', ${1:-$day67}, f, m, '1998-03', '2016-12', 0.1, 0.1, 0, 0 FROM generate_series(1, 5) f, unnest(ARRAY[12, 36]) m"
+        SELECT '${2:-a result}', ${1:-$day67}, f, m, '1998-03', '2016-12', 0.1, 0.1, 0, 0 FROM generate_series(1, 5) f, unnest(ARRAY[12, 36]) m"
 }
 now67="SET CONSTRAINTS ALL IMMEDIATE"   # what a commit would check
 [ "$(fw "BEGIN; $(set67); $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 10 ] || fail "067: a whole result is refused"
+[ "$(fw "BEGIN; $(set67); $(set67 "$day67" another); $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 20 ] || fail "067: a second result is refused"
+# Each limit is itself allowed: all lost, none doubled, all doubled, and one month alone.
+[ "$(fw "BEGIN; INSERT INTO volatility_fifth_outcomes SELECT 'x', now(), f, m, '2016-12', '2016-12', d, 1 - d, -1, -1 FROM generate_series(1, 5) f, unnest(ARRAY[12, 36], ARRAY[0, 1]) u (m, d);
+  $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 10 ] || fail "067: figures at their limits are refused"
 fw_refused "BEGIN; $(set67) LIMIT 9; $now67; COMMIT" "067: nine rows of ten" "five fifths at 12 and at 36 months"
 fw_refused "BEGIN; $(set67 "$day67 + f * INTERVAL '1 day'"); $now67; COMMIT" "067: a result made at five times" "all made at one time"
-fw_refused "$(set67 "TIMESTAMPTZ 'infinity'")" "067: a result made in time to come" "check constraint"
+for ahead67 in "TIMESTAMPTZ 'infinity'" "now() + INTERVAL '1 second'"; do fw_refused "$(set67 "$ahead67")" "067: a result made at $ahead67" "check constraint"; done
+for i67 in 0 1 4 5 6 7 8 9; do   # every column but the two of the key that say which row
+  row67=("'x'" "$day67" 5 12 "'1998-03'" "'2016-12'" 0.1 0.1 0.1 0.1); row67[i67]=NULL
+  fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ($(IFS=,; echo "${row67[*]}"))" "067: a row without its value $i67" "not-null constraint"
+done
 fw_refused "BEGIN; $(set67); $(set67); COMMIT" "067: a result twice" "duplicate key"
 fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, now() - INTERVAL '1 day')" "067: an earlier time" "own time"
 fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, now() + INTERVAL '1 day')" "067: a time to come" "own time"
@@ -1601,7 +1609,7 @@ for change in "UPDATE volatility_fifth_outcomes SET doubled = 0" "DELETE FROM vo
   if out="$(sql "$change" 2>&1)"; then fail "067: the owner ran $change"; fi
   grep -q "insert-only" <<<"$out" || fail "067: $change failed otherwise: $out"
 done
-if out="$(sql "BEGIN; GRANT INSERT ON volatility_fifth_outcomes TO marketstore; SET LOCAL ROLE marketstore; $(out67 5 12 "0, 0, 0, 0"); ROLLBACK" 2>&1)"; then fail "067: the store wrote the history"; fi
+if out="$(sql "BEGIN; GRANT INSERT ON volatility_fifth_outcomes TO marketstore; SET LOCAL ROLE marketstore; INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, '2020-01-02'); ROLLBACK" 2>&1)"; then fail "067: the store wrote the history"; fi
 grep -q "is written only by forward_log_writer" <<<"$out" || fail "067: the store was refused for another reason: $out"
 for bad in "0 12 0.1, 0.1, 0, 0" "5 12 0.1, 0.1, 'Infinity', 0" "5 12 0.1, 0.1, 0, 'Infinity'" "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 -0.1, 0.1, 0, 0" "5 12 0.1, -0.1, 0, 0" "5 12 0.6, 0.6, 0, 0" \
            "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, -1.1" "5 12 0.1, 0.1, 'NaN', 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
@@ -1609,7 +1617,7 @@ for bad in "0 12 0.1, 0.1, 0, 0" "5 12 0.1, 0.1, 'Infinity', 0" "5 12 0.1, 0.1, 
   if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi
   grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
 done
-for bad in "'1998-13', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016', 0.1, 0.1, 0, 0, 'a'" "'2016-12', '1998-03', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-12', 0.1, 0.1, 0, 0, ' '"; do
+for bad in "'1998-13', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-00', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-13', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016', 0.1, 0.1, 0, 0, 'a'" "'2016-12', '1998-03', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-12', 0.1, 0.1, 0, 0, ' '"; do
   if out="$(sql "INSERT INTO volatility_fifth_outcomes (fifth, months, first_month, last_month, doubled, lost_half, middle, average, source, made_at) VALUES (5, 12, $bad, '2020-01-01')" 2>&1)"; then fail "067: history of $bad"; fi
   grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
 done
@@ -1617,6 +1625,10 @@ for role in marketstore grafana; do
   [ "$(sql "SELECT has_table_privilege('$role', 'volatility_fifth_outcomes', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: $role has a right on the history"
 done
 [ "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'volatility_fifth_outcomes', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: the page's login writes the history"
+[ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE TRIGGER|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
+  "$chart/migrations/067_volatility_fifth_outcomes.sql" | uniq | paste -sd ',' -)" \
+  = "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT" ] \
+  || fail "067: ownership is not asked between making the objects and using them"   # as 066's
 for theirs in "TABLE volatility_fifth_outcomes" "FUNCTION volatility_fifth_outcomes_guard()" "FUNCTION volatility_fifth_outcomes_whole()"; do
   if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/067_volatility_fifth_outcomes.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "067: adopts the store's $theirs"; fi
   grep -q '067: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "067: $theirs: $out"
@@ -1645,7 +1657,7 @@ is68 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons D
   INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 23:00:00-04');
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SELECT string_agg(concat_ws('|', coalesce(rank::text, '-'), symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" \
-  "1|AAA|one|two|5|reasons recorded later, on 2099-08-31,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking; no fifth recorded for this stock"
+  "1|AAA|one|two|5|reasons recorded later, on 2099-08-31,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking"
 # Later is more than a day after the entry.
 for h68 in "23 0" "25 1"; do
   is68 "recorded ${h68% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
@@ -1661,8 +1673,8 @@ is68 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries D
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails"
 grep -qxF '1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|0.12|0.13|-0.01|0.14|0.36|0.37|-0.02|0.38|' "$work/page068" || fail "068: the page's picks: $(cat "$work/page068")"
 grep -qxF '1: 1m elastic net|1|BBB|no reasons: why|||||||||||no fifths recorded for this model' "$work/page068" || fail "068: the page's picks without a fifth: $(cat "$work/page068")"
-# Of two results the page shows the one made last, whichever its name and whichever was copied last.
-for made68 in "1 2 b 0.2|0.2" "2 1 a 0.1|0.1"; do
+# Of two results the page shows the one made last, whichever its name and whichever was copied last; of two made at once always the same.
+for made68 in "1 2 b 0.2|0.2" "2 1 a 0.1|0.1" "1 1 b 0.2|0.2"; do
   read -r a68 b68 which68 want68 <<<"$made68"
   { echo "BEGIN;"
     for m68 in 12 36; do out67 5 "$m68" "0.1, 0.1, 0.1, 0.1" a "$a68"; echo ";"; out67 5 "$m68" "0.2, 0.2, 0.2, 0.2" b "$b68"; echo ";"; done
@@ -1670,8 +1682,8 @@ for made68 in "1 2 b 0.2|0.2" "2 1 a 0.1|0.1"; do
   psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails with two results"
   [ "$(grep -F '|AAA|a phrase|' "$work/page068")" = "1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|$want68|$want68|$want68|$want68|" ] || fail "068: not result $which68, made last: $(cat "$work/page068")"
 done
-# A mix has no split and still has its fifths, with their history beside them.
-{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 3 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 36 "0.46, 0.47, -0.03, 0.48"); $three66; $(ranking "$E66" DDD 4); $(line "$E66" 2 CCC 10 "$r0"); $(line "$E66" 3 DDD 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
+# A mix has no split and still has its fifths, with their history beside them. The page puts them in order, whichever was stored first.
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 3 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 36 "0.46, 0.47, -0.03, 0.48"); $three66; $(ranking "$E66" DDD 4); $(line "$E66" 3 DDD 10 "$r0"); $(line "$E66" 2 CCC 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
   $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" BBB "2, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "3, NULL, NULL, NULL, NULL"); $(name66 "$E66" DDD "1, NULL, NULL, NULL, NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } >"$work/page068.sql"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails for a mix"
 [ "$(grep -F '|no reasons: why|' "$work/page068")" = '1: 12m elastic net|1|AAA|no reasons: why||5, most volatile|0.12|0.13|-0.01|0.14|||||

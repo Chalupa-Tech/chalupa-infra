@@ -31,7 +31,7 @@ SELECT m.period, m.book, m.number, m.name, k.rank, l.symbol,
        nullif(concat_ws('; ',
          CASE WHEN k.entry_id IS NULL THEN 'not in the recorded ranking' END,
          CASE WHEN n.entry_id IS NOT NULL AND r.recorded_at > m.recorded_at + INTERVAL '1 day' THEN 'reasons recorded later, on ' || to_char(r.recorded_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') END,
-         CASE WHEN r.entry_id IS NOT NULL AND n.fifth IS NULL THEN
+         CASE WHEN n.entry_id IS NOT NULL AND n.fifth IS NULL THEN
            CASE WHEN EXISTS (SELECT 1 FROM public.forward_log_reason_names o WHERE o.entry_id = r.entry_id AND o.fifth IS NOT NULL)
                 THEN 'no fifth recorded for this stock' ELSE 'no fifths recorded for this model' END END), '') AS note
   FROM public.forward_log_models_v m

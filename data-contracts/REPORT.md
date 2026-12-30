@@ -438,7 +438,7 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [security_symbols](#timescaledb-market-public-security-symbols) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
 - [statement_facts](#timescaledb-market-public-statement-facts) (timescaledb): the contract records the signal as: derived: a view; statement_values holds the rows
 - [transactions](#timescaledb-market-public-transactions) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
-- [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) (timescaledb): the contract records the signal as: a note in the report of rig record when they could not be written; the page's columns are empty
+- [volatility_fifth_outcomes](#timescaledb-market-public-volatility-fifth-outcomes) (timescaledb): the contract records the signal as: a note in the report of rig record when they could not be written; the page's columns are empty, or still the previous result's
 - [victorialogs](#victorialogs-victoria-logs-single-observability-logs) (observability): the contract records its alerts as: none: LogIngestSpike fires on too many lines, not on lost ones
 - [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): the contract records the signal as: vt_rows_dropped_total, scraped by VictoriaMetrics (k8s/platform/observability/templates/victoriatraces-scrape.yaml)
 
@@ -5406,7 +5406,7 @@ Limitations: Created by migration 063_universe_quotes.sql. Regular hours only, o
 
 How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average.
 Beside each pick on the monthly page. History of a group, never an input: nothing reads it to choose, rank or weigh a stock.
-Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. Empty until a rig that writes them has recorded a month.
+Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. The page's sentence names the years 1998 to 2019: a result of other years changes it too. Empty until a rig that writes them has recorded a month.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -5423,7 +5423,7 @@ Limitations: Ten rows for each saved result of the rig (the first: 1998 to 2019)
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: five fifths by two holding periods, timeliness: with the first month recorded after the rig has a new result, uniqueness: (source, fifth, months), validity: shares from 0 to 1, returns of -1 or more (checks); a result is whole at commit and never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: a note in the report of rig record when they could not be written; the page's columns are empty, alert: none |
+| Loss signal | signal: a note in the report of rig record when they could not be written; the page's columns are empty, or still the previous result's, alert: none |
 | Alerts | none: ten rows that do not change |
 | Sensitivity | public market data |
 | Retention | unlimited |

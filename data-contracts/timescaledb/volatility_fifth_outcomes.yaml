@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average."
   usage: "Beside each pick on the monthly page. History of a group, never an input: nothing reads it to choose, rank or weigh a stock."
-  limitations: "Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. Empty until a rig that writes them has recorded a month."
+  limitations: "Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. The page's sentence names the years 1998 to 2019: a result of other years changes it too. Empty until a rig that writes them has recorded a month."
 servers:
   - server: timescaledb
     type: postgresql
@@ -59,7 +59,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "a note in the report of rig record when they could not be written; the page's columns are empty", alert: "none" }
+    value: { signal: "a note in the report of rig record when they could not be written; the page's columns are empty, or still the previous result's", alert: "none" }
   - property: alerts
     value: "none: ten rows that do not change"
   - property: sensitivity
