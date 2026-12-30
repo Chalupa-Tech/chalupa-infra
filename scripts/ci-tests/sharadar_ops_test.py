@@ -228,7 +228,7 @@ class Ops(unittest.TestCase):
         c.folder("kept", NS, "sharadar-rig-figures")
         c.node_down = True
         self.assertEqual(self.go(c, "delete", "all"), 1)
-        self.assertIn("kept IS STILL ON ITS NODE'S DISK", self.out.getvalue())
+        self.assertIn("kept IS STILL THERE", self.out.getvalue())
         self.assertEqual([k for k in c.names("pv", "pvc", ops.LHV) if k[1] == NS or k[2] == PV], [])     # nothing else waited for it
         self.assertIn(("pv", "", "kept"), c.names("pv"))
         c.node_down = False

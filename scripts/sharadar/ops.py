@@ -229,7 +229,8 @@ def folders_left(mode: str) -> list[str]:
     try:
         wait_for("the folders on a node's own disk to go", lambda: not on_a_nodes_disk(mode))
     except Refused:
-        return [f"{name(pv)} IS STILL ON ITS NODE'S DISK: run this again when that node is up" for pv in on_a_nodes_disk(mode)]
+        return [f"{name(pv)} IS STILL THERE, and so may be its folder on the node's disk: when that node is up and "
+                "kube-system's local-path-provisioner works, run this again" for pv in on_a_nodes_disk(mode)]
     return []
 
 
