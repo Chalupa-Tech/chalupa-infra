@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Put a credential into OpenBao, copy one, or delete an old copy. The operator runs it.
+"""Put a credential into OpenBao, copy one, delete an old copy, or change an account's password. The operator runs it.
 
     secret.py save PATH FIELD [FIELD ...]     ask for each value (hidden) and store it
     secret.py save PATH FIELD --generate      store a new random password instead of asking
     secret.py copy FROM TO                    copy a whole path and compare the two
     secret.py delete OLD --replacement NEW    delete every version of OLD, once NEW holds the same
+    secret.py password ACCOUNT                give a person's OpenBao account a new password (asked for, hidden),
+                                              check both, and end every person's sign-in to OpenBao itself
+    secret.py password ACCOUNT --generate     the same with a random password that nobody is told: closes the account
 
 PATH is secret/<namespace that reads it>/<vendor or service>, one credential per path.
-Each command can be run again: what is already done is said and left alone. The exception is
---generate --replace, which makes another password each time. A different value is replaced
+Each command can be run again: what is already done is said and left alone. The exceptions are
+--generate --replace, which makes another password each time, and password, which does all its steps again. A different value is replaced
 only with --replace.
 
 No value and no token is printed, logged, or given to another program: the script talks to
@@ -53,6 +56,8 @@ LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"     
 KINDS = "externalsecret,pod,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
 COLUMNS = ("NS:.metadata.namespace,NAME:.metadata.name,GEN:.metadata.generation,SYNCED:.status.syncedResourceVersion,"
            "WHY:.status.conditions[0].reason,PATHS:.spec.data[*].remoteRef.key")
+ACCOUNT = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+SHORTEST, MOST = 16, 72       # characters in a person's new password; and bytes, of which bcrypt takes no more
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
@@ -103,7 +108,8 @@ class Bao:
         except (OSError, http.client.HTTPException) as e:
             raise Refused(f"no answer from {ADDR} ({type(e).__name__}). Is Tailscale on? {self.again}") from None
         if status == 403:
-            raise Refused(f"{self.login} may not {method} {api} (403)")
+            raise Refused(f"{self.login} may not {method} {api} (403)" + (
+                ", or is no longer valid: then put the new one in Ansible Vault" if self.login == "the admin token" else ""))
         try:
             return status, json.loads(raw or b"{}")
         except ValueError:
@@ -135,6 +141,28 @@ class Bao:
         status, _ = self.call("DELETE", f"{MOUNT}/metadata/{path}")
         need(status == 204, f"deleting {path} answered {status}")
         need(settles(lambda: self.call("GET", f"{MOUNT}/metadata/{path}")[0] == 404), f"{path} is still there after the delete. {self.again}")
+
+    def end_logins(self) -> None:
+        """End every token that a person's sign-in made. Not for one account: a token is filed under the name as it was typed,
+        and OpenBao takes any capitals (path_login.go of userpass). With sync, the answer comes when they are ended."""
+        for under in ("userpass", "oidc"):
+            status, _ = self.call("POST", f"sys/leases/revoke-prefix/auth/{under}", {"sync": True})
+            need(status == 204, f"ending the sign-ins under auth/{under} answered {status}")
+
+    def lets_in(self, account: str, password: str) -> bool:
+        """Whether the password signs in. The token that gives is ended at once, by this login: our default policy lets no token end itself."""
+        try:
+            status, answer = self.call("POST", f"auth/userpass/login/{account}", {"password": password})
+        except Refused as e:
+            raise Refused(f"OpenBao did not try the test sign-in as {account} (403). It closes an account for a while after several wrong "
+                          f"passwords: wait 15 minutes first. {self.again}" if "(403)" in str(e) else str(e)) from None
+        if status == 400 and "invalid username or password" in (answer.get("errors") or []):
+            return False
+        accessor = (answer.get("auth") or {}).get("accessor")
+        need(status == 200 and accessor, f"a test sign-in as {account} answered {status}. {self.again}")
+        status, _ = self.call("POST", "auth/token/revoke-accessor", {"accessor": accessor})
+        need(status == 204, f"ending the test sign-in answered {status}. {self.again}")
+        return True
 
 
 def settles(ready) -> bool:
@@ -285,7 +313,7 @@ def size(fields: dict, names=None) -> str:
     return ", ".join(f"{n} ({len(fields[n])} characters)" for n in sorted(names or fields))
 
 
-# ---------------------------------------------------------------- the three operations
+# ---------------------------------------------------------------- the operations
 
 
 def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None:
@@ -403,6 +431,56 @@ def delete(old: str, new: str) -> None:
     print(f"Deleted: {MOUNT}/{old} is gone, with every version.")
 
 
+def new_password(account: str, *, generate: bool) -> None:
+    need(ACCOUNT.fullmatch(account), "an account is a short name in small letters. The password is asked for, never given on the command line")
+    bao = admin_login("only it may change the password of an account")
+    # Compared here, so that a password typed in place of the name goes no further.
+    status, answer = bao.call("LIST", "auth/userpass/users")
+    need(status == 200, f"listing the accounts answered {status}, and nothing was changed")
+    need(account in answer["data"]["keys"], "OpenBao has no account of that name, and nothing was changed")
+    old = hidden(f"Old password of {account}, to check that it works now and is refused afterwards (hidden; only Enter if you do not know it):")
+    repeated = False
+    if generate:
+        new = secrets.token_hex(24)
+    else:
+        new = value_for(f"New password of {account}")
+        need(len(new) >= SHORTEST and len(new.encode()) <= MOST, f"use {SHORTEST} to {MOST} characters: nothing was changed")
+        need(new != old, "the new password is the old one: nothing was changed")
+        need(hidden("The new password again (hidden):") == new, "the two entries differ: nothing was changed")
+        repeated = bao.lets_in(account, new)
+    if repeated:
+        print(f"That is the password of {account} already.")
+        need(ask("Type repeat if an earlier run of this command set it:") == "repeat", "choose another password: nothing was changed")
+    elif old:
+        need(bao.lets_in(account, old), "the old password you gave does not work now, and nothing was changed. If you do not know it, or an earlier run changed it, press only Enter there")
+    # From here on every stop, whatever it is, must say what may still be open.
+    state = "may be changed or not"
+    print("Changing it now. Until ALL DONE appears below, the old password and what was signed in with it may still work.", flush=True)     # a killed run says no more
+    try:
+        Bao.again = ""
+        status, _ = bao.call("POST", f"auth/userpass/users/{account}/password", {"password": new})
+        need(status == 204, f"changing the password answered {status}")
+        state = "is changed"
+        print("1 of 4: the password is changed.")
+        bao.end_logins()
+        print("2 of 4: every sign-in to OpenBao with a password, and every `bao login` through the browser, is ended, for every account.")
+        need(bao.lets_in(account, new), "the new password is refused")
+        need(not old or not bao.lets_in(account, old), "THE OLD PASSWORD STILL WORKS")
+        print("3 of 4: the new password works. " + (
+            "The old one was not given, so it was NOT tried." if not old else
+            "The old one you gave is refused, but this run did not see it work before." if repeated else "The old one worked before, and is refused now."))
+        bao.end_logins()
+        print("4 of 4: the same sign-ins are ended once more, for one that was under way during the change.")
+    except (Exception, KeyboardInterrupt) as e:
+        what = str(e) if isinstance(e, Refused) else "stopped" if isinstance(e, KeyboardInterrupt) else type(e).__name__
+        raise Refused(f"{what.rstrip('. ')}. This did not finish: the password {state}, and the old one, or what was signed in with it, may still work. "
+                      "Run the same command again" + ("" if generate else ", with the same new password")) from None
+    Bao.again = "It was all done"
+    print("If someone else had the old password: a browser sign-in they had under way can still finish for 5 minutes, so run this once more after that.\n"
+          "Grafana, Gitea and Argo CD keep sign-ins of their own, which this does not end: end those there.")
+    print(f"ALL DONE for {account}" + (": nobody knows its password now." if generate else "."))
+
+
 # ---------------------------------------------------------------- command line
 
 
@@ -413,7 +491,7 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv: list[str]) -> int:
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="save | copy | delete")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="save | copy | delete | password")
     p = commands.add_parser("save", allow_abbrev=False)
     p.add_argument("path")
     p.add_argument("fields", nargs="+", metavar="field")
@@ -426,15 +504,23 @@ def main(argv: list[str]) -> int:
     p = commands.add_parser("delete", allow_abbrev=False)
     p.add_argument("old")
     p.add_argument("--replacement", required=True, metavar="NEW")
+    p = commands.add_parser("password", allow_abbrev=False)
+    p.add_argument("account")
+    p.add_argument("--generate", action="store_true", help="a random password that nobody is told")
     a = parser.parse_args(argv)
     Bao.again = "Run the same command again: it says what is there"
     if getattr(a, "replace", False):        # a repeat would replace what someone saved since
         Bao.again = "Run it again WITHOUT --replace: it says what is there, and writes only where nothing is"
+    if a.command == "password":
+        Bao.again = "Nothing was changed"
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
             with unseen():
                 save(path_of(a.path), a.fields, generate=a.generate, replace=a.replace)
+        elif a.command == "password":
+            with unseen():
+                new_password(a.account, generate=a.generate)
         elif a.command == "copy":
             copy(path_of(a.source), path_of(a.target), replace=a.replace)
         else:

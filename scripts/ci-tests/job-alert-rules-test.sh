@@ -63,6 +63,7 @@ decided = {
     ("platform/observability/templates/gh-actions-telemetry-mint-job.yaml", "gh-actions-telemetry-mint"): ["gh-actions-telemetry-mint"],
     # Applied by hand: whoever applies it reads the result.
     ("apps/schwab/go-event-feed/jobs/filings-history.yaml", "go-event-feed-filings-history"): [],
+    ("apps/schwab/go-schwab-auth/jobs/old-login-check.yaml", "schwab-old-login-check"): [],
 }
 found = set()
 for p in (root / "k8s").rglob("*"):

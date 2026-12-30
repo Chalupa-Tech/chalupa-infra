@@ -2,11 +2,11 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.account_message_rejects
 name: account_message_rejects
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: account-history
 description:
-  purpose: "Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them."
+  purpose: "Quarantine of SCHWAB_MARKET messages a go-market-store consumer cannot store as rows, kept byte for byte for replay after the stream drops them."
   usage: "Expected to stay empty; read by hand when a rejection counter moves."
   limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected. An empty table does not show that no account message was refused: a quarantine write that fails makes the consumer negatively acknowledge the message and leaves this table empty too (go-market-store internal/consumer/account.go:195-199), and a retry that then succeeds leaves no trace here; the consumer's logs and handler errors show it, and NatsConsumerBacklog only if the retries stall for 30 minutes (market-data phase 23)."
 servers:
@@ -36,7 +36,7 @@ customProperties:
   - property: replay
     value: "window 48h (stream SCHWAB_MARKET; a reject comes back only if the writer refuses the message again)"
   - property: producer
-    value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178)"
+    value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178), and the refusals of internal/consumer/consumer.go:154, options.go:119 and instruments.go:194"
   - property: transport
     value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; some messages other consumers refuse are kept here too (not an option chain with no usable contracts, nor a rejected fundamental): durables market-store (internal/consumer/consumer.go:154), market-store-options (internal/consumer/options.go:119) and market-store-instruments (internal/consumer/instruments.go:194); published by go-schwab-feed"
   - property: readers
@@ -56,10 +56,11 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)", alert: "none" }
+    value: { signal: "the table itself; marketstore_account_messages_skipped_total{reason} counts the account consumer's quarantines only (go-market-store internal/consumer/account.go)", alert: "NatsConsumerTerminatedMessage for a message the account, options or instruments consumer keeps here; NatsMarketStoreSkippedMessage for one the market-store consumer keeps (alert-rules.yaml)" }
   - property: alerts
     value:
       - "none on the table"
+      - "a refused message: NatsConsumerTerminatedMessage or NatsMarketStoreSkippedMessage, by consumer (alert-rules.yaml)"
       - "transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490)"
   - property: sensitivity
     value: "personal financial"

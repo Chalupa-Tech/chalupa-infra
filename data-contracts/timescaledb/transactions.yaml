@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.transactions
 name: transactions
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -54,7 +54,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain", timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206)", validity: none }
+    value: { completeness: "checked by hand in market-data phase 23 and data-estate phase 2; what the checks found is account activity and is kept in the private chalupa-brain", timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description, and fills settle_date where none is stored (internal/store/store.go)", validity: none }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
