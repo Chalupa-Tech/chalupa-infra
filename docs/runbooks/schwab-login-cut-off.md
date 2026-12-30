@@ -32,7 +32,9 @@ Every machine holds the token that joins machines to the cluster, and that token
 3. At Schwab, look for Third Party Access and remove our app if it is listed. Not tried: we do not know that it ends the login. The feed stops, which does not matter now.
 4. Turn off the machine that was broken into. An Oracle one: in Oracle's console, Compute, then Instances, then stop.
 5. Rebuild the cluster before you log in again: new machines from clean images, and every secret changed, the join token (`vault_k3s_token`) included. Changing the secrets alone is not enough, because whatever was left running reads the new ones.
-   The setup playbooks show OpenBao's new admin token on the screen and give each new account a first password that is no secret. So before you log in to Schwab: clear that output, change every OpenBao account's password, and then end the tokens made with the first one, those made through the browser too: `bao token revoke -mode=path auth/userpass` and `bao token revoke -mode=path auth/oidc`.
+   The setup playbooks show OpenBao's new admin token on the screen and give each new account a first password that is no secret. So before you log in to Schwab: clear that output, then change every OpenBao account's password with `python3 scripts/openbao/secret.py password <account>`, run once for each name under `managed_users` in `ansible/inventory/group_vars/all/vars.yml`.
+   Each run must end with `ALL DONE`. It also ends every person's sign-in to OpenBao itself, so sign in again only after the last account. For `ci`, add `--generate`: nobody signs in to OpenBao with it.
+   Five minutes after the last one, run it once more for any of them: a browser sign-in that was under way can finish until then.
 6. The stop can end when Schwab confirms that the app's access is gone, or 7 days after the last login was made; in both cases wait 30 minutes more, for the access tokens it gave out. Do not go by step 5 in this case, before the rebuild or after it: a broken-into cluster can answer anything, and a rebuilt one no longer knows the stolen login.
 
 ### B. One pod
