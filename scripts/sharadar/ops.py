@@ -218,10 +218,17 @@ def find_pvs(mode: str) -> tuple[list[dict], set[str]]:
 def on_a_nodes_disk(mode: str) -> list[dict]:
     """The PVs in scope that are a folder on one node's own disk (the kept figures, on fw1). Their provisioner empties the
     folder when the claim goes, and takes the PV away only after that: a PV still there is a folder still there."""
-    ours = [pv for pv in items("pv") if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") == LOCAL]
-    for pv in ours:
+    return [pv for pv in items("pv") if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") == LOCAL]
+
+
+def folders_can_go(mode: str) -> None:
+    """Refuses where the provisioner would take the PV away and leave the folder: told to keep it, or its node no longer in the cluster."""
+    for pv in on_a_nodes_disk(mode):
         need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Delete", f"{name(pv)} would leave its folder behind: set its reclaim policy to Delete first")
-    return ours
+        terms = pv["spec"]["nodeAffinity"]["required"]["nodeSelectorTerms"]
+        for node in sorted({v for t in terms for e in t["matchExpressions"] for v in e["values"]}):
+            need(get("nodes", node), f"{node} has left the cluster, and {name(pv)} would leave its folder behind: delete {pv['spec']['local']['path']} "
+                 "on that machine by hand, then the claim and this PV")
 
 
 def folders_left(mode: str) -> list[str]:
@@ -328,6 +335,13 @@ def stop_writers(mode: str) -> None:
         raise Refused(f"{OLD}/{pod} still uses the pull files: stop it first")
 
 
+def said(found: list[str]) -> list[str]:
+    """What a check found, printed at once: the next check may stop the run."""
+    for line in found:
+        print(line)
+    return found
+
+
 def delete_data(mode: str) -> int:
     start = time.monotonic()
     if mode == "all":
@@ -338,7 +352,7 @@ def delete_data(mode: str) -> int:
         print("The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
               "publish it (rig_job.py publish), commit and push first.")
         need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
-    on_a_nodes_disk(mode)       # refuses here, before anything is deleted
+    folders_can_go(mode)        # refuses here, before anything is deleted
     remember(mode)
     stop_writers(mode)
     quiet = 0
@@ -356,13 +370,12 @@ def delete_data(mode: str) -> int:
                 wait_for(f"{name(pv)} to go", lambda n=name(pv): get("pv", n) is None)
         quiet = 0 if left or present else quiet + 1
     known = remember(mode)
-    bad = delete_volumes(mode, known)
+    bad = said(delete_volumes(mode, known))
     print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
-    bad += other_copies(mode, known)
-    bad += folders_left(mode)
+    bad += said(folders_left(mode))         # before the backup store, which is on fw1 too: with fw1 down that check only times out
+    bad += said(other_copies(mode, known))
     need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
     if bad:
-        print("\n".join(bad))
         return 1
     delete("configmaps", ledger(mode), NS)
     for handle, vol in known.items():

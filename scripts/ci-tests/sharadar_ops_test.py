@@ -25,6 +25,7 @@ class Cluster:
     def __init__(self):
         self.s: dict = {}
         self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
+        self.add("nodes", "fw1")
         self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
         self.calls, self.fail_at, self.after, self.late, self.node_down = 0, None, False, [], False
 
@@ -42,6 +43,8 @@ class Cluster:
     def folder(self, name, ns, claim, **pv):
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
         self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Delete", "storageClassName": "local-path", "local": {"path": "/x/" + name},
+                                   "nodeAffinity": {"required": {"nodeSelectorTerms": [{"matchExpressions": [
+                                       {"key": "kubernetes.io/hostname", "operator": "In", "values": ["fw1"]}]}]}},
                                    "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
 
     def kc(self, *args, stdin=None):
@@ -235,6 +238,23 @@ class Ops(unittest.TestCase):
         c.s.pop(("pv", "", "kept"))         # the node is back, and its provisioner did what it owed
         self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
 
+    def test_a_folder_left_is_said_where_the_backup_store_is_down_too(self):
+        """Both are on fw1: the store's check then stops the run."""
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures")
+        c.node_down = True
+        c.s["backuptargets.longhorn.io", LH, "default"]["status"]["available"] = False
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("timed out waiting for Longhorn to read its backup store", self.out.getvalue())
+        self.assertIn("kept IS STILL THERE", self.out.getvalue())
+
+    def test_a_folder_whose_node_has_left_the_cluster_is_refused(self):
+        """The provisioner would take the PV away and never look at the folder."""
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures")
+        del c.s["nodes", "", "fw1"]
+        self.refuses("delete /x/kept on that machine by hand", c, "delete", "all")
+
     def test_a_folder_that_would_be_left_behind_is_refused(self):
         c = after_the_move()
         c.folder("kept", NS, "sharadar-rig-figures", persistentVolumeReclaimPolicy="Retain")
@@ -338,7 +358,7 @@ class Ops(unittest.TestCase):
             self.assertNotIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
         c = self.every_interruption(empty, "scratch-up")
         self.assertEqual(c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"], "23Gi")
-        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s), c.names())
+        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "fw1", "rebuild") for k in c.s), c.names())
         # Another size than the rebuild's loader counts on is refused, and changes nothing.
         c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"] = "40Gi"
         before = copy.deepcopy(c.s)

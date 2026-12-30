@@ -163,7 +163,7 @@ The claim `sharadar-rig-figures` is for the monthly figures that a practice run 
 It is empty until py-ranking-rig's gate table lets such figures be kept and its practice runner mounts it, and the template `rig-task` does not mount it.
 **No backup of fw1 may take that folder in**: the figures are licensed, and the vendor allows only encrypted backups. Today the machine has no backup at all; one that is added leaves the folder out.
 Losing the folder costs one run's time: a run that finds no figures makes them.
-`ops.py delete all` deletes it with the rest, and says so when fw1 is down and the folder still there.
+`ops.py delete all` deletes it with the rest, says so when fw1 is down and the folder still there, and refuses to start when fw1 has left the cluster, since the folder would then be left behind unsaid.
 `ops.py delete all` deletes `sharadar-rig` too, the ledger with it: first let every rig Job here end and start no other, then publish, commit and push, or a line written after the publish is lost.
 `rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
 Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
