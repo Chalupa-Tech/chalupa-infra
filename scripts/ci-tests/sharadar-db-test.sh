@@ -309,7 +309,9 @@ refused sharadar_checks "UPDATE sharadar_findings.check_findings SET symbol = 'T
 refused sharadar_checks "DELETE FROM sharadar_findings.check_findings"
 
 echo "== the kept figures: one login adds and deletes sets, changes none, and reads nothing else"
-[ "$(as sharadar_figures "INSERT INTO sharadar_figures.sets (kind, lookup_sha256, body) VALUES ('figures', repeat('a', 64), '{}') RETURNING set_no")" = 1 ] || fail "sharadar_figures cannot add a set"
+[ "$(as sharadar_figures "INSERT INTO sharadar_figures.sets (kind, content_sha256) VALUES ('figures', repeat('a', 64)), ('figures', repeat('b', 64)) RETURNING set_no" | xargs)" = "1 2" ] || fail "sharadar_figures cannot add a set"
+as sharadar_figures "INSERT INTO sharadar_figures.lookups (kind, lookup_sha256, set_no, body) VALUES ('figures', repeat('c', 64), 1, '{}'), ('figures', repeat('d', 64), 2, '{}')"
+[ "$(as sharadar_figures "DELETE FROM sharadar_figures.sets WHERE set_no = 2; SELECT count(*) FROM sharadar_figures.lookups")" = 1 ] || fail "a deleted set is still looked up"
 for t in raw_month_levels raw_month_dollar_volume raw_delistings month_returns month_features; do
   as sharadar_figures "INSERT INTO sharadar_figures.$t (set_no, row_no) VALUES (1, 0), (2, 0)"
   [ "$(as sharadar_figures "DELETE FROM sharadar_figures.$t WHERE set_no = 2; SELECT count(*) FROM sharadar_figures.$t")" = 1 ] || fail "sharadar_figures cannot delete a set's rows of $t"
@@ -318,7 +320,7 @@ for t in raw_month_levels raw_month_dollar_volume raw_delistings month_returns m
   for r in sharadar_loader sharadar_checks sharadar_derived sharadar_rig st_outsider; do refused "$r" "SELECT * FROM sharadar_figures.$t"; done
 done
 [ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r' AND relpersistence <> 'u'")" = 0 ] || fail "one table of the kept figures is logged: a crash would empty the others alone"
-for s in "UPDATE sharadar_figures.sets SET body = '{}'" "CREATE TABLE sharadar_figures.copy (x int)" "CREATE TEMPORARY TABLE c (x int)" \
+for s in "UPDATE sharadar_figures.sets SET kind = 'endings'" "UPDATE sharadar_figures.lookups SET body = '{}'" "CREATE TABLE sharadar_figures.copy (x int)" "CREATE TEMPORARY TABLE c (x int)" \
          "SELECT * FROM sharadar.stocks" "SELECT * FROM sharadar_findings.check_findings" "SELECT lo_create(0)" "SELECT sharadar.drop_unloaded_pull('p2')"; do
   refused sharadar_figures "$s"
 done
@@ -329,7 +331,7 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '007'"
 out="$(job)" || fail "007 run again over its own tables: $out"
 [ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "007 was not run again: $out"
 [ "$(as sharadar_figures "SELECT count(*) FROM sharadar_figures.sets")" = 1 ] || fail "007 run again changed the sets"
-refused sharadar_figures "UPDATE sharadar_figures.sets SET body = '{}'"
+refused sharadar_figures "UPDATE sharadar_figures.lookups SET body = '{}'"
 
 echo "== the grants check passes, and finds a breach"
 check() { PGDATABASE="$db" EXPECT_DB="$db" "$market/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1; }

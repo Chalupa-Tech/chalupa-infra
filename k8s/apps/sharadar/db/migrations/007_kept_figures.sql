@@ -27,16 +27,26 @@ SET LOCAL ROLE sharadar_figures_owner;
 -- A set is written once and deleted whole, never changed.
 ALTER DEFAULT PRIVILEGES IN SCHEMA sharadar_figures REVOKE UPDATE ON TABLES FROM sharadar_figures;
 
--- One row per kept set, in the same transaction as its rows below. No foreign key: checking one for each of
--- three million rows would cost more than writing them, and only whole sets are ever written or deleted.
+-- One row per kept set, in the same transaction as its rows in the tables below. They have no foreign key to it:
+-- checking one for each of three million rows would cost more than writing them, and only whole sets are ever
+-- written or deleted.
 CREATE UNLOGGED TABLE IF NOT EXISTS sharadar_figures.sets (
-  set_no        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  set_no         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind           text NOT NULL CHECK (kind IN ('figures', 'endings')),
+  content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),   -- of the rows: the same ones are kept once
+  made_at        timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (kind, content_sha256)
+);
+-- What a run may be served a set for. One set has several: a trial files its figures under the pulls' list and under its pin.
+CREATE UNLOGGED TABLE IF NOT EXISTS sharadar_figures.lookups (
   kind          text NOT NULL CHECK (kind IN ('figures', 'endings')),
   lookup_sha256 text NOT NULL CHECK (lookup_sha256 ~ '^[0-9a-f]{64}$'),   -- of what was asked, of which pulls, by which code
+  set_no        bigint NOT NULL REFERENCES sharadar_figures.sets ON DELETE CASCADE,
   body          jsonb NOT NULL CHECK (jsonb_typeof(body) = 'object'),      -- that, and the hash each table's rows must give
   made_at       timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (kind, lookup_sha256)
+  PRIMARY KEY (kind, lookup_sha256)
 );
+CREATE INDEX IF NOT EXISTS lookups_by_set ON sharadar_figures.lookups (set_no);
 -- `row_no` is a row's place in its table, so the rows come back in the order they were hashed in.
 CREATE UNLOGGED TABLE IF NOT EXISTS sharadar_figures.raw_month_levels (
   set_no bigint NOT NULL, row_no integer NOT NULL, symbol text, date date,
