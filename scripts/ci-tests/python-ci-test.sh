@@ -43,7 +43,7 @@ run_job() {
   local job="$1" inputs="$2"; shift 2
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
- "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"action": "${ACTION:-synchronize}", "pull_request": {"labels": ${LABELS:-[]}}}},
+ "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"action": "${ACTION:-synchronize}", "label": {"name": "${LABEL:-}"}, "pull_request": {"labels": ${LABELS:-[]}}}},
  "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
@@ -189,6 +189,10 @@ TEST_MAP=true ACTION=synchronize LABELS="$FULL_LABEL" tests_case map-label-push 
 check "  but not on a later push, which it was not put on" has "select=1"
 TEST_MAP=true ACTION=synchronize ATTEMPT=2 LABELS="$FULL_LABEL" tests_case map-label-push-rerun "$SAY" ''
 check "  whose re-run runs everything" has "select=0"
+TEST_MAP=true ACTION=unlabeled LABEL=full-tests tests_case map-label-off "$SAY" ''
+check "taking the label off runs everything too: its run can cancel the one that puts it on again" has "select=0"
+TEST_MAP=true ACTION=unlabeled LABEL=other tests_case map-other-label-off "$SAY" ''
+check "  but not another label" has "select=1"
 TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
 check "a re-run runs everything" has "select=0"
 TEST_MAP=true EVENT=push tests_case map-push "$SAY" ''
