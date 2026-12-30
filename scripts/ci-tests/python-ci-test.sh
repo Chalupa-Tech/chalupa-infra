@@ -210,7 +210,8 @@ step_outputs() {
   python3 -I -c 'import json, sys; steps = json.load(open(sys.argv[1])); print(*sorted(steps["tests"]["outputs"]))' "$CASE_DIR/outputs"
 }
 # The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
-TOLD='echo "part=${CI_TEST_PART:-no} report=${CI_TEST_REPORT##*/} join=${CI_TEST_JOIN##*/}:${CI_TEST_PARTS:-} select=${CI_TEST_SELECT:-unset}"'
+# Two steps: bash 5 refuses ${X##*/} of an unset X under set -u, and the Mac's bash 3.2 does not.
+TOLD='r=${CI_TEST_REPORT:-} j=${CI_TEST_JOIN:-}; echo "part=${CI_TEST_PART:-no} report=${r##*/} join=${j##*/}:${CI_TEST_PARTS:-} select=${CI_TEST_SELECT:-unset}"'
 REPORT='echo r > "$CI_TEST_REPORT"; ls "$(dirname "$CI_TEST_REPORT")"'
 JOB=test-part PARTS=3 PART=2 TEST_MAP=true tests_case part "$TOLD; $REPORT" ''
 check "a part is told which it is, where its report goes, and whether to select" has "part=2/3 report=part-2.json join=: select=1"
