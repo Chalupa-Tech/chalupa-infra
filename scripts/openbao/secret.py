@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Put a credential into OpenBao, copy one, or delete an old copy. The operator runs it.
+"""Put a credential into OpenBao, copy one, delete an old copy, or change an account's password. The operator runs it.
 
     secret.py save PATH FIELD [FIELD ...]     ask for each value (hidden) and store it
     secret.py save PATH FIELD --generate      store a new random password instead of asking
     secret.py copy FROM TO                    copy a whole path and compare the two
     secret.py delete OLD --replacement NEW    delete every version of OLD, once NEW holds the same
+    secret.py password ACCOUNT                give a person's OpenBao account a new password (asked for, hidden),
+                                              end what was signed in with the old one, and check both passwords
+    secret.py password ACCOUNT --generate     the same with a random password that nobody is told: closes the account
 
 PATH is secret/<namespace that reads it>/<vendor or service>, one credential per path.
 Each command can be run again: what is already done is said and left alone. The exception is
---generate --replace, which makes another password each time. A different value is replaced
+--generate --replace, and password --generate, which make another password each time. A different value is replaced
 only with --replace.
 
 No value and no token is printed, logged, or given to another program: the script talks to
@@ -53,6 +56,8 @@ LIVE = "sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config"     
 KINDS = "externalsecret,pod,rollout,deployment,statefulset,daemonset,cronjob,job,configmap"      # some services read OpenBao themselves
 COLUMNS = ("NS:.metadata.namespace,NAME:.metadata.name,GEN:.metadata.generation,SYNCED:.status.syncedResourceVersion,"
            "WHY:.status.conditions[0].reason,PATHS:.spec.data[*].remoteRef.key")
+ACCOUNT = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+SHORTEST = 16       # characters in a person's new password
 LOG_IN = f"run `bao login -address={ADDR} -method=oidc -no-print`, then this command again"
 
 
@@ -135,6 +140,22 @@ class Bao:
         status, _ = self.call("DELETE", f"{MOUNT}/metadata/{path}")
         need(status == 204, f"deleting {path} answered {status}")
         need(settles(lambda: self.call("GET", f"{MOUNT}/metadata/{path}")[0] == 404), f"{path} is still there after the delete. {self.again}")
+
+    def end_logins(self, under: str) -> None:
+        """End every token made by signing in under auth/<under>. With sync, the answer comes when they are ended."""
+        status, _ = self.call("POST", f"sys/leases/revoke-prefix/auth/{under}", {"sync": True})
+        need(status == 204, f"ending the sign-ins under auth/{under} answered {status}")
+
+    def lets_in(self, account: str, password: str) -> bool:
+        """Whether the password signs in. The token that gives is ended at once."""
+        status, answer = self.call("POST", f"auth/userpass/login/{account}", {"password": password})
+        if status == 400 and "invalid username or password" in (answer.get("errors") or []):
+            return False
+        token = (answer.get("auth") or {}).get("client_token")
+        need(status == 200 and token, f"a test sign-in as {account} answered {status}")
+        status, _ = Bao(token, "the test sign-in").call("POST", "auth/token/revoke-self", {})
+        need(status == 204, f"ending the test sign-in answered {status}")
+        return True
 
 
 def settles(ready) -> bool:
@@ -285,7 +306,7 @@ def size(fields: dict, names=None) -> str:
     return ", ".join(f"{n} ({len(fields[n])} characters)" for n in sorted(names or fields))
 
 
-# ---------------------------------------------------------------- the three operations
+# ---------------------------------------------------------------- the operations
 
 
 def save(path: str, fields: list[str], *, generate: bool, replace: bool) -> None:
@@ -403,6 +424,36 @@ def delete(old: str, new: str) -> None:
     print(f"Deleted: {MOUNT}/{old} is gone, with every version.")
 
 
+def new_password(account: str, *, generate: bool) -> None:
+    need(ACCOUNT.fullmatch(account), "an account is a short name in small letters. The password is asked for, never given on the command line")
+    bao = admin_login("only it may change the password of an account")
+    status, _ = bao.call("GET", f"auth/userpass/users/{account}")
+    need(status == 200, f"OpenBao has no account of that name ({status}), and nothing was changed")
+    old = hidden(f"Old password of {account}, to check afterwards that it is refused (hidden; only Enter if you do not know it):")
+    if generate:
+        new = secrets.token_hex(24)
+    else:
+        new = value_for(f"New password of {account}")
+        need(len(new) >= SHORTEST, f"use {SHORTEST} characters or more: nothing was changed")
+        need(new != old, "the new password is the old one: nothing was changed")
+        need(hidden("The new password again (hidden):") == new, "the two entries differ: nothing was changed")
+    status, _ = bao.call("POST", f"auth/userpass/users/{account}/password", {"password": new})
+    need(status == 204, f"changing the password answered {status}, so it may be changed or not. {bao.again}")
+    print("1 of 4: the password is changed.")
+    try:
+        bao.end_logins(f"userpass/login/{account}")
+        print("2 of 4: what was signed in with the old password is ended.")
+        bao.end_logins("oidc")
+        print("3 of 4: every `bao login` made through the browser is ended, for every account.")
+        need(bao.lets_in(account, new), "the new password is refused")
+        need(not old or not bao.lets_in(account, old), "THE OLD PASSWORD STILL WORKS")
+    except Refused as e:
+        raise Refused(f"{e}. The password was changed, but this did not finish: the old password or what was signed in with it may still work. {bao.again}") from None
+    print("4 of 4: the new password works, and the old one is refused." if old else "4 of 4: the new password works. The old one was not given, so it was NOT tried.")
+    print("Grafana, Gitea and Argo CD keep sign-ins of their own, which this does not end: sign out there too if someone else had the password.")
+    print(f"ALL DONE for {account}" + (": nobody knows its password now." if generate else "."))
+
+
 # ---------------------------------------------------------------- command line
 
 
@@ -413,7 +464,7 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv: list[str]) -> int:
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="save | copy | delete")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="save | copy | delete | password")
     p = commands.add_parser("save", allow_abbrev=False)
     p.add_argument("path")
     p.add_argument("fields", nargs="+", metavar="field")
@@ -426,15 +477,23 @@ def main(argv: list[str]) -> int:
     p = commands.add_parser("delete", allow_abbrev=False)
     p.add_argument("old")
     p.add_argument("--replacement", required=True, metavar="NEW")
+    p = commands.add_parser("password", allow_abbrev=False)
+    p.add_argument("account")
+    p.add_argument("--generate", action="store_true", help="a random password that nobody is told")
     a = parser.parse_args(argv)
     Bao.again = "Run the same command again: it says what is there"
     if getattr(a, "replace", False):        # a repeat would replace what someone saved since
         Bao.again = "Run it again WITHOUT --replace: it says what is there, and writes only where nothing is"
+    if a.command == "password":
+        Bao.again = "Run the same command again" + ("" if a.generate else ", with the same new password")
     try:
         need(sys.stdin.isatty(), "this runs in the operator's own terminal: it asks questions")
         if a.command == "save":
             with unseen():
                 save(path_of(a.path), a.fields, generate=a.generate, replace=a.replace)
+        elif a.command == "password":
+            with unseen():
+                new_password(a.account, generate=a.generate)
         elif a.command == "copy":
             copy(path_of(a.source), path_of(a.target), replace=a.replace)
         else:

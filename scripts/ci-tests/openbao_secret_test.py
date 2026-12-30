@@ -46,13 +46,15 @@ LICENSED = "sharadar/made-up"
 
 
 class StandIn(urllib.request.HTTPSHandler):
-    """OpenBao's KV version 2, as far as the script uses it."""
+    """OpenBao's KV version 2 and its accounts, as far as the script uses them."""
 
     handler_order = 100         # before the script's own HTTPS handler, so nothing leaves this process
 
     def __init__(self):
         super().__init__(context=TLS)
         self.kv: dict[str, list] = {}
+        self.accounts: dict[str, str] = {}      # "userpass/<name>": password
+        self.signed_in: dict[str, str] = {}     # token: the path it was made under
         self.calls: list[tuple[str, str]] = []
         self.before = lambda method, api: None      # a test changes something, or answers, just before a call
 
@@ -68,7 +70,36 @@ class StandIn(urllib.request.HTTPSHandler):
         r.msg = "made up"
         return r
 
+    def account(self, method, api, token, body):
+        """auth/<mount>/users/<name>[/password], auth/<mount>/login/<name>, and ending tokens."""
+        if made := re.fullmatch(r"auth/(\w+)/login/([\w-]+)", api):
+            if self.accounts.get(f"{made[1]}/{made[2]}") != body["password"]:
+                return 400, {"errors": ["invalid username or password"]}
+            new = f"s.made-up-{len(self.calls)}"
+            self.signed_in[new] = api + "/"
+            return 200, {"auth": {"client_token": new}}
+        if api == "auth/token/revoke-self" and self.signed_in.pop(token, None):
+            return 204, None
+        if api == "auth/token/lookup-self" and token in self.signed_in:
+            return 200, {"data": {"policies": ["default"]}}
+        if token != ROOT:
+            return 403, {"errors": ["permission denied"]}
+        if api.startswith("sys/leases/revoke-prefix/"):
+            under = api.removeprefix("sys/leases/revoke-prefix/") + "/"
+            self.signed_in = {t: p for t, p in self.signed_in.items() if not p.startswith(under)}
+            return 204, None
+        mount, name = re.fullmatch(r"auth/(\w+)/users/([\w-]+)(?:/password)?", api).groups()
+        if method == "POST":
+            self.accounts[f"{mount}/{name}"] = body["password"]
+            return 204, None
+        if method == "DELETE":
+            self.accounts.pop(f"{mount}/{name}", None)
+            return 204, None
+        return (200, {"data": {}}) if f"{mount}/{name}" in self.accounts else (404, {"errors": []})
+
     def answer(self, method, api, token, body):
+        if api.startswith(("auth/", "sys/")) and (token not in (ROOT, MINE) or api != "auth/token/lookup-self"):
+            return self.account(method, api, token, body)
         if token not in (ROOT, MINE):
             return 403, {"errors": ["permission denied"]}
         if api == "auth/token/lookup-self":
@@ -388,6 +419,113 @@ class Delete(Case):
         self.api("POST", f"secret/data/{A}", {"data": {"n": 0.1}, "options": {"cas": 2}})
         self.assertIn("not text", self.go("yes", code=1, quiet=False))
         self.api("DELETE", f"secret/metadata/{A}")
+
+
+OLD, NEW = "made-up-old-password", "made-up-new-password"
+
+
+class Password(Case):
+    def setUp(self):
+        super().setUp()
+        for mount in ("userpass", "oidc") if DEV else ():       # accounts at auth/oidc too: they make the same kind of token there
+            self.api("POST", f"sys/auth/{mount}", {"type": "userpass"})
+        # A name of its own for each test: a real server closes an account for a while after some wrong passwords.
+        self.who = "t" + re.sub("[^a-z]", "-", self._testMethodName)[-20:]
+        for name in (self.who, self.who + "-b"):
+            self.api("DELETE", f"auth/userpass/users/{name}")
+        for mount, name in (("userpass", self.who), ("userpass", self.who + "-b"), ("oidc", "someone")):
+            self.assertEqual(self.api("POST", f"auth/{mount}/users/{name}", {"password": OLD})[0], 204)
+
+    def sign_in(self, name=None, password=OLD, mount="userpass"):
+        status, answer = self.api("POST", f"auth/{mount}/login/{name or self.who}", {"password": password})
+        return answer["auth"]["client_token"] if status == 200 else None
+
+    def alive(self, token):
+        try:
+            return secret.Bao(token, "the test").call("GET", "auth/token/lookup-self")[0] == 200
+        except secret.Refused:
+            return False
+
+    def change(self, *typed, code=0, answers=("yes",), flags=()):
+        return self.run_it("password", self.who, *flags, hidden=typed, answers=answers, code=code)
+
+    def test_the_password_changes_and_what_was_signed_in_ends(self):
+        mine, browser, other = self.sign_in(), self.sign_in("someone", mount="oidc"), self.sign_in(self.who + "-b")
+        self.assertEqual([self.alive(t) for t in (mine, browser, other)], [True] * 3)
+        text = self.change(OLD, NEW, NEW)
+        self.assertIn("the new password works, and the old one is refused", text)
+        self.assertTrue(text.endswith(f"ALL DONE for {self.who}.\n"), text)
+        self.assertEqual([self.alive(t) for t in (mine, browser, other)], [False, False, True])
+        self.assertIsNone(self.sign_in())
+        self.assertTrue(self.sign_in(password=NEW))
+        self.assertTrue(self.sign_in(self.who + "-b"), "another account's password must stay")
+
+    def test_it_can_be_run_again_with_the_same_new_password(self):
+        self.change(OLD, NEW, NEW)
+        self.assertIn("ALL DONE", self.change(OLD, NEW, NEW))
+
+    def test_an_unknown_old_password_is_said_not_to_have_been_tried(self):
+        text = self.change("", NEW, NEW)
+        self.assertIn("was NOT tried", text)
+        self.assertNotIn("refused", text)
+        self.assertIsNone(self.sign_in())
+
+    def test_a_random_password_is_told_to_nobody(self):
+        with mock.patch.object(secret.secrets, "token_hex", lambda n: "made-up-random" * 2):
+            text = self.change(OLD, flags=["--generate"])
+        self.assertNotIn("made-up-random", text)
+        self.assertIn("nobody knows its password", text)
+        self.assertIsNone(self.sign_in())
+
+    def test_what_changes_nothing(self):
+        for typed, why in (((OLD, NEW, NEW + "x"), "differ"), ((OLD, "x" * 15), "16 characters"), ((OLD, OLD), "is the old one"),
+                           ((OLD, ""), "is empty"), ((OLD, " " + NEW), "a space at an end")):
+            self.assertIn(why, self.change(*typed, code=1))
+        self.assertIn("the admin token was not read", self.change(code=1, answers=["no"]))
+        with mock.patch.dict(globals(), VAULT=""):        # a wrong vault password gives no text
+            self.assertIn("could not be read", self.change(code=1))
+        self.assertTrue(self.sign_in())
+
+    def test_an_account_that_is_not_there_is_not_made(self):
+        self.assertIn("no account of that name", self.run_it("password", "nobody-here", answers=["yes"], code=1))
+        self.assertEqual(self.api("GET", "auth/userpass/users/nobody-here")[0], 404)
+        for name in ("SECRETVALUE", "a/b", "../x", "a b", ""):
+            self.assertNotIn("SECRETVALUE", self.run_it("password", name, code=1))
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_a_step_that_fails_is_never_called_done(self):
+        """Each call after the change fails in turn: refused by the server, or no answer at all."""
+        def lost(method, api):
+            raise TimeoutError
+        for api in ("sys/leases/revoke-prefix/auth/userpass/login/", "sys/leases/revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-self"):
+            for answer in (lambda *_: (500, {"errors": ["repeats " + NEW]}), lambda *_: (202, None), lambda *_: (403, {}), lost):
+                self.bao.before = lambda method, called, api=api, answer=answer: answer(method, called) if called.startswith(api) else None
+                text = self.change(OLD, NEW, NEW, code=1)
+                self.assertIn("may still work. Run the same command again, with the same new password", text)
+                self.assertNotIn("ALL DONE", text)
+                self.bao.before = lambda *_: None
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_a_change_that_did_not_take_is_noticed(self):
+        self.bao.before = lambda method, api: (204, None) if api.endswith("/password") else None
+        self.assertIn("the new password is refused", self.change(OLD, NEW, NEW, code=1))
+        for answer in ((500, {}), (403, {})):
+            self.bao.before = lambda method, api, answer=answer: answer if api.endswith("/password") else None
+            self.assertNotIn("1 of 4", self.change(OLD, NEW, NEW, code=1))
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_an_old_password_that_still_works_is_said_and_leaves_no_token(self):
+        real = self.bao.account
+
+        def both(method, api, token, body):
+            if api.startswith("auth/userpass/login/"):
+                body = {"password": self.bao.accounts[f"userpass/{self.who}"]}
+            return real(method, api, token, body)
+        self.bao.account = both
+        text = self.change(OLD, NEW, NEW, code=1)
+        self.assertIn("THE OLD PASSWORD STILL WORKS", text)
+        self.assertNotIn("ALL DONE", text)
+        self.assertEqual(self.bao.signed_in, {})
 
 
 @unittest.skipIf(DEV, "needs the stand-in's hook")
