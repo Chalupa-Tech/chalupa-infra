@@ -41,6 +41,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # a later download is re-adjusted; the version as first delivered is gone from Schwab
+  - property: replay
+    value: "none (stream PRICES is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go) and, for raw_daily, `feed raw-daily` (internal/feed/raw_daily.go)
   - property: transport

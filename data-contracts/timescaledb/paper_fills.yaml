@@ -37,6 +37,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "irreplaceable" # the canonical record of simulated executions (schema.sql:1-4); paper_positions, paper_cash and paper_orders are rebuilt from it, it is rebuilt from nothing
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader SimAdapter.PlaceOrder, Store.AppendFill (go-schwab-accounts-and-trading internal/store/store.go:297)"
   - property: transport

@@ -45,6 +45,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # a ranking recorded before its month cannot be recorded again afterwards
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer
   - property: transport

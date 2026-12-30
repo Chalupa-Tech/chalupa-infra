@@ -33,6 +33,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Kalshi serves the present book only, and none once a market has settled
+  - property: replay
+    value: "none (stream KALSHI is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.InsertKalshi (internal/store/kalshi.go) from the market-store-kalshi consumer (internal/consumer/kalshi.go); originates in go-event-feed's poller kalshi_books (internal/pollers/kalshi_books.go)
   - property: transport

@@ -34,6 +34,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "irreplaceable" # written because the projection can be lost: a fill alone does not say what its order asked for (schema.sql:404-412)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.AppendFill, in the fill's own transaction (go-schwab-accounts-and-trading internal/store/store.go:319)"
   - property: transport

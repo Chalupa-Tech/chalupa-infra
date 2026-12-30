@@ -124,6 +124,10 @@
       "name": "public.account_snapshots"
     },
     {
+      "kind": "table",
+      "name": "public.annual_report_wording"
+    },
+    {
       "kind": "view",
       "name": "public.candle_backfill_gaps"
     },

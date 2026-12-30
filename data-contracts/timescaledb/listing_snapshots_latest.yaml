@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from listing_snapshot_runs and listing_snapshots (migrations/014_listing_snapshots.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows listing_snapshots)"
   - property: producer
     value: none # a view
   - property: transport

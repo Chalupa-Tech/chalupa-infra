@@ -1,0 +1,71 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.annual_report_wording
+name: annual_report_wording
+version: 0.1.0
+status: proposed
+domain: news-signals
+description:
+  purpose: "How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind."
+  usage: "Read by the counts and the test of news-signals phases 2x and 2y, as rig_reader. The report was public from accepted_at, or from the end of filed_on (New York) where that is null. The test uses a row from the first month-end ranking at least two full trading days after that, for at most 15 months. Never read a blank as no change."
+  limitations: "Created by migration 065_annual_report_wording.sql. Original reports only: no amendment, 10-KSB or transition report (one filed as a plain 10-K is not told apart). Many reports before 2001 are one file with every exhibit in it, so an exhibit attached in one year and not the next counts as rewording. Nothing after 2019 is loaded."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: annual_report_wording
+    physicalName: public.annual_report_wording
+    physicalType: table # one row per company and filing, loaded once
+    properties:
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the SEC's number of the company; a filing of several companies has a row for each" }
+      - { name: accession, physicalType: text, required: true, primaryKey: true, description: "the filing's accession number, with its dashes" }
+      - { name: company_name, physicalType: text, required: true, description: "the company's name in the SEC's index of that quarter" }
+      - { name: form, physicalType: text, required: true, description: "10-K or 10-K405" }
+      - { name: fiscal_year_end, physicalType: date, description: "end of the fiscal year reported, from the filing's header" }
+      - { name: filed_on, physicalType: date, required: true, description: "the SEC's filing date" }
+      - { name: accepted_at, physicalType: timestamptz, description: "when the SEC accepted it; null where the header has no time" }
+      - { name: words, physicalType: int4, required: true, description: "words counted in the main document and Exhibit 13" }
+      - { name: exhibit_13, physicalType: bool, required: true, description: "whether an Exhibit 13 was attached and counted" }
+      - { name: year_before, physicalType: text, description: "accession of the report it is compared with" }
+      - { name: changed, physicalType: float8, description: "1 less the cosine of the two word counts" }
+      - { name: blank, physicalType: text, description: "why there is no value" }
+      - { name: code_version, physicalType: text, required: true, description: "commit of py-ranking-rig that loaded it" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the row was written" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: derived # from the SEC's public files; making it again takes about a day
+  - property: replay
+    value: "none (py-ranking-rig scripts/filing_text loads it again once the table is emptied)"
+  - property: producer
+    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand"
+  - property: transport
+    value: "none: the Job reads www.sec.gov and writes the table in one transaction"
+  - property: readers
+    value:
+      - "the counts of news-signals phase 2x and the test of phase 2y (rig_reader), Jobs of the namespace sharadar"
+  - property: clock
+    value: { event: "accepted_at, or the end of filed_on in New York where it is null", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/065_annual_report_wording.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "the load refuses while any filing of the SEC's indexes is unread; one the SEC no longer has, or named by hand as never coming whole, has a row whose blank is unread, and more than 1 in 200 gone stops the load", timeliness: "none: a history, loaded once", uniqueness: "the primary key", validity: "a value or a reason, never both (a check of the table)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the Job fails", alert: "none: started and read by hand" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.annual_report_wording }

@@ -1735,11 +1735,13 @@ spec:
               "rollout_info_replicas_desired"
               "schwab_auth_token_expiry_timestamp_seconds"
               "schwab_feed_last_poll_timestamp"
+              "scrape_response_size_bytes"
               "telemetry_mesh_probe_total"
               "up"
               "vector_pod_log_lines_total"
               "vl_rows_ingested_total"
               "vm_persistentqueue_bytes_pending"
+              "vm_promscrape_max_scrape_size_exceeded_errors_total"
               "wireguard_check_last_run_timestamp_seconds"
               "wireguard_peer_endpoint_as_configured"
               "wireguard_peer_last_handshake_timestamp_seconds"
@@ -2231,6 +2233,39 @@ spec:
           annotations:
             summary: "Metrics pipeline is stale ({{ "{{" }} $labels.cause {{ "}}" }}): alerts are blind or delayed"
             description: "no-current-samples: vmsingle has no samples from the last 3 minutes, so no rule sees current data and absent()-based alerts are inhibited. vmagent-backlog: vmagent has held more than 64 MiB for vmsingle for 10 minutes, so recent data arrives late. Check `kubectl -n observability get pods` for vmsingle-vmstack and vmagent-vmstack, and vmsingle's volume (`kubectl -n longhorn-system get volumes.longhorn.io`). A full queue replays oldest-first; vm_persistentqueue_bytes_pending shows how much is left."
+
+        # A page over vmagent's size limit is dropped whole, and its target then
+        # reads as down (dpi2, 2026-12-29). The threshold is three quarters of
+        # vmagent's promscrape.maxScrapeSize in values.yaml;
+        # scrape-size-alert-test.sh fails when they are not in step. A dropped
+        # page reports a size of 0, so the last hour's largest is read: a page
+        # that passes the threshold and then the limit still fires, and for an
+        # hour after. ScrapePageDropped covers a page first seen over the limit.
+        # What to do: raise promscrape.maxScrapeSize and this threshold with it,
+        # after checking vmagent's memory against its own limit. On a K3s server
+        # the page grows until K3s restarts, and the apiserver, kubelet,
+        # scheduler and controller-manager pages are the same one, so up to four
+        # of these come for one node; the text is short so that all fit one
+        # Discord message.
+        - alert: ScrapePageNearLimit
+          expr: max by (job, instance, metrics_path) (max_over_time(scrape_response_size_bytes[1h])) > 25165824
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The metrics page of {{ "{{" }} $labels.job {{ "}}" }}{{ "{{" }} with $labels.metrics_path {{ "}}" }} ({{ "{{" }} . {{ "}}" }}){{ "{{" }} end {{ "}}" }} on {{ "{{" }} $labels.instance {{ "}}" }} is {{ "{{" }} $value | humanize1024 {{ "}}" }}B at its largest in the last hour, over three quarters of vmagent's limit"
+            description: "vmagent drops a page over the limit: its target then reads as down, and this alert ends an hour later all the same. What to do: rule ScrapePageNearLimit in alert-rules.yaml (chalupa-infra)."
+
+        # vmagent's own count, which does not name the target. The chart's
+        # TargetDown needs over a tenth of a job's targets down.
+        - alert: ScrapePageDropped
+          expr: sum(increase(vm_promscrape_max_scrape_size_exceeded_errors_total[10m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "vmagent is dropping a metrics page that is over its size limit"
+            description: "The page's target reads as down and none of its metrics arrive. This counts every page dropped, so look for more than one: `sort_desc(max_over_time(scrape_response_size_bytes[7d]) and up == 0)` lists the targets that are down, the largest page of the last 7 days first, and vmagent's log names each one dropped. Raise vmagent's promscrape.maxScrapeSize in k8s/platform/observability/values.yaml, and ScrapePageNearLimit's threshold with it, after checking vmagent's memory against its own limit."
 
         # Phase-97's guard makes mkfs refuse a volume that holds data; the
         # refusal, like any mkfs failure, is logged by mount-utils as

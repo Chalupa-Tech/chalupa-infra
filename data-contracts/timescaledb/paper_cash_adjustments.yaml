@@ -34,6 +34,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: "irreplaceable" # canonical event log for non-trade cash; cash is derived from fills plus these rows (schema.sql:298-303); nothing else holds them
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.AppendCashAdjustment (go-schwab-accounts-and-trading internal/store/store.go:1337); the calling command was not traced"
   - property: transport

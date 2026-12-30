@@ -29,6 +29,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; listing_snapshots and listing_snapshot_runs are the store
+  - property: replay
+    value: "none (stream LISTINGS is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-event-feed, poller listing_snapshots (internal/pollers/listings.go); it declares the stream with CreateOrUpdateStream (internal/publisher/listings.go)
   - property: transport

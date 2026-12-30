@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_rule_facts
 name: security_rule_facts
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What the daily lists said of each symbol, one row for as long as nothing changed, so that the last 30 days can be read again in seconds."
@@ -33,6 +33,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the listing runs (listing_snapshots, security_id_runs): point_security_ids() makes it again
+  - property: replay
+    value: "none (made inside the database by the hourly job point_security_ids: it follows the listing snapshots, sec_company_names and the security id tables)"
   - property: producer
     value: "public.point_security_ids(), a TimescaleDB job every hour, as postgres (migrations/064_security_id_pointers.sql)"
   - property: transport
@@ -44,7 +46,7 @@ customProperties:
     value: { event: "the listing date, by its number in security_rule_lists", receipt: "none: security_rule_runs says when a list was read" }
   - property: policy
     value:
-      retention: { declared: none (migrations/064_security_id_pointers.sql), live: "not deployed yet" }
+      retention: { declared: none (migrations/064_security_id_pointers.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

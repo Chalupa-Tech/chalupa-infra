@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.paper_cash
 name: paper_cash
-version: 1.0.0
+version: 1.0.2
 status: active
 domain: paper-trading
 description:
@@ -30,7 +30,9 @@ slaProperties:
   - { property: retention, value: unlimited, description: "no retention job in the live database; 90 days declared only by backfill-equity --attach-retention" }
 customProperties:
   - property: replaceability
-    value: "derived" # rebuild-projections rebuilds paper_cash from paper_fills and books.yaml starting cash; cmd/rebuild-projections/main.go:3, :20
+    value: irreplaceable (cmd/rebuild-projections derives the current state from starting cash, the fills and the cash adjustments and writes it as one new snapshot stamped with the time of the rebuild; the history is not rebuilt)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
   - property: producer
     value: "go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321-351; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35)"
   - property: transport

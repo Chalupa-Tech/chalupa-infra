@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.events
 name: events
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -39,10 +39,16 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # received_at and the revision chain record when we first saw an item and cannot be re-fetched (migrations/005_events.sql:3-4); source windows (Finnhub, Kalshi) not measured
+  - property: replay
+    value:
+      live: "window 7d (stream EVENTS; live sources)"
+      history-loads: "none (stream EVENTS_HISTORY is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go), and Store.AppendEvents from the history consumer (internal/consumer/events_history.go) for sources sec_history, finnhub_history and kalshi_history; originates in go-event-feed
   - property: transport
-    value: NATS stream EVENTS, subjects events.>, durable market-store-events; history loads instead by stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed
+    value:
+      live: "NATS stream EVENTS, subjects events.>, durable market-store-events; published by go-event-feed"
+      history-loads: "NATS stream EVENTS_HISTORY, subjects events_history.>, durable market-store-events-history; published by go-event-feed"
   - property: readers
     value:
       - "go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22)"
@@ -61,7 +67,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go)", alert: "none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only" }
+    value: { signal: "marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go)", alert: "NatsConsumerTerminatedMessage for decode, version, missing_field, bad_hash and rejected; none for stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only" }
   - property: alerts
     value:
       - "EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415)"

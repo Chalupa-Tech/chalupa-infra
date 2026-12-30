@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.schwab_asset_types
 name: schwab_asset_types
-version: 1.0.1
+version: 1.0.2
 status: active
 domain: market-data
 description:
@@ -32,6 +32,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current type only
+  - property: replay
+    value: "window 48h (stream SCHWAB_MARKET)"
   - property: producer
     value: go-market-store, Store.AppendAssetTypes (internal/store/security_types.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed asset-types` (internal/feed/asset_types.go)
   - property: transport
@@ -55,6 +57,7 @@ customProperties:
     value: { signal: "marketstore_asset_type_rows_written_total; marketstore_last_event_timestamp of type asset_types; a failed scheduled go-schwab-feed-asset-types run", alert: "CronJobFailed; AssetTypesStale after two nights without a message" }
   - property: alerts
     value:
+      - "a message market-store refuses or cannot read: NatsMarketStoreSkippedMessage (alert-rules.yaml)"
       - "AssetTypesStale: no message handled for 50 hours, or none at all, which a run Kubernetes skipped also causes (alert-rules.yaml)"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml)"
   - property: sensitivity

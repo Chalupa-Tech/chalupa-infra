@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from the forward log, the operator-pick tables and the price history
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
   - property: producer
     value: none # a view over forward_log_report()
   - property: transport

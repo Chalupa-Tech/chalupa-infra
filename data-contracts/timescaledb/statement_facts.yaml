@@ -25,6 +25,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # from statement_values (migrations/047_statement_values.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the statement tables)"
   - property: producer
     value: none # a view
   - property: transport

@@ -2,12 +2,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_superseded_days
 name: price_superseded_days
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: data-estate
 description:
   purpose: "For each replaced price fetch, the days it holds that the full fetch that replaced it does not."
-  usage: "Look up by older_fetch_id and newer_fetch_id. A newer full fetch that has a fingerprint has all its rows here; without one, compare the two fetches in price_daily."
+  usage: "Look up by older_fetch_id and newer_fetch_id. A newer full fetch that has a fingerprint has all its rows here; without one, compare the two fetches in price_daily. The job only picks fetches with no fingerprint, so rows lost here on their own are not computed again until the newer fetch's fingerprint is removed too (migration 049)."
   limitations: "Days the exchange was closed are included: the reader decides which matter. Only a fetch and the symbol's next full fetch with rows are compared."
 servers:
   - server: timescaledb
@@ -32,6 +32,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: derived # computed again from price_daily by the job, with the newer fetch's fingerprint
+  - property: replay
+    value: "none (computed inside the database: it follows price_daily and price_fetches, through the job price_fingerprints_fill)"
   - property: producer
     value: the TimescaleDB job price_fingerprints_fill, every 5 minutes, through price_fingerprint_store (migrations/049_price_fingerprints.sql)
   - property: transport

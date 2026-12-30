@@ -37,6 +37,8 @@ slaProperties:
 customProperties:
   - property: replaceability
     value: buffer # a notification queue
+  - property: replay
+    value: "none (stream SCHWAB_TOKENS is a work queue: an acknowledged message is deleted)"
   - property: producer
     value: go-schwab-auth, events.Publisher.publish (internal/events/publisher.go:86), called by the scheduler (internal/scheduler/scheduler.go) and the re-auth callback (cmd/server/main.go:304); go-notify also declares the stream (internal/nats/subscriber.go:76)
   - property: transport
