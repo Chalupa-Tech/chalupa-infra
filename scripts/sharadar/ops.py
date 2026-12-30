@@ -222,24 +222,34 @@ def on_a_nodes_disk(mode: str) -> list[dict]:
     return [pv for pv in items("pv") if in_scope(mode, *claim_of(pv)) and pv["spec"].get("storageClassName") == LOCAL]
 
 
-def folders_can_go(mode: str) -> None:
-    """Refuses where the provisioner would take the PV away and leave the folder: told to keep it, or its node no longer in the cluster."""
+def folders_can_go(mode: str) -> dict[str, str]:
+    """{folder: its node}. Refuses where the provisioner would take the PV away and leave the folder: told to keep it, or its node
+    no longer in the cluster."""
+    where = {}
     for pv in on_a_nodes_disk(mode):
-        need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Delete", f"{name(pv)} would leave its folder behind: set its reclaim policy to Delete first")
-        terms = pv["spec"]["nodeAffinity"]["required"]["nodeSelectorTerms"]
-        for node in sorted({v for t in terms for e in t["matchExpressions"] for v in e["values"]}):
-            need(get("nodes", node), f"{node} has left the cluster, and {name(pv)} would leave its folder behind: delete {pv['spec']['local']['path']} "
-                 "on that machine by hand, then the claim and this PV")
+        spec = pv["spec"]
+        need(spec["persistentVolumeReclaimPolicy"] == "Delete", f"{name(pv)} would leave its folder behind: set its reclaim policy to Delete first")
+        path = (spec.get("local") or spec["hostPath"])["path"]
+        for term in ((spec.get("nodeAffinity") or {}).get("required") or {}).get("nodeSelectorTerms", []):
+            for node in (v for e in term["matchExpressions"] for v in e["values"]):
+                need(get("nodes", node), f"{node} has left the cluster, and {name(pv)} would leave its folder behind: delete {path} "
+                     "on that machine by hand, then the claim and this PV")
+                where[path] = node
+    return where
 
 
-def folders_left(mode: str) -> Iterator[str]:
-    """Those not gone five minutes after all else is: a node that is down holds up nothing but its own folder."""
+def folders_left(mode: str, where: dict[str, str]) -> Iterator[str]:
+    """Those not gone five minutes after all else is: a node that is down holds up nothing but its own folder.
+    `where`: folders_can_go's, from before the deletion; a node that has left since had its folder forgotten, not emptied."""
     try:
         wait_for("the folders on a node's own disk to go", lambda: not on_a_nodes_disk(mode))
     except Refused:
         for pv in on_a_nodes_disk(mode):
             yield (f"{name(pv)} IS STILL THERE, and so may be its folder on the node's disk: when that node is up and "
                    "kube-system's local-path-provisioner works, run this again")
+    for path, node in where.items():
+        if get("nodes", node) is None:
+            yield f"{node} HAS LEFT THE CLUSTER since this began: {path} may still be on that machine, delete it by hand"
 
 
 def remembers(mode: str, status: str | dict | None) -> bool:
@@ -351,7 +361,7 @@ def delete_data(mode: str) -> int:
         print("The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
               "publish it (rig_job.py publish), commit and push first.")
         need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
-    folders_can_go(mode)        # refuses here, before anything is deleted
+    where = folders_can_go(mode)        # refuses here, before anything is deleted
     remember(mode)
     stop_writers(mode)
     quiet = 0
@@ -371,11 +381,12 @@ def delete_data(mode: str) -> int:
     known = remember(mode)
     bad = said(delete_volumes(mode, known))
     print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
-    bad += said(folders_left(mode))         # before the backup store, which is on fw1 too: with fw1 down that check only times out
+    bad += said(folders_left(mode, where))         # before the backup store, which is on fw1 too: with fw1 down that check only times out
     bad += said(other_copies(mode, known))
-    need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
     if bad:
         return 1
+    need(not find_pvs(mode)[0] and not on_a_nodes_disk(mode) and not claims(mode) and remember(mode) == known,
+         "a volume or claim came back; run this again")
     delete("configmaps", ledger(mode), NS)
     for handle, vol in known.items():
         print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")

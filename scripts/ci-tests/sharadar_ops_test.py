@@ -255,6 +255,38 @@ class Ops(unittest.TestCase):
         del c.s["nodes", "", "fw1"]
         self.refuses("delete /x/kept on that machine by hand", c, "delete", "all")
 
+    def when(self, c, seen, happens):
+        """`happens` once, just before the call that starts with `seen` is answered."""
+        answer, todo = c.run, [happens]
+
+        def run(a, stdin):
+            if a[:len(seen)] == seen and todo:
+                todo.pop()()
+            return answer(a, stdin)
+        c.run = run
+
+    def test_a_folder_whose_node_leaves_meanwhile_is_not_called_gone(self):
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures")
+        self.when(c, ["delete", "pvc"], lambda: c.s.pop(("nodes", "", "fw1")))
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("/x/kept may still be on that machine", self.out.getvalue())
+
+    def test_a_folder_made_while_its_claim_went_is_not_called_gone(self):
+        def late():
+            c.folder("late", NS, "sharadar-rig-figures")
+            del c.s["pvc", NS, "sharadar-rig-figures"]
+        c = after_the_move()
+        self.when(c, ["get", "backupvolumes.longhorn.io"], late)
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("came back", self.out.getvalue())
+        self.assertIn(("configmaps", NS, "sharadar-deletion-all"), c.s)
+
+    def test_a_folder_the_provisioner_calls_a_host_path(self):
+        c = after_the_move()
+        c.folder("kept", NS, "sharadar-rig-figures", local=None, hostPath={"path": "/x/kept"})
+        self.assertEqual(self.go(c, "delete", "all"), 0, self.out.getvalue())
+
     def test_a_folder_that_would_be_left_behind_is_refused(self):
         c = after_the_move()
         c.folder("kept", NS, "sharadar-rig-figures", persistentVolumeReclaimPolicy="Retain")
