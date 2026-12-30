@@ -81,7 +81,7 @@ spec:
             {{- if .Values.feed.optionsLongTime }}
             {{- /* An older image ignores the setting and takes no long run, and
             prices not taken cannot be had later: refused, not left out. */}}
-            {{- if not (semverCompare ">=0.33.0-0" .Values.image.tag) }}
+            {{- if not (semverCompare ">=0.33.0" .Values.image.tag) }}
             {{- fail (printf "feed.optionsLongTime needs go-schwab-feed v0.33.0 or later, not image.tag %s" .Values.image.tag) }}
             {{- end }}
             - name: OPTIONS_LONG_TIME

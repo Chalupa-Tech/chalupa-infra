@@ -38,11 +38,13 @@ print(d[0]["spec"].get("suspend") if d else "absent")' "$1" "$2"
 }
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
 # The long-dated option run, on by default, is refused on a feed before v0.33.0,
-# so the older feeds below are rendered with it off.
-if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.32.0 >/dev/null 2>"$work/refused.txt"; then
-  fail "the long option run renders on feed v0.32.0, which does not know OPTIONS_LONG_TIME"
-fi
-grep -q "feed.optionsLongTime needs go-schwab-feed v0.33.0" "$work/refused.txt" || fail "feed v0.32.0 refused for another reason: $(cat "$work/refused.txt")"
+# a prerelease of it included, so the older feeds below are rendered with it off.
+for tag in v0.32.0 v0.33.0-rc.1; do
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
+    fail "the long option run renders on feed $tag, which may not know OPTIONS_LONG_TIME"
+  fi
+  grep -q "feed.optionsLongTime needs go-schwab-feed v0.33.0" "$work/refused.txt" || fail "feed $tag refused for another reason: $(cat "$work/refused.txt")"
+done
 long_off=(--set feed.optionsLongTime=)
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true "${long_off[@]}" >"$work/feed-old.yaml"
 # The month-end load, on by default, is refused on a feed before v0.26.0, and
