@@ -12,28 +12,11 @@
 --   - a name's parts and the set's base add up to its recorded score within 1e-8 (each is kept to ten decimal places). That is
 --     all the database can check: which part belongs to which input is the rig's to get right, and its tests'. A set without
 --     a split says why, and its names have their fifth alone;
---   - a set is written whole, once: its names in the transaction that inserted it, one for every ranked name at commit;
+--   - a set is written whole, once, and only after its entry's transaction, when the ranking can grow no more: its names in the transaction that inserted it, one for every ranked name at commit;
 --   - nothing is updated, deleted or truncated (018's trigger), and only forward_log_writer or the owner writes (018's guard).
 -- An entry holds free data only (018), and these are made of what it read, so no purge is ever owed.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
-
--- As in 018: refuse to adopt a table or function of these names that an application role made first.
-DO $$
-DECLARE
-  bad text;
-BEGIN
-  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
-    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
-     WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'forward\_log\_reason%'
-    UNION ALL
-    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
-     WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'forward\_log\_reason%') o
-   WHERE o.owner <> current_user;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION '066: refusing to adopt objects not owned by %: %', current_user, bad;
-  END IF;
-END $$;
 
 CREATE TABLE IF NOT EXISTS public.forward_log_reasons (
   entry_id    uuid        PRIMARY KEY REFERENCES public.forward_log_entries (entry_id),
@@ -62,6 +45,10 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'reasons are recorded at their transaction''s own time' USING ERRCODE = 'check_violation';
+  END IF;
+  -- An entry's ranking can grow until its transaction ends (018), and its recorded_at is that transaction's time.
+  IF EXISTS (SELECT 1 FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id AND e.recorded_at >= now()) THEN
+    RAISE EXCEPTION 'reasons are written after their entry''s own transaction' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END;
@@ -108,6 +95,24 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+-- As in 018: refuse to adopt a table or function of these names that an application role made first. Asked once they are all
+-- there, and before anything is granted or bound to one: until this commits nobody else can make or replace one of these names.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
+    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'forward\_log\_reason%'
+    UNION ALL
+    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'forward\_log\_reason%') o
+   WHERE o.owner <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '066: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+END $$;
 
 DO $$
 DECLARE

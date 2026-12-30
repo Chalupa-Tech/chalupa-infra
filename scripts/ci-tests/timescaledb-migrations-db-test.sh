@@ -1435,7 +1435,7 @@ name66() { echo "INSERT INTO forward_log_reason_names (entry_id, symbol, fifth, 
 two="ARRAY['return_1m', 'volatility_1m']"
 good="5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['a phrase'], 'another'"
 # The entry of three is rolled back with what is tried on it, so the log after this section is the log before it.
-three66="$(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx 66)"); $(line "$E66" 1 AAA 10 "$r0"); $(ranking "$E66" AAA 1); $(ranking "$E66" BBB 2); $(ranking "$E66" CCC 3)"
+three66="$(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx c6)"); $(line "$E66" 1 AAA 10 "$r0"); $(ranking "$E66" AAA 1); $(ranking "$E66" BBB 2); $(ranking "$E66" CCC 3)"
 before="$(snapshot)"
 bad66() {  # what, expected error text, statements
   fw_refused "BEGIN; $3; COMMIT" "066: $1" "$2"
@@ -1456,7 +1456,10 @@ bad66 "a split with a reason why there is none" "forward_log_reasons_split" "$(o
 bad66 "neither a split nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" NULL NULL)"
 bad66 "a split of no inputs" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" 0.5 NULL)"
 bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$two" 0.1 NULL)"
-bad66 "two names of three" "of every name a model ranked" "$three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL")"
+bad66 "reasons in their entry's own transaction" "after their entry's own transaction" "$three66; $(of66 "$E66" "'{}'" NULL "'why'")"
+# Two names of three: as the owner and without that guard, since the entry of three is never committed here.
+if out="$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL"); COMMIT" 2>&1)"; then fail "066: two names of three"; fi
+grep -q "of every name a model ranked" <<<"$out" || fail "066: two names of three: wrong failure: $out"
 bad66 "a fund's reasons" "of every name a model ranked" "$(of66 "$E2" "'{}'" NULL "'why'")"
 bad66 "a time of its own" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() - INTERVAL '1 day')"
 # A whole set that the log's writer could store, so only the role is what is refused.
@@ -1479,6 +1482,11 @@ for role in grafana marketstore grafana_schwab_ddowell monthly_report rig_reader
   for t in forward_log_reasons forward_log_reason_names; do
     [ "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "066: $role has a right on $t"
   done
+done
+# One of these names under another owner is not taken for this file's.
+for theirs in "TABLE public.forward_log_reason_names" "FUNCTION public.forward_log_reasons_whole()"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/066_forward_log_reasons.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "066: adopted $theirs"; fi
+  grep -q '066: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "066: $theirs: $out"
 done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '066'"
 out="$(migrate 2>&1)" || fail "066 re-run: $out"
