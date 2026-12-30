@@ -10,8 +10,8 @@
     secret.py password ACCOUNT --generate     the same with a random password that nobody is told: closes the account
 
 PATH is secret/<namespace that reads it>/<vendor or service>, one credential per path.
-Each command can be run again: what is already done is said and left alone. The exception is
---generate --replace, and password --generate, which make another password each time. A different value is replaced
+Each command can be run again: what is already done is said and left alone. The exceptions are
+--generate --replace, which makes another password each time, and password, which does all its steps again. A different value is replaced
 only with --replace.
 
 No value and no token is printed, logged, or given to another program: the script talks to
@@ -148,7 +148,11 @@ class Bao:
 
     def lets_in(self, account: str, password: str) -> bool:
         """Whether the password signs in. The token that gives is ended at once."""
-        status, answer = self.call("POST", f"auth/userpass/login/{account}", {"password": password})
+        try:
+            status, answer = self.call("POST", f"auth/userpass/login/{account}", {"password": password})
+        except Refused as e:
+            raise Refused(f"OpenBao did not try the test sign-in as {account} (403). It closes an account for a while after several wrong "
+                          "passwords: wait 15 minutes first" if "(403)" in str(e) else str(e)) from None
         if status == 400 and "invalid username or password" in (answer.get("errors") or []):
             return False
         token = (answer.get("auth") or {}).get("client_token")
@@ -428,7 +432,8 @@ def new_password(account: str, *, generate: bool) -> None:
     need(ACCOUNT.fullmatch(account), "an account is a short name in small letters. The password is asked for, never given on the command line")
     bao = admin_login("only it may change the password of an account")
     status, _ = bao.call("GET", f"auth/userpass/users/{account}")
-    need(status == 200, f"OpenBao has no account of that name ({status}), and nothing was changed")
+    need(status != 404, "OpenBao has no account of that name, and nothing was changed")
+    need(status == 200, f"looking up the account answered {status}, and nothing was changed")
     old = hidden(f"Old password of {account}, to check afterwards that it is refused (hidden; only Enter if you do not know it):")
     if generate:
         new = secrets.token_hex(24)

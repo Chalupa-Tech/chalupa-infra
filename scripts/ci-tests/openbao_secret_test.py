@@ -87,7 +87,7 @@ class StandIn(urllib.request.HTTPSHandler):
         if api.startswith("sys/leases/revoke-prefix/"):
             under = api.removeprefix("sys/leases/revoke-prefix/") + "/"
             self.signed_in = {t: p for t, p in self.signed_in.items() if not p.startswith(under)}
-            return 204, None
+            return (204 if body.get("sync") else 202), None
         mount, name = re.fullmatch(r"auth/(\w+)/users/([\w-]+)(?:/password)?", api).groups()
         if method == "POST":
             self.accounts[f"{mount}/{name}"] = body["password"]
@@ -464,6 +464,10 @@ class Password(Case):
         self.change(OLD, NEW, NEW)
         self.assertIn("ALL DONE", self.change(OLD, NEW, NEW))
 
+    def test_16_characters_are_enough(self):
+        self.change(OLD, "x" * 16, "x" * 16)
+        self.assertTrue(self.sign_in(password="x" * 16))
+
     def test_an_unknown_old_password_is_said_not_to_have_been_tried(self):
         text = self.change("", NEW, NEW)
         self.assertIn("was NOT tried", text)
@@ -476,6 +480,7 @@ class Password(Case):
         self.assertNotIn("made-up-random", text)
         self.assertIn("nobody knows its password", text)
         self.assertIsNone(self.sign_in())
+        self.assertTrue(self.sign_in(password="made-up-random" * 2))
 
     def test_what_changes_nothing(self):
         for typed, why in (((OLD, NEW, NEW + "x"), "differ"), ((OLD, "x" * 15), "16 characters"), ((OLD, OLD), "is the old one"),
@@ -489,8 +494,10 @@ class Password(Case):
     def test_an_account_that_is_not_there_is_not_made(self):
         self.assertIn("no account of that name", self.run_it("password", "nobody-here", answers=["yes"], code=1))
         self.assertEqual(self.api("GET", "auth/userpass/users/nobody-here")[0], 404)
-        for name in ("SECRETVALUE", "a/b", "../x", "a b", ""):
-            self.assertNotIn("SECRETVALUE", self.run_it("password", name, code=1))
+        for name in ("SECRETVALUE", "a/b", "../x", "a b", "", self.who + "/../x", self.who + "?x"):
+            text = self.run_it("password", name, code=1)
+            self.assertIn("an account is a short name", text)
+            self.assertNotIn("SECRETVALUE", text)
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_step_that_fails_is_never_called_done(self):
@@ -504,6 +511,32 @@ class Password(Case):
                 self.assertIn("may still work. Run the same command again, with the same new password", text)
                 self.assertNotIn("ALL DONE", text)
                 self.bao.before = lambda *_: None
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_only_the_servers_own_words_count_as_a_refused_password(self):
+        for answer in ((400, {"errors": ["missing password"]}), (400, {}), (500, {"errors": ["invalid username or password"]})):
+            self.bao.before = lambda method, api, answer=answer: answer if api.startswith("auth/userpass/login/") else None
+            text = self.change(OLD, NEW, NEW, code=1)
+            self.assertIn(f"a test sign-in as {self.who} answered {answer[0]}", text)
+            self.assertNotIn("is refused", text)
+
+    @unittest.skipIf(DEV, "needs the stand-in's hook")
+    def test_a_server_error_is_not_called_a_missing_account(self):
+        self.bao.before = lambda method, api: (503, {}) if "/users/" in api else None
+        text = self.change(code=1)
+        self.assertIn("answered 503, and nothing was changed", text)
+        self.assertNotIn("no account", text)
+
+    def test_a_closed_account_is_said_to_be_closed(self):
+        """On a real server too: five wrong passwords close it, and a sign-in then answers 403 whatever the password."""
+        if DEV:
+            for _ in range(5):
+                self.api("POST", f"auth/userpass/login/{self.who}", {"password": "made-up-wrong"})
+        else:
+            self.bao.before = lambda method, api: (403, {}) if api.startswith("auth/userpass/login/") else None
+        text = self.change(OLD, NEW, NEW, code=1)
+        self.assertIn("wait 15 minutes first", text)
+        self.assertNotIn("the admin token may not", text)
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_change_that_did_not_take_is_noticed(self):
