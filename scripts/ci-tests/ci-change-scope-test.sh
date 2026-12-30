@@ -125,6 +125,9 @@ for wf, (keys, always) in WORKFLOWS.items():
     # that reads CI_RUNNER has to read the input first.
     label = "${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}" if wf == "go-ci-reusable.yml" \
         else "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+    # The one job that asks for a runner with more cores, by a variable of its
+    # own (fw-infra phase 22); Change Scope records both labels.
+    large = {"python-ci-reusable.yml": {"tests": "${{ vars.CI_RUNNER_LARGE || vars.CI_RUNNER || 'ubuntu-latest' }}"}}.get(wf, {})
     if wf == "go-ci-reusable.yml":
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
@@ -134,15 +137,15 @@ for wf, (keys, always) in WORKFLOWS.items():
         if re.search(r"\bsecrets\b", yaml.safe_dump(jobs, width=10**6), re.I):
             err(wf, "a job reads a secret: a runner the caller names must hold none")
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
-                "SCOPE_RUNNER": label,
+                "SCOPE_RUNNER": " ".join([*large.values(), label]),
                 "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
                 "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if wf == "image-check-reusable.yml" else "false"}
     for k, v in want_env.items():
         if str(denv.get(k)) != v:
             err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
     for jid, job in jobs.items():
-        if job.get("runs-on") != label:
-            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
+        if job.get("runs-on") != large.get(jid, label):
+            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records for it")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
     guard = scope["steps"][1]
@@ -290,7 +293,7 @@ run_scope() {
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": $labels}}},
- "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""},
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": "${SMALL_LABEL:-}", "CI_RUNNER_LARGE": "${LARGE_LABEL:-}"}, "secrets": {"GH_PAT": ""},
  "job": {"check_run_id": 7}}
 EOF
   set +e
@@ -316,6 +319,21 @@ for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" 
     bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
   fi
 done
+
+# A pass counts only for the runners it was made on: with everything else the
+# same, another label in either variable is another configuration.
+# config_on <CI_RUNNER> <CI_RUNNER_LARGE>
+config_on() {
+  SMALL_LABEL="$1" LARGE_LABEL="$2" run_scope python-ci-reusable.yml
+  grep -oE "^config=[0-9a-f]{64}$" "$WORK/log" || echo "no config for '$1' '$2'"
+}
+FIRST=$(config_on any big) AGAIN=$(config_on any big) OTHER_LARGE=$(config_on any big2) OTHER_SMALL=$(config_on any2 big) NO_LARGE=$(config_on any "") SAME=$(config_on any any) SWAPPED=$(config_on big any)
+if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] && [ "$NO_LARGE" = "$SAME" ] \
+   && [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" "$SWAPPED" | grep '^config=' | sort -u | wc -l)" -eq 5 ]; then
+  ok "python-ci-reusable.yml: another label in CI_RUNNER or CI_RUNNER_LARGE is another configuration"
+else
+  bad "python-ci-reusable.yml: labels and configurations: $FIRST $AGAIN / $OTHER_LARGE / $OTHER_SMALL / $NO_LARGE $SAME / $SWAPPED"
+fi
 
 # The title and changelog checks, end to end: Change Scope runs, and from what
 # it left the two required jobs are run or skipped as GitHub would.
