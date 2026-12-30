@@ -8,6 +8,7 @@ and no other, the command's output and exit code, and a stop that is said.
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,11 +31,13 @@ def pod(state): return {"metadata": {"name": "pod-1"}, "status": {"containerStat
 if args[0] == "create":
     open(p("job.json"), "w").write(sys.stdin.read())
 if args[0] == os.environ.get("REFUSE"):
-    sys.exit("refused by the stub")
+    sys.exit(3 if os.environ.get("SILENT") else "refused by the stub")
+if args[0] == "delete":
+    os.replace(p("job.json"), p("deleted.json"))
 if args[:2] == ["get", "cronjob"]:
     print("registry/rig:v1", end="")
 elif args[:2] == ["get", "pods"]:
-    print(json.dumps({"items": [pod({"running": {}})]}))
+    print(json.dumps({"items": [pod({"running": {}})] if has("job.json") or os.environ.get("LINGERS") else []}))
 elif args[0] == "exec":
     os.makedirs(p("work"), exist_ok=True)
     if r := subprocess.run(["sh", "-c", args[-1].replace("/work", p("work"))], stdin=sys.stdin.buffer).returncode:
@@ -51,6 +54,8 @@ elif args[0] == "logs":
     text = open(p("log"), "rb").read()
     if os.environ.get("CUT"):
         text = text[:-20]
+    if os.environ.get("ROLLED"):  # the machine has turned the log over: its beginning is gone
+        text = text[int(os.environ["ROLLED"]):]
     if os.environ.get("BREAKS") and not has("broke"):
         open(p("broke"), "w").close()
         text = text[:int(os.environ["BREAKS"])]
@@ -58,7 +63,7 @@ elif args[0] == "logs":
     if os.environ.get("STAYS"):
         sys.stdout.flush(); open(p("following"), "w").close(); __import__("time").sleep(30)
 elif args[:2] == ["get", "pod"]:
-    running = os.environ.get("BREAKS") and not has("broke")
+    running = os.environ.get("BREAKS") and not has("broke") and not os.environ.get("ENDED")
     print(json.dumps(pod({"running": {}} if running else {"terminated": {"reason": "Error", "exitCode": int(open(p("ended")).read())}})))
 '''
 # macOS has no `timeout`: this one notes the seconds asked for, and ends as it does when they are over.
@@ -113,7 +118,7 @@ class TestRun(unittest.TestCase):
         (away / "a.txt").write_text("a licensed row")
         (self.repo / "sub dir").rename(self.tmp / "kept")
         (self.repo / "sub dir").symlink_to(away)
-        for wrong in ("is not a folder of this checkout", "something else here"):
+        for wrong in ("a folder above it is a link", "a folder here"):
             r = self.run_it("--", "true")
             self.assertEqual((r.returncode, r.stdout), (98, ""))
             self.assertIn(wrong, r.stderr)
@@ -140,6 +145,7 @@ class TestRun(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (7, "|".join(words) + "|to stderr\n"))
         self.assertEqual((self.at / "seconds").read_text(), "120\n")
         self.assertIn("ended with 7", r.stderr)
+        self.assertIn("1 that git tracks are not here", r.stderr)
 
     def test_only_a_run_that_took_its_time_was_stopped(self):
         self.assertIn("ended with 124", self.run_it("--", "sh", "-c", "exit 124").stderr)
@@ -158,24 +164,56 @@ class TestRun(unittest.TestCase):
                 r = self.run_it("--", "printf", whole.replace("\n", "\\n"), BREAKS=str(at) if at else "")
                 self.assertEqual((r.returncode, r.stdout), (0, whole), r.stderr)
 
-    def test_an_output_that_is_not_whole_is_no_result(self):
-        r = self.run_it("--", "echo", "hello", CUT="1")
-        self.assertEqual(r.returncode, 98)
-        self.assertIn("is not all of it", r.stderr)
+    def test_a_break_after_the_run_has_ended_is_read_again(self):
+        r = self.run_it("--", "echo", "hello", BREAKS="3", ENDED="1")
+        self.assertEqual((r.returncode, r.stdout), (0, "hello\n"), r.stderr)
 
-    def test_a_stop_is_said_only_when_the_job_is_gone(self):
-        for refuse, says in (("", "is stopped and gone"), ("delete", "could NOT be stopped and may still run")):
+    def test_an_output_that_is_not_whole_is_no_result(self):
+        for gone, says in (({"CUT": "1"}, "is not all of it"), ({"ROLLED": "4"}, "printed 14 bytes, of which 10 came")):
             with self.subTest(says):
+                r = self.run_it("--", "printf", "one\\ntwo\\nthree\\n", **gone)
+                self.assertEqual(r.returncode, 98)
+                self.assertIn(says, r.stderr)
+
+    def test_another_runs_last_line_is_output_like_any_other(self):
+        whole = "run-7-00000000 ended 0 0 0\nmore\n"
+        r = self.run_it("--", "printf", whole.replace("\n", "\\n"))
+        self.assertEqual((r.returncode, r.stdout), (0, whole), r.stderr)
+
+    def test_a_tracked_file_that_cannot_be_read_sends_nothing(self):
+        (self.repo / "sub dir" / "a.txt").chmod(0)
+        r = self.run_it("--", "true")
+        self.assertEqual(r.returncode, 98)
+        self.assertFalse((self.at / "job.json").exists())
+
+    def test_a_stop_is_said_only_when_job_and_pod_are_gone(self):
+        quick = self.tmp / "quick.py"
+        quick.write_text(RUN.read_text().replace("GONE_IN = 60", "GONE_IN = 1"))
+        unsaid = "could NOT be stopped and may still run"
+        for sig, more, says in ((signal.SIGTERM, {}, "is stopped and gone"), (signal.SIGHUP, {}, "is stopped and gone"),
+                                (signal.SIGINT, {"REFUSE": "delete"}, unsaid), (signal.SIGINT, {"REFUSE": "delete", "SILENT": "1"}, unsaid),
+                                (signal.SIGINT, {"LINGERS": "1"}, unsaid)):
+            with self.subTest(sig=sig, **more):
                 (self.at / "following").unlink(missing_ok=True)
-                with subprocess.Popen([sys.executable, str(RUN), "--", "true"], cwd=self.repo, text=True, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, env=self.env(STAYS="1", REFUSE=refuse, CUT="1")) as run:
+                with subprocess.Popen([sys.executable, str(quick), "--", "true"], cwd=self.repo, text=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, env=self.env(STAYS="1", CUT="1", **more)) as run:
                     until = time.monotonic() + 30
                     while not (self.at / "following").exists() and time.monotonic() < until:
                         time.sleep(0.05)
-                    run.terminate()
+                    run.send_signal(sig)
                     err = run.communicate(timeout=30)[1]
                 self.assertEqual(run.returncode, 130)
                 self.assertIn(says, err)
+                self.assertEqual((self.at / "job.json").exists(), more.get("REFUSE") == "delete")
+
+    def test_a_checkout_whose_name_ends_in_a_space_is_the_one_sent(self):
+        spaced = self.tmp / "a repo "
+        self.repo.rename(spaced)
+        self.repo.mkdir()  # the one a trimmed name would mean
+        self.git("init", "-q", ".")
+        self.repo = spaced
+        r = self.run_it("--", "cat", "sub dir/a.txt")
+        self.assertEqual((r.returncode, r.stdout), (0, "edited\n"), r.stderr)
 
     def test_the_job_holds_nothing_and_stays_on_fw1_within_its_bounds(self):
         self.run_it("--cores", "3", "--memory", "2Gi", "--minutes", "5", "--", "true")
@@ -199,7 +237,7 @@ class TestRun(unittest.TestCase):
                 r = self.run_it("--", "true", REFUSE=refuse)
                 self.assertEqual((r.returncode, r.stdout), (98, ""))
                 self.assertIn(says, r.stderr)
-                self.assertEqual("delete job run-7-" in r.stderr, refuse != "get")  # a create refused may have made it
+                self.assertEqual("is stopped and gone" in r.stderr, refuse != "get")  # a create refused may have made it
 
     def test_a_size_out_of_bounds_makes_no_job(self):
         for bad in (["--cores", "11"], ["--cores", "0"], ["--minutes", "721"], ["--memory", "6"], ["--memory", "600Gi"]):
