@@ -69,11 +69,11 @@ name: Reusable Python CI
 # labels. A selected run is not enough to merge: "Full Test Suite" fails until
 # everything has run on the pull request's last commit, which the label
 # `full-tests` or a re-run of all the jobs (not "failed jobs", which skips
-# Tests) does. The label is for the commit it was put on: a later push selects
-# again, label or not, so one put on early does not make every push run
-# everything (27 of 38 labelled pull requests had later commits, 2026-12-26 to
-# 12-29; fw-infra phase 25). For the new commit, take it off and put it on
-# again. A caller that sets test_map triggers on `labeled` too. Only a full run
+# Tests) does. A later push selects again, label or not, so one put on early
+# does not make every push run everything (27 of 38 labelled pull requests had
+# later commits, 2026-12-26 to 12-29; fw-infra phase 25). For the new commit,
+# take it off and put it on again; any other event of a labelled pull request
+# (another label, a new title) runs everything too. A caller that sets test_map triggers on `labeled` too. Only a full run
 # is recorded for Change Scope, so a selected pass never lets a later full run
 # be skipped.
 
