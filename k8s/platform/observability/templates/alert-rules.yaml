@@ -1494,6 +1494,18 @@ spec:
             summary: "{{ "{{" }} $labels.database_job {{ "}}" }} has not read a listing for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
             description: "Until it has, stocks listed or renamed that day have no id, or the wrong one. The job's error is in timescaledb_information.job_errors (database market) and the postgres container's log. A list refused as cut short: the header of migration 031 says how to allow it or pass over it. 'more than 100 pointer rows': look at the list before anything else, then migration 064's point_security_ids. No error at all: the list completed after a later day's had been read, so it is never read, and this alert ends when that day is a week old; stocks that left or came on it are judged by the next list."
 
+        # Finnhub's free calendar can lose its forecast fields without a failed
+        # request, so EventFeedPollerStale would stay quiet. The longest time
+        # without one was 3 days 5 hours in December 2026, over a holiday.
+        - alert: EarningsForecastsStopped
+          expr: max by (namespace) (cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}) > 7 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "No new analyst forecast from Finnhub for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
+            description: "Each day's forecasts are saved because nobody serves them again as they stood. Look at a calendar row: SELECT received_at, payload FROM events WHERE source = 'finnhub' AND event_type = 'earnings_scheduled' ORDER BY received_at DESC LIMIT 5 (database market). Rows without epsEstimate or revenueEstimate: Finnhub no longer gives that field on our plan. No new rows at all: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events."
+
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to
     # midnight New York, Monday to Friday, unless a run of today's slot

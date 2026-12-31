@@ -1634,6 +1634,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(sec_company_names:(UPDATE
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_wording:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 070 takes UPDATE and DELETE on the annual reports' industry codes away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_industry:(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 077 takes UPDATE and DELETE on five tables the store only adds to away from it, and every write on their two views and its own.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^((events|option_snapshots|quotes|movers|finra_short_interest):(UPDATE|DELETE)|(events_current|finra_short_interest_latest|earnings_forecast_age):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -4094,6 +4096,47 @@ out="$(again070 "GRANT TRUNCATE, UPDATE ON public.annual_report_industry TO mark
   || fail "070: did not run again: $out"
 grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" <<<"$out" || fail "070: run again it gives: $out"
 sql "DELETE FROM annual_report_industry"
+
+echo "== the store adds to its five oldest tables and changes no row, through a view neither; the age of the newest forecast (077)"
+option077="INSERT INTO option_snapshots (snapshot_at, received_at, symbol, expiry, strike, type, trigger, source) VALUES (TIMESTAMPTZ '2098-03-02 20:45+00', now(), 'T077', '2098-04-17', 10, 'C', 'close', 't') ON CONFLICT DO NOTHING"
+event077() { echo "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash) VALUES ($1, 'T077', 'earnings_scheduled', 'finnhub', '$2', $1, '$3', '\\x00')"; }
+sql "SET ROLE marketstore; $option077; $(event077 "TIMESTAMPTZ '2098-03-02 12:00+00'" earnings:T077:2098Q1 '{}')" >/dev/null || fail "077: the store cannot add a row"
+# Still so in a compressed chunk, the repeat of a row included.
+for t in option_snapshots events; do
+  sql "SELECT compress_chunk(c) FROM show_chunks('$t', newer_than => TIMESTAMPTZ '2098-01-01', older_than => TIMESTAMPTZ '2098-12-31') c" >/dev/null || fail "077: could not compress $t"
+done
+sql "SET ROLE marketstore; $option077; $(event077 "TIMESTAMPTZ '2098-03-02 13:00+00'" earnings:T077:2098Q2 '{}')" >/dev/null || fail "077: the store cannot add to a compressed chunk"
+[ "$(sql "SELECT (SELECT count(*) FROM option_snapshots WHERE symbol = 'T077') || ' ' || (SELECT count(*) FROM events WHERE symbol = 'T077')")" = "1 2" ] || fail "077: other rows than were added"
+for t in events option_snapshots quotes movers finra_short_interest events_current finra_short_interest_latest; do
+  for change in "UPDATE $t SET symbol = 'X077'" "DELETE FROM $t"; do
+    if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "077: the store ran $change"; fi
+    grep -q "permission denied for" <<<"$out" || fail "077: $change was refused for another reason: $out"
+  done
+done
+# The chunks too, those made since the migration ran among them.
+[ "$(sql "SELECT count(*) > 3 AND bool_and(NOT has_table_privilege('marketstore', i.inhrelid, 'UPDATE, DELETE')) FROM pg_inherits i
+          WHERE i.inhparent IN ('events'::regclass, 'option_snapshots'::regclass, 'quotes'::regclass, 'movers'::regclass)")" = t ] || fail "077: the store may change a chunk"
+sql "SELECT decompress_chunk(c, true) FROM show_chunks('option_snapshots', newer_than => TIMESTAMPTZ '2098-01-01') c; SELECT decompress_chunk(c, true) FROM show_chunks('events', newer_than => TIMESTAMPTZ '2098-01-01') c" >/dev/null
+sql "DELETE FROM option_snapshots WHERE symbol = 'T077'; DELETE FROM events WHERE symbol = 'T077'"
+# It refuses to finish while the login has the right by another way.
+if out="$( (echo "BEGIN; CREATE ROLE rt_grp NOLOGIN; GRANT UPDATE ON public.movers TO rt_grp; GRANT rt_grp TO marketstore;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: finished with the right left through a role"; fi
+grep -q '077: marketstore still changes rows of' <<<"$out" || fail "077: with a role that has the right: $out"
+# The age, in days: of the older of the two forecasts, 14 when one of them has not come in 14 days.
+age077() {  # rows to add
+  sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_id LIKE 'earnings:%'; $1; SET ROLE pg_monitor; SELECT 'age ' || round(age_seconds::numeric / 86400, 2) FROM ($query077) q; ROLLBACK" | grep '^age '
+}
+query077="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["earnings_forecast"]["query"])')"
+both='{"epsEstimate": 1.5, "revenueEstimate": 7}'
+[ "$(age077 "SELECT 1")" = "age 14.00" ] || fail "077: no row at all: $(age077 "SELECT 1")"
+got="$(age077 "$(event077 "now() - INTERVAL '2 days'" earnings:T077:2098Q1 "$both"); $(event077 "now() - INTERVAL '1 day'" earnings:T077:2098Q2 '{"epsEstimate": null, "revenueEstimate": null}')")"
+[ "$got" = "age 2.00" ] || fail "077: a row without a forecast after one with both: $got"
+got="$(age077 "$(event077 "now() - INTERVAL '5 days'" earnings:T077:2098Q1 "$both"); $(event077 "now() - INTERVAL '1 day'" earnings:T077:2098Q2 '{"epsEstimate": 1.5, "revenueEstimate": null}')")"
+[ "$got" = "age 5.00" ] || fail "077: sales forecasts stopped and earnings forecasts did not: $got"
+got="$(age077 "$(event077 "now() - INTERVAL '20 days'" earnings:T077:2098Q1 "$both")")"
+[ "$got" = "age 14.00" ] || fail "077: the last forecast 20 days ago: $got"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

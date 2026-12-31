@@ -1923,6 +1923,25 @@ tests:
         alertname: SecurityIdsNotRead
         exp_alerts: []
 
+  - name: 'EarningsForecastsStopped: no forecast for seven days, and quiet once one comes'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '597600+300x72 0x12'  # from 6 days 22 hours
+    alert_rule_test:
+      - eval_time: 2h55m
+        alertname: EarningsForecastsStopped
+        exp_alerts: []
+      - eval_time: 3h20m
+        alertname: EarningsForecastsStopped
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 6h30m
+        alertname: EarningsForecastsStopped
+        exp_alerts: []
+
   - name: 'MonthlyRankingNotRecorded: from 7:05 AM on the 1st, with no ranking, until a day after the first open'
     interval: 5m
     input_series:

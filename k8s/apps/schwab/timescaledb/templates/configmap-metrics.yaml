@@ -8,6 +8,7 @@
 #   equal-weighted mix left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the grants of migrations 034 and 035.
 # security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
 #   (SecurityIdsNotRead). The view and its grant are migration 064's.
+# earnings_forecast: how long since Finnhub's calendar gave a forecast (EarningsForecastsStopped). Migration 077's view.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -67,3 +68,11 @@ data:
         - waiting_seconds:
             usage: "GAUGE"
             description: "How long the oldest listing date of the last week that it has not read has waited; 0 when none does"
+    earnings_forecast:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT age_seconds FROM public.earnings_forecast_age"
+      metrics:
+        - age_seconds:
+            usage: "GAUGE"
+            description: "How long since a new or changed earnings forecast, or a sales forecast, whichever is longer ago; at most 14 days"
