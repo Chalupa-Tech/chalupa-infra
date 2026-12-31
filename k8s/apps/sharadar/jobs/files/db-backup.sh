@@ -140,9 +140,11 @@ WITH ours AS (
 )
 SELECT 'objects', kind, count(*), md5(string_agg(line, E'\n' ORDER BY line COLLATE "C")) FROM lines GROUP BY kind ORDER BY kind COLLATE "C";
 -- pg_dump leaves the database's own grants out: a restore makes them from these lines.
-SELECT 'grant', x.privilege_type, CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END
-FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x
-WHERE d.datname = current_database() AND x.grantee <> d.datdba ORDER BY 3 COLLATE "C", 2 COLLATE "C";
+SELECT 'grant', privilege, role FROM (
+  SELECT x.privilege_type AS privilege, CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END AS role
+  FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x
+  WHERE d.datname = current_database() AND x.grantee <> d.datdba
+) g ORDER BY role COLLATE "C", privilege COLLATE "C";
 SQL
 
 backup() {
