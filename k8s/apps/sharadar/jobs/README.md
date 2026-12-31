@@ -162,7 +162,8 @@ It refuses when `sharadar_restored` exists: after a difference, or a pod killed 
 2. Let the chart make a new, empty `sharadar-db` with its logins and migrations.
 3. Run `db-restore-check` as above with `PGHOST` set to `sharadar-db-rw` and the password from `sharadar-db-superuser`.
 4. As the superuser, with nobody connected, rename the empty database `sharadar` to `sharadar_empty`, then `sharadar_restored` to `sharadar`.
-5. Merge the change back. The next `update` loads the pulls newer than the dump that are still on the files volume.
+5. Sync the `sharadar-db` application in ArgoCD, and see its migration Job succeed: it applies to the restored database what was merged after the dump.
+6. Merge the change back. The next `update` loads the pulls newer than the dump that are still on the files volume.
 
 ## rig-task: a ranking-rig trial on the licensed rows
 

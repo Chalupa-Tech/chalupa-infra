@@ -260,6 +260,9 @@ SQL
   put_record "$DIR"
   echo "$DIR: $(field bytes "$work/record") bytes, $(grep -c '^table' "$work/record") tables, read back and equal in $((SECONDS - start)) s"
 
+  # Before the month's copy: a restore refuses this dump.
+  # The dump is kept, since it may be the only one; the Job fails so that somebody repairs the database.
+  if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then die "the dump is kept, but this identity column's next number is already taken in the live database"; fi
   rclone lsf -R --files-only dumps: >"$work/held"
   # The month is covered by a record these keys can read and the dump it describes, read whole again.
   while read -r kept; do
@@ -345,11 +348,7 @@ compare() {
 }
 
 case $mode in
-  backup)
-    backup
-    # The dump is kept, since it may be the only one; the Job fails so that somebody repairs the database.
-    if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then die "the dump is kept, but this identity column's next number is already taken in the live database"; fi
-    ;;
+  backup) backup ;;
   restore) restore "${2:-}" ;;
   compare)      # a database restored earlier, again
     rclone cat "dumps:${2:?the dump it came from}/record" >"$work/record"
