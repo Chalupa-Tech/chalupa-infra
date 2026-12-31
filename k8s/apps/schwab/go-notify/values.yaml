@@ -30,6 +30,10 @@ monthly:
   # grafanaPrivateOrg.id in the observability chart). The message links to it;
   # go-notify adds the month.
   pageUrl: "https://grafana.chalupatech.com/d/monthly-ranking?orgId=2"
+  # How many models rig/production.yaml of py-ranking-rig lists for new money: a
+  # month with fewer, or without their reasons, is not complete. Change it with
+  # that list; too high only makes the message wait for the first weekday 09:30.
+  models: 4
   # Each run sends the month only when it is complete, or from 09:30 New York on
   # the month's first weekday on, and only when no run before it did: 08:45 to
   # be read before the open, 09:45 for a month that was not complete by then.

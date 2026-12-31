@@ -47,6 +47,8 @@ env:
   - name: NOTIFY_MONTHLY_PAGE_URL
     value: {{ .Values.monthly.pageUrl | quote }}
   {{- if eq .runMode "monthly" }}
+  - name: NOTIFY_MONTHLY_MODELS
+    value: {{ .Values.monthly.models | quote }}
   # Which months were sent is in NATS (the bucket NOTIFY_MONTHLY).
   - name: NATS_URL
     value: {{ .Values.nats.url | quote }}

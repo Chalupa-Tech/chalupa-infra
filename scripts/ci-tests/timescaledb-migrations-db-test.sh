@@ -1978,12 +1978,13 @@ out="$(migrate 2>&1)" || fail "073 re-run: $out"
 
 echo "== the monthly message (074): the month's picks for new money, a row a stock, and only names the gate let through"
 is74() { [ "$2" = "$3" ] || fail "074: $1: $2"; }
-said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, models_before, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
-is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|0|AAA|-|1|1|a phrase|another|-"
+said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
+is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|AAA|-|1|1|a phrase|another|-"
 is74 "a month that was not recorded" "$(sql "SET ROLE monthly_report; $said74 '2098-12'")" "no row"
 is74 "where the final test stands" "$(sql "SET ROLE monthly_report; SELECT state FROM forward_log_final_test_v")" "not opened"
 # September: a model with reasons; one without, which places CCC higher; one whose names were withheld; and the equal mix, which is no model.
-# October: AAA again and DDD, without reasons, and a pick with no message line, which is told nowhere. November: nothing may be named.
+# October: AAA again and DDD, without reasons, and a pick with no message line, which is told nowhere; what is new is not known, since
+# September has a model withheld. November: AAA again, and GGG, which is new. December: nothing may be named.
 e74() { echo "20000000-0000-0000-0000-00000000074$1"; }
 mix74="'equal_weight_mix', false, ARRAY['split_special'], 4"
 months74="ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 CCC 10 "$r0"); $(msg "$E66" ranked 1 AAA); $(msg "$E66" ranked 2 CCC);
@@ -1992,10 +1993,13 @@ months74="ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(lin
   $(panels="$mixdef" entry "$(e74 3)" 2099-09 contribution "$mix" NULL NULL "$(hx d2)" "$(hx d3)" "" "$mix74"); $(line "$(e74 3)" 1 EEE 10 "$r0"); $(ranking "$(e74 3)" EEE 1); $(msg "$(e74 3)" ranked 1 EEE);
   $(entry "$(e74 4)" 2099-10 contribution "'m66'" 12 NULL "$(hx d3)" "$(hx d4)"); $(line "$(e74 4)" 1 AAA 10 "$r0"); $(line "$(e74 4)" 2 DDD 10 "$r0"); $(line "$(e74 4)" 3 FFF 10 "$r0");
   $(ranking "$(e74 4)" AAA 1); $(ranking "$(e74 4)" DDD 2); $(ranking "$(e74 4)" FFF 3); $(msg "$(e74 4)" ranked 1 AAA); $(msg "$(e74 4)" ranked 2 DDD);
-  $(entry "$(e74 5)" 2099-11 contribution "'m66'" 12 NULL "$(hx d4)" "$(hx d5)"); $(line "$(e74 5)" 1 AAA 10 "$r0"); $(ranking "$(e74 5)" AAA 1);
+  $(entry "$(e74 5)" 2099-11 contribution "'m66'" 12 NULL "$(hx d4)" "$(hx d5)"); $(line "$(e74 5)" 1 AAA 10 "$r0"); $(line "$(e74 5)" 2 GGG 10 "$r0");
+  $(ranking "$(e74 5)" AAA 1); $(ranking "$(e74 5)" GGG 2); $(msg "$(e74 5)" ranked 1 AAA); $(msg "$(e74 5)" ranked 2 GGG);
+  $(entry "$(e74 6)" 2099-12 contribution "'m66'" 12 NULL "$(hx d5)" "$(hx d6)"); $(line "$(e74 6)" 1 AAA 10 "$r0"); $(ranking "$(e74 6)" AAA 1);
   INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha) VALUES ('$E66', $two, 0.1, 'c0de');
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'three'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL");"
-for want74 in "2099-09 3|1|1|0|AAA|-|1|1|one|three|-,3|1|1|0|CCC|-|2|3|nothing stands out|nothing stands out|-" "2099-10 1|0|0|3|AAA|-|1|1|-|-|false,1|0|0|3|DDD|-|1|2|-|-|true" "2099-11 1|1|0|1|-|-|-|-|-|-|-"; do
+for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|-,3|1|1|CCC|-|2|3|nothing stands out|nothing stands out|-" "2099-10 1|0|0|AAA|-|1|1|-|-|-,1|0|0|DDD|-|1|2|-|-|-" \
+              "2099-11 1|0|0|AAA|-|1|1|-|-|false,1|0|0|GGG|-|1|2|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-"; do
   is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
 done
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do

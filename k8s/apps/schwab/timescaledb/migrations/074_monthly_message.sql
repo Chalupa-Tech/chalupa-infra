@@ -33,9 +33,9 @@ WITH models AS (
          CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against
     FROM picks p ORDER BY p.period, p.symbol, p.silent, p.rank, p.number
 )
-SELECT o.period, o.models, o.models_withheld, o.models_explained,
-       coalesce((SELECT b.models FROM months b WHERE b.period = o.before), 0) AS models_before, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
-       CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before)
+SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
+       -- Not known beside a month of which a model's picks are withheld: that model may have picked it.
+       CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM months b WHERE b.period = o.before AND b.models_withheld = 0)
             THEN NOT EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before AND b.symbol = s.symbol) END AS is_new
   FROM months o LEFT JOIN stocks s ON s.period = o.period;
 
@@ -60,11 +60,10 @@ COMMENT ON COLUMN public.monthly_message_v.period IS 'the month, YYYY-MM';
 COMMENT ON COLUMN public.monthly_message_v.models IS 'how many models recorded picks for new money that month, the equal mix left out';
 COMMENT ON COLUMN public.monthly_message_v.models_withheld IS 'how many of them have picks that may not go to Discord: those are counted here and nowhere else';
 COMMENT ON COLUMN public.monthly_message_v.models_explained IS 'how many of them have their reasons, which are written after every entry of the month: as many as models once the recording is done';
-COMMENT ON COLUMN public.monthly_message_v.models_before IS 'how many models recorded picks the month before; 0 when none did';
 COMMENT ON COLUMN public.monthly_message_v.symbol IS 'the symbol; NULL when none of the month''s may be named';
 COMMENT ON COLUMN public.monthly_message_v.company IS 'forward_log_picks_v.company: the company''s newest name in the listing; NULL when it is not known';
 COMMENT ON COLUMN public.monthly_message_v.picked_by IS 'how many of the models pick it';
 COMMENT ON COLUMN public.monthly_message_v.rank IS 'its best place in a whole ranking, 1 the best, of a model that has reasons for it where one has';
 COMMENT ON COLUMN public.monthly_message_v.main_for IS 'what raised its score most, in words; nothing stands out; NULL when no reasons were recorded';
 COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; nothing stands out; NULL when no reasons were recorded';
-COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month has no picks to compare with';
+COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month was not recorded, or a model''s picks of it are withheld';
