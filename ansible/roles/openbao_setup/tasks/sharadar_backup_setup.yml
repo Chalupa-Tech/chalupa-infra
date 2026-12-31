@@ -1,13 +1,12 @@
 ---
-# Keys of the encrypted Sharadar backups (platform phase 98b, data-estate phase 15).
+# Keys of the encrypted Sharadar backup (platform phase 98b).
 #
 # The jobs chart's ExternalSecret (k8s/apps/sharadar/jobs) reads one path: the
-# MinIO key that can add and read objects in the buckets sharadar-backup (the
-# files) and sharadar-db-backup (the database's dumps), and the rclone crypt
-# password and salt both jobs encrypt with. The policy and the
+# MinIO key that can add and read objects in the sharadar-backup bucket, and
+# the rclone crypt password and salt its job encrypts with. The policy and the
 # role are the namespace's own (sharadar-reader-policy, platform_setup.yml).
 # Ansible Vault (in git) is the copy that survives losing OpenBao or the site;
-# without the password and salt neither backup can be read.
+# without the password and salt the backup cannot be read.
 #
 # Included from main.yml, and on its own from
 # playbooks/control-plane-backups.yml (--tags sharadar-backup). The MinIO user
