@@ -24,19 +24,33 @@ CREATE TABLE IF NOT EXISTS public.forward_log_against_list (
   PRIMARY KEY (period, book, model_id, months)
 );
 
+-- The last session of the month `of_day` is in, by the NYSE's closures (040). They end in 2030: after that a holiday counts as a session,
+-- so a month whose last weekday is one is over some days late, never early.
+CREATE OR REPLACE FUNCTION public.forward_log_last_session(of_day date) RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT max(d.day)::date
+    FROM generate_series(date_trunc('month', of_day::timestamp) + INTERVAL '1 month' - INTERVAL '10 days', date_trunc('month', of_day::timestamp) + INTERVAL '1 month' - INTERVAL '1 day', INTERVAL '1 day') AS d(day)
+   WHERE extract(isodow FROM d.day) < 6 AND NOT EXISTS (SELECT 1 FROM public.nyse_closures c WHERE c.closed_on = d.day::date)
+$$;
+
 CREATE OR REPLACE FUNCTION public.forward_log_against_list_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'a result is recorded at its transaction''s own time' USING ERRCODE = 'check_violation';
   END IF;
-  -- The month's last session is at most four days before the next month begins.
-  IF now() < (to_date(NEW.period, 'YYYY-MM') + make_interval(months => NEW.months) - INTERVAL '4 days') AT TIME ZONE 'America/New_York' THEN
+  IF now() < (public.forward_log_last_session((to_date(NEW.period, 'YYYY-MM') + make_interval(months => NEW.months - 1))::date) + TIME '16:00') AT TIME ZONE 'America/New_York' THEN
     RAISE EXCEPTION 'the picks of % have not been held % months', NEW.period, NEW.months USING ERRCODE = 'check_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.forward_log_entries e
                   WHERE e.period = NEW.period AND e.book = NEW.book AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)) THEN
     RAISE EXCEPTION 'the log has no entry of % for %', NEW.model_id, NEW.period USING ERRCODE = 'check_violation';
+  END IF;
+  -- Each once, and a pick of that month: the page counts how they ended by these names.
+  IF cardinality(NEW.stopped) <> (SELECT count(DISTINCT l.symbol) FROM public.forward_log_lines l JOIN public.forward_log_entries e ON e.entry_id = l.entry_id
+                                   WHERE e.period = NEW.period AND e.book = NEW.book AND e.model IS DISTINCT FROM 'equal_weight_mix' AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)
+                                     AND l.symbol = ANY (NEW.stopped)) THEN
+    RAISE EXCEPTION 'a stopped pick is named twice, or was not picked for %', NEW.period USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END;
@@ -93,7 +107,7 @@ BEGIN
      WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('forward_log_against_list', 'forward_log_against_list_v')
     UNION ALL
     SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
-     WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'forward_log_against_list_guard') o
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('forward_log_against_list_guard', 'forward_log_last_session')) o
    WHERE o.owner <> current_user;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '069: refusing to adopt objects not owned by %: %', current_user, bad;
@@ -113,6 +127,7 @@ CREATE TRIGGER guard BEFORE INSERT ON public.forward_log_against_list
 -- 020's default privileges give both to the store and to the main Grafana's login: neither has them (052).
 REVOKE ALL ON public.forward_log_against_list, public.forward_log_against_list_v FROM marketstore, grafana;
 GRANT SELECT, INSERT ON public.forward_log_against_list TO forward_log_writer;
+GRANT SELECT ON public.nyse_closures TO forward_log_writer;   -- the guard asks it when a month is over
 GRANT SELECT ON public.forward_log_against_list_v TO grafana_schwab_ddowell;
 
 COMMENT ON TABLE public.forward_log_against_list IS

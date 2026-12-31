@@ -24,7 +24,8 @@ schema:
       - { name: finding, physicalType: text, required: true, description: "look: a look of the test; live_year: whether 12 live months or more lay in the range the test predicts" }
       - { name: look, physicalType: int2, description: "0 the opening, 1 to 5 the yearly looks; NULL for live_year" }
       - { name: found_on, physicalType: date, required: true, description: "the day it was found, New York's" }
-      - { name: model_id, physicalType: text, required: true, description: "the one model the test is of" }
+      - { name: read_to, physicalType: date, required: true, description: "the last day of the last month it read; yearly look k reads up to 12k months after the opening" }
+      - { name: model_id, physicalType: text, required: true, description: "the one model the test is of, by its id in the forward log" }
       - { name: passed, physicalType: bool, required: true, description: "whether it passed" }
       - { name: source, physicalType: text, required: true, description: "the run's own record" }
       - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was added" }
@@ -51,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every look, in turn", timeliness: "the day it was found", uniqueness: "look", validity: "the looks in turn, of one model, none after one that was passed; insert-only (migrations DB test)" }
+    value: { completeness: "every look, in turn", timeliness: "the day it was found", uniqueness: "look", validity: "the looks in turn, none before its months are over, of one model, none after one that was passed; a live year only with 12 recorded months; insert-only (migrations DB test)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

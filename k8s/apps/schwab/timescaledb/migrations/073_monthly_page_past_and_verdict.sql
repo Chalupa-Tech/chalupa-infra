@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_final_test (
   finding     text        NOT NULL CHECK (finding IN ('look', 'live_year')),
   look        smallint    CHECK (look BETWEEN 0 AND 5),
   found_on    date        NOT NULL,
+  read_to     date        NOT NULL CHECK (extract(day FROM read_to + 1) = 1),   -- a month's last day
   model_id    text        NOT NULL CHECK (model_id ~ '\S'),
   passed      boolean     NOT NULL,
   source      text        NOT NULL CHECK (source ~ '\S'),
@@ -55,21 +56,24 @@ BEGIN
 END;
 $$;
 
--- At commit. The page shows the newest result alone, so half of one would blank the rest.
+-- At commit. The page shows the newest result alone, so half of one would blank the rest: it has all that any before it has.
 CREATE OR REPLACE FUNCTION public.forward_log_past_against_list_whole() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  IF (SELECT count(*) FILTER (WHERE p.model = 'all') <> 4 OR count(*) <> 4 * count(DISTINCT (p.model, p.horizon_months)) OR min(p.made_at) <> max(p.made_at)
-        FROM public.forward_log_past_against_list p WHERE p.source = NEW.source) THEN
-    RAISE EXCEPTION 'a past result has all the models together, and each it names, at 1, 3, 12 and 36 months, all made at one time' USING ERRCODE = 'check_violation';
+  IF (SELECT count(*) FILTER (WHERE p.model = 'all') <> 4 OR count(DISTINCT p.model) < 2 OR count(*) <> 4 * count(DISTINCT (p.model, p.horizon_months)) OR min(p.made_at) <> max(p.made_at)
+        FROM public.forward_log_past_against_list p WHERE p.source = NEW.source)
+     OR EXISTS (SELECT 1 FROM public.forward_log_past_against_list q
+                 WHERE NOT EXISTS (SELECT 1 FROM public.forward_log_past_against_list p WHERE p.source = NEW.source AND p.model = q.model AND p.horizon_months = q.horizon_months)) THEN
+    RAISE EXCEPTION 'a past result has all the models together, and every model of the results before it, at 1, 3, 12 and 36 months, all made at one time' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;
 END;
 $$;
 
 -- The test is one: the opening (look 0), then five yearly looks, of one model, until a look is passed (operator, 2026-12-30,
--- chalupa-brain workstreams/data-estate/briefs/2027-01-telling-real-results-from-luck.md, rule 2). live_year: whether the first 12 live months, or
--- more, lay in the range the test predicts; it is asked again until they do.
+-- chalupa-brain workstreams/data-estate/briefs/2027-01-telling-real-results-from-luck.md, rule 2). Yearly look k reads up to 12k months after what the
+-- opening read, once those months are over, so none can be taken early. live_year: whether the first 12 live months, or more, lay in the range
+-- the test predicts; it is asked again until they do.
 CREATE OR REPLACE FUNCTION public.forward_log_final_test_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -77,6 +81,7 @@ DECLARE
   won boolean;
   last_on date;
   tested text;
+  opened_to date;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('public.forward_log_final_test'));   -- two findings at once would each miss the other
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
@@ -85,7 +90,8 @@ BEGIN
   IF NEW.found_on > (now() AT TIME ZONE 'America/New_York')::date THEN
     RAISE EXCEPTION 'a finding of a day to come' USING ERRCODE = 'check_violation';
   END IF;
-  SELECT count(t.look), coalesce(bool_or(t.passed) FILTER (WHERE t.finding = 'look'), false), max(t.found_on), min(t.model_id) INTO looks, won, last_on, tested FROM public.forward_log_final_test t;
+  SELECT count(t.look), coalesce(bool_or(t.passed) FILTER (WHERE t.finding = 'look'), false), max(t.found_on), min(t.model_id), min(t.read_to) FILTER (WHERE t.look = 0)
+    INTO looks, won, last_on, tested, opened_to FROM public.forward_log_final_test t;
   IF tested IS NOT NULL AND tested <> NEW.model_id THEN
     RAISE EXCEPTION 'the final test is of one model: %', tested USING ERRCODE = 'check_violation';
   END IF;
@@ -97,6 +103,16 @@ BEGIN
   END IF;
   IF NEW.finding = 'live_year' AND NOT won THEN
     RAISE EXCEPTION 'the live months are held against a test that was passed' USING ERRCODE = 'check_violation';
+  END IF;
+  IF now() < (public.forward_log_last_session(NEW.read_to) + TIME '16:00') AT TIME ZONE 'America/New_York' OR NEW.found_on < public.forward_log_last_session(NEW.read_to) THEN
+    RAISE EXCEPTION 'the month to % was not over', NEW.read_to USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.look > 0 AND NEW.read_to <> (date_trunc('month', opened_to::timestamp) + make_interval(months => 12 * NEW.look + 1) - INTERVAL '1 day')::date THEN
+    RAISE EXCEPTION 'yearly look % reads up to % months after what the opening read', NEW.look, 12 * NEW.look USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.finding = 'live_year' AND 12 > (SELECT count(DISTINCT e.period) FROM public.forward_log_entries e
+                                          WHERE e.model_id = NEW.model_id AND e.period <= to_char(NEW.read_to, 'YYYY-MM')) THEN
+    RAISE EXCEPTION 'the log has fewer than 12 months of picks of % up to %', NEW.model_id, NEW.read_to USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END;
@@ -198,7 +214,8 @@ COMMENT ON TABLE public.forward_log_final_test IS
 COMMENT ON COLUMN public.forward_log_final_test.finding IS 'look: a look of the test; live_year: whether 12 live months or more lay in the range the test predicts';
 COMMENT ON COLUMN public.forward_log_final_test.look IS '0 the opening, 1 to 5 the yearly looks; NULL for live_year';
 COMMENT ON COLUMN public.forward_log_final_test.found_on IS 'the day it was found, New York''s';
-COMMENT ON COLUMN public.forward_log_final_test.model_id IS 'the one model the test is of';
+COMMENT ON COLUMN public.forward_log_final_test.read_to IS 'the last day of the last month it read; yearly look k reads up to 12k months after the opening';
+COMMENT ON COLUMN public.forward_log_final_test.model_id IS 'the one model the test is of, by its id in the forward log';
 COMMENT ON COLUMN public.forward_log_final_test.passed IS 'whether it passed';
 COMMENT ON COLUMN public.forward_log_final_test.source IS 'the run''s own record';
 COMMENT ON COLUMN public.forward_log_final_test.recorded_at IS 'when it was added';

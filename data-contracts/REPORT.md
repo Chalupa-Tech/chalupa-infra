@@ -2420,7 +2420,7 @@ Limitations: It holds that a look was passed or not, no figure: those are in the
 | Clock | event: found_on, receipt: recorded_at |
 | Policy | retention: (declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: every look, in turn, timeliness: the day it was found, uniqueness: look, validity: the looks in turn, of one model, none after one that was passed; insert-only (migrations DB test) |
+| Quality | completeness: every look, in turn, timeliness: the day it was found, uniqueness: look, validity: the looks in turn, none before its months are over, of one model, none after one that was passed; a live year only with 12 recorded months; insert-only (migrations DB test) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: the run that makes a look fails when it cannot add its finding, alert: none |
 | Alerts | none: the run that writes it is watched as it runs |
