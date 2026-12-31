@@ -68,4 +68,4 @@ customProperties:
   - property: sensitivity
     value: public market data # licensed by FINRA's terms, non-commercial use
   - property: measure
-    value: { kind: hypertable, target: public.finra_short_interest, timeColumn: settlement_date }
+    value: { kind: hypertable, target: public.finra_short_interest, timeColumn: settlement_date, changingFrom: table }

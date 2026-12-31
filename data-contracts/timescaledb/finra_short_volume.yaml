@@ -66,4 +66,4 @@ customProperties:
   - property: sensitivity
     value: public market data # licensed by FINRA's terms, non-commercial use
   - property: measure
-    value: { kind: hypertable, target: public.finra_short_volume, timeColumn: trade_report_date }
+    value: { kind: hypertable, target: public.finra_short_volume, timeColumn: trade_report_date, changingFrom: table }
