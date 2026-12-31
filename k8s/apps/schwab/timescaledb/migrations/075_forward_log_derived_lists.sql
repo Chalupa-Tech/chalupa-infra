@@ -7,10 +7,14 @@
 -- order is a Derived Work under Sharadar's terms (section 4) and may be kept (section 10), so no deletion is owed.
 -- Such an entry says so itself: its vendor_tags hold derived:sharadar beside free ones, and no subscription.
 -- What the database holds it to:
---   - every other tag that is not free, a licensed one above all, and any subscription are refused, as before;
---   - it is a model's entry of the contribution book: never a fund, the mix, or a Roth book;
+--   - every other tag that is not free, a licensed one above all, and any subscription are refused, as before; beside
+--     derived:sharadar a tag is a free source by name, in small letters, so that it holds no figure;
+--   - it is a model's entry of the contribution book, never a fund, the mix, or a Roth book; its model is sharadar_<kind>
+--     and its id sharadar-<name>, and no other entry has either. By that kind the exporter's count (034, 035) leaves it
+--     out, so MonthlyRankingNotRecorded still fires when only such a list was recorded;
+--   - it has no message line: names go to Discord by a decision of their own;
 --   - no score on its lines or its ranking; its places are 1, 2, 3 and on, written in that order; one weight for every
---     line, 1 over the number of names held;
+--     line, 1 over the number of names held; the lines are the ranking's first names, each there or said to have no price;
 --   - what it says of itself (model_id, code_sha, criteria_sha, panels) has one exact shape: short names, hashes, a time,
 --     that number, and the names held without a price. A figure written as text fits none of them.
 -- Left to the rig (py-ranking-rig rig/forwardlog.py), as entry_hash is: that a line's reference close is Schwab's, and
@@ -22,13 +26,27 @@
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
+-- As in 018: a function of these names that an application role made first is not adopted.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
+     AND p.proname IN ('forward_log_tags_derived', 'forward_log_derived_panels', 'forward_log_score_guard', 'forward_log_derived_whole');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to replace functions not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION public.forward_log_tags_derived(p_tags text[], p_subs text[]) RETURNS boolean
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT cardinality(p_subs) = 0 AND pg_catalog.array_position(p_tags, NULL) IS NULL
      AND 'derived:sharadar' = ANY (p_tags)
-     AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:_%' AND t.tag <> 'derived:sharadar')
+     AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag !~ '^free:[a-z_]{1,24}$' AND t.tag <> 'derived:sharadar')
 $$;
 
 -- What py-ranking-rig's places_entry writes, and nothing else. False, never NULL, on any other shape.
@@ -44,17 +62,19 @@ BEGIN
   IF jsonb_array_length(p) <> 2 OR jsonb_typeof(p -> 0) <> 'object' OR jsonb_typeof(p -> 1) <> 'object' THEN RETURN false; END IF;
   said := p -> 0;
   IF ARRAY(SELECT x FROM jsonb_object_keys(said) AS x ORDER BY x COLLATE "C")
-       <> ARRAY['book_names', 'derived_from', 'inputs_sha', 'mode', 'unpriced', 'version']
+       <> ARRAY['book_names', 'derived_from', 'inputs_sha', 'made_of', 'mode', 'unpriced', 'version']
      OR ARRAY(SELECT x FROM jsonb_object_keys(p -> 1) AS x) <> ARRAY['prices_as_of'] THEN RETURN false; END IF;
   FOREACH k IN ARRAY ARRAY['book_names', 'derived_from', 'inputs_sha', 'mode', 'version'] LOOP
     IF jsonb_typeof(said -> k) <> 'string' THEN RETURN false; END IF;
   END LOOP;
-  IF jsonb_typeof(said -> 'unpriced') <> 'array' OR jsonb_typeof(p -> 1 -> 'prices_as_of') <> 'string' THEN RETURN false; END IF;
+  IF jsonb_typeof(said -> 'unpriced') <> 'array' OR jsonb_typeof(said -> 'made_of') <> 'array' OR jsonb_typeof(p -> 1 -> 'prices_as_of') <> 'string' THEN RETURN false; END IF;
   RETURN said ->> 'mode' = 'production' AND said ->> 'derived_from' = 'sharadar'
      AND said ->> 'version' ~ '^v[1-9][0-9]{0,3}$'
      AND said ->> 'inputs_sha' ~ '^[0-9a-f]{64}$'
      AND said ->> 'book_names' ~ '^[1-9][0-9]{0,2}$'   -- up to 999: 1 over it has no tie at ten places
      AND p -> 1 ->> 'prices_as_of' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?[+]00:00$'
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(said -> 'made_of') AS u(x)
+                      WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[a-z_]{1,24}$')
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(said -> 'unpriced') AS u(x)
                       WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[A-Z][A-Z0-9.-]{0,15}$');
 END;
@@ -70,10 +90,11 @@ ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_free C
 ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived;
 -- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_derived CHECK (
-  NOT public.forward_log_tags_derived(vendor_tags, subscription_ids)
-  OR COALESCE(book = 'contribution' AND model <> 'equal_weight_mix' AND price_basis = ARRAY['not_named']
+  CASE WHEN NOT public.forward_log_tags_derived(vendor_tags, subscription_ids)
+  THEN COALESCE(NOT starts_with(model, 'sharadar_') AND NOT starts_with(model_id, 'sharadar-'), true)
+  ELSE COALESCE(book = 'contribution' AND model ~ '^sharadar_[a-z_]{1,30}$' AND price_basis = ARRAY['not_named']
       AND model_id ~ '^sharadar-[a-z][a-z0-9_-]{0,39}$' AND code_sha ~ '^[0-9a-f]{40}$' AND criteria_sha ~ '^[0-9a-f]{64}$'
-      AND public.forward_log_derived_panels(panels), false));
+      AND public.forward_log_derived_panels(panels), false) END);
 
 -- A ranking's score may now be missing; the trigger below asks for it wherever it was asked for before.
 -- squawk-ignore ban-drop-not-null
@@ -86,16 +107,23 @@ AS $$
 DECLARE
   derived boolean;
   held text;
+  unpriced jsonb;
 BEGIN
-  SELECT public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids), e.panels -> 0 ->> 'book_names' INTO derived, held
-    FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
+  SELECT public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids), e.panels -> 0 ->> 'book_names', e.panels -> 0 -> 'unpriced'
+    INTO derived, held, unpriced FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
+  IF TG_TABLE_NAME = 'forward_log_message_lines' THEN
+    IF derived THEN
+      RAISE EXCEPTION 'a list made of licensed data has no message line (entry %)', NEW.entry_id USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF derived AND NEW.score IS NOT NULL THEN
     RAISE EXCEPTION 'a list made of licensed data is written without scores (%, entry %)', TG_TABLE_NAME, NEW.entry_id
       USING ERRCODE = 'check_violation';
   END IF;
   IF derived AND TG_TABLE_NAME = 'forward_log_lines' THEN   -- held is a whole number from 1: the entry's own check
-    IF NEW.rank > held::integer OR NEW.weight <> round(1::numeric / held::integer, 10) THEN
-      RAISE EXCEPTION 'a list made of licensed data holds its first names at one weight (entry %)', NEW.entry_id
+    IF NEW.rank > held::integer OR NEW.weight <> round(1::numeric / held::integer, 10) OR unpriced ? NEW.symbol THEN
+      RAISE EXCEPTION 'a list made of licensed data holds its first names that have a price, at one weight (entry %)', NEW.entry_id
         USING ERRCODE = 'check_violation';
     END IF;
   END IF;
@@ -116,50 +144,44 @@ $$;
 DROP TRIGGER IF EXISTS forward_log_lines_score ON public.forward_log_lines;
 CREATE TRIGGER forward_log_lines_score BEFORE INSERT ON public.forward_log_lines
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_score_guard();
+DROP TRIGGER IF EXISTS forward_log_message_lines_derived ON public.forward_log_message_lines;
+CREATE TRIGGER forward_log_message_lines_derived BEFORE INSERT ON public.forward_log_message_lines
+  FOR EACH ROW EXECUTE FUNCTION public.forward_log_score_guard();
 DROP TRIGGER IF EXISTS forward_log_rankings_score ON public.forward_log_rankings;
 CREATE TRIGGER forward_log_rankings_score BEFORE INSERT ON public.forward_log_rankings
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_score_guard();
 
--- 031's check of a row's security id, as it was, but that it names no stock of such a list: its message is an error's first
--- line, which is logged and handed on. For every other entry the message is word for word 031's.
-CREATE OR REPLACE FUNCTION public.forward_log_security_id_guard() RETURNS trigger
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
+-- The book is the ranking's first names, each with its line or said to have no price: checked at commit, when all are there.
+CREATE OR REPLACE FUNCTION public.forward_log_derived_whole() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 DECLARE
-  on_day date;
-  last_day date;
-  want bigint;
-  who text;
+  held integer;
+  unpriced text[];
 BEGIN
-  SELECT min(l.ref_close_date), max(l.ref_close_date) INTO on_day, last_day FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id;
-  IF on_day <> last_day AND (EXISTS (SELECT 1 FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id AND l.security_id IS NOT NULL)
-                             OR EXISTS (SELECT 1 FROM public.forward_log_rankings k WHERE k.entry_id = NEW.entry_id AND k.security_id IS NOT NULL)) THEN
-    RAISE EXCEPTION '%: entry % has security ids and closes of two dates, % and %', TG_TABLE_NAME, NEW.entry_id, on_day, last_day
+  IF NOT public.forward_log_tags_derived(NEW.vendor_tags, NEW.subscription_ids) THEN RETURN NULL; END IF;
+  held := (NEW.panels -> 0 ->> 'book_names')::integer;
+  unpriced := ARRAY(SELECT jsonb_array_elements_text(NEW.panels -> 0 -> 'unpriced'));
+  IF (SELECT count(*) FROM public.forward_log_rankings r WHERE r.entry_id = NEW.entry_id) < held
+     OR (SELECT count(*) FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id) + cardinality(unpriced) <> held
+     OR EXISTS (SELECT 1 FROM public.forward_log_rankings r WHERE r.entry_id = NEW.entry_id AND r.rank <= held
+                   AND (r.symbol = ANY (unpriced)) = EXISTS (SELECT 1 FROM public.forward_log_lines l
+                         WHERE l.entry_id = r.entry_id AND l.rank = r.rank AND l.symbol = r.symbol)) THEN
+    RAISE EXCEPTION 'the book of a list made of licensed data is its first names, each with a line or without a price (entry %)', NEW.entry_id
       USING ERRCODE = 'check_violation';
-  END IF;
-  IF NEW.security_id IS NULL THEN
-    RETURN NULL;
-  END IF;
-  SELECT CASE WHEN public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids) THEN 'a name of a list made of licensed data'
-              ELSE NEW.symbol || ' is written with security id ' || NEW.security_id END INTO who
-    FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
-  IF NOT EXISTS (SELECT 1 FROM public.security_id_runs d WHERE d.snapshot_date = on_day AND NOT d.skipped) THEN
-    RAISE EXCEPTION '%: %, and the listing of % was not read', TG_TABLE_NAME, who, coalesce(on_day::text, 'no known date') USING ERRCODE = 'check_violation';
-  END IF;
-  SELECT y.security_id INTO want FROM public.security_symbols y
-   WHERE y.source = 'schwab' AND y.vendor = 'free' AND y.symbol = NEW.symbol AND y.valid_from <= on_day AND (y.valid_to IS NULL OR y.valid_to >= on_day);
-  IF NEW.security_id IS DISTINCT FROM want AND who LIKE 'a name of %' THEN
-    RAISE EXCEPTION '%: %, and it is not written with the security id it had on %', TG_TABLE_NAME, who, on_day USING ERRCODE = 'check_violation';
-  END IF;
-  IF NEW.security_id IS DISTINCT FROM want THEN
-    RAISE EXCEPTION '%: %, and on % it had %', TG_TABLE_NAME, who, on_day, coalesce(want::text, 'none') USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;
 END;
-$function$;
+$$;
 
--- MonthlyRankingNotRecorded must still fire when only such a list was recorded: the exporter's count (034) leaves them
--- out by their tag.
-GRANT SELECT (vendor_tags) ON public.forward_log_entries TO pg_monitor;
+DROP TRIGGER IF EXISTS forward_log_entries_book ON public.forward_log_entries;
+CREATE CONSTRAINT TRIGGER forward_log_entries_book
+  AFTER INSERT ON public.forward_log_entries
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION public.forward_log_derived_whole();
 
--- A refused row's own text goes to the server's log as DETAIL, names and all: the writer's errors are logged without it.
-ALTER ROLE forward_log_writer SET log_error_verbosity = 'terse';
+-- PostgreSQL's log can hold a refused row, the names of a list among it, in the statement's DETAIL and in 031's message.
+-- For the writer nothing below a crash is logged, as for sharadar_compare (038): only a superuser can set this, and the
+-- Job's own log says each error's kind.
+ALTER ROLE forward_log_writer SET log_min_messages = 'panic';

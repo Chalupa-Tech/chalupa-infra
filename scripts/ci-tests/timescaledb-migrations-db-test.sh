@@ -1444,10 +1444,10 @@ page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR
       SELECT (SELECT string_agg(names_shown::text || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
       ROLLBACK")" = "false1 0" ] || fail "052: a licensed entry's names reached the page"
 # 075: a list made of Sharadar's data is taken with names and places alone. Every statement is rolled back.
-dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'three_ideas', false, ARRAY['not_named'], 5"
+dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'sharadar_ideas', false, ARRAY['not_named'], 5"
 # As py-ranking-rig's forwardlog.places_entry writes it (tests/test_forwardlog_places.py holds it to the same words).
 hex64="$(printf 'b%.0s' $(seq 64))"
-dpanels='[{"mode": "production", "derived_from": "sharadar", "version": "v1", "inputs_sha": "'"$hex64"'", "book_names": "1", "unpriced": []}, {"prices_as_of": "2099-04-30T22:00:00+00:00"}]'
+dpanels='[{"mode": "production", "derived_from": "sharadar", "version": "v1", "inputs_sha": "'"$hex64"'", "book_names": "1", "made_of": ["sec"], "unpriced": []}, {"prices_as_of": "2099-04-30T22:00:00+00:00"}]'
 may99="timestamptz '2099-05-15 12:00-04'"
 dentry() { panels="${panels:-$dpanels}" code="${code:-repeat('c', 40)}" criteria="${criteria:-repeat('a', 64)}" entry "$E5" 2099-05 "${1:-contribution}" "${2:-'sharadar-ideas'}" "${3:-12}" NULL "$(hx 99)" "$(hx ab)" "${4:-$dtags}" "${5:-$dsaid}"; }
 dline_of() { echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1473,7 +1473,33 @@ fw_refused "$(dentry); $(dline_of 2 1); $drank" "075: a line past the names held
 fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 48213)" "075: a figure for a place" "by its places"
 fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 2)" "075: places that do not start at 1" "by its places"
 fw_refused "$(dentry contribution "'three-ideas'"); $dline; $drank" "075: a list under a name like our own models'" "forward_log_entries_derived"
-[ "$(sql "SELECT 'log_error_verbosity=terse' = ANY (rolconfig) FROM pg_roles WHERE rolname = 'forward_log_writer'")" = t ] || fail "075: a refused row's names reach the server's log"
+[ "$(sql "SELECT 'log_min_messages=panic' = ANY (rolconfig) FROM pg_roles WHERE rolname = 'forward_log_writer'")" = t ] || fail "075: a refused row's names reach the server's log"
+fw_refused "$(dentry); $dline; $drank; $(msg "$E5" ranked 48213 AAA)" "075: a derived list with a message line" "has no message line"
+fw_refused "$(dentry contribution "" 12 "ARRAY['derived:sharadar', 'free:roe=0.31']"); $dline; $drank" "075: a figure for a source" "forward_log_entries_free"
+fw_refused "$(dentry contribution "" 12 "$dtags" "'elastic_net', false, ARRAY['not_named'], 5"); $dline; $drank" "075: a list under a kind of our own models" "forward_log_entries_derived"
+fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "" "'sharadar_ideas', false, ARRAY['split'], 5"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's kind, which the alert's count leaves out" "forward_log_entries_derived"
+fw_refused "$(entry "$E5" 2099-05 contribution "'sharadar-ideas'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's name" "forward_log_entries_derived"
+# The book is the ranking's first names, each with its line or said to have no price. Two held, of three ranked.
+two075="${dpanels/\"book_names\": \"1\"/\"book_names\": \"2\"}" half="0.5"
+book075() {  # names without a price, then lines "rank symbol weight"; the ranking is AAA, BBB, CCC
+  local said="${two075/\"unpriced\": []/\"unpriced\": [$1]}" l; shift
+  panels="$said" dentry
+  echo "; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 2), ('$E5', 'CCC', 3)"
+  for l in "$@"; do
+    set -- $l
+    echo "; INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', $1, '$2', $3, 10, $r0, '00000000-0000-0000-0000-0000000000ff')"
+  done
+}
+for good in '|1 AAA 0.5|2 BBB 0.5' '"BBB"|1 AAA 0.5'; do
+  IFS='|' read -r -a parts <<<"$good"
+  fw "BEGIN; $(book075 "${parts[@]}"); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "075: a whole book is refused: $good"
+done
+for bad in '|1 AAA 0.5' '|2 BBB 0.5' '|1 AAA 0.5|2 CCC 0.5' '|1 BBB 0.5|2 AAA 0.5' '"CCC"|1 AAA 0.5' '"BBB", "CCC"|1 AAA 0.5' '"BBB", "BBB"|1 AAA 0.5'; do
+  IFS='|' read -r -a parts <<<"$bad"
+  fw_refused "BEGIN; $(book075 "${parts[@]}"); COMMIT" "075: a book that is not the ranking's first names: $bad" "is its first names, each with a line"
+done
+fw_refused "BEGIN; $(book075 '"BBB"' '1 AAA 0.5' '2 BBB 0.5'); COMMIT" "075: a line of a name said to have no price" "first names that have a price"
+fw_refused "$(panels="$two075" dentry); INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', 1, 'AAA', 0.5, 10, $r0, '00000000-0000-0000-0000-0000000000ff'), ('$E5', 2, 'BBB', 0.5, 10, $r0, '00000000-0000-0000-0000-0000000000ff'); INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1)" "075: more held than ranked" "is its first names, each with a line"
 # Each other shape of what the list says of itself, a figure written as text among them.
 derived_panels() { sql "SELECT public.forward_log_derived_panels($1)"; }
 [ "$(derived_panels "'$dpanels'")" = t ] || fail "075: the shape the rig writes is refused"
@@ -1495,6 +1521,10 @@ done <<'BAD'
 0,book_names|"1000"
 0,book_names|"1.5"
 0,book_names|1
+0,made_of|"sec"
+0,made_of|["roe=0.31"]
+0,made_of|["roe31"]
+0,made_of|[0.31]
 0,unpriced|"AAA"
 0,unpriced|["0.5"]
 0,unpriced|[0.5]
@@ -1515,6 +1545,18 @@ fw_refused "$(dentry contribution "'0.5'"); $dline; $drank" "075: a figure for a
 fw_refused "$(code="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's code" "forward_log_entries_derived"
 fw_refused "$(criteria="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's definition" "forward_log_entries_derived"
 fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 5"); $dline; $drank" "075: a derived mix" "forward_log_entries_derived"
+# 075 again, as after a lost ledger, changes nothing; and a function of its names that an application role owns is not adopted.
+before="$(snapshot)"
+again075() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '075'"; migrate 2>&1; }
+out="$(again075)" || fail "075 re-run: $out"
+[ "$(snapshot)" = "$before" ] || fail "the re-run of 075 changed the forward log"
+for f in "forward_log_tags_derived(text[], text[])" "forward_log_derived_panels(jsonb)" "forward_log_score_guard()" "forward_log_derived_whole()"; do
+  sql "ALTER FUNCTION $f OWNER TO marketstore"
+  if out="$(again075)"; then fail "075 adopted $f, which marketstore owns"; fi
+  grep -q "refusing to replace functions not owned by" <<<"$out" || fail "075: wrong refusal of marketstore's function: $out"
+  sql "ALTER FUNCTION $f OWNER TO CURRENT_USER"
+done
+out="$(again075)" || fail "075 re-run: $out"
 if out="$(sql "BEGIN; ALTER TABLE forward_log_entries DISABLE TRIGGER USER; UPDATE forward_log_entries SET subscription_ids = ARRAY['sharadar/x'], vendor_tags = $dtags WHERE entry_id = '$E1'; ROLLBACK" 2>&1)"; then fail "075: a derived entry names a subscription"; fi
 grep -q forward_log_entries_free <<<"$out" || fail "075: a derived entry with a subscription: wrong failure: $out"
 # Every query of the page, as that login: a month with entries, and one with none.
@@ -2824,7 +2866,7 @@ state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SEL
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
 # 041 and 044 replace 031's function, so a re-run of 031 is followed by one of each: every case here is read by 044's.
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044', '075')"; migrate 2>&1; }   # 075 replaces one function of 031's
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044')"; migrate 2>&1; }
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2955,20 +2997,6 @@ fw "$(log031 LATE "$is" "$is" 2090-01-09)" >/dev/null || fail "031: the log refu
 fw "$(log031 NOID NULL NULL 2090-01-09)" >/dev/null || fail "031: the log refused a name without an id"
 fw_refused "$(log031 LATE "$was" "$is" 2090-01-09)" "a pick with its symbol's old id" "forward_log_lines: LATE is written with security id $was"
 fw_refused "$(log031 LATE "$is" "$was" 2090-01-09)" "a ranked name with its symbol's old id" "forward_log_rankings: LATE is written with security id $was"
-# 075: of a list made of Sharadar's data the same mistakes are said without the stock or its id.
-derived031() {  # line's id, ranking's id, date
-  echo "BEGIN; $(panels="$dpanels" code="repeat('c', 40)" criteria="repeat('a', 64)" entry "$E31" 2099-03 contribution "'sharadar-ideas'" 12 NULL "$head031" "$(hx 31)" "$dtags" "$dsaid");
-    INSERT INTO forward_log_rankings (entry_id, symbol, rank, security_id) VALUES ('$E31', 'LATE', 1, $2);
-    INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id, security_id)
-      VALUES ('$E31', 1, 'LATE', 1, 10, '$3', '00000000-0000-0000-0000-0000000000ff', $1);
-    SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK"
-}
-fw "$(derived031 "$is" "$is" 2090-01-09)" >/dev/null || fail "075: a derived list with the right ids is refused"
-for bad in "$was $is 2090-01-09" "$is $was 2090-01-09" "$is $is 2090-02-25"; do
-  read -r line_id rank_id day <<<"$bad"
-  fw_refused "$(derived031 "$line_id" "$rank_id" "$day")" "075: a derived list with a wrong security id" "a name of a list made of licensed data, and"
-  if grep -E 'ERROR|DETAIL' <<<"$out" | grep -qE "LATE|security id ($was|$is)"; then fail "075: the refusal names the stock: $out"; fi
-done
 fw "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 31)");
     INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
       VALUES ('$E31', 1, 'LATE', 0.5, 1, 10, '2090-01-09', '00000000-0000-0000-0000-0000000000ff');
