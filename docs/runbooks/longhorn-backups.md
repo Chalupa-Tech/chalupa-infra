@@ -112,7 +112,7 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
 | `ranking-rig/ranking-rig-data` | `backup-14d-detached` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's counted ledger |
-| `schwab-ddowell/filing-text` | `backup-14d-detached` | git: filing-text values, `storage.backupGroup`: annual reports from the SEC, until data-estate phase 5d has loaded the industry codes from it and the operator has chosen whether the texts are kept; `LonghornBackupMissing` does not watch it |
+| `schwab-ddowell/filing-text` | `backup-14d-detached` | git: filing-text values, `storage.backupGroup`: annual reports from the SEC, kept until the conditions at the top of those values are met (data-estate phase 5d); `LonghornBackupMissing` does not watch it |
 | `sharadar/sharadar-db-1` | `trim-only` | git: sharadar db chart, `inheritedMetadata` on the Cluster |
 | `schwab-ddowell/timescaledb-1`, `-2` | `trim-only` | git: timescaledb chart, `inheritedMetadata` on the Cluster |
 | `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |

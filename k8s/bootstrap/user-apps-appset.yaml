@@ -69,7 +69,7 @@ spec:
             path: k8s/apps/schwab/go-paper-trader
             namespace: schwab-ddowell
             wave: "1"
-          # Temporary (news-signals phase 2x): a suspended Job template and its volume. Removed after phase 2y.
+          # Temporary (news-signals phase 2x): a suspended Job template and its volume. When it goes: its values.yaml.
           - name: schwab-ddowell-filing-text
             path: k8s/apps/schwab/filing-text
             namespace: schwab-ddowell

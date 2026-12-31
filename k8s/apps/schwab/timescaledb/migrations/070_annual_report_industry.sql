@@ -26,7 +26,14 @@ BEGIN
   IF (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.annual_report_industry'::regclass) <> current_user THEN
     RAISE EXCEPTION 'refusing to adopt public.annual_report_industry: not owned by %', current_user;
   END IF;
-  -- One of that name made elsewhere is taken only with this file's key and checks, as PostgreSQL writes them.
+  -- One of that name made elsewhere is taken only with this file's columns, key and checks, as PostgreSQL writes them.
+  SELECT string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END
+                    || coalesce(' ' || pg_get_expr(d.adbin, d.adrelid), ''), ', ' ORDER BY a.attnum) INTO bad
+    FROM pg_attribute a LEFT JOIN pg_attrdef d ON (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+   WHERE a.attrelid = 'public.annual_report_industry'::regclass AND a.attnum > 0 AND NOT a.attisdropped;
+  IF bad IS DISTINCT FROM 'cik bigint NOT NULL, accession text NOT NULL, filed_on date NOT NULL, accepted_at timestamp with time zone, sic integer, blank text, code_version text NOT NULL, recorded_at timestamp with time zone NOT NULL now()' THEN
+    RAISE EXCEPTION 'refusing to adopt public.annual_report_industry: its columns are %', bad;
+  END IF;
   SELECT string_agg(k.def, '; ') INTO bad
     FROM (VALUES ('CHECK ((accession ~ ''^[0-9]{10}-[0-9]{2}-[0-9]{6}$''::text))'),
                     ('CHECK ((blank = ANY (ARRAY[''unread''::text, ''not_named''::text, ''no_code''::text, ''unreadable''::text, ''two_codes''::text])))'),
@@ -41,8 +48,9 @@ BEGIN
   END IF;
 END $$;
 
--- 020's default privileges give the store every write; it only adds rows here.
-REVOKE UPDATE, DELETE ON public.annual_report_industry FROM marketstore;
+-- 020's default privileges give the store every write; it only adds rows here. From nothing, whatever either had before.
+REVOKE ALL ON public.annual_report_industry FROM marketstore, rig_reader;
+GRANT SELECT, INSERT ON public.annual_report_industry TO marketstore;
 GRANT SELECT ON public.annual_report_industry TO rig_reader;
 
 COMMENT ON TABLE public.annual_report_industry IS
