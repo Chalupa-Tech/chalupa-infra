@@ -837,6 +837,13 @@ jobs:
           sudo tar -xzf /tmp/tbls.tar.gz -C /usr/local/bin tbls
           tbls version
 
+      # The licensed data's own database (data-estate phase 3f), on the same image.
+      # Before the long suite below: this one takes under two minutes.
+      - name: Run the Sharadar database's migrations and grants check
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          DB_IMAGE=cnpg-timescaledb:ci scripts/ci-tests/sharadar-db-test.sh
+
       - name: Run the migrations against a real TimescaleDB
         env:
           DISTRO: ${{ matrix.distro }}
@@ -853,10 +860,6 @@ jobs:
           path: ${{ runner.temp }}/schema-pages
           if-no-files-found: ignore
           retention-days: 7
-
-      # The licensed data's own database (data-estate phase 3f), on the same image.
-      - name: Run the Sharadar database's migrations and grants check
-        run: RCLONE_IMAGE=1 scripts/ci-tests/sharadar-db-test.sh
 
       - name: Server log
         if: failure()

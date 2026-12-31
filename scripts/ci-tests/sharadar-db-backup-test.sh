@@ -5,8 +5,8 @@
 #   sharadar-db-backup-test.sh DATABASE     called by sharadar-db-test.sh, whose migrated database
 #                                           with made-up rows this dumps, and restores as DATABASE_restored
 #
-# Needs that test's connection, pg_dump and pg_restore of the server's major version, helm, and rclone
-# (on PATH, or RCLONE_IMAGE=1 to take the chart's own out of its image with docker).
+# Needs that test's connection, rclone, and pg_dump and pg_restore of the server's major version. With
+# DB_IMAGE set it runs all of itself in that image, with the chart's own rclone: what the Job has.
 set -euo pipefail
 
 export PGDATABASE="${1:?the database to dump}"
@@ -18,13 +18,16 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1; }
 sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$1" -c "$2"; }
 
-if [ "${RCLONE_IMAGE:-}" = 1 ]; then
+if [ -n "${DB_IMAGE:-}" ]; then
   image="$(helm template j "$root/k8s/apps/sharadar/jobs" | sed -n 's/^ *image: "*\(rclone\/rclone:[^"]*\)"*$/\1/p' | sort -u)"
   id="$(docker create "$image")"
-  mkdir "$work/tools"
-  docker cp "$id:/usr/local/bin/rclone" "$work/tools/rclone"
+  docker cp "$id:/usr/local/bin/rclone" "$work/rclone"
   docker rm "$id" >/dev/null
-  PATH="$work/tools:$PATH"
+  chmod 755 "$work" "$work/rclone"
+  docker run --rm --network host --entrypoint bash -e PGHOST -e PGUSER -e PGPASSWORD -e HOME=/tmp \
+    -v "$root:/repo:ro" -v "$work/rclone:/usr/local/bin/rclone:ro" "$DB_IMAGE" \
+    /repo/scripts/ci-tests/sharadar-db-backup-test.sh "$PGDATABASE"
+  exit 0
 fi
 
 mkdir "$work/creds" "$work/store" "$work/bin"
