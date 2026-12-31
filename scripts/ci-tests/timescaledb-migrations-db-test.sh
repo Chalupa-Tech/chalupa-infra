@@ -1444,7 +1444,7 @@ page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR
       SELECT (SELECT string_agg(names_shown::text || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
       ROLLBACK")" = "false1 0" ] || fail "052: a licensed entry's names reached the page"
 # 075: a list made of Sharadar's data is taken with names and places alone. Every statement is rolled back.
-dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'sharadar_ideas', false, ARRAY['not_named'], 5"
+dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'sharadar_ideas', false, ARRAY['not_named'], 101"
 # As py-ranking-rig's forwardlog.places_entry writes it (tests/test_forwardlog_places.py holds it to the same words).
 hex64="$(printf 'b%.0s' $(seq 64))"
 dpanels='[{"mode": "production", "derived_from": "sharadar", "version": "v1", "inputs_sha": "'"$hex64"'", "book_names": "1", "made_of": ["sec"], "unpriced": []}, {"prices_as_of": "2099-04-30T22:00:00+00:00"}]'
@@ -1465,8 +1465,10 @@ drank="INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 
 fw_refused "$(dentry); $dline; $(ranking "$E5" AAA 1)" "075: a derived ranking with a score" "written without scores"
 fw_refused "$(dentry); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a derived line with a score" "written without scores"
 fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a free ranking without its scores" "written with its scores"
-fw_refused "$(dentry contribution "'sharadar-ideas'" 12 "ARRAY['derived:sharadar', 'licensed:sharadar']"); $dline; $drank" "075: a licensed tag beside the derived one" "forward_log_entries_free"
-fw_refused "$(dentry contribution "'sharadar-ideas'" 12 "ARRAY['derived:other', 'free:schwab']"); $dline; $drank" "075: a list derived from another vendor" "forward_log_entries_free"
+# Under a name and a kind of our own models, which the check of a list's shape lets by: only the tags can refuse these.
+ours="'elastic_net', false, ARRAY['split'], 5"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:sharadar', 'licensed:sharadar']" "$ours"); $dline; $drank" "075: a licensed tag beside the derived one" "forward_log_entries_free"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:other', 'free:schwab']" "$ours"); $dline; $drank" "075: a list derived from another vendor" "forward_log_entries_free"
 fw_refused "$(dentry roth_monthly); $dline; $drank" "075: a derived Roth book" "forward_log_entries_derived"
 fw_refused "$(dentry); $(dline_of 1 0.6137); $drank" "075: a weight that is not one over the names held" "at one weight"
 fw_refused "$(dentry); $(dline_of 2 1); $drank" "075: a line past the names held" "at one weight"
@@ -1475,10 +1477,15 @@ fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbo
 fw_refused "$(dentry contribution "'three-ideas'"); $dline; $drank" "075: a list under a name like our own models'" "forward_log_entries_derived"
 [ "$(sql "SELECT 'log_min_messages=panic' = ANY (rolconfig) FROM pg_roles WHERE rolname = 'forward_log_writer'")" = t ] || fail "075: a refused row's names reach the server's log"
 fw_refused "$(dentry); $dline; $drank; $(msg "$E5" ranked 48213 AAA)" "075: a derived list with a message line" "has no message line"
-fw_refused "$(dentry contribution "" 12 "ARRAY['derived:sharadar', 'free:roe=0.31']"); $dline; $drank" "075: a figure for a source" "forward_log_entries_free"
-fw_refused "$(dentry contribution "" 12 "$dtags" "'elastic_net', false, ARRAY['not_named'], 5"); $dline; $drank" "075: a list under a kind of our own models" "forward_log_entries_derived"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:sharadar', 'free:roe=0.31']" "$ours"); $dline; $drank" "075: a figure for a source" "forward_log_entries_free"
+fw_refused "$(dentry contribution "" 12 "$dtags" "'elastic_net', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a list under a kind of our own models" "forward_log_entries_derived"
 fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "" "'sharadar_ideas', false, ARRAY['split'], 5"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's kind, which the alert's count leaves out" "forward_log_entries_derived"
 fw_refused "$(entry "$E5" 2099-05 contribution "'sharadar-ideas'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's name" "forward_log_entries_derived"
+for at in 5 100 10000 48213 NULL; do
+  fw_refused "$(dentry contribution "" 12 "$dtags" "'sharadar_ideas', false, ARRAY['not_named'], $at"); $dline; $drank" "075: a list at place $at" "forward_log_entries_derived"
+done
+staged="$(dentry)"
+fw_refused "${staged/untested/paper}; $dline; $drank" "075: a list of another stage" "forward_log_entries_derived"
 # The book is the ranking's first names, each with its line or said to have no price. Two held, of three ranked.
 two075="${dpanels/\"book_names\": \"1\"/\"book_names\": \"2\"}" half="0.5"
 book075() {  # names without a price, then lines "rank symbol weight"; the ranking is AAA, BBB, CCC
@@ -1544,12 +1551,17 @@ fw_refused "$(panels='[{"score": "0.5"}]' dentry); $dline; $drank" "075: a figur
 fw_refused "$(dentry contribution "'0.5'"); $dline; $drank" "075: a figure for a derived list's model" "forward_log_entries_derived"
 fw_refused "$(code="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's code" "forward_log_entries_derived"
 fw_refused "$(criteria="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's definition" "forward_log_entries_derived"
-fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 5"); $dline; $drank" "075: a derived mix" "forward_log_entries_derived"
+fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a derived mix" "forward_log_entries_derived"
 # 075 again, as after a lost ledger, changes nothing; and a function of its names that an application role owns is not adopted.
-before="$(snapshot)"
+rules() { sql "SELECT md5(string_agg(d, '|' ORDER BY d)) FROM (
+  SELECT conname || pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid::regclass::text LIKE 'forward_log%'
+  UNION ALL SELECT tgrelid::regclass || pg_get_triggerdef(oid) || tgenabled FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'forward_log%' AND NOT tgisinternal
+  UNION ALL SELECT pg_get_functiondef(oid) || coalesce(proacl::text, '') FROM pg_proc WHERE proname LIKE 'forward_log%' AND prokind = 'f'
+  UNION ALL SELECT attrelid::regclass || attname || attnotnull FROM pg_attribute WHERE attrelid::regclass::text LIKE 'forward_log%' AND attnum > 0) x"; }
+before="$(snapshot) $(rules)"
 again075() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '075'"; migrate 2>&1; }
 out="$(again075)" || fail "075 re-run: $out"
-[ "$(snapshot)" = "$before" ] || fail "the re-run of 075 changed the forward log"
+[ "$(snapshot) $(rules)" = "$before" ] || fail "the re-run of 075 changed the forward log or a rule of it"
 for f in "forward_log_tags_derived(text[], text[])" "forward_log_derived_panels(jsonb)" "forward_log_score_guard()" "forward_log_derived_whole()"; do
   sql "ALTER FUNCTION $f OWNER TO marketstore"
   if out="$(again075)"; then fail "075 adopted $f, which marketstore owns"; fi

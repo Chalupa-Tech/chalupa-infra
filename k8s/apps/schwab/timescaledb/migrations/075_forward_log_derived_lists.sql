@@ -12,6 +12,7 @@
 --   - it is a model's entry of the contribution book, never a fund, the mix, or a Roth book; its model is sharadar_<kind>
 --     and its id sharadar-<name>, and no other entry has either. By that kind the exporter's count (034, 035) leaves it
 --     out, so MonthlyRankingNotRecorded still fires when only such a list was recorded;
+--   - its place among the month's entries is 101 to 9999, after our own models, and its stage is untested;
 --   - it has no message line: names go to Discord by a decision of their own;
 --   - no score on its lines or its ranking; its places are 1, 2, 3 and on, written in that order; one weight for every
 --     line, 1 over the number of names held; the lines are the ranking's first names, each there or said to have no price;
@@ -92,7 +93,7 @@ ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_ent
 ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_derived CHECK (
   CASE WHEN NOT public.forward_log_tags_derived(vendor_tags, subscription_ids)
   THEN COALESCE(NOT starts_with(model, 'sharadar_') AND NOT starts_with(model_id, 'sharadar-'), true)
-  ELSE COALESCE(book = 'contribution' AND model ~ '^sharadar_[a-z_]{1,30}$' AND price_basis = ARRAY['not_named']
+  ELSE COALESCE(book = 'contribution' AND stage = 'untested' AND place BETWEEN 101 AND 9999 AND model ~ '^sharadar_[a-z_]{1,30}$' AND price_basis = ARRAY['not_named']
       AND model_id ~ '^sharadar-[a-z][a-z0-9_-]{0,39}$' AND code_sha ~ '^[0-9a-f]{40}$' AND criteria_sha ~ '^[0-9a-f]{64}$'
       AND public.forward_log_derived_panels(panels), false) END);
 

@@ -56,7 +56,7 @@ data:
             description: "The month's first open, after which the database takes no ranking for it, Unix time"
         - model_entries:
             usage: "GAUGE"
-            description: "Model rankings recorded for the month; comparator funds and the equal-weighted mix are not counted"
+            description: "Model rankings recorded for the month; comparator funds, the equal-weighted mix and lists made of Sharadar's data are not counted"
     security_id_jobs:
       primary: true
       target_databases: [{{ .Values.database.name | quote }}]
