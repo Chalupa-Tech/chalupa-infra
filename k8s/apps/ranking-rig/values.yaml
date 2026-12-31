@@ -129,11 +129,11 @@ monthly:
 # after 8 days, and the ranking cannot be recorded late. Cron has no "last day of the
 # month", so it runs at noon on each day from the 28th; the last one is the day before
 # the 1st. It asks the registry each time, also when the node has the image.
-# nodes: how many nodes `nodeSelector` above matches (dpi1, dpi2, dpi3).
+# nodes: the nodes `nodeSelector` above matches; each has its own CronJob.
 imageFetch:
   schedule: "0 12 28-31 * *"
   timeZone: America/New_York
-  nodes: 3
+  nodes: [dpi1, dpi2, dpi3]
   activeDeadlineSeconds: 1800
 
 # The daily check of the forward log (data-estate phase 3n): `rig verify-log`

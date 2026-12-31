@@ -41,14 +41,12 @@
 # Read when the kubelet starts, so it does nothing until k3s is restarted on the
 # node (docs/runbooks/disk-space.md). k3s reads this folder by itself. A
 # `config-dir` kubelet-arg would be copied here, and the copy would outlive it.
+# `install -d` because k3s makes the folder 0700 and those above it are not ours:
+# it leaves an existing one alone, and on a new node makes the parents 0755.
 - name: Ensure the kubelet drop-in folder exists
-  ansible.builtin.file:
-    path: "{{ k3s_kubelet_config_dir }}"
-    state: directory
-    owner: root
-    group: root
-    # On a new node this makes the folders above it too, which are 0755 in k3s.
-    mode: "0755"
+  ansible.builtin.command:
+    cmd: install -d -m 0700 -o root -g root {{ k3s_kubelet_config_dir }}
+    creates: "{{ k3s_kubelet_config_dir }}"
 
 - name: Template the age limit for unused images
   ansible.builtin.template:

@@ -20,26 +20,28 @@ The design, its measurements and its weak sides: chalupa-brain `workstreams/plat
 
 ## The monthly ranking's image
 
-The CronJob `ranking-rig/rig-image-fetch` pulls the image on dpi1, dpi2 and dpi3 at noon New York from the 28th to the end of each month, so also on the day before the 1st.
-It asks the registry even when the node has the image, so a registry that is down shows up as `PodImagePullBackOff` or, after 30 minutes, `CronJobFailed`.
-A new rig version that is merged after the last noon of the month is not fetched ahead. Start one by hand:
+The CronJobs `rig-image-fetch-dpi1`, `-dpi2` and `-dpi3` in `ranking-rig` each pull the image on their node at noon New York from the 28th to the end of each month, so also on the day before the 1st.
+They ask the registry even when the node has the image, so a registry that is down shows up as `PodImagePullBackOff` or, after 30 minutes, `CronJobFailed`.
+A new rig version that Argo CD applies after the last noon of the month is not fetched ahead. Fetch it by hand, and wait for all three to be Complete before the ranking:
 
 ```bash
-kubectl -n ranking-rig create job --from=cronjob/rig-image-fetch rig-image-fetch-by-hand
+for n in dpi1 dpi2 dpi3; do kubectl -n ranking-rig create job --from=cronjob/rig-image-fetch-$n rig-image-fetch-$n-by-hand; done
+kubectl -n ranking-rig wait --for=condition=complete --timeout=30m job/rig-image-fetch-dpi1-by-hand job/rig-image-fetch-dpi2-by-hand job/rig-image-fetch-dpi3-by-hand
 ```
 
 ## When an alert fires
 
-- **`LonghornVolumeHoldsDeletedData`**: no trim gave the space back for 26 hours.
+- **`LonghornVolumeHoldsDeletedData`**: for 26 hours the volume took over 3 GB more than its files, local snapshots included.
   See whether the last `trim-daily` or `trim-weekly` Job failed (`kubectl -n longhorn-system get jobs`), then "After a trim" in [longhorn-backups.md](longhorn-backups.md).
   A trim during a replica rebuild frees nothing and still succeeds.
+  A trim by hand also removes the volume's local snapshots; its backups stay. Run none while a backup runs.
 - **`NodeSpaceOutsideVolumes`**: over 50 GB on the node is no volume, for a day.
   Count the images (`sudo k3s crictl images | wc -l`), see when the kubelet last started, and look for finished pods that hold old versions.
 
 ## Turning the age limit on, one node at a time
 
 The file does nothing until k3s is restarted on the node.
-A merge that changes the role makes CI write it on every node but tpi1, and CI does not restart k3s.
+A merge that changes the role makes CI write it on every node but tpi1, and that run restarts k3s only on a server whose etcd settings had drifted.
 tpi1 goes first: it holds no Longhorn volume, and a file the kubelet cannot read keeps it from starting.
 
 Before each node: every node is Ready, every volume is healthy, no trim, backup or load is running.
@@ -54,9 +56,6 @@ Then dpi1, and after it dpi2 and dpi3, each a control plane: one at a time, and 
 
 **To turn it off:** set `k3s_image_max_age` to `"0s"` and restart the same way.
 
-**To see that it works:** on the day of the restart pull an image nothing uses, for example `sudo k3s crictl pull docker.io/library/hello-world:linux`.
-It must still be there on day 7 and be gone on day 9.
-
 ## Clearing old images once
 
 The age limit frees nothing for its first 8 days, so clear by hand after the restart, on one node at a time:
@@ -69,14 +68,18 @@ It keeps the image of every container, finished ones too.
 Check first that the registry answers (`sudo k3s crictl pull` of any image of ours), and look at the node's pods before the next node.
 If a pod cannot fetch its image: stop, and clear no other node.
 
+**To see that the age limit works:** after this clean-up, which would take it too, pull an image nothing uses, for example `sudo k3s crictl pull docker.io/library/hello-world:linux`.
+It must still be there 7 days later and be gone after 9, with no kubelet restart between and the disk below 85%, where the kubelet clears images whatever their age.
+
 ## A volume that only Jobs mount
 
 With `best-effort` locality Longhorn copies the whole volume to the node of the next Job.
 `defaultDataLocality` covers only new volumes whose StorageClass does not say; `longhorn-single` says `best-effort`, so give such a volume the class `longhorn`.
-For one that exists (moves no data; kubectl needs the admin login):
+For one that exists, find the volume behind the claim first (moves no data; both need the admin login). For `sharadar-data`:
 
 ```bash
-kubectl -n longhorn-system patch volumes.longhorn.io <volume> --type merge -p '{"spec":{"dataLocality":"disabled"}}'
+v=$(kubectl get pv "$(kubectl -n sharadar get pvc sharadar-data -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
+kubectl -n longhorn-system patch volumes.longhorn.io "$v" --type merge -p '{"spec":{"dataLocality":"disabled"}}'
 ```
 
-Named for it on 2026-12-30: `sharadar-data`, `sharadar-rig` and `canary`, all in namespace `sharadar`.
+The claims it is meant for on 2026-12-30: `sharadar-data`, `sharadar-rig` and `canary`, all in namespace `sharadar`.
