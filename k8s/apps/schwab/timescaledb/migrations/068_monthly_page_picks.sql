@@ -20,7 +20,7 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
        n.apart, n.fifth, CASE WHEN n.entry_id IS NOT NULL AND r.why_none IS NULL THEN d.later END AS reasons_later,
        nullif(concat_ws('; ',
          CASE WHEN k.entry_id IS NULL THEN 'not in the recorded ranking' END,
-         CASE WHEN n.entry_id IS NOT NULL THEN 'reasons recorded later, on ' || to_char(d.later, 'YYYY-MM-DD') END,
+         CASE WHEN n.entry_id IS NOT NULL AND r.why_none IS NULL THEN 'reasons recorded later, on ' || to_char(d.later, 'YYYY-MM-DD') END,
          CASE WHEN n.entry_id IS NOT NULL AND n.fifth IS NULL THEN
            CASE WHEN EXISTS (SELECT 1 FROM public.forward_log_reason_names o WHERE o.entry_id = r.entry_id AND o.fifth IS NOT NULL)
                 THEN 'no fifth recorded for this stock' ELSE 'no fifths recorded for this model' END END), '') AS note

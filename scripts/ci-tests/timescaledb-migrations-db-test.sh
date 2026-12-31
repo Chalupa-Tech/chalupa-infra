@@ -1672,8 +1672,8 @@ for h68 in "08:30 -" "09:30 2099-09-01"; do
 done
 for h68 in "23 0" "25 1"; do
   is68 "recorded ${h68% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
-    INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', 'why', 'c0de', now() + INTERVAL '${h68% *} hours');
-    $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); SELECT count(note) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
+    INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', now() + INTERVAL '${h68% *} hours');
+    $(name66 "$E66" AAA "$good"); SELECT count(note) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
 done
 # An entry with a tag that is not free gives no name here either.
 is68 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
