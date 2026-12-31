@@ -3,105 +3,6 @@
  "desc": "What the ranking model reads in the market database. Made by tbls from the migrations; do not edit by hand.",
  "tables": [
   {
-   "name": "public.finra_short_interest",
-   "type": "BASE TABLE",
-   "comment": "Used for: short-interest inputs, the round after the price-only model; nothing reads it yet.\nFINRA's twice-monthly consolidated short interest per symbol, every version of every row kept. Read a point in time with received_at <= t and the newest version per settlement date and symbol.",
-   "columns": [
-    {
-     "name": "settlement_date",
-     "type": "date",
-     "nullable": false,
-     "comment": "the date the positions were held, published about two weeks later"
-    },
-    {
-     "name": "symbol",
-     "type": "text",
-     "nullable": false,
-     "comment": "symbolCode as FINRA writes it, without punctuation (BRKB)"
-    },
-    {
-     "name": "current_short_position",
-     "type": "bigint",
-     "nullable": true,
-     "comment": "shares sold short on the settlement date"
-    },
-    {
-     "name": "previous_short_position",
-     "type": "bigint",
-     "nullable": true,
-     "comment": "shares sold short on the settlement date before"
-    },
-    {
-     "name": "avg_daily_volume",
-     "type": "bigint",
-     "nullable": true,
-     "comment": "average shares traded a day over the period, as FINRA computes it"
-    },
-    {
-     "name": "days_to_cover",
-     "type": "numeric",
-     "nullable": true,
-     "comment": "the short position over the average daily volume, as FINRA computes it"
-    },
-    {
-     "name": "revision_flag",
-     "type": "text",
-     "nullable": true,
-     "comment": "FINRA's mark of a revised row; NULL when it sent none"
-    },
-    {
-     "name": "change_percent",
-     "type": "numeric",
-     "nullable": true,
-     "comment": "change from the previous position, in percent, as FINRA computes it"
-    },
-    {
-     "name": "row_hash",
-     "type": "text",
-     "nullable": false,
-     "comment": "sha256 of the eight values, 64 hex characters; a revised row has another"
-    },
-    {
-     "name": "received_at",
-     "type": "timestamp with time zone",
-     "nullable": false,
-     "comment": "when this version first reached us: the history was first pulled in December 2026, long after it was published"
-    },
-    {
-     "name": "source",
-     "type": "text",
-     "nullable": false,
-     "comment": "finra.otcMarket.consolidatedShortInterest"
-    }
-   ],
-   "indexes": [
-    {
-     "name": "finra_short_interest_pkey",
-     "def": "CREATE UNIQUE INDEX finra_short_interest_pkey ON public.finra_short_interest USING btree (settlement_date, symbol, row_hash)",
-     "table": "public.finra_short_interest",
-     "columns": [
-      "settlement_date",
-      "symbol",
-      "row_hash"
-     ]
-    }
-   ],
-   "constraints": [
-    {
-     "name": "finra_short_interest_pkey",
-     "type": "PRIMARY KEY",
-     "def": "PRIMARY KEY (settlement_date, symbol, row_hash)",
-     "table": "public.finra_short_interest",
-     "referenced_table": "",
-     "columns": [
-      "settlement_date",
-      "symbol",
-      "row_hash"
-     ]
-    }
-   ]
-  },
-  {
    "name": "public.finra_short_interest_latest",
    "type": "VIEW",
    "comment": "Used for: looking up short interest as it stands now; a model reads the table as of a time.\nThe newest version of each settlement date and symbol of finra_short_interest.",
@@ -2722,6 +2623,105 @@
      "columns": [
       "cik",
       "accession"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "public.finra_short_interest",
+   "type": "BASE TABLE",
+   "comment": "Used for: short-interest inputs, the round after the price-only model; nothing reads it yet.\nFINRA's twice-monthly consolidated short interest per symbol, every version of every row kept. Read a point in time with received_at <= t and the newest version per settlement date and symbol.",
+   "columns": [
+    {
+     "name": "settlement_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the date the positions were held, published about two weeks later"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "symbolCode as FINRA writes it, without punctuation (BRKB)"
+    },
+    {
+     "name": "current_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date"
+    },
+    {
+     "name": "previous_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date before"
+    },
+    {
+     "name": "avg_daily_volume",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "average shares traded a day over the period, as FINRA computes it"
+    },
+    {
+     "name": "days_to_cover",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "the short position over the average daily volume, as FINRA computes it"
+    },
+    {
+     "name": "revision_flag",
+     "type": "text",
+     "nullable": true,
+     "comment": "FINRA's mark of a revised row; NULL when it sent none"
+    },
+    {
+     "name": "change_percent",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "change from the previous position, in percent, as FINRA computes it"
+    },
+    {
+     "name": "row_hash",
+     "type": "text",
+     "nullable": false,
+     "comment": "sha256 of the eight values, 64 hex characters; a revised row has another"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when this version first reached us: the history was first pulled in December 2026, long after it was published"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "finra.otcMarket.consolidatedShortInterest"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "finra_short_interest_pkey",
+     "def": "CREATE UNIQUE INDEX finra_short_interest_pkey ON public.finra_short_interest USING btree (settlement_date, symbol, row_hash)",
+     "table": "public.finra_short_interest",
+     "columns": [
+      "settlement_date",
+      "symbol",
+      "row_hash"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "finra_short_interest_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (settlement_date, symbol, row_hash)",
+     "table": "public.finra_short_interest",
+     "referenced_table": "",
+     "columns": [
+      "settlement_date",
+      "symbol",
+      "row_hash"
      ]
     }
    ]
