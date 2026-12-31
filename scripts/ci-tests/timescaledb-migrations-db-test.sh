@@ -1831,7 +1831,7 @@ grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest|' "$work/page069" || fail "069:
 if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
 { echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
     $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for late reasons"
-grep -qxF '**These reasons were added later,** on September 1, 2099, from the prices the ranking was made with. The picks did not change.' "$work/page069" || fail "069: late reasons are not said to be: $(cat "$work/page069")"
+grep -qxF "**This month's reasons were added later,** on September 1, 2099, from the prices the ranking was made with. The picks did not change." "$work/page069" || fail "069: late reasons are not said to be: $(cat "$work/page069")"
 for role in marketstore grafana monthly_report rig_reader; do
   for t in forward_log_against_list forward_log_against_list_v; do
     is69 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
@@ -2043,10 +2043,11 @@ two74="$more74 $(msg "$(e74 7)" ranked 3 GGG); $(entry "$(e74 9)" 2099-10 contri
   $(entry "$(e74 a)" 2099-11 roth_monthly "'m2'" 1 NULL "$(hx d8)" "$(hx d9)"); $(line "$(e74 a)" 1 AAA 10 "$r0"); $(ranking "$(e74 a)" AAA 1);"
 first74="$(of66 "$(e74 5)" "$two" 0.1 NULL); $(why74 5 AAA); $(why74 5 GGG); $(late74 7 2099-11-03); $(why74 7 BBB); $(why74 7 GGG);"
 both74="$(late74 5 2099-11-04); $(why74 5 AAA); $(late74 7 2099-11-03); $(why74 7 GGG);"
-for case74 in "$first74 -" "$both74 2099-11-03"; do
-  is74 "a new stock both models pick, its reasons later: ${case74##* }" "$(sql "BEGIN; $months74 $two74 ${case74% *} SET LOCAL ROLE monthly_report;
+for case74 in "$first74 - 2099-11-03 -" "$both74 2099-11-04 - 2099-11-03"; do   # the days for AAA, BBB and GGG
+  late="${case74##*; }"; read -r aaa74 bbb74 ggg74 <<<"$late"
+  is74 "a new stock both models pick, its reasons later: $late" "$(sql "BEGIN; $months74 $two74 ${case74%; *}; SET LOCAL ROLE monthly_report;
     SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-'), coalesce(explained_later::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" \
-    "2|AAA|1|false|${case74##* },2|BBB|1|false|${case74##* },2|FFF|1|false|${case74##* },2|GGG|2|true|${case74##* }"
+    "2|AAA|1|false|$aaa74,2|BBB|1|false|$bbb74,2|FFF|1|false|-,2|GGG|2|true|$ggg74"
 done
 page74() {  # month, more statements, each stock with what the page says of new: the table of shared picks first, then the one behind the click
   { echo "BEGIN; $months74 $2 SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql "$1"; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
@@ -2057,7 +2058,7 @@ page74 2099-11 "$prior74" "AAA:,GGG:,FFF:,HHH:new,JJJ:new"
 page74 2099-11 "$more74" "GGG:,AAA:,BBB:,FFF:"
 grep -q '^GGG||2 of 2|' "$work/page074" || fail "074: a stock both models pick: $(cat "$work/page074")"
 page74 2099-11 "$two74 $both74" "GGG:new,AAA:,BBB:,FFF:"
-grep -q '^\*\*These reasons were added later,\*\* the last of them on November 4, 2099, ' "$work/page074" || fail "074: reasons that all came later, on two days: $(cat "$work/page074")"
+grep -q "^\*\*This month's reasons were added later,\*\* the last of them on November 4, 2099, " "$work/page074" || fail "074: reasons that all came later, on two days: $(cat "$work/page074")"
 page74 2099-11 "$two74 $first74" "GGG:new,AAA:,BBB:,FFF:"
 grep -q "^\*\*Some of this month's reasons were added later,\*\* on November 3, 2099, " "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
 page74 2099-09 "" "CCC:,AAA:,BBB:"

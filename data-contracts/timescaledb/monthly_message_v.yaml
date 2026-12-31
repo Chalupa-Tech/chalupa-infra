@@ -32,7 +32,7 @@ schema:
       - { name: main_for, physicalType: text, description: "what raised its score most, in words; NULL when no reasons were recorded" }
       - { name: main_against, physicalType: text, description: "what lowered its score most, in words; NULL when nothing stands out, and when no reasons were recorded" }
       - { name: risk, physicalType: text, description: "how much its price swung last month against the rest of the list: calmest, calm, average, bumpy or bumpiest; NULL when it is not known" }
-      - { name: explained_later, physicalType: date, description: "the last day on which the reasons shown for a stock that two models or more pick were recorded later; NULL when none were" }
+      - { name: explained_later, physicalType: date, description: "the day these reasons were recorded, when that was later; NULL otherwise" }
       - { name: is_new, physicalType: bool, description: "whether no model picked it the month before; NULL when that month was not recorded, has fewer models than this one, or has a model whose picks are withheld" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
