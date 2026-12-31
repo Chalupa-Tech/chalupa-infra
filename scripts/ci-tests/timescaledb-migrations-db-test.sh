@@ -1443,6 +1443,33 @@ page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR
       SET ROLE grafana_schwab_ddowell;
       SELECT (SELECT string_agg(names_shown::text || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
       ROLLBACK")" = "false1 0" ] || fail "052: a licensed entry's names reached the page"
+# 075: a list made of Sharadar's data is taken with names and places alone. Every statement is rolled back.
+dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'three_ideas', false, ARRAY['not_named'], 5"
+dpanels='[{"version": "v1"}]' may99="timestamptz '2099-05-15 12:00-04'"
+dentry() { panels="${panels:-$dpanels}" entry "$E5" 2099-05 "${1:-contribution}" "${2:-'three-ideas'}" "${3:-12}" NULL "$(hx 99)" "$(hx ab)" "${4:-$dtags}" "${5:-$dsaid}"; }
+dline="INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id)
+       VALUES ('$E5', 1, 'AAA', 1, 10, $r0, '00000000-0000-0000-0000-0000000000ff')"
+drank="INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 2)"
+[ "$(sql "BEGIN; SET ROLE forward_log_writer; $(dentry); $dline; $drank; SET CONSTRAINTS ALL IMMEDIATE;
+      SET ROLE grafana_schwab_ddowell;
+      SELECT (SELECT string_agg(names_shown::text || picks || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
+      SET ROLE monthly_report;
+      SELECT string_agg(section || ':' || status || ':' || coalesce(symbol, '-'), ',') FROM monthly_report_v WHERE label = 'three-ideas' OR period = '2099-05';
+      SET ROLE pg_monitor; ${month_query//now()/$may99};
+      ROLLBACK" | sed -E 's/^2099-05\|.*\|([0-9]+)$/count \1/' | paste -sd ' ' -)" = "false12 0 entry:withheld:- count 0" ] \
+  || fail "075: a derived list is not recorded, names a stock on the page or in the report, or counts as the month's ranking"
+fw_refused "$(dentry); $dline; $(ranking "$E5" AAA 1)" "075: a derived ranking with a score" "written without scores"
+fw_refused "$(dentry); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a derived line with a score" "written without scores"
+fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a free ranking without its scores" "written with its scores"
+fw_refused "$(dentry contribution "'three-ideas'" 12 "ARRAY['derived:sharadar', 'licensed:sharadar']"); $dline; $drank" "075: a licensed tag beside the derived one" "forward_log_entries_free"
+fw_refused "$(dentry contribution "'three-ideas'" 12 "ARRAY['derived:other', 'free:schwab']"); $dline; $drank" "075: a list derived from another vendor" "forward_log_entries_free"
+fw_refused "$(dentry roth_monthly); $dline; $drank" "075: a derived Roth book" "forward_log_entries_derived"
+for bad in '[{"score": 0.5}]' '[{"a": [{"b": 3}]}]' '[7]'; do
+  fw_refused "$(panels="$bad" dentry); $dline; $drank" "075: a number in what a derived list says of itself: $bad" "forward_log_entries_derived"
+done
+fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 5"); $dline; $drank" "075: a derived mix" "forward_log_entries_derived"
+if out="$(sql "BEGIN; ALTER TABLE forward_log_entries DISABLE TRIGGER USER; UPDATE forward_log_entries SET subscription_ids = ARRAY['sharadar/x'], vendor_tags = $dtags WHERE entry_id = '$E1'; ROLLBACK" 2>&1)"; then fail "075: a derived entry names a subscription"; fi
+grep -q forward_log_entries_free <<<"$out" || fail "075: a derived entry with a subscription: wrong failure: $out"
 # Every query of the page, as that login: a month with entries, and one with none.
 page_sql() {  # month
   DASH="$chart/../../../platform/observability/files/private-orgs/monthly-ranking.json" MONTH="$1" python3 -I - <<'PY'
