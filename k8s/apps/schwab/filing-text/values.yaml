@@ -47,8 +47,11 @@ pack:
   bucket: report-texts # ansible/roles/minio_server
   # access_key and secret_key, from Ansible Vault (control-plane-backups.yml --tags report-texts)
   secretPath: secret/data/schwab-ddowell/report-texts
-  # One year's texts unpacked, to be compared with their originals: about 1.5 GB, on the node's own disk.
-  scratch: 4Gi
+  # What the volume holds, counted by a Job of its own on 2026-12-31: the script packs nothing when it finds another number.
+  reports: 198053
+  lists: 97 # 96 quarterly lists and gone.txt
+  # One year's tar and its texts unpacked, to be compared with their originals: about 3 GB, on the node's own disk.
+  scratch: 6Gi
   deadline: 28800
   resources:
     requests:

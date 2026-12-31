@@ -54,6 +54,7 @@ spec:
         metadata:
           labels:
             app: filing-text
+            filing-text/step: pack
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
@@ -65,6 +66,13 @@ spec:
                 nodeSelectorTerms:
                   - matchExpressions:
                       - { key: kubernetes.io/hostname, operator: In, values: [dpi2, dpi3] }
+            # Two started by hand never run together: not on one node, and the volume attaches to one node at a time.
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      filing-text/step: pack
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -76,7 +84,7 @@ spec:
           containers:
             - name: pack
               image: {{ $p.rcloneImage | quote }}
-              command: ["/bin/sh", "/scripts/pack.sh", "/work", {{ printf "minio:%s" $p.bucket | quote }}]
+              command: ["/bin/sh", "/scripts/pack.sh", "/work", {{ printf "minio:%s" $p.bucket | quote }}, {{ $p.reports | quote }}, {{ $p.lists | quote }}]
               env:
                 - { name: RCLONE_CONFIG_MINIO_ENDPOINT, value: {{ $p.minioEndpoint | quote }} }
                 - { name: RCLONE_CONFIG, value: /tmp/rclone.conf }

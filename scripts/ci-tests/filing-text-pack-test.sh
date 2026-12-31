@@ -24,7 +24,9 @@ assert job["suspend"] is True, "it is started by hand"
 [c] = job["jobTemplate"]["spec"]["template"]["spec"]["containers"]
 assert {m["name"]: m.get("readOnly") for m in c["volumeMounts"]} == {"work": True, "scripts": True, "creds": True, "tmp": None}, "it only reads the volume"
 bucket = load("k8s/apps/schwab/filing-text/values.yaml")["pack"]["bucket"]
-assert c["command"][-1] == "minio:" + bucket
+assert c["command"][3:] == ["minio:" + bucket, "198053", "97"]
+[apart] = job["jobTemplate"]["spec"]["template"]["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+assert apart["labelSelector"]["matchLabels"].items() <= job["jobTemplate"]["spec"]["template"]["metadata"]["labels"].items(), "two never run together"
 (work / "image").write_text(c["image"])
 minio = load("ansible/roles/minio_server/defaults/main.yml")
 assert {"name": bucket, "expire_days": 0} in minio["minio_server_buckets"], "the bucket, with no expiry"
@@ -39,10 +41,10 @@ printf 'user' >"$work/creds/access_key"
 printf 'secret' >"$work/creds/secret_key"
 if [ "${RCLONE_IMAGE:-}" = 1 ]; then
   run() { docker run --rm --user "$(id -u):$(id -g)" --read-only --network none -v "$work:$work" -e CREDS_DIR="$work/creds" -e TMPDIR="$work/tmp" -e HOME="$work/tmp" \
-    -e RCLONE_CONFIG="$work/tmp/none.conf" --entrypoint /bin/sh "$(cat "$work/image")" "$work/scripts/pack.sh" "$work/src" "$work/store" >"$work/out" 2>&1; }
+    -e RCLONE_CONFIG="$work/tmp/none.conf" --entrypoint /bin/sh "$(cat "$work/image")" "$work/scripts/pack.sh" "$work/src" "$work/store" "${reports:-300}" 3 >"$work/out" 2>&1; }
 else
   command -v rclone >/dev/null || fail "rclone not found; set RCLONE_IMAGE=1 to use docker"
-  run() { CREDS_DIR="$work/creds" TMPDIR="$work/tmp" RCLONE_CONFIG="$work/none.conf" sh "$work/scripts/pack.sh" "$work/src" "$work/store" >"$work/out" 2>&1; }
+  run() { CREDS_DIR="$work/creds" TMPDIR="$work/tmp" RCLONE_CONFIG="$work/none.conf" sh "$work/scripts/pack.sh" "$work/src" "$work/store" "${reports:-300}" 3 >"$work/out" 2>&1; }
 fi
 passes() { run || { cat "$work/out"; fail "$1"; }; }
 stops() { if run; then cat "$work/out"; fail "passed, but should say: $1"; fi; grep -qF -- "$1" "$work/out" || { cat "$work/out"; fail "did not say: $1"; }; }
@@ -69,11 +71,11 @@ PY
 fresh; passes "the first run"
 grep -qF "300 reports and 3 lists to pack; left out: 1 word counts, 1 leftovers" "$work/out" || { cat "$work/out"; fail "what it packs"; }
 grep -qF "all 303 files are in" "$work/out" || fail "what it packed"
-[ "$(find "$work/store" -type f | sed "s|.*/||" | LC_ALL=C sort | xargs)" = "03.sha256 03.tar 97.sha256 97.tar README.md indexes.sha256 indexes.tar" ] || fail "stored: $(ls "$work/store")"
+[ "$(find "$work/store" -type f | sed "s|.*/||" | LC_ALL=C sort | xargs)" = "03.sha256 03.tar 97.sha256 97.tar README.md indexes.sha256 indexes.tar tars.sha256" ] || fail "stored: $(ls "$work/store")"
 mkdir "$work/open"; for t in "$work"/store/*.tar; do tar -xf "$t" -C "$work/open"; done
 (cd "$work/src" && find www.sec.gov gone.txt -type f | while read -r f; do cmp "$f" "$work/open/$f"; done)
 [ "$(find "$work/open" -type f | wc -l | tr -d ' ')" = 303 ] || fail "another number of files is in the tars"
-cat "$work"/store/*.sha256 >"$work/lists"; (cd "$work/open" && sha256sum -c "$work/lists" >/dev/null) || fail "the lists of hashes"
+cat "$work"/store/{03,97,indexes}.sha256 >"$work/lists"; (cd "$work/open" && sha256sum -c "$work/lists" >/dev/null) || fail "the lists of hashes"
 
 # Again: nothing is packed twice, and what is stored is read again.
 cp "$work/store/97.tar" "$work/before"; touch -t 200001010000 "$work/store/97.tar"; passes "the second run"
@@ -102,5 +104,21 @@ fresh; echo x >"$work/src/www.sec.gov/Archives/edgar/data/1000/notes.txt"; stops
 
 # An original that cannot be read, and a volume with no report.
 if [ "$(id -u)" != 0 ]; then fresh; chmod 000 "$(find "$work/src" -name '*-97-000002.txt.gz')"; stops "an original could not be read"; chmod -R u+rw "$work/src"; fi
-fresh; rm -r "$work/src/www.sec.gov/Archives/edgar/data"; stops "no report was found"
+
+# A volume read in part: a folder that cannot be opened, and fewer reports than were counted.
+if [ "$(id -u)" != 0 ]; then fresh; chmod 000 "$work/src/www.sec.gov/Archives/edgar/data/1003"; stops "could not be read whole"; chmod -R u+rwx "$work/src"; fi
+fresh; rm "$(find "$work/src" -name '*-97-000002.txt.gz')"; stops "299 reports and 3 lists were found, not the 300 and 3 that were counted"
+[ -z "$(ls "$work/store")" ] || fail "something was packed of a volume read in part"
+
+# A tar without its last blocks: every file is in it, and it is not the one that was stored.
+fresh; passes "the run before"; python3 -I - "$work/store/97.tar" <<'PY'
+import sys, tarfile
+name = sys.argv[1]
+with tarfile.open(name) as t: end = max(m.offset_data + -(-m.size // 512) * 512 for m in t)
+with open(name, "r+b") as f: f.truncate(end)
+PY
+stops "FAIL: "; grep -qE "a tar is not the one an earlier run stored|97.tar does not unpack" "$work/out" || fail "a tar without its end"
+
+# The tar's name is only a folder, with a whole tar in it.
+fresh; passes "the run before"; mv "$work/store/97.tar" "$work/moved"; mkdir "$work/store/97.tar"; mv "$work/moved" "$work/store/97.tar/x"; stops "97.tar could not be read back"
 echo "filing-text-pack: OK"
