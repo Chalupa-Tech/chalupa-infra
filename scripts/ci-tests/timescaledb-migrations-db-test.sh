@@ -1475,13 +1475,35 @@ fw_refused "$(dentry); $(dline_of 2 1); $drank" "075: a line past the names held
 fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 48213)" "075: a figure for a place" "by its places"
 fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 2)" "075: places that do not start at 1" "by its places"
 fw_refused "$(dentry contribution "'three-ideas'"); $dline; $drank" "075: a list under a name like our own models'" "forward_log_entries_derived"
-[ "$(sql "SELECT 'log_min_messages=panic' = ANY (rolconfig) FROM pg_roles WHERE rolname = 'forward_log_writer'")" = t ] || fail "075: a refused row's names reach the server's log"
+# As the login itself (038's way): what it had refused, at once or at commit, reaches the server's log without the names.
+sql "ALTER ROLE forward_log_writer LOGIN PASSWORD 'writer-test'"
+as075() { PGPASSWORD=writer-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U forward_log_writer -d "$db" -c "$1"; }
+[ "$(as075 "SHOW log_min_messages")" = "panic" ] || fail "075: a refused row's names would reach the server's log"
+if out="$(as075 "SET log_min_messages = 'warning'" 2>&1)"; then fail "075: the writer can turn its logging back on"; fi
+marked() { echo "$(panels="${dpanels/\"unpriced\": []/\"unpriced\": [\"$1\"]}" dentry contribution "" 12 "$dtags" "'sharadar_ideas', false, ARRAY['not_named'], $2"); $dline; $drank"; }
+if docker inspect pg >/dev/null 2>&1; then
+  fw_refused "$(marked MARK075OWNER 5)" "075: a marked list, by the owner's session" "forward_log_entries_derived"
+  if out="$(as075 "$(marked MARK075NOW 5)" 2>&1)"; then fail "075: a marked list at place 5 was accepted"; fi
+  grep -q "forward_log_entries_derived" <<<"$out" || fail "075: the login's list: wrong failure at once: $out"
+  if out="$(as075 "$(marked MARK075LATE 101)" 2>&1)"; then fail "075: a marked list with a name past its book was accepted"; fi
+  grep -q "is its first names, each with a line" <<<"$out" || fail "075: the login's list: wrong failure at commit: $out"
+  sleep 1; log="$(docker logs pg 2>&1)"
+  grep -q MARK075OWNER <<<"$log" || fail "075: the server's log does not hold a refused list, so this shows nothing"
+  if grep -qE 'MARK075(NOW|LATE)' <<<"$log"; then fail "075: a name of a list the writer had refused is in the server's log"; fi
+elif [ -n "${CI:-}" ]; then
+  fail "075: no container pg to read the server's log from"
+fi
+sql "ALTER ROLE forward_log_writer NOLOGIN PASSWORD NULL"
+for at in 0001-01-01T00:00:00 2099-04-20T22:00:00 2099-05-20T22:00:00 9999-12-31T23:59:59.482130; do
+  fw_refused "$(panels="${dpanels/2099-04-30T22:00:00/$at}" dentry); $dline; $drank" "075: a figure as the time of the prices: $at" "of the days around its first open"
+done
+fw_refused "$(panels="${dpanels/2099-04-30T22/2099-04-31T22}" dentry); $dline; $drank" "075: a day that does not exist" "out of range"
 fw_refused "$(dentry); $dline; $drank; $(msg "$E5" ranked 48213 AAA)" "075: a derived list with a message line" "has no message line"
 fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:sharadar', 'free:roe=0.31']" "$ours"); $dline; $drank" "075: a figure for a source" "forward_log_entries_free"
 fw_refused "$(dentry contribution "" 12 "$dtags" "'elastic_net', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a list under a kind of our own models" "forward_log_entries_derived"
 fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "" "'sharadar_ideas', false, ARRAY['split'], 5"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's kind, which the alert's count leaves out" "forward_log_entries_derived"
 fw_refused "$(entry "$E5" 2099-05 contribution "'sharadar-ideas'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's name" "forward_log_entries_derived"
-for at in 5 100 10000 48213 NULL; do
+for at in 5 100 10000 48213; do
   fw_refused "$(dentry contribution "" 12 "$dtags" "'sharadar_ideas', false, ARRAY['not_named'], $at"); $dline; $drank" "075: a list at place $at" "forward_log_entries_derived"
 done
 staged="$(dentry)"
@@ -1531,6 +1553,7 @@ done <<'BAD'
 0,made_of|"sec"
 0,made_of|["roe=0.31"]
 0,made_of|["roe31"]
+0,made_of|["___"]
 0,made_of|[0.31]
 0,unpriced|"AAA"
 0,unpriced|["0.5"]
@@ -1551,13 +1574,13 @@ fw_refused "$(panels='[{"score": "0.5"}]' dentry); $dline; $drank" "075: a figur
 fw_refused "$(dentry contribution "'0.5'"); $dline; $drank" "075: a figure for a derived list's model" "forward_log_entries_derived"
 fw_refused "$(code="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's code" "forward_log_entries_derived"
 fw_refused "$(criteria="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's definition" "forward_log_entries_derived"
-fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a derived mix" "forward_log_entries_derived"
+fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a derived mix, which breaks several parts of the shape" "forward_log_entries_derived"
 # 075 again, as after a lost ledger, changes nothing; and a function of its names that an application role owns is not adopted.
 rules() { sql "SELECT md5(string_agg(d, '|' ORDER BY d)) FROM (
   SELECT conname || pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid::regclass::text LIKE 'forward_log%'
-  UNION ALL SELECT tgrelid::regclass || pg_get_triggerdef(oid) || tgenabled FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'forward_log%' AND NOT tgisinternal
+  UNION ALL SELECT tgrelid::regclass::text || pg_get_triggerdef(oid) || tgenabled::text FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'forward_log%' AND NOT tgisinternal
   UNION ALL SELECT pg_get_functiondef(oid) || coalesce(proacl::text, '') FROM pg_proc WHERE proname LIKE 'forward_log%' AND prokind = 'f'
-  UNION ALL SELECT attrelid::regclass || attname || attnotnull FROM pg_attribute WHERE attrelid::regclass::text LIKE 'forward_log%' AND attnum > 0) x"; }
+  UNION ALL SELECT attrelid::regclass::text || attname || attnotnull::text FROM pg_attribute WHERE attrelid::regclass::text LIKE 'forward_log%' AND attnum > 0) x"; }
 before="$(snapshot) $(rules)"
 again075() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '075'"; migrate 2>&1; }
 out="$(again075)" || fail "075 re-run: $out"

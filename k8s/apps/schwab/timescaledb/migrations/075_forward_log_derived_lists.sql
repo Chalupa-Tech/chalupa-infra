@@ -27,27 +27,13 @@
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
--- As in 018: a function of these names that an application role made first is not adopted.
-DO $$
-DECLARE
-  bad text;
-BEGIN
-  SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
-    FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
-   WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
-     AND p.proname IN ('forward_log_tags_derived', 'forward_log_derived_panels', 'forward_log_score_guard', 'forward_log_derived_whole');
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'refusing to replace functions not owned by %: %', current_user, bad;
-  END IF;
-END $$;
-
 CREATE OR REPLACE FUNCTION public.forward_log_tags_derived(p_tags text[], p_subs text[]) RETURNS boolean
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT cardinality(p_subs) = 0 AND pg_catalog.array_position(p_tags, NULL) IS NULL
      AND 'derived:sharadar' = ANY (p_tags)
-     AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag !~ '^free:[a-z_]{1,24}$' AND t.tag <> 'derived:sharadar')
+     AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag !~ '^free:[a-z]{1,24}$' AND t.tag <> 'derived:sharadar')
 $$;
 
 -- What py-ranking-rig's places_entry writes, and nothing else. False, never NULL, on any other shape.
@@ -75,7 +61,7 @@ BEGIN
      AND said ->> 'book_names' ~ '^[1-9][0-9]{0,2}$'   -- up to 999: 1 over it has no tie at ten places
      AND p -> 1 ->> 'prices_as_of' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?[+]00:00$'
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(said -> 'made_of') AS u(x)
-                      WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[a-z_]{1,24}$')
+                      WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[a-z]{1,24}$')
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(said -> 'unpriced') AS u(x)
                       WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[A-Z][A-Z0-9.-]{0,15}$');
 END;
@@ -152,7 +138,8 @@ DROP TRIGGER IF EXISTS forward_log_rankings_score ON public.forward_log_rankings
 CREATE TRIGGER forward_log_rankings_score BEFORE INSERT ON public.forward_log_rankings
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_score_guard();
 
--- The book is the ranking's first names, each with its line or said to have no price: checked at commit, when all are there.
+-- The time of its prices is one near the month's first open. The book is the ranking's first names, each with its line or
+-- said to have no price: checked at commit, when all are there.
 CREATE OR REPLACE FUNCTION public.forward_log_derived_whole() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
@@ -162,6 +149,11 @@ DECLARE
   unpriced text[];
 BEGIN
   IF NOT public.forward_log_tags_derived(NEW.vendor_tags, NEW.subscription_ids) THEN RETURN NULL; END IF;
+  -- A real time, near the month's first open: no other number fits. (A week after it too: a holiday can move the open.)
+  IF abs(extract(epoch FROM (NEW.panels -> 1 ->> 'prices_as_of')::timestamptz - public.forward_log_first_open(NEW.period))) > 7 * 86400 THEN
+    RAISE EXCEPTION 'the prices of a list made of licensed data are of the days around its first open (entry %)', NEW.entry_id
+      USING ERRCODE = 'check_violation';
+  END IF;
   held := (NEW.panels -> 0 ->> 'book_names')::integer;
   unpriced := ARRAY(SELECT jsonb_array_elements_text(NEW.panels -> 0 -> 'unpriced'));
   IF (SELECT count(*) FROM public.forward_log_rankings r WHERE r.entry_id = NEW.entry_id) < held
@@ -181,6 +173,21 @@ CREATE CONSTRAINT TRIGGER forward_log_entries_book
   AFTER INSERT ON public.forward_log_entries
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_derived_whole();
+
+-- As in 018, a function of these names that an application role made is not adopted. Asked here, once they are replaced:
+-- replacing one keeps its owner, so this also sees one made while this file ran. A refusal undoes the whole file.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
+     AND p.proname IN ('forward_log_tags_derived', 'forward_log_derived_panels', 'forward_log_score_guard', 'forward_log_derived_whole');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to replace functions not owned by %: %', current_user, bad;
+  END IF;
+END $$;
 
 -- PostgreSQL's log can hold a refused row, the names of a list among it, in the statement's DETAIL and in 031's message.
 -- For the writer nothing below a crash is logged, as for sharadar_compare (038): only a superuser can set this, and the
