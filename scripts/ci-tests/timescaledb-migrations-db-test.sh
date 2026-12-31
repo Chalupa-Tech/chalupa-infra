@@ -2042,8 +2042,8 @@ why74() { name66 "$(e74 "$1")" "$2" "4, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY
 two74="$more74 $(msg "$(e74 7)" ranked 3 GGG); $(entry "$(e74 9)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d7)" "$(hx d8)"); $(line "$(e74 9)" 1 BBB 10 "$r0"); $(ranking "$(e74 9)" BBB 1); $(msg "$(e74 9)" ranked 1 BBB);
   $(entry "$(e74 a)" 2099-11 roth_monthly "'m2'" 1 NULL "$(hx d8)" "$(hx d9)"); $(line "$(e74 a)" 1 AAA 10 "$r0"); $(ranking "$(e74 a)" AAA 1);"
 first74="$(of66 "$(e74 5)" "$two" 0.1 NULL); $(why74 5 AAA); $(why74 5 GGG); $(late74 7 2099-11-03); $(why74 7 BBB); $(why74 7 GGG);"
-both74="$(late74 5 2099-11-04); $(why74 5 AAA); $(late74 7 2099-11-03); $(why74 7 GGG);"
-for case74 in "$first74 - 2099-11-03 -" "$both74 2099-11-04 - 2099-11-03"; do   # the days for AAA, BBB and GGG
+both74="$(late74 5 2099-11-04); $(why74 5 AAA); $(why74 5 GGG); $(late74 7 2099-11-03); $(why74 7 GGG);"
+for case74 in "$first74 - 2099-11-03 -" "$both74 2099-11-04 - 2099-11-04"; do   # the days for AAA, BBB and GGG, whose reasons shown are the first model's
   late="${case74##*; }"; read -r aaa74 bbb74 ggg74 <<<"$late"
   is74 "a new stock both models pick, its reasons later: $late" "$(sql "BEGIN; $months74 $two74 ${case74%; *}; SET LOCAL ROLE monthly_report;
     SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-'), coalesce(explained_later::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" \
