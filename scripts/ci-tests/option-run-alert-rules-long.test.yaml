@@ -28,13 +28,13 @@ tests:
         alertname: OptionLongRunMissingOrShort
         exp_alerts: []
 
-  - name: "340 stocks are enough"
+  - name: "400 stocks are enough"
     interval: 1m
     input_series:
       - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
         values: '_x960 57600x600'
       - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
-        values: '_x973 340x587'
+        values: '_x973 400x587'
       - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
         values: '_x973 57600x587'
     alert_rule_test:
@@ -51,7 +51,7 @@ tests:
       - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
         values: '_x960 57600x600'
       - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
-        values: '_x973 339x587'
+        values: '_x973 399x587'
       - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
         values: '_x973 57600x587'
     alert_rule_test:
@@ -121,9 +121,6 @@ tests:
       - eval_time: 16h48m
         alertname: OptionLongRunMissingOrShort
         exp_alerts: []
-      - eval_time: 16h48m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
 
   - name: "yesterday's whole run in a long-lived pod does not stand for today"
     interval: 1m
@@ -181,115 +178,3 @@ tests:
           - exp_labels:
               severity: error
               namespace: schwab-ddowell
-
-  - name: "21 chains lost to failures fire"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="rate_limited"}'
-        values: '_x960 0 9 15 21x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts:
-          - exp_labels:
-              severity: error
-              namespace: schwab-ddowell
-      - eval_time: 17h30m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "20 lost chains are quiet"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
-        values: '_x960 0 9 15 20x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "reasons add up"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="rate_limited"}'
-        values: '_x960 0 11x500'
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="error"}'
-        values: '_x960 0 10x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts:
-          - exp_labels:
-              severity: error
-              namespace: schwab-ddowell
-
-  - name: "stocks with no long-dated options are not lost"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="empty"}'
-        values: '_x960 0 99x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "another run's failures are not the long run's"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545", reason="rate_limited"}'
-        values: '_x960 0 50x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "losses all counted at once, with no zero before them, fire"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
-        values: '_x962 25x500'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts:
-          - exp_labels:
-              severity: error
-              namespace: schwab-ddowell
-
-  - name: "yesterday's losses are not today's"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
-        values: '30x1800'
-    alert_rule_test:
-      - eval_time: 16h5m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-      - eval_time: 23h
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "a run taken again after a restart does not count a stock twice"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
-        values: '_x960 0 11x500'
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="b", registration="r", trigger="long", reason="deadline"}'
-        values: '_x970 0 11x500'
-    alert_rule_test:
-      - eval_time: 16h20m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-
-  - name: "old failures are not new after a gap in the metrics"
-    interval: 1m
-    input_series:
-      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
-        values: '30x10 _x180 30x600'
-    alert_rule_test:
-      - eval_time: 3h20m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []
-      - eval_time: 3h50m
-        alertname: OptionLongRunLostChains
-        exp_alerts: []

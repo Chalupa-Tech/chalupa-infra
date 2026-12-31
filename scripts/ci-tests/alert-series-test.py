@@ -52,8 +52,6 @@ EXCUSED = {
         "appears with a book's first fill",
     "paper_market_closed_rejects_total":
         "appears with the first order refused because the market is closed",
-    "schwab_feed_option_chains_failed_total":
-        "a counter that appears with its first failed chain",
     "schwab_feed_option_fixed_run_published_chains":
         "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
     "schwab_feed_option_fixed_run_slot_timestamp_seconds":

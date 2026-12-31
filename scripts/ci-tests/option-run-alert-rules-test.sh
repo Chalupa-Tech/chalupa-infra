@@ -27,7 +27,7 @@ import os, re, yaml
 root, work = os.environ["ROOT"], os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 want = {"option-runs": ["OptionRunMissingOrShort"],
-        "option-long-runs": ["OptionLongRunMissingOrShort", "OptionLongRunLostChains"]}
+        "option-long-runs": ["OptionLongRunMissingOrShort"]}
 groups = [g for g in rule["spec"]["groups"] if g["name"] in want]
 assert {g["name"]: [r["alert"] for r in g["rules"]] for g in groups} == want
 for g in groups:
@@ -51,9 +51,9 @@ muted = [m for i in stale for m in i["target_matchers"] if m.startswith("alertna
 for name in ("OptionRunMissingOrShort", "OptionLongRunMissingOrShort"):
     assert any(re.search(r"\b%s\b" % name, m) for m in muted), name + " not muted by MetricsPipelineStale"
 
-# The long rules read trigger long, which the chart turns on with its time, and
+# The long rule reads trigger long, which the chart turns on with its time, and
 # the due gauge is v0.33.0's.
-assert values["feed"]["optionsLongTime"] == "11:00", "the long rules expect the 11:00 New York run; turning it off also takes its due gauge off the AlertRuleHasNoSeries list"
+assert values["feed"]["optionsLongTime"] == "11:00", "the long rule expects the 11:00 New York run; turning it off also takes its due gauge off the AlertRuleHasNoSeries list"
 assert tuple(int(n) for n in tag.lstrip("v").split(".")) >= (0, 33, 0), "go-schwab-feed " + tag + " is older than v0.33.0"
 PY
 
