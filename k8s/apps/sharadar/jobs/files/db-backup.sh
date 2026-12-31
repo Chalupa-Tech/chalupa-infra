@@ -89,8 +89,9 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
 ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C" \gexec
 -- An identity column's next number must be a new one. Whether, not where: a sequence is in no snapshot.
-SELECT format('SELECT %L, %L, 1, coalesce(max(%I), 0) <= (SELECT last_value FROM %s) FROM %I.%I', 'objects',
+SELECT format('SELECT %L, %L, 1, coalesce(max(%I), 0) < (SELECT last_value + CASE WHEN is_called THEN %s ELSE 0 END FROM %s) FROM %I.%I', 'objects',
               format('identity %s.%s.%s', n.nspname, c.relname, a.attname), a.attname,
+              (SELECT seqincrement FROM pg_sequence WHERE seqrelid = pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)::regclass),
               pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname), n.nspname, c.relname)
 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE a.attidentity <> '' AND c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
@@ -151,9 +152,11 @@ WITH ours AS (
   SELECT 'hypertables', concat_ws(' ', hypertable_schema, hypertable_name, column_name, time_interval)
   FROM timescaledb_information.dimensions
   UNION ALL
-  SELECT 'chunks', concat_ws(' ', hypertable_schema, hypertable_name, chunk_schema, chunk_name, range_start, range_end, is_compressed,
-                             _timescaledb_functions.chunk_status(format('%I.%I', chunk_schema, chunk_name)::regclass))
-  FROM timescaledb_information.chunks
+  -- The status from the catalog's row, as the dump has it: chunk_status() reads the newest one.
+  SELECT 'chunks', concat_ws(' ', v.hypertable_schema, v.hypertable_name, v.chunk_schema, v.chunk_name, v.range_start, v.range_end,
+                             v.is_compressed, k.status)
+  FROM timescaledb_information.chunks v
+  LEFT JOIN _timescaledb_catalog.chunk k ON k.relid = format('%I.%I', v.chunk_schema, v.chunk_name)::regclass
   UNION ALL
   SELECT 'compression', concat_ws(' ', chunk, segmentby, orderby) FROM timescaledb_information.chunk_compression_settings
 )
@@ -174,27 +177,45 @@ backup() {
   export WORK="$work" DIR="daily/$stamp"
   # Nothing here may write, the dump included.
   export PGOPTIONS="${PGOPTIONS:-} -c default_transaction_read_only=on"
+  # What a dump and its record rest on beside the rows, read in the snapshot and again after both are made.
+  # Compressing a chunk gives it another file, which an older snapshot finds empty; and pg_dump and the
+  # pg_get_ functions read the newest definitions, not the snapshot's. One comparison covers them all.
+  cat >"$work/catalog.sql" <<'SQL'
+WITH rel AS (
+  SELECT c.* FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname !~ '^pg_'
+), lines AS (
+  SELECT concat_ws(' ', 'class', oid, relname, relnamespace, relkind, relfilenode, relowner, relacl, relrowsecurity, relforcerowsecurity, reloptions) AS line FROM rel
+  UNION ALL SELECT concat_ws(' ', 'column', a.attrelid, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attisdropped, a.attacl)
+            FROM pg_catalog.pg_attribute a JOIN rel ON rel.oid = a.attrelid WHERE a.attnum > 0
+  UNION ALL SELECT 'default ' || d::text FROM pg_catalog.pg_attrdef d JOIN rel ON rel.oid = d.adrelid
+  UNION ALL SELECT 'index ' || i::text FROM pg_catalog.pg_index i JOIN rel ON rel.oid = i.indrelid
+  UNION ALL SELECT 'constraint ' || k::text FROM pg_catalog.pg_constraint k JOIN rel ON rel.oid = k.conrelid
+  UNION ALL SELECT 'trigger ' || t::text FROM pg_catalog.pg_trigger t JOIN rel ON rel.oid = t.tgrelid
+  UNION ALL SELECT 'rule ' || w::text FROM pg_catalog.pg_rewrite w JOIN rel ON rel.oid = w.ev_class
+  UNION ALL SELECT 'policy ' || o::text FROM pg_catalog.pg_policy o
+  UNION ALL SELECT 'sequence ' || q::text FROM pg_catalog.pg_sequence q JOIN rel ON rel.oid = q.seqrelid
+  UNION ALL SELECT 'function ' || p::text FROM pg_catalog.pg_proc p
+  UNION ALL SELECT 'schema ' || n::text FROM pg_catalog.pg_namespace n WHERE n.nspname !~ '^pg_(toast_)?temp'
+  UNION ALL SELECT 'acl ' || f::text FROM pg_catalog.pg_default_acl f
+  UNION ALL SELECT concat_ws(' ', 'role', oid, rolname) FROM pg_catalog.pg_roles
+  UNION ALL SELECT concat_ws(' ', 'database', datdba, datacl) FROM pg_catalog.pg_database WHERE datname = current_database()
+  UNION ALL SELECT concat_ws(' ', 'extension', extname, extversion) FROM pg_catalog.pg_extension
+  UNION ALL SELECT concat_ws(' ', 'chunk', id, relid::oid, hypertable_id, status) FROM _timescaledb_catalog.chunk
+)
+SELECT md5(string_agg(line, E'\n' ORDER BY line COLLATE "C")) AS seen FROM lines \gset :prefix
+SQL
   # \gset and \! hold one transaction open round both readings.
   cat >"$work/backup.sql" <<'SQL'
 SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ' ORDER BY n.nspname, c.relname) AS tables
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)' \gset
 BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;
--- Before the snapshot, on every chunk too, and held to the end: a load started by hand could otherwise
--- compress a chunk between the two readings, and an older snapshot then finds that chunk empty.
+-- Held to the end, so that a load started by hand waits before it compresses what is being read.
 SET LOCAL lock_timeout = '10min';
 LOCK TABLE :tables IN ACCESS SHARE MODE;
 SELECT pg_export_snapshot() AS snapshot \gset
--- A chunk made after the first LOCK looked and before the snapshot is locked now. One already compressed
--- in between has another file than the snapshot says: its rows would be missing from the dump.
-LOCK TABLE :tables IN ACCESS SHARE MODE;
-SELECT count(*) > 0 AS moved FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind = 'r' AND (n.nspname = '_timescaledb_internal' OR n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)')
-  AND c.relfilenode IS DISTINCT FROM pg_relation_filenode(c.oid) \gset
-\if :moved
-  SELECT 'stop', 'a table changed while the snapshot was taken: a load is running';
-  \quit
-\endif
+\set prefix then_
+\i :catalog
 -- An empty database, made anew after a loss, must not become the newest dump or the month's.
 SELECT count(*) = 0 AS empty FROM sharadar.pulls WHERE verified_at IS NOT NULL \gset
 \if :empty
@@ -208,9 +229,15 @@ SELECT 'timescaledb', extversion FROM pg_extension WHERE extname = 'timescaledb'
 \! bash "$SELF" stream >&2
 \i :facts
 COMMIT;
+\set prefix now_
+\i :catalog
+SELECT :'then_seen' <> :'now_seen' AS changed \gset
+\if :changed
+  SELECT 'stop', 'the tables, their files or their definitions changed during the dump: it gets no record';
+\endif
 SQL
   start=$SECONDS
-  query -F $'\t' -v self="$self" -v facts="$work/facts.sql" -f "$work/backup.sql" >"$work/facts"
+  query -F $'\t' -v self="$self" -v facts="$work/facts.sql" -v catalog="$work/catalog.sql" -f "$work/backup.sql" >"$work/facts"
   [ -z "$(field stop "$work/facts")" ] || die "$(field stop "$work/facts")"
   # psql goes on after a failed \!, so the dump's own last act is what counts.
   [ -s "$work/dumped" ] || die "the dump did not finish; what it left has no record and goes by its age"
@@ -234,10 +261,10 @@ SQL
   echo "$DIR: $(field bytes "$work/record") bytes, $(grep -c '^table' "$work/record") tables, read back and equal in $((SECONDS - start)) s"
 
   rclone lsf -R --files-only dumps: >"$work/held"
-  # The month is covered by a record these keys can read, with a dump of its size beside it.
+  # The month is covered by a record these keys can read and the dump it describes, read whole again.
   while read -r kept; do
-    if rclone cat "dumps:$kept/record" >"$work/kept" 2>/dev/null </dev/null && [ -n "$(field bytes "$work/kept")" ] &&
-      [ "$(rclone lsf --format s "dumps:$kept/dump" 2>/dev/null </dev/null)" = "$(field bytes "$work/kept")" ]; then
+    if rclone cat "dumps:$kept/record" >"$work/kept" 2>/dev/null </dev/null && [ -n "$(field sha256 "$work/kept")" ] &&
+      [ "$(hash_of "dumps:$kept/dump" 2>/dev/null </dev/null)" = "$(field sha256 "$work/kept")" ]; then
       echo "$month has its monthly dump"
       return
     fi
@@ -310,6 +337,8 @@ compare() {
     sed -n 's/^</dumped  /p; s/^>/restored/p' "$work/differ" | cut -f 1-3
     die "the restored database is not the one dumped"
   fi
+  # The same in both is not enough here: the next row would be refused.
+  if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then die "an identity column's next number is already taken, in the dump as well"; fi
   grep '^table' "$work/facts" | cut -f 2,3
   echo "$(grep -c '^table' "$work/facts") tables, and the objects and grants the record lists, are the ones dumped; compared in $((SECONDS - start)) s"
 }

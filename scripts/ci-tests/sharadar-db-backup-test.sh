@@ -104,6 +104,7 @@ differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT
 differs "relations" "ALTER TABLE sharadar.pulls ENABLE ROW LEVEL SECURITY" "ALTER TABLE sharadar.pulls DISABLE ROW LEVEL SECURITY"
 differs "grants" "GRANT UPDATE (ticker) ON sharadar.stocks TO st_outsider" "REVOKE UPDATE (ticker) ON sharadar.stocks FROM st_outsider"
 differs "grant" "GRANT CONNECT ON DATABASE $back TO sharadar_loader WITH GRANT OPTION" "REVOKE GRANT OPTION FOR CONNECT ON DATABASE $back FROM sharadar_loader"
+differs "identity sharadar_figures.sets.set_no" "ALTER TABLE sharadar_figures.sets ALTER COLUMN set_no RESTART WITH 1" "SELECT setval(pg_get_serial_sequence('sharadar_figures.sets', 'set_no'), 2)"
 differs "triggers" "ALTER TABLE sharadar.pulls DISABLE TRIGGER pull_is_next" "ALTER TABLE sharadar.pulls ENABLE TRIGGER pull_is_next"
 
 # The month has its dump: a second backup adds a daily one only. The monthly one restores by name.
@@ -144,10 +145,26 @@ awk -v w="$work" -v db="$PGDATABASE" '
   /^SELECT pg_export_snapshot/ { hook("make.sql"); print; hook("compress.sql"); next } { print }' "$script" >"$raced"
 if bash "$raced" backup >"$work/out" 2>&1; then fail "a chunk compressed under the snapshot was not seen"; fi
 [ -e "$work/make.sql.ran" ] && [ -e "$work/compress.sql.ran" ] || fail "the chunk was not made and compressed"
-grep -qF "a table changed while the snapshot was taken" "$work/out" || fail "failed for another reason than the chunk"
+grep -qF "changed during the dump" "$work/out" || fail "failed for another reason than the chunk"
 
-# A monthly dump that lost bytes does not cover its month: the next backup keeps another.
-head -c 1000 "$work/store/$monthly/dump.bin" >"$work/short" && cp "$work/short" "$work/store/$monthly/dump.bin"
+# A chunk that takes a late row and is compressed again right after the snapshot keeps its file; its status changes.
+sql "$PGDATABASE" "SELECT compress_chunk(c, true) FROM show_chunks('sharadar.metrics', older_than => '2002-01-01'::date) c" >/dev/null
+sed 's/2001-01-03/2001-01-04/' "$work/make.sql" >"$work/late.sql"
+psql --no-psqlrc -q -v ON_ERROR_STOP=1 -f "$work/late.sql"
+status() { sql "$1" "SELECT string_agg(k.status::text, ',') FROM _timescaledb_catalog.chunk k JOIN show_chunks('sharadar.metrics', older_than => '2002-01-01'::date) c ON c = k.relid"; }
+partial="$(status "$PGDATABASE")"
+rm "$work"/*.ran
+awk -v w="$work" -v db="$PGDATABASE" '{ print } /^SELECT pg_export_snapshot/ {
+  print "\\! PGOPTIONS= psql --no-psqlrc -q -v ON_ERROR_STOP=1 -d " db " -f " w "/compress.sql >&2 && touch " w "/compress.sql.ran" }' "$script" >"$raced"
+sleep 1
+if bash "$raced" backup >"$work/out" 2>&1; then fail "a chunk compressed again under the snapshot was not seen"; fi
+grep -qF "changed during the dump" "$work/out" || fail "a chunk compressed again stopped the backup for another reason"
+[ "$(status "$PGDATABASE")" != "$partial" ] || fail "the chunk's status did not change"
+[ -e "$work/compress.sql.ran" ] || fail "the chunk was not compressed again"
+
+# One changed byte of the monthly dump, its size the same: it no longer covers its month, and the next backup keeps another.
+size="$(wc -c <"$work/store/$monthly/dump.bin")"
+printf 'XXXX' | dd of="$work/store/$monthly/dump.bin" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
 sleep 1
 run backup || fail "the backup after the monthly dump was damaged"
 [ "$(dumps monthly record.bin | wc -l | xargs)" = 2 ] || fail "a damaged monthly dump still covers its month"
@@ -158,7 +175,7 @@ cp "$work/store/$dir/dump.bin" "$work/kept"
 size="$(wc -c <"$work/kept")"
 printf 'XXXX' | dd of="$work/store/$dir/dump.bin" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
 drop; if run restore; then fail "a damaged dump restored"; fi
-[ -z "$(limit)" ] || fail "a restore that failed left its database"
+[ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname = '$back'")" = 0 ] || fail "a restore that failed left its database"
 cp "$work/kept" "$work/store/$dir/dump.bin"
 printf 'another password' >"$work/creds/crypt_password"
 drop; refuse "the record could not be read" restore
