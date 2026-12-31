@@ -2219,7 +2219,7 @@ spec:
             severity: warning
           annotations:
             summary: "Volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} holds {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB more than its files, most likely deleted data"
-            description: "For 26 hours the volume took over 3 GB more on each of its disks than its files, local snapshots included. Look at the last trim-daily and trim-weekly Jobs in longhorn-system first: a trim by hand also removes the local snapshots. docs/runbooks/disk-space.md in chalupa-infra."
+            description: "In every hourly reading of the last 26 hours (at least 20) the volume took over 3 GB more on each of its disks than its files, local snapshots included. Look at the last trim-daily and trim-weekly Jobs in longhorn-system first: a trim by hand also removes the local snapshots. docs/runbooks/disk-space.md in chalupa-infra."
 
         # The other user of a node's disk: images, the journal, the system. Volumes
         # and images share one disk, so LonghornDiskFilling cannot say which grew.
@@ -2247,7 +2247,7 @@ spec:
             severity: warning
           annotations:
             summary: "{{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB on {{ "{{" }} $labels.node {{ "}}" }} is no volume: most likely old images"
-            description: "Unused images leave after 8 days, but a kubelet restart starts the count again and a finished pod keeps its image. `sudo k3s crictl images` on the node, then docs/runbooks/disk-space.md in chalupa-infra."
+            description: "Unused images leave after 8 days once k3s has restarted with the limit, but each kubelet restart starts the count again and a finished pod keeps its image. `sudo k3s crictl images` on the node, then docs/runbooks/disk-space.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

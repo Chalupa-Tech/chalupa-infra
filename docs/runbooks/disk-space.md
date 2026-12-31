@@ -9,11 +9,13 @@ The design, its measurements and its weak sides: chalupa-brain `workstreams/plat
 | What | How | Where it is set |
 |---|---|---|
 | An image no container used for 8 days | the kubelet's `imageMaximumGCAge` | `ansible/roles/k3s_config`, `k3s_image_max_age` |
-| A finished Job, which keeps its image on the node | `ttlSecondsAfterFinished` | each chart |
+| A finished Job, which keeps its image on the node | `ttlSecondsAfterFinished` | each chart that sets it |
 | Deleted data in `sharadar-db-1`, `timescaledb-1`, `-2` and `vmsingle-vmstack` | `trim-daily`, 10:20 UTC | `k8s/platform/longhorn/values.yaml` |
-| Deleted data in the other attached volumes | `trim-weekly`, Sundays 10:00 UTC | the same |
+| Deleted data in the attached volumes of the groups `backup-7d` and `backup-14d` | `trim-weekly`, Sundays 10:00 UTC | the same |
 
 - A kubelet restart starts every image's 8 days again, so for 8 days after one nothing leaves by age.
+- Nothing trims `sharadar-data`, `sharadar-rig`, `canary` (in no group) or `filing-text` and `ranking-rig-data` (attached only while a Job runs, and Longhorn refuses to trim a detached volume).
+- Jobs of `filing-text` have no limit on purpose, so they and their image stay until someone deletes them.
 - Jobs of `sharadar` stay 7 days: that namespace's logs are not collected, so the finished pod is the only copy.
 - Practice rankings (py-ranking-rig, `PRACTICE_TTL`) stay 30 days, and hold their image as long.
 - The registry keeps every version: nodes fetch from it what they need again.
@@ -25,13 +27,14 @@ They ask the registry even when the node has the image, so a registry that is do
 A new rig version that Argo CD applies after the last noon of the month is not fetched ahead. Fetch it by hand, and wait for all three to be Complete before the ranking:
 
 ```bash
-for n in dpi1 dpi2 dpi3; do kubectl -n ranking-rig create job --from=cronjob/rig-image-fetch-$n rig-image-fetch-$n-by-hand; done
-kubectl -n ranking-rig wait --for=condition=complete --timeout=30m job/rig-image-fetch-dpi1-by-hand job/rig-image-fetch-dpi2-by-hand job/rig-image-fetch-dpi3-by-hand
+t=$(date +%m%d%H%M%S)   # a name of its own: an earlier fetch stays 3 days and would pass for this one
+for n in dpi1 dpi2 dpi3; do kubectl -n ranking-rig create job --from=cronjob/rig-image-fetch-$n "fetch-$n-$t"; done
+kubectl -n ranking-rig wait --for=condition=complete --timeout=30m "job/fetch-dpi1-$t" "job/fetch-dpi2-$t" "job/fetch-dpi3-$t"
 ```
 
 ## When an alert fires
 
-- **`LonghornVolumeHoldsDeletedData`**: for 26 hours the volume took over 3 GB more than its files, local snapshots included.
+- **`LonghornVolumeHoldsDeletedData`**: in every hourly reading of the last 26 hours (at least 20 of them) the volume took over 3 GB more than its files, local snapshots included.
   See whether the last `trim-daily` or `trim-weekly` Job failed (`kubectl -n longhorn-system get jobs`), then "After a trim" in [longhorn-backups.md](longhorn-backups.md).
   A trim during a replica rebuild frees nothing and still succeeds.
   A trim by hand also removes the volume's local snapshots; its backups stay. Run none while a backup runs.
@@ -53,6 +56,8 @@ kubectl get --raw /api/v1/nodes/tpi1/proxy/configz | jq .kubeletconfig.imageMaxi
 
 The second command must print `"192h0m0s"`.
 Then dpi1, and after it dpi2 and dpi3, each a control plane: one at a time, and only when the one before is Ready.
+
+fw1 and oracle1 take it up at their next restart; until then their images leave only from 85% disk use.
 
 **To turn it off:** set `k3s_image_max_age` to `"0s"` and restart the same way.
 
