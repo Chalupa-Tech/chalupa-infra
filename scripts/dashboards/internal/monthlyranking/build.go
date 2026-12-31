@@ -147,8 +147,8 @@ const (
 		"It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders."
 
 	// reasonsText is what the first reasons leave out, under Details.
-	reasonsText = "The reasons are those of the model that places the stock highest, of the models with reasons recorded; the tables below have every model's, and all of each. The same words can count for one stock and against another: " +
-		"a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out. The past year leaves out the latest month. " +
+	reasonsText = "The reasons are those of the model that places the stock highest, of those that pick it and have reasons recorded for it; the tables below have each model's recorded reasons in full. The same words can count for one stock and against another: " +
+		"a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. The past year leaves out the latest month. " +
 		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n" +
 		"**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest."
 
@@ -387,7 +387,7 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(words(3, "", underText, 11, 5)).
 		WithPanel(words(2, "The picks for $period", whyText+" $late", 16, 4)).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 20, 9).
-			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out.")).
+			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons.")).
 		WithRow(dashboard.NewRowBuilder("Picked by one model alone: $alone").
 			Id(901).
 			GridPos(layout.Pos(0, 29, layout.GridWidth, 1)).

@@ -197,7 +197,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out.",
+      "description": "The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -911,7 +911,7 @@
           },
           "id": 8,
           "options": {
-            "content": "The reasons are those of the model that places the stock highest, of the models with reasons recorded; the tables below have every model's, and all of each. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest.",
+            "content": "The reasons are those of the model that places the stock highest, of those that pick it and have reasons recorded for it; the tables below have each model's recorded reasons in full. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest.",
             "mode": "markdown"
           },
           "repeatDirection": "h",
