@@ -9,9 +9,13 @@
 #                                what the record says
 #
 # The record is written last, and nothing without one is ever restored: a dump cut short has none.
-# It holds a count and a hash of every table, and of the columns, indexes, constraints, triggers,
+# It holds a count and a hash of every table (but the kept figures, below), and of the columns, indexes, constraints, triggers,
 # functions, views, policies, grants and chunks (of a sequence, only that its next number is new), all read in the very snapshot the dump is made from. So a restore can be checked on any
 # later day, whatever the live database holds by then.
+#
+# The kept monthly figures (schema sharadar_figures, migration 007) are in no backup: they can be made
+# again, and a copy would outlive a purge (data-estate phase 3zq). Their tables are dumped empty, the
+# record says so, and a restore that holds a row of them does not match.
 #
 # rclone's crypt remote encrypts the content here, before it leaves the pod: Sharadar's written yes is
 # for encrypted backups on our own servers. The names say only when a dump was made. MinIO deletes by
@@ -26,6 +30,8 @@ mode=${1:?backup or restore}
 creds=${CREDS_DIR:-/creds}
 store=${BACKUP_STORE:?the bucket, as minio:<bucket>}
 : "${PGDATABASE:?the database}"
+
+left_out=sharadar_figures   # the schema whose rows are not dumped
 
 export RCLONE_CONFIG_MINIO_TYPE=s3 RCLONE_CONFIG_MINIO_PROVIDER=Minio RCLONE_CONFIG_MINIO_NO_CHECK_BUCKET=true
 # A stream has no known size, and S3 takes 10,000 parts: 16 MiB each leaves room for 156 GiB.
@@ -56,7 +62,7 @@ if [ "$mode" = stream ]; then
   summing=$!
   # A pg_dump that dies still ends the stream, and rclone stores what came: the pipeline fails, `dumped`
   # is not written, and the half dump gets no record.
-  pg_dump -w --format=custom --compress=zstd:3 --lock-wait-timeout=600000 --snapshot="${SNAPSHOT:?}" |
+  pg_dump -w --format=custom --compress=zstd:3 --lock-wait-timeout=600000 --exclude-table-data="$left_out.*" --snapshot="${SNAPSHOT:?}" |
     tee "$WORK/copy" | rclone rcat "dumps:$DIR/dump"
   wait "$summing"
   cut -c1-64 "$WORK/sum" >"$WORK/dumped"
@@ -82,19 +88,23 @@ SET LOCAL intervalstyle = 'postgres';
 SET LOCAL extra_float_digits = 1;
 SET LOCAL bytea_output = 'hex';
 SET LOCAL max_parallel_workers_per_gather = 0;
--- Every schema of ours: not PostgreSQL's, not TimescaleDB's.
-SELECT format('SELECT %L, %L, count(*), coalesce(sum(hashtextextended(t::text, 0)::numeric), 0) FROM %I.%I t',
-              'table', n.nspname || '.' || c.relname, n.nspname, c.relname)
+-- Every schema of ours: not PostgreSQL's, not TimescaleDB's. When dumping, the tables whose rows are left
+-- out are recorded as empty; a restored database's are counted like the others.
+SELECT CASE WHEN :'side' = 'dumped' AND n.nspname = :'left_out' THEN format('SELECT %L, %L, 0, 0', 'table', n.nspname || '.' || c.relname)
+            ELSE format('SELECT %L, %L, count(*), coalesce(sum(hashtextextended(t::text, 0)::numeric), 0) FROM %I.%I t',
+                        'table', n.nspname || '.' || c.relname, n.nspname, c.relname) END
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
 ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C" \gexec
 -- An identity column's next number must be a new one. Whether, not where: a sequence is in no snapshot.
+-- Not of the tables left out: restored empty, they start again at 1.
 SELECT format('SELECT %L, %L, 1, coalesce(max(%I), 0) < (SELECT last_value + CASE WHEN is_called THEN %s ELSE 0 END FROM %s) FROM %I.%I', 'objects',
               format('identity %s.%s.%s', n.nspname, c.relname, a.attname), a.attname,
               (SELECT seqincrement FROM pg_sequence WHERE seqrelid = pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)::regclass),
               pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname), n.nspname, c.relname)
 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE a.attidentity <> '' AND c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
+  AND n.nspname <> :'left_out'
 ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C", a.attnum \gexec
 WITH ours AS (
   SELECT oid, nspname, nspowner, nspacl FROM pg_namespace WHERE nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
@@ -237,7 +247,7 @@ SELECT :'then_seen' <> :'now_seen' AS changed \gset
 \endif
 SQL
   start=$SECONDS
-  query -F $'\t' -v self="$self" -v facts="$work/facts.sql" -v catalog="$work/catalog.sql" -f "$work/backup.sql" >"$work/facts"
+  query -F $'\t' -v self="$self" -v side=dumped -v left_out="$left_out" -v facts="$work/facts.sql" -v catalog="$work/catalog.sql" -f "$work/backup.sql" >"$work/facts"
   [ -z "$(field stop "$work/facts")" ] || die "$(field stop "$work/facts")"
   # psql goes on after a failed \!, so the dump's own last act is what counts.
   [ -s "$work/dumped" ] || die "the dump did not finish; what it left has no record and goes by its age"
@@ -338,7 +348,7 @@ restore() {
 compare() {
   local start=$SECONDS
   { echo 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;'; cat "$work/facts.sql"; echo 'COMMIT;'; } >"$work/compare.sql"
-  query -F $'\t' -d "$1" -f "$work/compare.sql" >"$work/facts"
+  query -F $'\t' -d "$1" -v side=restored -v left_out="$left_out" -f "$work/compare.sql" >"$work/facts"
   grep -E '^(table|objects|grant)' "$work/record" >"$work/want" || die "the record names no table"
   if ! diff "$work/want" "$work/facts" >"$work/differ"; then
     # Names and counts; the hashes say nothing to a reader.

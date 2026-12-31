@@ -131,13 +131,13 @@ kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 
 ## db-backup: the encrypted dump of the database
 
-`db-backup` (`files/db-backup.sh`, data-estate phase 15) dumps the whole database at 12:45 UTC, after the latest `update` can end, to the bucket `sharadar-db-backup` on the same MinIO.
+`db-backup` (`files/db-backup.sh`, data-estate phase 15) dumps the database, all but the kept monthly figures, at 12:45 UTC, after the latest `update` can end, to the bucket `sharadar-db-backup` on the same MinIO.
 `pg_dump` runs through rclone's encryption inside the pod, so nothing readable leaves it and nothing is written to a disk of the cluster.
 The keys are `backup`'s (`secret/sharadar/backup`). The bucket is not in the off-site copy.
 
 - **Kept:** every dump for 35 days (`daily/`), and the first good one of each month for 370 (`monthly/`). MinIO deletes by age (`ansible/roles/minio_server`, `expire_prefixes`); the Job's login cannot delete.
 - **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, views, policies, grants and chunks (of a sequence, only that its next number is new). It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it. Nor has one during which a table was compressed or a definition changed: the Job fails and is tried once more.
-- **Not in it:** the logins and their passwords, which the database's chart makes.
+- **Not in it:** the logins and their passwords, which the database's chart makes; and the rows of `sharadar_figures`, the monthly figures kept for practice runs (phase 3zq), which can be made again and would outlive a purge in a copy. Their tables are in it, empty, and a restore that holds a row of them does not match. After a real recovery the first practice runs make them again.
 - `SharadarDatabaseBackupMissing` fires 50 hours after the last success.
 - It is a second way back beside `backup`, which keeps the first pulls and every diff.
 - It reads the whole database twice (the hashes, then the dump), so a heavy read started at that hour runs slower beside it.

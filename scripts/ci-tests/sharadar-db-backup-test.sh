@@ -50,6 +50,16 @@ newest() { dumps daily record.bin | tail -n 1 | xargs dirname; }
 sql "$PGDATABASE" "INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details)
   VALUES (gen_random_uuid(), 'types', 'PLAINROWMARK', E'tab\\there \\\\N', '{\"a\": [1.50, null]}')"
 
+# An identity column whose rows are dumped: the only one of the real tables is in the schema left out.
+sql "$PGDATABASE" "CREATE TABLE sharadar_findings.numbered (no bigint GENERATED ALWAYS AS IDENTITY, x int); INSERT INTO sharadar_findings.numbered (x) VALUES (1), (2)"
+# The kept figures must be there, or their absence from the dump would show nothing.
+figures="$(sql "$PGDATABASE" "SELECT string_agg(relname, ' ' ORDER BY relname) FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r'")"
+[ "$(wc -w <<<"$figures" | xargs)" -ge 7 ] || fail "not all tables of the kept figures are there: $figures"
+sql "$PGDATABASE" "UPDATE sharadar_figures.raw_month_levels SET symbol = 'FIGUREROWMARK'"
+for t in $figures; do
+  [ "$(sql "$PGDATABASE" "SELECT count(*) FROM sharadar_figures.$t")" -gt 0 ] || fail "sharadar_figures.$t is empty before the dump"
+done
+
 # A row written while the dump runs belongs to neither the dump nor its record: both read one snapshot.
 real="$(command -v pg_dump)"
 cat >"$work/bin/pg_dump" <<SH
@@ -67,7 +77,22 @@ while read -r f; do
   [ "$(head -c 6 "$f")" = RCLONE ] || fail "$f is not encrypted"
 done < <(find "$work/store" -type f)
 
+# The kept figures are in no backup (phase 3zq): their tables are in the dump, and no row or number of theirs.
+obscured() { rclone obscure - <"$work/creds/$1"; }
+RCLONE_CONFIG_PLAIN_TYPE=crypt RCLONE_CONFIG_PLAIN_REMOTE="$work/store" RCLONE_CONFIG_PLAIN_FILENAME_ENCRYPTION=off \
+  RCLONE_CONFIG_PLAIN_DIRECTORY_NAME_ENCRYPTION=false RCLONE_CONFIG_PLAIN_SUFFIX=.bin RCLONE_CONFIG_PLAIN_PASSWORD="$(obscured crypt_password)" \
+  RCLONE_CONFIG_PLAIN_PASSWORD2="$(obscured crypt_salt)" rclone cat "plain:$(newest)/dump" >"$work/plain"
+pg_restore -f "$work/plain.sql" "$work/plain"
+rm "$work/plain"
+grep -q PLAINROWMARK "$work/plain.sql" || fail "the dump was not read: a finding's row is not in it"
+grep -q "CREATE UNLOGGED TABLE sharadar_figures.raw_month_levels" "$work/plain.sql" || fail "the kept figures' tables are not in the dump"
+if grep -qE "FIGUREROWMARK|^COPY sharadar_figures\.|setval\('sharadar_figures\." "$work/plain.sql"; then fail "the dump holds kept figures"; fi
+rm "$work/plain.sql"
+
 run restore || fail "the restore"
+for t in $figures; do
+  [ "$(sql "$back" "SELECT count(*) FROM sharadar_figures.$t")" = 0 ] || fail "sharadar_figures.$t came back with rows"
+done
 grep -q "are the ones dumped" "$work/out" || fail "the restore compared nothing"
 [ "$(sql "$back" "SELECT count(*) FROM sharadar_findings.check_findings")" = "$before" ] || fail "the restore does not hold the rows of the snapshot"
 [ "$(sql "$back" "SELECT count(*) FROM timescaledb_information.chunks WHERE is_compressed")" -gt 0 ] || fail "nothing is compressed in the restored database"
@@ -105,7 +130,8 @@ differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT
 differs "relations" "ALTER TABLE sharadar.pulls ENABLE ROW LEVEL SECURITY" "ALTER TABLE sharadar.pulls DISABLE ROW LEVEL SECURITY"
 differs "grants" "GRANT UPDATE (ticker) ON sharadar.stocks TO st_outsider" "REVOKE UPDATE (ticker) ON sharadar.stocks FROM st_outsider"
 differs "grant" "GRANT CONNECT ON DATABASE $back TO sharadar_loader WITH GRANT OPTION" "REVOKE GRANT OPTION FOR CONNECT ON DATABASE $back FROM sharadar_loader"
-differs "identity sharadar_figures.sets.set_no" "ALTER TABLE sharadar_figures.sets ALTER COLUMN set_no RESTART WITH 1" "SELECT setval(pg_get_serial_sequence('sharadar_figures.sets', 'set_no'), 2)"
+differs "identity sharadar_findings.numbered.no" "ALTER TABLE sharadar_findings.numbered ALTER COLUMN no RESTART WITH 1" "SELECT setval(pg_get_serial_sequence('sharadar_findings.numbered', 'no'), 2)"
+differs "sharadar_figures.raw_delistings" "INSERT INTO sharadar_figures.raw_delistings (set_no, row_no) VALUES (1, 0)" "DELETE FROM sharadar_figures.raw_delistings"
 differs "triggers" "ALTER TABLE sharadar.pulls DISABLE TRIGGER pull_is_next" "ALTER TABLE sharadar.pulls ENABLE TRIGGER pull_is_next"
 
 # The month has its dump: a second backup adds a daily one only. The monthly one restores by name.
@@ -180,7 +206,7 @@ if PATH="$work/bin:$PATH" run backup; then fail "a read of the monthly dump that
 grep -q "is not a whole dump: another is kept" "$work/out" || fail "a monthly dump that cannot be read still covers its month"
 
 # An identity that would hand out a taken number: the dump is kept, and the Job says so and fails.
-sql "$PGDATABASE" "ALTER TABLE sharadar_figures.sets ALTER COLUMN set_no RESTART WITH 1"
+sql "$PGDATABASE" "ALTER TABLE sharadar_findings.numbered ALTER COLUMN no RESTART WITH 1"
 records="$(dumps daily record.bin | wc -l | xargs)"
 rm -r "$work/store/monthly"
 sleep 1
@@ -189,7 +215,7 @@ refuse "next number is already taken in the live database" backup
 drop; run restore || fail "a rejected dump stopped the restore of the good one before it"
 drop; refuse "next number is already taken, in the dump as well" restore "$(dumps daily rejected.bin | xargs dirname)"
 [ -z "$(dumps monthly dump.bin)" ] || fail "a dump that no restore takes became the month's"
-sql "$PGDATABASE" "SELECT setval(pg_get_serial_sequence('sharadar_figures.sets', 'set_no'), 2)" >/dev/null
+sql "$PGDATABASE" "SELECT setval(pg_get_serial_sequence('sharadar_findings.numbered', 'no'), 2)" >/dev/null
 sleep 1
 run backup || fail "the backup after the identity was put right"
 [ "$(dumps monthly record.bin | wc -l | xargs)" = 1 ] || fail "the month has no dump after the identity was put right"
