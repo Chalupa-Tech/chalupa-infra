@@ -1,4 +1,4 @@
-# promtool unit tests for LonghornRoomLow and LonghornDiskFilling, run by
+# promtool unit tests for the Longhorn and node space alerts, run by
 # longhorn-space-alert-test.sh, which writes rules.yaml next to this file.
 # Disk size and reserve are the dpi nodes' on 2026-12-19: 175.7 GiB to promise.
 rule_files:
@@ -668,3 +668,90 @@ tests:
         alertname: LonghornDiskFilling
         exp_alerts:
           - exp_labels: {severity: warning, node: a}
+
+  # LonghornVolumeHoldsDeletedData: 1h samples, 26 of them.
+  - name: deleted data that no trim gave back fires, whatever its share of the files
+    interval: 1h
+    input_series:
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="sharadar-db-1", volume="v-sharadar-db-1", node="a"}'
+        values: '38400000000x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="sharadar", persistentvolumeclaim="sharadar-db-1", node="a"}'
+        values: '10400000000x40'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="schwab-ddowell", pvc="timescaledb-1", volume="v-timescaledb-1", node="a"}'
+        values: '29600000000x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="schwab-ddowell", persistentvolumeclaim="timescaledb-1", node="a"}'
+        values: '14000000000x40'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="nats", pvc="nats-js-nats-0", volume="v-nats-js-nats-0", node="a"}'
+        values: '2600000000x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="nats", persistentvolumeclaim="nats-js-nats-0", node="a"}'
+        values: '700000000x40'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="observability", pvc="trimmed-daily", volume="v-trimmed-daily", node="a"}'
+        values: '9000000000 9000000000 10000000000 10000000000 11000000000 11000000000 12000000000 12000000000 13000000000 13000000000 14000000000 14000000000 15000000000 15000000000 16000000000 16000000000 17000000000 17000000000 18000000000 18000000000 19000000000 19000000000 20000000000 20000000000 9000000000 9000000000 10000000000 10000000000 11000000000 11000000000 12000000000 12000000000 13000000000 13000000000 14000000000 14000000000 15000000000 15000000000 16000000000 16000000000 17000000000'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="observability", persistentvolumeclaim="trimmed-daily", node="a"}'
+        values: '8600000000x40'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="jobs-only", volume="v-jobs-only", node="a"}'
+        values: '36000000000x40'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="sharadar", persistentvolumeclaim="jobs-only", node="a"}'
+        values: '_x10 31000000000x3 _x27'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="never-mounted", volume="v-never-mounted", node="a"}'
+        values: '36000000000x40'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: LonghornVolumeHoldsDeletedData
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: LonghornVolumeHoldsDeletedData
+        exp_alerts:
+          - exp_labels: {severity: warning, pvc_namespace: sharadar, pvc: sharadar-db-1}
+          - exp_labels: {severity: warning, pvc_namespace: schwab-ddowell, pvc: timescaledb-1}
+
+  - name: space outside volumes fires after a day, volumes do not count, and a node with none is judged too
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="old-images", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="old-images", disk="d1"}'
+        values: '69000000000x400'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="big-volumes", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="big-volumes", disk="d1"}'
+        values: '103000000000x400'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="no-volumes", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="no-volumes", disk="d1"}'
+        values: '192000000000x400'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="small", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="small", disk="d1"}'
+        values: '221000000000x400'
+      - series: 'longhorn_cr_replica_info{node="old-images", volume="v1", replica="v1-old-images"}'
+        values: '1x400'
+      - series: 'longhorn_cr_replica_info{node="big-volumes", volume="v1", replica="v1-big-volumes"}'
+        values: '1x400'
+      - series: 'longhorn_cr_replica_info{node="big-volumes", volume="v2", replica="v2-big-volumes"}'
+        values: '1x400'
+      - series: 'longhorn_volume_actual_size_bytes{volume="v1", pvc="p1", pvc_namespace="n", node="old-images"}'
+        values: '104000000000x400'
+      - series: 'longhorn_volume_actual_size_bytes{volume="v2", pvc="p2", pvc_namespace="n", node="x"}'
+        values: '1000000000x400'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: NodeSpaceOutsideVolumes
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: NodeSpaceOutsideVolumes
+        exp_alerts:
+          - exp_labels: {severity: warning, node: old-images}
+          - exp_labels: {severity: warning, node: no-volumes}
+
+  - name: with no replica series the rule is quiet, or every volume would count as other space
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '69000000000x400'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: NodeSpaceOutsideVolumes
+        exp_alerts: []

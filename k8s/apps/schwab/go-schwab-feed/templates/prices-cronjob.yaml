@@ -65,7 +65,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      ttlSecondsAfterFinished: 604800
+      ttlSecondsAfterFinished: 259200 # 3 days: a finished pod keeps its image on the node; the log is in VictoriaLogs
       # A run resumes from price_fetches, so a failed run is not retried at
       # once; the next week's run carries on.
       backoffLimit: 0

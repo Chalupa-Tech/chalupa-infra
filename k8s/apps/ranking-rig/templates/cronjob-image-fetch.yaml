@@ -1,0 +1,66 @@
+---
+# Fetches the rig's image before the month's first days (values.yaml,
+# imageFetch). One pod on each node, at the same moment: a finished pod no
+# longer keeps another off its node, so each waits a minute before it ends.
+# A pull that fails raises PodImagePullBackOff after 10 minutes, and CronJobFailed
+# at the deadline; so does a node that is away.
+# No app.kubernetes.io/part-of label: rig pods prefer nodes with a pod that has it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-image-fetch
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.imageFetch.schedule | quote }}
+  timeZone: {{ .Values.imageFetch.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      completions: {{ .Values.imageFetch.nodes }}
+      parallelism: {{ .Values.imageFetch.nodes }}
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ .Values.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ .Values.imageFetch.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: rig-image-fetch
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml .Values.nodeSelector | nindent 12 }}
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: rig-image-fetch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: fetch
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: Always
+              command: ["python", "-c", "import time; time.sleep(60)"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi

@@ -34,3 +34,9 @@ k3s_node_taints: []
 # K3s service name (k3s for servers, k3s-agent for agents)
 k3s_service_name: >-
   {{ 'k3s' if k3s_install_role in ['server', 'ha-server'] else 'k3s-agent' }}
+
+# An image no container has used for this long leaves the node, however full the
+# disk is. 8 days outlasts the weekly Jobs. "0s" turns it off; deleting the file does too.
+# A kubelet restart starts every image's count again.
+k3s_image_max_age: "192h"
+k3s_kubelet_config_dir: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d

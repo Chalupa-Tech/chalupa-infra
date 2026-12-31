@@ -38,6 +38,26 @@
     mode: "0600"
   register: k3s_config_changed
 
+# Read when the kubelet starts, so it does nothing until k3s is restarted on the
+# node (docs/runbooks/disk-space.md). k3s reads this folder by itself. A
+# `config-dir` kubelet-arg would be copied here, and the copy would outlive it.
+- name: Ensure the kubelet drop-in folder exists
+  ansible.builtin.file:
+    path: "{{ k3s_kubelet_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    # On a new node this makes the folders above it too, which are 0755 in k3s.
+    mode: "0755"
+
+- name: Template the age limit for unused images
+  ansible.builtin.template:
+    src: 50-image-gc.conf.j2
+    dest: "{{ k3s_kubelet_config_dir }}/50-image-gc.conf"
+    owner: root
+    group: root
+    mode: "0600"
+
 - name: Disable rp_filter for flannel-wg (prevents cross-node pod traffic drops)
   ansible.posix.sysctl:
     name: "{{ item }}"
