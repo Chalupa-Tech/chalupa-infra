@@ -37,7 +37,8 @@ WITH models AS (
 SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against, s.risk, (SELECT max(k.reasons_later) FROM picks k WHERE k.period = o.period) AS explained_later,
        -- Not known beside a month of which a model's picks are withheld: that model may have picked it.
        CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM months b WHERE b.period = o.before AND b.models_withheld = 0)
-            THEN NOT EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before AND b.symbol = s.symbol) END AS is_new
+            THEN NOT EXISTS (SELECT 1 FROM public.forward_log_picks_v b JOIN models m ON m.period = b.period AND m.number = b.number   -- told then or not
+                              WHERE b.book = 'contribution' AND b.period = o.before AND b.symbol = s.symbol) END AS is_new
   FROM months o LEFT JOIN stocks s ON s.period = o.period;
 
 -- As in 068: refuse a view an application role made first, before anything is granted.
@@ -53,7 +54,10 @@ BEGIN
 END $$;
 
 REVOKE ALL ON public.monthly_message_v FROM marketstore, grafana;
-GRANT SELECT ON public.monthly_message_v, public.forward_log_final_test_v TO monthly_report;
+GRANT SELECT ON public.monthly_message_v TO monthly_report;
+-- Whether the final test was opened, and not how it went: that is worked out from licensed data, and nothing of it may go to Discord.
+REVOKE ALL ON public.forward_log_final_test_v FROM monthly_report;
+GRANT SELECT (looks) ON public.forward_log_final_test_v TO monthly_report;
 
 COMMENT ON VIEW public.monthly_message_v IS
 'Used for: the monthly Discord message. One row for each stock picked for new money in a month; one without a symbol for a month whose names may not go to Discord. Names the rig''s gate let through only.';

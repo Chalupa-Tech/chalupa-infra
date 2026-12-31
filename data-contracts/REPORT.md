@@ -2576,7 +2576,7 @@ Limitations: The words are the page's own (scripts/dashboards/internal/monthlyra
 | Replay from NATS | none (holds no rows of its own that a message carries: it follows the forward log tables) |
 | Producer | none |
 | Transport | direct |
-| Readers | the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking); go-notify RUN_MODE=monthly, as monthly_report, for whether the test was opened (internal/store/monthly.go) |
+| Readers | the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking); go-notify RUN_MODE=monthly, as monthly_report, which may read looks alone, for whether the test was opened (internal/store/monthly.go) |
 | Clock | event: period, receipt: none |
 | Policy | retention: (declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |

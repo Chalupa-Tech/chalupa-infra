@@ -39,7 +39,7 @@ customProperties:
   - property: readers
     value:
       - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
-      - go-notify RUN_MODE=monthly, as monthly_report, for whether the test was opened (internal/store/monthly.go)
+      - go-notify RUN_MODE=monthly, as monthly_report, which may read looks alone, for whether the test was opened (internal/store/monthly.go)
   - property: clock
     value: { event: "period", receipt: none }
   - property: policy
