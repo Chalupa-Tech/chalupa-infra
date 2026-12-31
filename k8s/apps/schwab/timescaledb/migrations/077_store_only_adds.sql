@@ -62,8 +62,8 @@ END $$;
 -- through every event until it meets a forecast, seconds of reading at each scrape once they have stopped.
 CREATE OR REPLACE VIEW public.earnings_forecast_age AS
 SELECT extract(epoch FROM now() - least(
-         coalesce(max(e.received_at) FILTER (WHERE e.payload ->> 'epsEstimate' IS NOT NULL), now() - INTERVAL '14 days'),
-         coalesce(max(e.received_at) FILTER (WHERE e.payload ->> 'revenueEstimate' IS NOT NULL), now() - INTERVAL '14 days')))::float AS age_seconds
+         coalesce(max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'epsEstimate') = 'number'), now() - INTERVAL '14 days'),
+         coalesce(max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'revenueEstimate') = 'number'), now() - INTERVAL '14 days')))::float AS age_seconds
   FROM public.events e
  WHERE e.source = 'finnhub' AND e.event_type = 'earnings_scheduled'
    AND e.source_event_id >= 'earnings:' AND e.source_event_id < 'earnings;'

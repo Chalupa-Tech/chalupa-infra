@@ -1504,7 +1504,7 @@ spec:
             severity: warning
           annotations:
             summary: "No new or changed calendar row from Finnhub has held an earnings forecast, or none a sales forecast, for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
-            description: "Each day's forecasts are saved because nobody serves them again as they stood. Look at a calendar row: SELECT received_at, payload FROM events WHERE source = 'finnhub' AND event_type = 'earnings_scheduled' ORDER BY received_at DESC LIMIT 5 (database market). Rows without epsEstimate or revenueEstimate: Finnhub no longer gives that field on our plan. No new rows at all: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events."
+            description: "Each day's forecasts are saved because nobody serves them again as they stood. Look at a calendar row: SELECT received_at, payload FROM events WHERE source = 'finnhub' AND event_type = 'earnings_scheduled' ORDER BY received_at DESC LIMIT 5 (database market). New rows, none with a number in epsEstimate or in revenueEstimate: ask Finnhub's /calendar/earnings for the coming weeks, since a row is stored only when something in it changed; no number there either means our plan no longer gives that field. No new rows at all: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events."
 
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to

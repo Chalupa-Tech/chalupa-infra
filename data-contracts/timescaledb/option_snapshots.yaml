@@ -66,7 +66,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed)", alert: "OptionRunMissingOrShort for the 15:45 run and OptionLongRunMissingOrShort for the long one, both on the feed's own run gauges, not on the rows; none for the interval and close runs, nor for the S&P 500 on an early close, when no 15:45 run is due; none on the counters; NatsConsumerTerminatedMessage for a message market-store-options terminates; NatsConsumerBacklog for a message redelivered for ever" }
+    value: { signal: "marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed)", alert: "none on the rows or the counters; in part: OptionRunMissingOrShort for the 15:45 run and OptionLongRunMissingOrShort for the long one, both on the feed's own run gauges, so quiet when the rows are lost after the feed; none for the interval and close runs, nor for the S&P 500 on an early close, when no 15:45 run is due; NatsConsumerTerminatedMessage for a message market-store-options terminates; NatsConsumerBacklog for a message redelivered for ever" }
   - property: alerts
     value:
       - "OptionRunMissingOrShort: no 15:45 New York run of 480 chains on a trading day (alert-rules.yaml, group option-runs)"
