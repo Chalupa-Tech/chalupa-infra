@@ -1629,8 +1629,8 @@ Limitations: Created by migration 065_annual_report_wording.sql. Original report
 |---|---|
 | Objects | annual_report_wording (`public.annual_report_wording`) |
 | Replaceability | derived |
-| Replay from NATS | none (py-ranking-rig scripts/filing_text loads it again once the table is emptied) |
-| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand |
+| Replay from NATS | none (loaded once, on 2026-12-30; to make it again, bring back the chart k8s/apps/schwab/filing-text from git history, read the reports from the SEC again with py-ranking-rig scripts/filing_text, about a day, and load them into the emptied table) |
+| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-7 of 2026-12-30; its chart and the reports it read were removed once the numbers were stored |
 | Transport | none: the Job reads www.sec.gov and writes the table in one transaction |
 | Readers | the counts of news-signals phase 2x and the test of phase 2y (rig_reader), Jobs of the namespace sharadar |
 | Clock | event: accepted_at, or the end of filed_on in New York where it is null, receipt: recorded_at |
