@@ -280,3 +280,16 @@ tests:
       - eval_time: 16h20m
         alertname: OptionLongRunLostChains
         exp_alerts: []
+
+  - name: "old failures are not new after a gap in the metrics"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
+        values: '30x10 _x180 30x600'
+    alert_rule_test:
+      - eval_time: 3h20m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+      - eval_time: 3h50m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []

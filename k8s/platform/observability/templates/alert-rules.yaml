@@ -1533,8 +1533,9 @@ spec:
     # Once each trading day, at 11:00 New York (the chart's optionsLongTime),
     # for about 13 minutes and never past 30. Its prices cannot be fetched
     # again. go-schwab-feed (v0.33.0 on) sets the due time only for a day with
-    # a run, so no holiday rule is needed, and both rules are silent while the
-    # run is off. A feed down from before 11:00 until the next day sets no due
+    # a run by the NYSE's scheduled calendar, so no holiday rule is needed (an
+    # unscheduled closure pages, as for 3:45 PM), and both rules are silent
+    # while the run is off. A feed down from before 11:00 until the next day sets no due
     # time: the 3:45 PM and order alerts are what tell of that.
     #
     # The floor is 340, well under a whole run: 421 stocks were published on
@@ -1570,14 +1571,14 @@ spec:
           expr: |
             max(
               sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h]))
-              - (sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h] offset 1h))
+              - (sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1d] offset 1h))
                  or sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h])) * 0)
             ) > 20
           labels:
             severity: error
             namespace: schwab-ddowell
           annotations:
-            summary: "The long-dated option run lost more than 20 stocks"
+            summary: "More than 20 chains of the long-dated option run failed"
             description: "{{ "{{" }} $value | humanize {{ "}}" }} chains of the long-dated run failed within the last hour. See schwab_feed_option_chains_failed_total by reason, trigger long, and the go-schwab-feed log."
 
     # ── The quote of every listed stock (market-data phase 60) ────────
