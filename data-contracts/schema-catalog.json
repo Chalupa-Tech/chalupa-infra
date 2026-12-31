@@ -125,6 +125,10 @@
     },
     {
       "kind": "table",
+      "name": "public.annual_report_industry"
+    },
+    {
+      "kind": "table",
       "name": "public.annual_report_wording"
     },
     {
