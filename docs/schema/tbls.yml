@@ -14,6 +14,7 @@ requiredVersion: '>= 1.97.0, < 2'
 # What the model reads. The same test fails when rig_reader may read a relation that is not here, so a
 # new grant brings its page and its comments with it.
 include:
+  - public.annual_report_industry
   - public.annual_report_wording
   - public.corporate_actions
   - public.finra_short_interest
