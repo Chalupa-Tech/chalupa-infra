@@ -1,4 +1,4 @@
--- What we knew on a past day stays as it was stored, and we hear when analyst forecasts stop coming (data-estate phase 28).
+-- What we knew on a past day stays as it was stored, and we hear when earnings or sales forecasts stop coming (data-estate phase 28).
 --
 -- 1. The store's login could change and delete rows of eleven tables that its code only adds to, by the default privileges
 --    of 020: tables made since 024 never gave it that. Of listing_snapshots a trigger refused the change, not the delete,
@@ -9,8 +9,8 @@
 --    UPDATE, and runs it with the rights of its owner.
 --    The lock keeps out inserts, as in 061: a chunk one of them is making would copy the old grant and be missed by the
 --    revoke. The tables are locked at once or not at all, so a wait never stops the live rows.
--- 2. Finnhub's calendar is the only place our analyst forecasts come from, and the free plan can lose a field without a
---    failed request: its poller would go on succeeding. A forecast missed is gone, since it is not served again as it stood.
+-- 2. Finnhub's calendar is the only place we store analysts' earnings and sales forecasts from, and it can lose a field
+--    without a failed request: its poller would go on succeeding. It gives the present forecast only, so one missed is lost.
 
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
@@ -59,7 +59,7 @@ END $$;
 
 -- For EarningsForecastsStopped: how long since a calendar row with an earnings forecast, or one with a sales forecast,
 -- whichever is longer ago. The FILTER keeps the read on (source, source_event_id): written as a WHERE, max() walks back
--- through every event until it meets a forecast, seconds of reading at each scrape once they have stopped.
+-- through 14 days of all events until it meets a forecast, seconds of reading at each scrape once they have stopped.
 CREATE OR REPLACE VIEW public.earnings_forecast_age AS
 SELECT extract(epoch FROM now() - least(
          coalesce(max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'epsEstimate') = 'number'), now() - INTERVAL '14 days'),
@@ -78,7 +78,7 @@ BEGIN
 END $$;
 
 COMMENT ON VIEW public.earnings_forecast_age IS
-'Used for: the alert EarningsForecastsStopped: how long since a new or changed row of Finnhub''s calendar held an earnings forecast, or a sales forecast, whichever is longer ago (the forecast in it need not have changed: the question is whether Finnhub still gives it); 14 days when there was none in 14 days.';
+'Used for: the alert EarningsForecastsStopped: how long since a new or changed row of Finnhub''s calendar held an earnings forecast, or a sales forecast, whichever is longer ago (the forecast in it need not have changed: the question is whether Finnhub still gives it; one only inside payload.rows is not seen); 14 days when there was none in 14 days.';
 COMMENT ON COLUMN public.earnings_forecast_age.age_seconds IS 'seconds since the older of the two; at most 14 days';
 
 REVOKE INSERT, UPDATE, DELETE ON public.earnings_forecast_age FROM marketstore;

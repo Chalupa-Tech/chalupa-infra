@@ -4097,7 +4097,7 @@ out="$(again070 "GRANT TRUNCATE, UPDATE ON public.annual_report_industry TO mark
 grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" <<<"$out" || fail "070: run again it gives: $out"
 sql "DELETE FROM annual_report_industry"
 
-echo "== the store adds to eleven tables and changes no row, through a view neither; the age of the newest forecast (077)"
+echo "== the store adds to eleven tables and changes no row, through a view neither; the older of the newest earnings and the newest sales forecast (077)"
 option077="INSERT INTO option_snapshots (snapshot_at, received_at, symbol, expiry, strike, type, trigger, source) VALUES (TIMESTAMPTZ '2098-03-02 20:45+00', now(), 'T077', '2098-04-17', 10, 'C', 'close', 't') ON CONFLICT DO NOTHING"
 event077() { echo "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash) VALUES ($1, 'T077', 'earnings_scheduled', 'finnhub', '$2', $1, '$3', '\\x00')"; }
 sql "SET ROLE marketstore; $option077; $(event077 "TIMESTAMPTZ '2098-03-02 12:00+00'" earnings:T077:2098Q1 '{}')" >/dev/null || fail "077: the store cannot add a row"
@@ -4132,7 +4132,10 @@ out="$(again077 "GRANT UPDATE, DELETE, TRUNCATE ON $tables077 TO marketstore; $h
 grep -qx 'left 0 of true' <<<"$out" || fail "077: run again it leaves: $out"
 grep -qx 'storage true' <<<"$out" || fail "077: the storage had no right to take away: $out"
 # It refuses to finish while the login has the right by another way: through a role, by becoming one, or on the storage alone.
-for how in "" "WITH INHERIT FALSE"; do for right in "UPDATE ON movers" "TRUNCATE ON movers" "TRUNCATE ON $storage077"; do
+chunk077="$(sql "SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = 'events'::regclass LIMIT 1")"
+rights077=("DELETE ON movers" "TRUNCATE ON movers" "UPDATE (symbol) ON movers" "TRUNCATE ON $storage077" "UPDATE ON $chunk077")
+for t in ${tables077//,/} events_current finra_short_interest_latest listing_snapshot_complete_runs; do rights077+=("UPDATE ON $t"); done
+for how in "" "WITH INHERIT FALSE"; do for right in "${rights077[@]}"; do
   if out="$(again077 "CREATE ROLE rt077 NOLOGIN; GRANT $right TO rt077; GRANT rt077 TO marketstore $how;")"; then fail "077: finished with $right left through a role $how"; fi
   grep -q '077: marketstore still changes rows of' <<<"$out" || fail "077: with a role that has $right $how: $out"
 done; done
@@ -4150,16 +4153,23 @@ query077="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
 cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 print(yaml.safe_load(cm["data"]["queries"])["earnings_forecast"]["query"])')"
+row077() { event077 "now() - INTERVAL '$1 days'" "earnings:T077:2098Q$1" "$2"; }  # days ago, payload
+is077() {  # the age, what the case is, the rows
+  local got; got="$(age077 "$3")"
+  [ "$got" = "age $1" ] || fail "077: $2: $got"
+}
 both='{"epsEstimate": 1.5, "revenueEstimate": 7}'
-[ "$(age077 "SELECT 1")" = "age 14.00" ] || fail "077: no row at all: $(age077 "SELECT 1")"
-got="$(age077 "$(event077 "now() - INTERVAL '2 days'" earnings:T077:2098Q1 "$both"); $(event077 "now() - INTERVAL '1 day'" earnings:T077:2098Q2 '{"epsEstimate": null, "revenueEstimate": null}')")"
-[ "$got" = "age 2.00" ] || fail "077: a row without a forecast after one with both: $got"
-got="$(age077 "$(event077 "now() - INTERVAL '5 days'" earnings:T077:2098Q1 "$both"); $(event077 "now() - INTERVAL '1 day'" earnings:T077:2098Q2 '{"epsEstimate": -1.5, "revenueEstimate": "N/A"}')")"
-[ "$got" = "age 5.00" ] || fail "077: sales forecasts stopped and earnings forecasts did not: $got"
-got="$(age077 "$(event077 "now() - INTERVAL '5 days'" earnings:T077:2098Q1 "$both"); $(event077 "now() - INTERVAL '1 day'" earnings:T077:2098Q2 '{"epsEstimate": "", "revenueEstimate": 0}')")"
-[ "$got" = "age 5.00" ] || fail "077: earnings forecasts stopped and sales forecasts did not: $got"
-got="$(age077 "$(event077 "now() - INTERVAL '20 days'" earnings:T077:2098Q1 "$both")")"
-[ "$got" = "age 14.00" ] || fail "077: the last forecast 20 days ago: $got"
+is077 14.00 "no row at all" "SELECT 1"
+is077 14.00 "the last forecasts 20 days ago" "$(row077 20 "$both")"
+is077 14.00 "no sales forecast in 14 days" "$(row077 1 '{"epsEstimate": 1.5}')"
+is077 14.00 "no earnings forecast in 14 days" "$(row077 1 '{"revenueEstimate": 7}')"
+is077 2.00 "a row without a forecast after one with both" "$(row077 2 "$both"); $(row077 1 '{"epsEstimate": null, "revenueEstimate": null}')"
+is077 5.00 "the sales forecast became a text" "$(row077 5 "$both"); $(row077 1 '{"epsEstimate": 1.5, "revenueEstimate": "7"}')"
+is077 5.00 "the earnings forecast became a text" "$(row077 5 "$both"); $(row077 1 '{"epsEstimate": "1.5", "revenueEstimate": 7}')"
+is077 1.00 "a loss and no sales are forecasts too" "$(row077 5 "$both"); $(row077 1 '{"epsEstimate": -1.5, "revenueEstimate": 0}')"
+other077="$(row077 1 "$both")"
+is077 5.00 "another source's row" "$(row077 5 "$both"); ${other077/finnhub/t077}"
+is077 5.00 "another type of row" "$(row077 5 "$both"); ${other077/earnings_scheduled/t077}"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

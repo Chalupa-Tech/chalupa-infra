@@ -195,7 +195,7 @@ assert month["primary"] is True and read == own, (read, own)
 forecast = yaml.safe_load(metrics["data"]["queries"])["earnings_forecast"]
 assert forecast["target_databases"] == month["target_databases"] and forecast["primary"] is True, forecast
 assert [k for m in forecast["metrics"] for k in m] == ["age_seconds"], forecast["metrics"]
-assert "max by (namespace) (cnpg_earnings_forecast_age_seconds{" in [r["expr"] for r in rules if r["alert"] == "EarningsForecastsStopped"][0]
+assert 'max by (namespace) (cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"})' in [r["expr"] for r in rules if r["alert"] == "EarningsForecastsStopped"][0]
 
 # ListingDayMissing rests on the poll's hour.
 values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-event-feed/values.yaml")))

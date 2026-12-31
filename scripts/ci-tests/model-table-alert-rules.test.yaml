@@ -1923,7 +1923,7 @@ tests:
         alertname: SecurityIdsNotRead
         exp_alerts: []
 
-  - name: 'EarningsForecastsStopped: no forecast for seven days, and quiet once one comes'
+  - name: 'EarningsForecastsStopped: an age over seven days, and quiet once it falls'
     interval: 5m
     input_series:
       - series: 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'

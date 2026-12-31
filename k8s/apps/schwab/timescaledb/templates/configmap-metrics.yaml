@@ -8,7 +8,7 @@
 #   equal-weighted mix left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the grants of migrations 034 and 035.
 # security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
 #   (SecurityIdsNotRead). The view and its grant are migration 064's.
-# earnings_forecast: how long since Finnhub's calendar gave a forecast (EarningsForecastsStopped). Migration 077's view.
+# earnings_forecast: the age of the older of the newest earnings and the newest sales forecast (EarningsForecastsStopped). Migration 077's view.
 apiVersion: v1
 kind: ConfigMap
 metadata:
