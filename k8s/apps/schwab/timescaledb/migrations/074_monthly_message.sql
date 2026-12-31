@@ -1,0 +1,65 @@
+-- What the monthly Discord message says (data-estate phase 3zza): monthly_message_v, the month's picks for new money, one row a stock, each with
+-- its company, how many models pick it, the main reason for it and against it, and whether it was picked the month before. The rest is on the
+-- private monthly page, which the message links to.
+--
+-- The message reads this and forward_log_final_test_v (073), which says only whether the final test was opened. No figure of any stock is here.
+SET LOCAL search_path = pg_catalog, pg_temp;
+SET LOCAL lock_timeout = '10s';
+
+-- Only names the rig's gate let through to Discord: those in forward_log_message_lines (018). A month recorded with none of them has one row
+-- without a symbol, so that the message can tell it from a month that was not recorded, which has no row.
+CREATE OR REPLACE VIEW public.monthly_message_v AS
+WITH models AS (
+  SELECT m.period, m.number, m.entry_id,
+         EXISTS (SELECT 1 FROM public.forward_log_message_lines s WHERE s.entry_id = m.entry_id AND s.section = 'ranked') AS told
+    FROM public.forward_log_models_v m
+    JOIN public.forward_log_entries e ON e.entry_id = m.entry_id
+   WHERE m.book = 'contribution' AND e.model <> 'equal_weight_mix'
+), picks AS (
+  SELECT m.period, m.number, p.symbol, p.company, p.rank, p.counted_for LIKE 'no reasons%' AS silent, p.counted_for, p.counted_against
+    FROM models m
+    JOIN public.forward_log_message_lines s ON s.entry_id = m.entry_id AND s.section = 'ranked'
+    JOIN public.forward_log_picks_v p ON p.period = m.period AND p.book = 'contribution' AND p.number = m.number AND p.symbol = s.symbol
+), months AS (
+  SELECT m.period, count(*)::integer AS models, (count(*) FILTER (WHERE NOT m.told))::integer AS models_withheld,
+         to_char(to_date(m.period, 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AS before
+    FROM models m GROUP BY m.period
+), stocks AS (
+  -- The reasons of the model that places the stock highest, of those that have reasons, as on the page.
+  SELECT DISTINCT ON (p.period, p.symbol) p.period, p.symbol, p.company, p.rank, (count(*) OVER (PARTITION BY p.period, p.symbol))::integer AS picked_by,
+         CASE WHEN NOT p.silent THEN split_part(p.counted_for, '; ', 1) END AS main_for,
+         CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against
+    FROM picks p ORDER BY p.period, p.symbol, p.silent, p.rank, p.number
+)
+SELECT o.period, o.models, o.models_withheld, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
+       CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before)
+            THEN NOT EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before AND b.symbol = s.symbol) END AS is_new
+  FROM months o LEFT JOIN stocks s ON s.period = o.period;
+
+-- As in 068: refuse a view an application role made first, before anything is granted.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(c.relname || ' owned by ' || pg_get_userbyid(c.relowner), ', ') INTO bad FROM pg_class c
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'monthly_message_v' AND pg_get_userbyid(c.relowner) <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '074: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
+REVOKE ALL ON public.monthly_message_v FROM marketstore, grafana;
+GRANT SELECT ON public.monthly_message_v, public.forward_log_final_test_v TO monthly_report;
+
+COMMENT ON VIEW public.monthly_message_v IS
+'Used for: the monthly Discord message. One row for each stock picked for new money in a month; one without a symbol for a month whose names may not go to Discord. Names the rig''s gate let through only.';
+COMMENT ON COLUMN public.monthly_message_v.period IS 'the month, YYYY-MM';
+COMMENT ON COLUMN public.monthly_message_v.models IS 'how many models recorded picks for new money that month, the equal mix left out';
+COMMENT ON COLUMN public.monthly_message_v.models_withheld IS 'how many of them have picks that may not go to Discord: those are counted here and nowhere else';
+COMMENT ON COLUMN public.monthly_message_v.symbol IS 'the symbol; NULL when none of the month''s may be named';
+COMMENT ON COLUMN public.monthly_message_v.company IS 'forward_log_picks_v.company: the company''s newest name in the listing; NULL when it is not known';
+COMMENT ON COLUMN public.monthly_message_v.picked_by IS 'how many of the models pick it';
+COMMENT ON COLUMN public.monthly_message_v.rank IS 'its best place in a whole ranking, 1 the best, of a model that has reasons for it where one has';
+COMMENT ON COLUMN public.monthly_message_v.main_for IS 'what raised its score most, in words; nothing stands out; NULL when no reasons were recorded';
+COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; nothing stands out; NULL when no reasons were recorded';
+COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month has no picks to compare with';

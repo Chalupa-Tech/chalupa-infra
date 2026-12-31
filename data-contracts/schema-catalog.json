@@ -329,6 +329,10 @@
     },
     {
       "kind": "view",
+      "name": "public.monthly_message_v"
+    },
+    {
+      "kind": "view",
       "name": "public.monthly_report_v"
     },
     {

@@ -1396,7 +1396,7 @@ fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_
 [ "$(reads forward_log_writer SELECT)" = "$fl nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
-[ "$(reads monthly_report SELECT)" = "monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
+[ "$(reads monthly_report SELECT)" = "forward_log_final_test_v monthly_message_v monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
 [ "$(reads monthly_report 'INSERT, UPDATE, DELETE, TRUNCATE')" = "" ] || fail "monthly_report can write"
 for role in forward_log_writer monthly_report; do
   [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('$role', oid, 'CREATE')")" = 0 ] || fail "$role can create in a schema"
@@ -1960,6 +1960,7 @@ for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12,
 done
 for t in forward_log_past_against_list forward_log_final_test forward_log_chance forward_log_page_against_list_v forward_log_final_test_v forward_log_chance_v; do
   for role in marketstore grafana monthly_report rig_reader; do
+    if [ "$role $t" = "monthly_report forward_log_final_test_v" ]; then continue; fi   # the monthly message asks whether the test was opened (074)
     is73 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
   done
 done
@@ -1974,6 +1975,36 @@ for theirs in "TABLE forward_log_past_against_list" "TABLE forward_log_final_tes
 done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '073'"
 out="$(migrate 2>&1)" || fail "073 re-run: $out"
+
+echo "== the monthly message (074): the month's picks for new money, a row a stock, and only names the gate let through"
+is74() { [ "$2" = "$3" ] || fail "074: $1: $2"; }
+said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
+is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|AAA|-|1|1|a phrase|another|-"
+is74 "a month that was not recorded" "$(sql "SET ROLE monthly_report; $said74 '2098-12'")" "no row"
+is74 "where the final test stands" "$(sql "SET ROLE monthly_report; SELECT state FROM forward_log_final_test_v")" "not opened"
+# September: a model with reasons; one without, which places CCC higher; one whose names were withheld; and the equal mix, which is no model.
+# October: AAA again and DDD, without reasons, and a pick with no message line, which is told nowhere. November: nothing may be named.
+e74() { echo "20000000-0000-0000-0000-00000000074$1"; }
+mix74="'equal_weight_mix', false, ARRAY['split_special'], 4"
+months74="ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 CCC 10 "$r0"); $(msg "$E66" ranked 1 AAA); $(msg "$E66" ranked 2 CCC);
+  $(entry "$(e74 1)" 2099-09 contribution "'m74a'" 1 NULL "$(hx c6)" "$(hx d1)"); $(line "$(e74 1)" 1 CCC 10 "$r0"); $(ranking "$(e74 1)" CCC 1); $(msg "$(e74 1)" ranked 1 CCC);
+  $(entry "$(e74 2)" 2099-09 contribution "'m74b'" 1 NULL "$(hx d1)" "$(hx d2)"); $(line "$(e74 2)" 1 BBB 10 "$r0"); $(ranking "$(e74 2)" BBB 1);
+  $(entry "$(e74 3)" 2099-09 contribution "'equal_weight_mix:x'" NULL NULL "$(hx d2)" "$(hx d3)" "ARRAY['free:schwab']" "$mix74"); $(line "$(e74 3)" 1 EEE 10 "$r0"); $(ranking "$(e74 3)" EEE 1); $(msg "$(e74 3)" ranked 1 EEE);
+  $(entry "$(e74 4)" 2099-10 contribution "'m66'" 12 NULL "$(hx d3)" "$(hx d4)"); $(line "$(e74 4)" 1 AAA 10 "$r0"); $(line "$(e74 4)" 2 DDD 10 "$r0"); $(line "$(e74 4)" 3 FFF 10 "$r0");
+  $(ranking "$(e74 4)" AAA 1); $(ranking "$(e74 4)" DDD 2); $(ranking "$(e74 4)" FFF 3); $(msg "$(e74 4)" ranked 1 AAA); $(msg "$(e74 4)" ranked 2 DDD);
+  $(entry "$(e74 5)" 2099-11 contribution "'m66'" 12 NULL "$(hx d4)" "$(hx d5)"); $(line "$(e74 5)" 1 AAA 10 "$r0"); $(ranking "$(e74 5)" AAA 1);
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha) VALUES ('$E66', $two, 0.1, 'c0de');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'three'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL");"
+for want74 in "2099-09 3|1|AAA|-|1|1|one|three|-,3|1|CCC|-|2|3|nothing stands out|nothing stands out|-" "2099-10 1|0|AAA|-|1|1|-|-|false,1|0|DDD|-|1|2|-|-|true" "2099-11 1|1|-|-|-|-|-|-|-"; do
+  is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
+done
+for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
+  is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
+done
+if out="$( (echo "BEGIN; ALTER VIEW monthly_message_v OWNER TO marketstore;"; cat "$chart/migrations/074_monthly_message.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "074: adopts the store's view"; fi
+grep -q '074: refusing to adopt objects not owned by .*: monthly_message_v owned by marketstore' <<<"$out" || fail "074: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '074'"
+out="$(migrate 2>&1)" || fail "074 re-run: $out"
 
 echo "== early-close stamps (019): only full-fetch rows on early closes still at 16:00 move, to the close, compressed chunks too"
 # Fixture rows written past the guards (replica), as the store wrote them before phase 37.
@@ -2131,8 +2162,8 @@ g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|line
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 # 067 and 068 give the history of a fifth and the monthly page's picks to neither.
-m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
-g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.
