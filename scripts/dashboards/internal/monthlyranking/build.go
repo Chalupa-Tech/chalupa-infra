@@ -93,7 +93,7 @@ const (
 		"The two simple models had no such ties. Each model has its own lines in the table \"Each model's picks against the whole list\". " +
 		"These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\n" +
 		"Before trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +
-		"Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. " +
+		"Live results leave out ordinary dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. " +
 		"Past ones include dividends and take an assumed loss for a failure."
 
 	looksText = "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; " +
@@ -147,7 +147,7 @@ const (
 		"It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders."
 
 	// reasonsText is what the first reasons leave out, under Details.
-	reasonsText = "The reasons are those of the model that places the stock highest; the tables below have every model's, and all of each. The same words can count for one stock and against another: " +
+	reasonsText = "The reasons are those of the model that places the stock highest, of the models with reasons recorded; the tables below have every model's, and all of each. The same words can count for one stock and against another: " +
 		"a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out. The past year leaves out the latest month. " +
 		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n" +
 		"**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest."

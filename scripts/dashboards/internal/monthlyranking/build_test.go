@@ -81,7 +81,7 @@ func TestWording(t *testing.T) {
 		"**How far chance alone can go:** from ", "So one good or bad year says little about skill. This is no test of our picks.",
 		"The average of 12 monthly lists strays less.", "This is no test of our picks: it shows only how far chance went in those years.",
 		"Before trading costs and tax, on both sides.",
-		"Live results leave out dividends and count a stock that stopped trading at its last price"} {
+		"Live results leave out ordinary dividends and count a stock that stopped trading at its last price"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the page does not say %q", want)
 		}
