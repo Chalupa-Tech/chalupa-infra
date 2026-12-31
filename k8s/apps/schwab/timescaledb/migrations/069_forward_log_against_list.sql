@@ -1,0 +1,130 @@
+-- How each month's recorded picks did against simply holding every stock on the list (data-estate phase 3zza), for the top of the
+-- monthly page. The rows are worked out and added by `rig record`, once a month, as forward_log_writer; the page only reads them.
+--
+-- One row for a month, a model and a number of months held, and one for all the month's models together (model_id 'all'). Nothing is
+-- updated or deleted, and nothing reads them to choose, rank or weigh a stock.
+SET LOCAL search_path = pg_catalog, pg_temp;
+SET LOCAL lock_timeout = '10s';
+
+CREATE TABLE IF NOT EXISTS public.forward_log_against_list (
+  period         text        NOT NULL CHECK (period ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  book           text        NOT NULL CHECK (book IN ('contribution', 'roth_monthly')),
+  model_id       text        NOT NULL CHECK (model_id ~ '\S'),
+  months         smallint    NOT NULL CHECK (months BETWEEN 1 AND 36),
+  models         smallint    NOT NULL CHECK (models > 0 AND (models = 1 OR model_id = 'all')),
+  picks          integer     NOT NULL CHECK (picks > 0),
+  picks_stopped  integer     NOT NULL CHECK (picks_stopped BETWEEN 0 AND picks),
+  listed         integer     NOT NULL CHECK (listed >= picks),
+  listed_stopped integer     NOT NULL CHECK (listed_stopped BETWEEN picks_stopped AND listed),
+  picks_return   numeric     NOT NULL CHECK (picks_return >= -1 AND picks_return < 'Infinity'::numeric),
+  list_return    numeric     NOT NULL CHECK (list_return >= -1 AND list_return < 'Infinity'::numeric),
+  code_sha       text        NOT NULL CHECK (code_sha ~ '\S'),
+  recorded_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (period, book, model_id, months)
+);
+
+CREATE OR REPLACE FUNCTION public.forward_log_against_list_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.recorded_at IS DISTINCT FROM now() THEN
+    RAISE EXCEPTION 'a result is recorded at its transaction''s own time' USING ERRCODE = 'check_violation';
+  END IF;
+  -- The month's last session is at most four days before the next month begins.
+  IF now() < (to_date(NEW.period, 'YYYY-MM') + make_interval(months => NEW.months) - INTERVAL '4 days') AT TIME ZONE 'America/New_York' THEN
+    RAISE EXCEPTION 'the picks of % have not been held % months', NEW.period, NEW.months USING ERRCODE = 'check_violation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.forward_log_entries e
+                  WHERE e.period = NEW.period AND e.book = NEW.book AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)) THEN
+    RAISE EXCEPTION 'the log has no entry of % for %', NEW.model_id, NEW.period USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- As in 066: refuse to adopt what an application role made first, before anything is granted or bound to it.
+LOCK TABLE public.forward_log_against_list IN ACCESS EXCLUSIVE MODE;
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
+    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('forward_log_against_list', 'forward_log_against_list_v')
+    UNION ALL
+    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'forward_log_against_list_guard') o
+   WHERE o.owner <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '069: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
+DROP TRIGGER IF EXISTS no_change ON public.forward_log_against_list;
+CREATE TRIGGER no_change BEFORE UPDATE OR DELETE OR TRUNCATE ON public.forward_log_against_list
+  FOR EACH STATEMENT EXECUTE FUNCTION public.forward_log_no_change();
+DROP TRIGGER IF EXISTS a_writer ON public.forward_log_against_list;   -- the first by name, so the first to run
+CREATE TRIGGER a_writer BEFORE INSERT ON public.forward_log_against_list
+  FOR EACH ROW EXECUTE FUNCTION public.forward_log_writer_guard('forward_log_writer');
+DROP TRIGGER IF EXISTS guard ON public.forward_log_against_list;
+CREATE TRIGGER guard BEFORE INSERT ON public.forward_log_against_list
+  FOR EACH ROW EXECUTE FUNCTION public.forward_log_against_list_guard();
+
+-- What the page shows: the average over the months recorded so far, each month counting once. A model is one kind and one number of months
+-- ahead, so a model that replaces another of its kind goes on with its record and starts none of its own (operator, 2026-12-30). A line with
+-- no result yet is there, with 0 months.
+CREATE OR REPLACE VIEW public.forward_log_against_list_v AS
+WITH kinds AS (
+  SELECT DISTINCT e.book, e.model_id, e.model, e.horizon_months FROM public.forward_log_entries e
+   WHERE e.book = 'contribution' AND e.model <> 'equal_weight_mix'
+), shown AS (
+  SELECT 'contribution'::text AS book, 'all'::text AS model, NULL::integer AS horizon_months
+  UNION
+  SELECT k.book, k.model, k.horizon_months FROM kinds k
+), results AS (
+  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
+    FROM public.forward_log_against_list a
+    LEFT JOIN kinds k ON k.book = a.book AND k.model_id = a.model_id
+   WHERE a.model_id = 'all' OR k.model_id IS NOT NULL
+)
+SELECT s.book, s.model, s.horizon_months, h.months AS months_held,
+       avg(r.picks_return) AS picks_return, avg(r.list_return) AS list_return,
+       100 * (avg(r.picks_return) - avg(r.list_return)) AS points,
+       count(r.months)::integer AS months_behind,
+       coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
+  FROM shown s
+  CROSS JOIN (VALUES (1), (3), (12), (36)) AS h(months)
+  LEFT JOIN results r ON r.book = s.book AND r.model = s.model AND r.horizon_months IS NOT DISTINCT FROM s.horizon_months AND r.months = h.months
+ GROUP BY s.book, s.model, s.horizon_months, h.months;
+
+-- 020's default privileges give both to the store and to the main Grafana's login: neither has them (052).
+REVOKE ALL ON public.forward_log_against_list, public.forward_log_against_list_v FROM marketstore, grafana;
+GRANT SELECT, INSERT ON public.forward_log_against_list TO forward_log_writer;
+GRANT SELECT ON public.forward_log_against_list_v TO grafana_schwab_ddowell;
+
+COMMENT ON TABLE public.forward_log_against_list IS
+'Used for: how a month''s recorded picks did against holding every stock the model ranked, for the monthly page. Before trading costs and tax and without ordinary dividends, on both sides. Written by rig record.';
+COMMENT ON COLUMN public.forward_log_against_list.period IS 'the month the picks were recorded for, YYYY-MM';
+COMMENT ON COLUMN public.forward_log_against_list.book IS 'contribution or roth_monthly; only contribution is written so far';
+COMMENT ON COLUMN public.forward_log_against_list.model_id IS 'the entry''s model id; all: the picks of all the month''s models together, each stock once';
+COMMENT ON COLUMN public.forward_log_against_list.months IS 'how many months the picks were held, 1 to 36';
+COMMENT ON COLUMN public.forward_log_against_list.models IS 'how many models'' picks the row is of';
+COMMENT ON COLUMN public.forward_log_against_list.picks IS 'how many stocks were picked';
+COMMENT ON COLUMN public.forward_log_against_list.picks_stopped IS 'how many of them have no price at some point since: each is held at its last one, which is too kind after a failure';
+COMMENT ON COLUMN public.forward_log_against_list.listed IS 'how many stocks the whole list has';
+COMMENT ON COLUMN public.forward_log_against_list.listed_stopped IS 'how many of the list have no price at some point since, held as above';
+COMMENT ON COLUMN public.forward_log_against_list.picks_return IS 'the return of the same amount in each pick, bought at the last close before the month: 0.1 for 10%';
+COMMENT ON COLUMN public.forward_log_against_list.list_return IS 'the return of the same amount in every stock on the list, bought the same day';
+COMMENT ON COLUMN public.forward_log_against_list.code_sha IS 'the commit of the rig that worked it out';
+COMMENT ON COLUMN public.forward_log_against_list.recorded_at IS 'when it was added';
+COMMENT ON VIEW public.forward_log_against_list_v IS
+'Used for: the first table of the private monthly page, and the same for each model: the average over the recorded months that have been held that long.';
+COMMENT ON COLUMN public.forward_log_against_list_v.book IS 'contribution';
+COMMENT ON COLUMN public.forward_log_against_list_v.model IS 'the kind of model, or all';
+COMMENT ON COLUMN public.forward_log_against_list_v.horizon_months IS 'how many months ahead the model looks; NULL for all';
+COMMENT ON COLUMN public.forward_log_against_list_v.months_held IS '1, 3, 12 or 36';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks_return IS 'the average return of the picks, 0.1 for 10%; NULL when none has been held that long';
+COMMENT ON COLUMN public.forward_log_against_list_v.list_return IS 'the average return of the whole list over the same months';
+COMMENT ON COLUMN public.forward_log_against_list_v.points IS 'the first less the second, in percentage points';
+COMMENT ON COLUMN public.forward_log_against_list_v.months_behind IS 'how many recorded months are behind the average';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks_stopped IS 'picks held at their last price because they stopped trading, over those months';
+COMMENT ON COLUMN public.forward_log_against_list_v.listed_stopped IS 'the same, of the whole list';
