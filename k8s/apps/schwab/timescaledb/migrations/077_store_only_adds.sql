@@ -1,7 +1,8 @@
 -- What we knew on a past day stays as it was stored, and we hear when analyst forecasts stop coming (data-estate phase 28).
 --
--- 1. The store's login could change and delete rows of five tables that its code only adds to, by the default privileges
---    of 020: tables made since 024 never gave it that. A test of a past day reads these rows as they were known then, so
+-- 1. The store's login could change and delete rows of ten tables that its code only adds to, by the default privileges
+--    of 020: tables made since 024 never gave it that. (Of listing_snapshots a trigger refused the change, not the delete.
+--    The price, listing run and forward log tables refuse both by trigger; candles, orders and transactions are updated.) A test of a past day reads these rows as they were known then, so
 --    a changed row would change the answer without a sign. events_current let it through as well: a view as simple as
 --    that one takes an UPDATE, and runs it with the rights of its owner.
 --    The lock keeps out inserts, as in 061: a chunk one of them is making would copy the old grant and be missed by the
@@ -16,7 +17,9 @@ DO $$
 BEGIN
   FOR i IN 1..60 LOOP
     BEGIN
-      LOCK TABLE public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest
+      LOCK TABLE public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest,
+                 public.listing_snapshots, public.account_snapshots, public.position_snapshots, public.order_status_history,
+                 public.account_message_rejects
         IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       RETURN;
     EXCEPTION WHEN lock_not_available THEN
@@ -26,19 +29,22 @@ BEGIN
   RAISE EXCEPTION '077: one of the tables was in use for a minute: run the migration again';
 END $$;
 
-REVOKE UPDATE, DELETE ON public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest FROM marketstore;
+REVOKE UPDATE, DELETE ON public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest,
+  public.listing_snapshots, public.account_snapshots, public.position_snapshots, public.order_status_history,
+  public.account_message_rejects FROM marketstore;
 REVOKE INSERT, UPDATE, DELETE ON public.events_current, public.finra_short_interest_latest FROM marketstore;
 
 DO $$
 DECLARE
   bad text;
+  added regclass[] := ARRAY['public.events', 'public.option_snapshots', 'public.quotes', 'public.movers', 'public.finra_short_interest',
+                            'public.listing_snapshots', 'public.account_snapshots', 'public.position_snapshots',
+                            'public.order_status_history', 'public.account_message_rejects'];
 BEGIN
   SELECT string_agg(r.t::text, ', ') INTO bad
-    FROM (SELECT unnest(ARRAY['public.events', 'public.option_snapshots', 'public.quotes', 'public.movers', 'public.finra_short_interest',
-                              'public.events_current', 'public.finra_short_interest_latest']::regclass[]) AS t
+    FROM (SELECT unnest(added || ARRAY['public.events_current', 'public.finra_short_interest_latest']::regclass[]) AS t
           UNION ALL
-          SELECT i.inhrelid::regclass FROM pg_inherits i
-           WHERE i.inhparent = ANY (ARRAY['public.events', 'public.option_snapshots', 'public.quotes', 'public.movers', 'public.finra_short_interest']::regclass[])) r
+          SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = ANY (added)) r
    WHERE has_any_column_privilege('marketstore', r.t, 'UPDATE') OR has_table_privilege('marketstore', r.t, 'DELETE');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '077: marketstore still changes rows of %: through which role?', bad;
