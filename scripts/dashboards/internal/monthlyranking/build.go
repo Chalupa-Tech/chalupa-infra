@@ -205,11 +205,9 @@ func againstQuery(each bool) string {
 		" CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\"," +
 		" p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\"," +
 		" CASE WHEN p.part = 'live' THEN CASE WHEN p.months_behind > 0 THEN p.picks_stopped || ' of ' || p.picks || ' picks; ' || p.listed_stopped || ' of ' || p.listed || ' on the list' END" +
-		" ELSE concat_ws('; ', " + share("p.picks_stopped") + " || ' of the picks', " + share("p.listed_stopped") + " || ' of the list') END AS \"Stopped trading\"," +
+		" WHEN p.picks_stopped IS NOT NULL OR p.listed_stopped IS NOT NULL THEN 'at least ' || concat_ws('; ', " + share("p.picks_stopped") + " || ' of the picks', " + share("p.listed_stopped") + " || ' of the list') END AS \"Stopped trading\"," +
 		" CASE WHEN p.part = 'live' THEN CASE WHEN p.picks_stopped > 0 THEN 'taken over: ' || p.picks_taken_over || ', failed: ' || p.picks_failed || ', not known: ' || (p.picks_stopped - p.picks_taken_over - p.picks_failed) END" +
-		" WHEN p.picks_taken_over IS NOT NULL THEN 'taken over: ' || " + share("p.picks_taken_over") + " || ', failed: ' || " + share("p.picks_failed") +
-		" || ', other or not known: ' || " + share("greatest(0, 1 - p.picks_taken_over - p.picks_failed)") +
-		" WHEN p.picks_taken_over_at_least IS NOT NULL THEN 'taken over: at least ' || " + share("p.picks_taken_over_at_least") + " || '; too few of the rest to say how they ended'" +
+		" WHEN p.picks_taken_over IS NOT NULL THEN 'taken over: ' || " + atLeast("p.picks_taken_over") + " || ', failed: ' || " + atLeast("p.picks_failed") +
 		" WHEN p.picks_stopped IS NOT NULL THEN 'too few to say' END AS \"How those picks ended\"" +
 		" FROM forward_log_page_against_list_v p" + only + " ORDER BY p.horizon_months DESC, p.model, p.part DESC, p.months_held"
 }
@@ -237,9 +235,14 @@ func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
 		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120})
 }
 
-// share is a share of 0 to 1 in whole percent, as text.
+// atLeast is a past share as text. A count too small to tell of is stored as nought.
+func atLeast(column string) string {
+	return "CASE WHEN " + column + " > 0 THEN 'at least ' || " + share(column) + " ELSE 'too few to say' END"
+}
+
+// share is a share of 0 to 1 in whole percent, as text, down: it is said as at least so much.
 func share(column string) string {
-	return "round(100 * " + column + ") || '%'"
+	return "floor(100 * " + column + ") || '%'"
 }
 
 // said is a hidden variable with one text of the database in it, for the

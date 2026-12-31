@@ -1848,8 +1848,8 @@ is73() { [ "$2" = "$3" ] || fail "073: $1: $2"; }
 is73 "figures in the migration" "$(sql "SELECT (SELECT count(*) FROM forward_log_past_against_list) + (SELECT count(*) FROM forward_log_final_test) + (SELECT count(*) FROM forward_log_chance)")" 0
 day73="TIMESTAMPTZ '2026-12-31 12:00:00+00'"
 set73() {  # [source] [when it was made] [the return of the picks]
-  echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed, picks_taken_over_at_least)
-        SELECT '${1:-a}', ${2:-$day73}, m, h, k, '2006-12', '2018-12', 145, ${3:-0.05}, 0.09, 0.2, 0.05, 0.5, 0.125, 0.5 FROM (VALUES ('all', 0), ('elastic_net', 1), ('elastic_net', 12), ('lightgbm', 1), ('lightgbm', 12)) x (m, h), unnest(ARRAY[1, 3, 12, 36]) k"
+  echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed)
+        SELECT '${1:-a}', ${2:-$day73}, m, h, k, '2006-12', '2018-12', 145, ${3:-0.05}, 0.09, 0.2, 0.05, 0.5, 0.125 FROM (VALUES ('all', 0), ('elastic_net', 1), ('elastic_net', 12), ('lightgbm', 1), ('lightgbm', 12)) x (m, h), unnest(ARRAY[1, 3, 12, 36]) k"
 }
 now73="SET CONSTRAINTS ALL IMMEDIATE"
 is73 "a whole result" "$(fw "BEGIN; $(set73); $now73; SELECT count(*) FROM forward_log_past_against_list; ROLLBACK")" 20
@@ -1861,15 +1861,15 @@ fw_refused "BEGIN; $(set73 a "$day73 - k * INTERVAL '1 day'"); $now73; COMMIT" "
 fw_refused "$(set73 a "now() + INTERVAL '1 second'")" "073: a result made later" "check constraint"
 fw_refused "$(set73 a "'infinity'")" "073: a result made at no time" "check constraint"
 fw_refused "BEGIN; $(set73); $(set73); COMMIT" "073: a result twice" "duplicate key"
-row73() { echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed, picks_taken_over_at_least, recorded_at) VALUES ($1, ${2:-now()})"; }
-fw_refused "$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" "now() - INTERVAL '1 day'")" "073: an earlier time" "own time"
-for bad73 in "' ', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 12, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" \
-             "'a', $day73, 'lightgbm', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 0, 6, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" \
-             "'a', $day73, 'all', 0, 12, '2019-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 0, 12, '2006-13', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" \
-             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 0, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, -1.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5" \
-             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 'NaN', 0.2, 0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 1.2, 0.1, 0.5, 0.1, 0.5" \
-             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, -0.1, 0.5, 0.1, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, NULL, 0.5" \
-             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.6, 0.5, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 1.5"; do
+row73() { echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed, recorded_at) VALUES ($1, ${2:-now()})"; }
+fw_refused "$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "now() - INTERVAL '1 day'")" "073: an earlier time" "own time"
+for bad73 in "' ', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 12, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'lightgbm', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 6, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2019-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-13', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 0, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, -1.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 'NaN', 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 1.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, -0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, NULL" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.6, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 1.1"; do
   fw_refused "$(row73 "$bad73")" "073: a row of $bad73" "check constraint"
 done
 # The page's table: the past alone, then beside the live months, until a live year is there; of two past results the one made last, whichever was copied last.
@@ -1880,11 +1880,11 @@ live73="ALTER TABLE forward_log_against_list DISABLE TRIGGER guard; $(a69 2099-0
 is73 "the past beside a live month" "$(sql "BEGIN; $(set73); $live73; SET LOCAL ROLE grafana_schwab_ddowell; $page73; ROLLBACK")" "past|1|0.05|-4.0|145,past|3|0.05|-4.0|145,past|12|0.05|-4.0|145,past|36|0.05|-4.0|145,live|1|0.10|5.0|1"
 is73 "a live year" "$(sql "BEGIN; $(set73); $live73; $(a69 2099-01 all 12 1 10 1 100 5 0.10 0.05); SET LOCAL ROLE grafana_schwab_ddowell; $page73; ROLLBACK")" "live|1|0.10|5.0|1,live|3|0,live|12|0.10|5.0|1,live|36|0"
 { echo "BEGIN; $(set73); $live73; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails"
-grep -qE '^Past, not live: 2006 to 2019\|1 year later\|0\.05\|0\.09\|-4\.00*\|145\|20% of the picks; 5% of the list\|taken over: 50%, failed: 13%, other or not known: 38%$' "$work/page073" || fail "073: the page's past line: $(cat "$work/page073")"
+grep -qE '^Past, not live: 2006 to 2019\|1 year later\|0\.05\|0\.09\|-4\.00*\|145\|at least 20% of the picks; 5% of the list\|taken over: at least 50%, failed: at least 12%$' "$work/page073" || fail "073: the page's past line: $(cat "$work/page073")"
 grep -qE '^Past, not live: 2006 to 2021\|3 years later\|' "$work/page073" || fail "073: the years of a past line: $(cat "$work/page073")"
 grep -qE '^Live\|1 month later\|0\.100*\|0\.050*\|5\.00*\|1\|1 of 10 picks; 5 of 100 on the list\|' "$work/page073" || fail "073: the page's live line: $(cat "$work/page073")"
 if grep -qE '^Live\|3 months later' "$work/page073"; then fail "073: an empty live line beside the past"; fi
-for held73 in "NULL, NULL, NULL, NULL, NULL||" "0.2, 0.05, NULL, NULL, 0.95|20% of the picks; 5% of the list|taken over: at least 95%; too few of the rest to say how they ended" "0.2, NULL, NULL, NULL, NULL|20% of the picks|too few to say"; do
+for held73 in "NULL, NULL, NULL, NULL||" "0.2, 0.05, NULL, NULL|at least 20% of the picks; 5% of the list|too few to say" "0.2, NULL, NULL, NULL|at least 20% of the picks|too few to say" "0.2, 0.05, 0.9, 0|at least 20% of the picks; 5% of the list|taken over: at least 90%, failed: too few to say"; do
   { echo "BEGIN; ALTER TABLE forward_log_past_against_list DISABLE TRIGGER whole; $(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.05, 0.09, ${held73%%|*}"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } \
     | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails for $held73"
   [ "$(grep '^Past' "$work/page073" | cut -d '|' -f 7-)" = "${held73#*|}" ] || fail "073: how the past picks ended, of $held73: $(cat "$work/page073")"
@@ -1966,7 +1966,7 @@ for table73 in forward_log_past_against_list forward_log_final_test forward_log_
     grep -q "insert-only" <<<"$out" || fail "073: $change failed otherwise: $out"
   done
 done
-for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5")" "forward_log_final_test|$(look73 0 true)" "forward_log_chance|$(luck73)"; do
+for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1")" "forward_log_final_test|$(look73 0 true)" "forward_log_chance|$(luck73)"; do
   if out="$(sql "BEGIN; GRANT SELECT, INSERT ON ${into73%%|*} TO marketstore; SET LOCAL ROLE marketstore; ${into73#*|}; ROLLBACK" 2>&1)"; then fail "073: the store wrote into ${into73%%|*}"; fi
   grep -q "is written only by forward_log_writer" <<<"$out" || fail "073: the store was refused for another reason: $out"
 done

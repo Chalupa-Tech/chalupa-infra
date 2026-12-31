@@ -31,11 +31,10 @@ schema:
       - { name: months_behind, physicalType: int4, required: true, description: "how many monthly purchases are behind the averages" }
       - { name: picks_return, physicalType: numeric, required: true, description: "the average return of the picks, 0.1 for 10%" }
       - { name: list_return, physicalType: numeric, required: true, description: "the same of every stock on the list" }
-      - { name: picks_stopped, physicalType: numeric, description: "of the picks, those that stopped trading while held: share, 0 to 1; NULL where it would tell of a few companies" }
+      - { name: picks_stopped, physicalType: numeric, description: "of the picks, those that stopped trading while held: at least which share, 0 to 1, said down to a step of 30 picks or more; NULL where even that would tell of a few companies" }
       - { name: listed_stopped, physicalType: numeric, description: "the same of the whole list" }
-      - { name: picks_taken_over, physicalType: numeric, description: "of the picks that stopped, those taken over: share, 0 to 1; NULL where it would tell of a few companies" }
-      - { name: picks_failed, physicalType: numeric, description: "of the picks that stopped, those that failed: share, 0 to 1; NULL where it would tell of a few companies" }
-      - { name: picks_taken_over_at_least, physicalType: numeric, description: "of the picks that stopped, those taken over, said down to a twentieth or coarser" }
+      - { name: picks_taken_over, physicalType: numeric, description: "of the picks that stopped, those taken over: at least which share, 0 to 1, said down to a step of 30 picks or more; NULL where even that would tell of a few companies" }
+      - { name: picks_failed, physicalType: numeric, description: "of the picks that stopped, those that failed: at least which share, 0 to 1, said down to a step of 30 picks or more; NULL where even that would tell of a few companies" }
       - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was copied here" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }

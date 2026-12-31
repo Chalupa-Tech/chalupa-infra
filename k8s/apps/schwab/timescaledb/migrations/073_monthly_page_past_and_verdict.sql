@@ -26,7 +26,6 @@ CREATE TABLE IF NOT EXISTS public.forward_log_past_against_list (
   listed_stopped            numeric     CHECK (listed_stopped BETWEEN 0 AND 1),
   picks_taken_over          numeric     CHECK (picks_taken_over BETWEEN 0 AND 1),
   picks_failed              numeric     CHECK (picks_failed BETWEEN 0 AND 1),
-  picks_taken_over_at_least numeric     CHECK (picks_taken_over_at_least BETWEEN 0 AND 1),
   recorded_at               timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source, model, horizon_months, months_held),
   CHECK (first_month <= last_month),
@@ -149,11 +148,11 @@ WITH newest AS (
 )
 SELECT 'past'::text AS part, n.first_month, n.last_month, n.model, nullif(n.horizon_months, 0)::integer AS horizon_months, n.months_held::integer AS months_held,
        n.picks_return, n.list_return, 100 * (n.picks_return - n.list_return) AS points, n.months_behind,
-       NULL::integer AS picks, NULL::integer AS listed, n.picks_stopped, n.listed_stopped, n.picks_taken_over, n.picks_failed, n.picks_taken_over_at_least
+       NULL::integer AS picks, NULL::integer AS listed, n.picks_stopped, n.listed_stopped, n.picks_taken_over, n.picks_failed
   FROM newest n
 UNION ALL
 SELECT 'live', NULL, NULL, v.model, v.horizon_months, v.months_held, v.picks_return, v.list_return, v.points, v.months_behind,
-       v.picks, v.listed, v.picks_stopped, v.listed_stopped, v.picks_taken_over, v.picks_failed, NULL
+       v.picks, v.listed, v.picks_stopped, v.listed_stopped, v.picks_taken_over, v.picks_failed
   FROM public.forward_log_against_list_v v
  WHERE v.months_behind > 0 OR NOT EXISTS (SELECT 1 FROM newest);
 
@@ -231,11 +230,10 @@ COMMENT ON COLUMN public.forward_log_past_against_list.last_month IS 'the month 
 COMMENT ON COLUMN public.forward_log_past_against_list.months_behind IS 'how many monthly purchases are behind the averages';
 COMMENT ON COLUMN public.forward_log_past_against_list.picks_return IS 'the average return of the picks, 0.1 for 10%, before trading costs and tax and with dividends; a stock that failed has an assumed loss';
 COMMENT ON COLUMN public.forward_log_past_against_list.list_return IS 'the same of every stock on the list';
-COMMENT ON COLUMN public.forward_log_past_against_list.picks_stopped IS 'the share of the picks that stopped trading while held, 0 to 1; NULL where it would tell of a few companies, as every share here';
+COMMENT ON COLUMN public.forward_log_past_against_list.picks_stopped IS 'at least which share of the picks stopped trading while held, 0 to 1: said down to a step of 30 picks or more, as every share here, so that none tells of a few companies; NULL where even that would';
 COMMENT ON COLUMN public.forward_log_past_against_list.listed_stopped IS 'the same share of the whole list';
-COMMENT ON COLUMN public.forward_log_past_against_list.picks_taken_over IS 'of the picks that stopped, the share that was taken over';
-COMMENT ON COLUMN public.forward_log_past_against_list.picks_failed IS 'of the picks that stopped, the share that failed; what is left of the two ended otherwise, or it is not known how';
-COMMENT ON COLUMN public.forward_log_past_against_list.picks_taken_over_at_least IS 'the share that was taken over, said down to its twentieth: for where the exact shares are NULL';
+COMMENT ON COLUMN public.forward_log_past_against_list.picks_taken_over IS 'of the picks that stopped, the share that was taken over, at least; nought says that too few were for more, and so does the next';
+COMMENT ON COLUMN public.forward_log_past_against_list.picks_failed IS 'of the picks that stopped, the share that failed, at least; what is left of the two is the steps'' rounding, and picks that ended otherwise or it is not known how';
 COMMENT ON COLUMN public.forward_log_past_against_list.recorded_at IS 'when it was copied here';
 COMMENT ON TABLE public.forward_log_final_test IS
 'Used for: the monthly page''s top line. One row for each look of the final test on years no model has seen, the opening and up to five yearly ones, and for whether a year of live picks lay in the range it predicts.';
@@ -292,7 +290,6 @@ COMMENT ON COLUMN public.forward_log_page_against_list_v.picks_stopped IS 'the p
 COMMENT ON COLUMN public.forward_log_page_against_list_v.listed_stopped IS 'the same of the whole list';
 COMMENT ON COLUMN public.forward_log_page_against_list_v.picks_taken_over IS 'how many of the picks that stopped were taken over, as far as it is known';
 COMMENT ON COLUMN public.forward_log_page_against_list_v.picks_failed IS 'how many of them failed, as far as it is known';
-COMMENT ON COLUMN public.forward_log_page_against_list_v.picks_taken_over_at_least IS 'of a past line: forward_log_past_against_list.picks_taken_over_at_least';
 COMMENT ON VIEW public.forward_log_final_test_v IS
 'Used for: the top line of the private monthly page. Always one row: where the final test stands.';
 COMMENT ON COLUMN public.forward_log_final_test_v.state IS 'not opened; missed: not passed so far, looks to come; passed: and no year of live picks in its range yet; yes: and one is; no: not passed at any of the six looks';

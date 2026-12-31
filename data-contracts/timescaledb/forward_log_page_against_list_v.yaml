@@ -37,7 +37,6 @@ schema:
       - { name: listed_stopped, physicalType: numeric, description: "the same of the whole list" }
       - { name: picks_taken_over, physicalType: numeric, description: "how many of the picks that stopped were taken over, as far as it is known" }
       - { name: picks_failed, physicalType: numeric, description: "how many of them failed, as far as it is known" }
-      - { name: picks_taken_over_at_least, physicalType: numeric, description: "of a past line: the share that was taken over, said down" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:
