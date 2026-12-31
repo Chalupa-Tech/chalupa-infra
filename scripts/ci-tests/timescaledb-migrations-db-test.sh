@@ -4087,11 +4087,12 @@ for other in "ALTER COLUMN filed_on DROP NOT NULL" "ALTER COLUMN recorded_at DRO
   if out="$(again070 "ALTER TABLE public.annual_report_industry $other;")"; then fail "070: adopted a table after $other"; fi
   grep -q 'refusing to adopt public.annual_report_industry: its columns are' <<<"$out" || fail "070: after $other: $out"
 done
-# Run again it keeps the rows, and takes back what the two logins had beyond this file's grants.
+# Run again it changes no value of any row, and takes back what the two logins had beyond this file's grants.
+rows070="$(sql "SELECT count(*) || ' ' || md5(string_agg(i::text, ' ' ORDER BY i.cik, i.accession)) FROM annual_report_industry i")"
 out="$(again070 "GRANT TRUNCATE, UPDATE ON public.annual_report_industry TO marketstore, rig_reader;" \
-  "SELECT 'has ' || (SELECT count(*) FROM public.annual_report_industry) || ' ' || string_agg(grantee || ':' || privilege_type, ' ' ORDER BY grantee, privilege_type) FROM information_schema.role_table_grants WHERE table_name = 'annual_report_industry' AND grantee IN ('marketstore', 'rig_reader');")" \
+  "SELECT 'has ' || (SELECT count(*) || ' ' || md5(string_agg(i::text, ' ' ORDER BY i.cik, i.accession)) FROM public.annual_report_industry i) || ' ' || string_agg(grantee || ':' || privilege_type, ' ' ORDER BY grantee, privilege_type) FROM information_schema.role_table_grants WHERE table_name = 'annual_report_industry' AND grantee IN ('marketstore', 'rig_reader');")" \
   || fail "070: did not run again: $out"
-grep -qx 'has 2 marketstore:INSERT marketstore:SELECT rig_reader:SELECT' <<<"$out" || fail "070: run again it gives: $out"
+grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" <<<"$out" || fail "070: run again it gives: $out"
 sql "DELETE FROM annual_report_industry"
 
 echo "== the statement contracts say of each column what the database says (047)"
