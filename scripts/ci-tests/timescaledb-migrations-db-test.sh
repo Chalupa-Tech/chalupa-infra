@@ -1675,6 +1675,10 @@ for h68 in "23 0" "25 1"; do
     INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', now() + INTERVAL '${h68% *} hours');
     $(name66 "$E66" AAA "$good"); SELECT count(note) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
 done
+# A late set that says why there are no reasons added none: neither the note nor the day says so.
+is68 "no reasons, said late" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', NULL, 'why', 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+  $(name66 "$E66" AAA "4, NULL, NULL, NULL, NULL"); SELECT concat_ws('|', count(*), max(counted_for), count(note), count(reasons_later)) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "1|no reasons: why|0|0"
 # An entry with a tag that is not free gives no name here either.
 is68 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
   $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "ARRAY['sharadar:x']"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
@@ -2019,6 +2023,16 @@ for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|bumpiest|2099-09-01|-,3|1|1|CCC
               "2099-11 1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|FFF|-|1|3|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-|-|-"; do
   is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
 done
+# A second model in November and one in October: that second one may have picked a stock the month before, had it been there, so nothing is said to be new.
+more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);"
+is74 "a month after one of fewer models" "$(sql "BEGIN; $months74 $more74 SET LOCAL ROLE monthly_report;
+  SELECT string_agg(concat_ws('|', models, symbol, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "2|AAA|-,2|BBB|-,2|FFF|-,2|GGG|-"
+page74() {  # more statements, the row of GGG on the page
+  { echo "BEGIN; $months74 $1 SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-11; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
+  grep -qE "$2" "$work/page074" || fail "074: what the page calls new: $(cat "$work/page074")"
+}
+page74 "" '^GGG\|\|1 of 1\|.*\|new$'   # the page's table says the same
+page74 "$more74" '^GGG\|\|1 of 2\|.*\|$'
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 done
