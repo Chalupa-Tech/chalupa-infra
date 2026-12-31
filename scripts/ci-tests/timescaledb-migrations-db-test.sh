@@ -4178,7 +4178,7 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   [ -n "$queued" ] || fail "$n: no writer was queued behind the copy, so the case was not tried"
   # The copy is done and the file waits for the older transaction, which only then reads the table and ends.
   waiting=""
-  for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '$db' AND wait_event = 'PgSleep' AND query LIKE 'DO \$\$%not_carried_$n%'")" = 1 ] && waiting=1 && break; sleep 0.2; done
+  for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'public.$t'::regclass AND l.mode = 'ShareRowExclusiveLock' AND l.granted AND a.wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.2; done
   [ -n "$waiting" ] || fail "$n: the file did not wait for the older transaction: $(cat "$work/mig071")"
   sleep 2
   kill -0 "$moving" 2>/dev/null || fail "$n: the file ended with the older transaction still open: $(cat "$work/mig071")"
