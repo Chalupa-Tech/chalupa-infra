@@ -1797,7 +1797,7 @@ is69 "how the stopped picks ended" "$(sql "BEGIN; $some69; SET LOCAL ROLE grafan
 # The page's own queries: these averages, and a month of two models and the mix after a month of as many.
 F69=20000000-0000-0000-0000-000000000069 G69=20000000-0000-0000-0000-00000000006a H69=20000000-0000-0000-0000-00000000006b I69=20000000-0000-0000-0000-00000000006c
 { echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $some69; $(out67 1 36 "0.11, 0.05, 0, 0"); $(out67 5 36 "0.15, 0.27, 0, 0"); $three66;
-    $(entry "$I69" 2099-09 contribution "'m68'" 1 NULL "$(hx c6)" "$(hx c7)"); $(line "$I69" 1 BBB 10 "$r0"); $(ranking "$I69" BBB 1);
+    $(entry "$I69" 2099-09 contribution "'m68'" 1 NULL "$(hx c6)" "$(hx c7)" "" "'lightgbm', false, ARRAY['split_special'], 2"); $(line "$I69" 1 BBB 10 "$r0"); $(ranking "$I69" BBB 1);
     $(entry "$F69" 2099-10 contribution "'m69'" 12 NULL "$(hx c7)" "$(hx d1)"); $(line "$F69" 1 AAA 10 "$r0"); $(line "$F69" 2 CCC 10 "$r0"); $(ranking "$F69" AAA 1); $(ranking "$F69" CCC 2);
     $(entry "$G69" 2099-10 contribution "'m70'" 1 NULL "$(hx d1)" "$(hx d2)" "" "'lightgbm', false, ARRAY['split_special'], 2"); $(line "$G69" 1 AAA 10 "$r0"); $(ranking "$G69" AAA 1);
     $(panels="$mixdef" entry "$H69" 2099-10 contribution "$mix" NULL NULL "$(hx d2)" "$(hx d3)" "" "'equal_weight_mix', false, ARRAY['split_special'], 3"); $(line "$H69" 1 DDD 10 "$r0"); $(ranking "$H69" DDD 1);
