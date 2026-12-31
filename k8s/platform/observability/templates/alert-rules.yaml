@@ -1566,7 +1566,13 @@ spec:
             summary: "The long-dated option run is missing or short"
             description: "No finished run of long-dated chains published 340 stocks today. Today's prices can only be had today. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger long), and whether the pod is up."
         - alert: OptionLongRunLostChains
-          expr: sum(increase(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h])) > 20
+          # Not increase(): a counter first seen already at 25 counts as 0.
+          expr: |
+            max(
+              sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h]))
+              - (sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h] offset 1h))
+                 or sum by (pod, registration) (max_over_time(schwab_feed_option_chains_failed_total{trigger="long", reason!="empty"}[1h])) * 0)
+            ) > 20
           labels:
             severity: error
             namespace: schwab-ddowell

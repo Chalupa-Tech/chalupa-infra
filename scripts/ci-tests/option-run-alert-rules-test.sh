@@ -53,7 +53,7 @@ for name in ("OptionRunMissingOrShort", "OptionLongRunMissingOrShort"):
 
 # The long rules read trigger long, which the chart turns on with its time, and
 # the due gauge is v0.33.0's.
-assert values["feed"]["optionsLongTime"] == "11:00", "the long rules expect the 11:00 New York run"
+assert values["feed"]["optionsLongTime"] == "11:00", "the long rules expect the 11:00 New York run; turning it off also takes its due gauge off the AlertRuleHasNoSeries list"
 assert tuple(int(n) for n in tag.lstrip("v").split(".")) >= (0, 33, 0), "go-schwab-feed " + tag + " is older than v0.33.0"
 PY
 

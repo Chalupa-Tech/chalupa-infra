@@ -242,3 +242,41 @@ tests:
       - eval_time: 16h5m
         alertname: OptionLongRunLostChains
         exp_alerts: []
+
+  - name: "losses all counted at once, with no zero before them, fire"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
+        values: '_x962 25x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "yesterday's losses are not today's"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
+        values: '30x1800'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+
+  - name: "a run taken again after a restart does not count a stock twice"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
+        values: '_x960 0 11x500'
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="b", registration="r", trigger="long", reason="deadline"}'
+        values: '_x970 0 11x500'
+    alert_rule_test:
+      - eval_time: 16h20m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
