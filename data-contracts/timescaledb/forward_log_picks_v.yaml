@@ -25,6 +25,8 @@ schema:
       - { name: book, physicalType: text, description: "contribution or roth_monthly" }
       - { name: number, physicalType: int8, description: "the model's number in the book that month" }
       - { name: name, physicalType: text, description: "the model as the page writes it" }
+      - { name: model, physicalType: text, description: "the kind of model, or equal_weight_mix" }
+      - { name: horizon_months, physicalType: int4, description: "how many months ahead it looks; NULL for a mix" }
       - { name: rank, physicalType: int4, description: "its place in the model's whole ranking, 1 the best; NULL when the ranking lacks the name" }
       - { name: symbol, physicalType: text, description: "the symbol" }
       - { name: counted_for, physicalType: text, description: "what raised its score most, in words; or why there are no reasons" }

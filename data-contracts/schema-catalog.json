@@ -197,6 +197,14 @@
     },
     {
       "kind": "table",
+      "name": "public.forward_log_against_list"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_against_list_v"
+    },
+    {
+      "kind": "table",
       "name": "public.forward_log_entries"
     },
     {

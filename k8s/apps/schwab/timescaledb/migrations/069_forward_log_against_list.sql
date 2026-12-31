@@ -81,7 +81,7 @@ WITH kinds AS (
   UNION
   SELECT k.book, k.model, k.horizon_months FROM kinds k
 ), results AS (
-  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
+  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.period, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
     FROM public.forward_log_against_list a
     LEFT JOIN kinds k ON k.book = a.book AND k.model_id = a.model_id
    WHERE a.model_id = 'all' OR k.model_id IS NOT NULL
@@ -89,7 +89,7 @@ WITH kinds AS (
 SELECT s.book, s.model, s.horizon_months, h.months AS months_held,
        avg(r.picks_return) AS picks_return, avg(r.list_return) AS list_return,
        100 * (avg(r.picks_return) - avg(r.list_return)) AS points,
-       count(r.months)::integer AS months_behind,
+       count(DISTINCT r.period)::integer AS months_behind,
        coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
   FROM shown s
   CROSS JOIN (VALUES (1), (3), (12), (36)) AS h(months)

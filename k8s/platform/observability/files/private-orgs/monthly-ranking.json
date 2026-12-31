@@ -7,18 +7,18 @@
   "panels": [
     {
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 24,
         "x": 0,
         "y": 0
       },
       "id": 1,
       "options": {
-        "content": "Rankings recorded before the month's first open. **Untested** until a model's stage says otherwise. The app places no orders.\n\nEvidence so far: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); the AI-run funds on record trailed or matched the index.",
+        "content": "# Not known yet. This page is not yet a reason to buy.\n\nThe test: did the stocks they picked do better than simply holding every stock on the list, the same amount in each? The table averages the recorded months that have been held that long, whatever month is selected.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
-      "title": "",
+      "title": "Can the models be trusted yet?",
       "transparent": false,
       "type": "text"
     },
@@ -32,97 +32,85 @@
           "custom": {
             "align": "auto",
             "inspect": true
-          }
+          },
+          "noValue": "not yet"
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Model"
+              "options": "Our picks"
             },
             "properties": [
               {
-                "id": "custom.width",
-                "value": 300
+                "id": "unit",
+                "value": "percentunit"
               },
               {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
+                "id": "decimals",
+                "value": 1
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Model id"
+              "options": "The whole list"
             },
             "properties": [
               {
-                "id": "custom.width",
-                "value": 290
+                "id": "unit",
+                "value": "percentunit"
               },
               {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
+                "id": "decimals",
+                "value": 1
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Names"
+              "options": "Difference, points"
             },
             "properties": [
               {
-                "id": "custom.width",
-                "value": 260
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
+                "id": "decimals",
+                "value": 1
               }
             ]
           }
         ]
       },
-      "gridPos": {
-        "h": 9,
-        "w": 24,
-        "x": 0,
-        "y": 4
-      },
-      "id": 101,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT b.title AS \"Book\", coalesce(m.name, 'no ranking recorded for this month') AS \"Model\", m.stage AS \"Stage\", m.counted AS \"Counted trial\", m.picks AS \"Picks\", m.ranked AS \"Ranked\", CASE WHEN NOT m.names_shown THEN 'withheld by the data''s licence' END AS \"Names\", m.recorded_at AS \"Recorded\", m.model_id AS \"Model id\" FROM (VALUES (1, 'contribution', 'New money'), (2, 'roth_monthly', 'Roth')) AS b(sort, book, title) LEFT JOIN forward_log_models_v m ON m.book = b.book AND m.period = '$period' ORDER BY b.sort, m.number",
-          "refId": "A"
-        }
-      ],
-      "title": "Recorded for $period",
-      "transparent": false,
-      "type": "table"
-    },
-    {
       "gridPos": {
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 5
       },
-      "id": 2,
+      "id": 111,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' and ' || p.listed_stopped END AS \"Stopped\" FROM forward_log_against_list_v p WHERE p.model = 'all' ORDER BY p.horizon_months DESC, p.model, p.months_held",
+          "refId": "A"
+        }
+      ],
+      "title": "Our picks against the whole list",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 3,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\n**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n*Counted for it* raised the stock's score and *Counted against it* lowered it. The same words can stand in either: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month.\n\nIn the industry's words: the past year is momentum (relative strength), the 12-month high is the 52-week high, last month is short-term reversal, how much a stock swung is volatility, and how easy it is to trade and how much is traded are liquidity.",
+        "content": "January 2027 is the first month. A month or two says very little; the one-year results start in January 2028.\n\nBefore trading costs and tax, and without dividends, on both sides. Picking new stocks each month would cost more to trade than holding the list. A stock that stopped trading is counted at its last price, which is too kind when the company failed: *Stopped* says how many, of the picks and of the list.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -131,30 +119,44 @@
       "type": "text"
     },
     {
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "id": 2,
+      "options": {
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month.",
+        "mode": "markdown"
+      },
+      "repeatDirection": "h",
+      "title": "The picks for $period",
+      "transparent": false,
+      "type": "text"
+    },
+    {
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
-            "filterable": true,
             "inspect": true
-          },
-          "noValue": ""
+          }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Counted against it"
+              "options": "In short"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 200
+                "value": 1400
               },
               {
                 "id": "custom.cellOptions",
@@ -164,550 +166,45 @@
                 }
               }
             ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Counted for it"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 300
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "id": 120,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN count(*) = 0 THEN 'No picks are recorded for this month.' ELSE count(*) || CASE count(*) WHEN 1 THEN ' stock is' ELSE ' stocks are' END || ' picked by at least one of ' || max(t.models) || CASE max(t.models) WHEN 1 THEN ' model. ' ELSE ' models. ' END || CASE WHEN max(t.models) \u003e 1 THEN coalesce('Picked by all of them: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.n = t.models), 'None is picked by all of them') || '. ' ELSE '' END || CASE WHEN count(b.symbols) = 0 THEN 'There are no picks of last month to compare with.' ELSE coalesce(count(*) FILTER (WHERE t.symbol \u003c\u003e ALL (b.symbols)) || ' new since last month: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.symbol \u003c\u003e ALL (b.symbols)), 'None is new since last month') || '.' END END AS \"In short\" FROM (SELECT p.symbol, count(*) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b",
+          "refId": "A"
+        }
+      ],
+      "title": "",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": [
           {
             "matcher": {
               "id": "byName",
               "options": "Model"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 150
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Note"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 200
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Volatility fifth"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Place"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Symbol"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 80
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\d+m: /"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percentunit"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.width",
-                "value": 75
-              },
-              {
-                "id": "custom.wrapHeaderText",
-                "value": true
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 16,
-        "w": 24,
-        "x": 0,
-        "y": 20
-      },
-      "id": 151,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
-          "refId": "A"
-        }
-      ],
-      "title": "New money: the picks and why, $period",
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true,
-            "inspect": true
-          },
-          "noValue": ""
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Counted against it"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 200
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Counted for it"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 300
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Model"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 150
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Note"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 200
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Volatility fifth"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Place"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Symbol"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 80
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\d+m: /"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percentunit"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.width",
-                "value": 75
-              },
-              {
-                "id": "custom.wrapHeaderText",
-                "value": true
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 16,
-        "w": 24,
-        "x": 0,
-        "y": 36
-      },
-      "id": 152,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
-          "refId": "A"
-        }
-      ],
-      "title": "Roth: the picks and why, $period",
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true,
-            "inspect": true
-          },
-          "noValue": ""
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Place\\name"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Place"
-              },
-              {
-                "id": "custom.width",
-                "value": 80
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\d+: /"
-            },
-            "properties": [
-              {
-                "id": "custom.wrapHeaderText",
-                "value": true
-              },
-              {
-                "id": "custom.minWidth",
-                "value": 180
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 16,
-        "w": 24,
-        "x": 0,
-        "y": 52
-      },
-      "id": 201,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'contribution' ORDER BY rank, number",
-          "refId": "A"
-        }
-      ],
-      "title": "New money: whole ranking, $period",
-      "transformations": [
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "name",
-            "emptyValue": "empty",
-            "rowField": "Place",
-            "valueField": "symbol"
-          }
-        }
-      ],
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true,
-            "inspect": true
-          },
-          "noValue": ""
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Place\\name"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Place"
-              },
-              {
-                "id": "custom.width",
-                "value": 80
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^\\d+: /"
-            },
-            "properties": [
-              {
-                "id": "custom.wrapHeaderText",
-                "value": true
-              },
-              {
-                "id": "custom.minWidth",
-                "value": 180
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 16,
-        "w": 24,
-        "x": 0,
-        "y": 68
-      },
-      "id": 202,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'roth_monthly' ORDER BY rank, number",
-          "refId": "A"
-        }
-      ],
-      "title": "Roth: whole ranking, $period",
-      "transformations": [
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "name",
-            "emptyValue": "empty",
-            "rowField": "Place",
-            "valueField": "symbol"
-          }
-        }
-      ],
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing. Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "inspect": true
-          },
-          "decimals": 1,
-          "noValue": ""
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Model id"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 290
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Model or fund"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 200
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Months counted"
             },
             "properties": [
               {
@@ -726,21 +223,21 @@
         ]
       },
       "gridPos": {
-        "h": 12,
+        "h": 6,
         "w": 24,
         "x": 0,
-        "y": 84
+        "y": 24
       },
-      "id": 301,
+      "id": 121,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' ELSE 'Fund' END AS \"Book\", coalesce(m.name, r.label) AS \"Model or fund\", r.stage AS \"Stage\", max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\", max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\", max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\", max(r.points) FILTER (WHERE r.horizon_months = 12) AS \"12m\", max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\", max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\", string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\", string_agg(r.horizon_months || 'm: ' || r.entries, ', ' ORDER BY r.horizon_months) FILTER (WHERE r.entries \u003e 0) AS \"Months counted\", max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\" FROM forward_log_record_v r LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m ON m.book = r.book AND m.model_id = r.label GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2",
+          "rawSql": "SELECT DISTINCT ON (number) called AS \"Model\", CASE WHEN lead LIKE 'no reasons%' THEN lead ELSE n || ' of its ' || picks || ' mainly because: ' || lead END AS \"What it leaned on\" FROM (SELECT p.number, CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS called, split_part(p.counted_for, '; ', 1) AS lead, count(*) AS n, sum(count(*)) OVER (PARTITION BY p.number) AS picks FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.number, called, lead) leads ORDER BY number, n DESC, lead",
           "refId": "A"
         }
       ],
-      "title": "Record, after tax, against the same dollars in the S\u0026P 500 fund (points)",
+      "title": "What each model leaned on, $period",
       "transparent": false,
       "type": "table"
     },
@@ -749,34 +246,1051 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The monthly message shows the first 12 digits of the log head as it was when sent.",
+      "description": "One row a stock, the one most models pick first. A month in which nothing was recorded is empty; Details says so.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "noValue": ""
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Against it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Models that pick it"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Picked last month?"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stock"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Why, what counted most first"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 520
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "id": 122,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT t.symbol AS \"Stock\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\", t.counted_against AS \"Against it\", CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\", CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b ORDER BY t.n DESC, t.rank, t.symbol",
+          "refId": "A"
+        }
+      ],
+      "title": "Each pick, $period",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 46
+      },
+      "id": 4,
+      "options": {
+        "content": "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\nThis is not why a stock was picked. It says how rough the ride has been for stocks that swing this much.",
+        "mode": "markdown"
+      },
+      "repeatDirection": "h",
+      "title": "Risk note: how stocks this bumpy turned out",
+      "transparent": false,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
             "inspect": true
-          }
+          },
+          "decimals": 0,
+          "unit": "percentunit"
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 8,
         "w": 24,
         "x": 0,
-        "y": 96
+        "y": 50
       },
-      "id": 401,
+      "id": 131,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v",
+          "rawSql": "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average' WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' ELSE 'All stocks' END AS \"Group\", avg(h.doubled) AS \"Doubled or more\", avg(h.lost_half) AS \"Lost half or more\" FROM volatility_fifth_outcomes h WHERE h.months = 36 AND h.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) GROUP BY ROLLUP (h.fifth) HAVING count(*) \u003e 0 ORDER BY h.fifth",
           "refId": "A"
         }
       ],
-      "title": "Forward log",
+      "title": "Held for three years, 1998 to 2019",
       "transparent": false,
       "type": "table"
+    },
+    {
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "id": 5,
+      "options": {
+        "content": "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; how much it swung last month; how easy the stock is to trade; and how much of it is traded.\n\n**Nothing about the business.** They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise. The app places no orders.",
+        "mode": "markdown"
+      },
+      "repeatDirection": "h",
+      "title": "What the models look at",
+      "transparent": false,
+      "type": "text"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 63
+      },
+      "id": 900,
+      "panels": [
+        {
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 64
+          },
+          "id": 6,
+          "options": {
+            "content": "**What would change the top line** (approved on December 30, 2026, before any result)\n\n| The top line | When |\n|---|---|\n| Not known yet | until one of the others holds |\n| Yes, so far | the models pass the final test on years they have never seen, and at least 12 months of live picks are in the range that test predicts |\n| Yes, by the live record too | at a yearly look, first in January 2030, the picks are ahead by at least 2.5 times the error of the difference |\n| No | the models fail the final test, or are behind by as much at a yearly look |\n\nCompared are all four models' picks together, held for a year, after trading costs, with the whole list. A model that is replaced does not start the record again. Yes is about the models: real money stays a decision of its own.\n\nEvidence before any live result: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); the AI-run funds on record trailed or matched the index.",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              },
+              "noValue": "not yet"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Our picks"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "The whole list"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Difference, points"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 14,
+            "w": 24,
+            "x": 0,
+            "y": 75
+          },
+          "id": 112,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS \"Model\", CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' and ' || p.listed_stopped END AS \"Stopped\" FROM forward_log_against_list_v p WHERE p.model \u003c\u003e 'all' ORDER BY p.horizon_months DESC, p.model, p.months_held",
+              "refId": "A"
+            }
+          ],
+          "title": "Each model's picks against the whole list",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 300
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 290
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Names"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 260
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 89
+          },
+          "id": 101,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT b.title AS \"Book\", coalesce(m.name, 'no ranking recorded for this month') AS \"Model\", m.stage AS \"Stage\", m.counted AS \"Counted trial\", m.picks AS \"Picks\", m.ranked AS \"Ranked\", CASE WHEN NOT m.names_shown THEN 'withheld by the data''s licence' END AS \"Names\", m.recorded_at AS \"Recorded\", m.model_id AS \"Model id\" FROM (VALUES (1, 'contribution', 'New money'), (2, 'roth_monthly', 'Roth')) AS b(sort, book, title) LEFT JOIN forward_log_models_v m ON m.book = b.book AND m.period = '$period' ORDER BY b.sort, m.number",
+              "refId": "A"
+            }
+          ],
+          "title": "Recorded for $period",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": ""
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Counted against it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Counted for it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 300
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 150
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Note"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Volatility fifth"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 60
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Symbol"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^\\d+m: /"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 75
+                  },
+                  {
+                    "id": "custom.wrapHeaderText",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 98
+          },
+          "id": 151,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
+              "refId": "A"
+            }
+          ],
+          "title": "New money: which model picked what, $period",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": ""
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Counted against it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Counted for it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 300
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 150
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Note"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Volatility fifth"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 60
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Symbol"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^\\d+m: /"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 75
+                  },
+                  {
+                    "id": "custom.wrapHeaderText",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 114
+          },
+          "id": 152,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
+              "refId": "A"
+            }
+          ],
+          "title": "Roth: the picks and why, $period",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": ""
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place\\name"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Place"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^\\d+: /"
+                },
+                "properties": [
+                  {
+                    "id": "custom.wrapHeaderText",
+                    "value": true
+                  },
+                  {
+                    "id": "custom.minWidth",
+                    "value": 180
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 130
+          },
+          "id": 201,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'contribution' ORDER BY rank, number",
+              "refId": "A"
+            }
+          ],
+          "title": "New money: whole ranking, $period",
+          "transformations": [
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "columnField": "name",
+                "emptyValue": "empty",
+                "rowField": "Place",
+                "valueField": "symbol"
+              }
+            }
+          ],
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "Every name each model ranked, best first. The filter in a column's heading finds a symbol.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": ""
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place\\name"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Place"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^\\d+: /"
+                },
+                "properties": [
+                  {
+                    "id": "custom.wrapHeaderText",
+                    "value": true
+                  },
+                  {
+                    "id": "custom.minWidth",
+                    "value": 180
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 146
+          },
+          "id": 202,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT rank AS \"Place\", name, symbol FROM forward_log_ranking_v WHERE period = '$period' AND book = 'roth_monthly' ORDER BY rank, number",
+              "refId": "A"
+            }
+          ],
+          "title": "Roth: whole ranking, $period",
+          "transformations": [
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "columnField": "name",
+                "emptyValue": "empty",
+                "rowField": "Place",
+                "valueField": "symbol"
+              }
+            }
+          ],
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing. Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              },
+              "decimals": 1,
+              "noValue": ""
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 290
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model or fund"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Months counted"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 260
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 162
+          },
+          "id": 301,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' ELSE 'Fund' END AS \"Book\", coalesce(m.name, r.label) AS \"Model or fund\", r.stage AS \"Stage\", max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\", max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\", max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\", max(r.points) FILTER (WHERE r.horizon_months = 12) AS \"12m\", max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\", max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\", string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\", string_agg(r.horizon_months || 'm: ' || r.entries, ', ' ORDER BY r.horizon_months) FILTER (WHERE r.entries \u003e 0) AS \"Months counted\", max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\" FROM forward_log_record_v r LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m ON m.book = r.book AND m.model_id = r.label GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2",
+              "refId": "A"
+            }
+          ],
+          "title": "Record, after tax, against the same dollars in the S\u0026P 500 fund (points)",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "The monthly message shows the first 12 digits of the log head as it was when sent.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 24,
+            "x": 0,
+            "y": 174
+          },
+          "id": 401,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v",
+              "refId": "A"
+            }
+          ],
+          "title": "Forward log",
+          "transparent": false,
+          "type": "table"
+        }
+      ],
+      "title": "Details",
+      "type": "row"
     }
   ],
   "schemaVersion": 42,

@@ -1,0 +1,70 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_against_list
+name: forward_log_against_list
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How a month's recorded picks did against holding every stock the model ranked: one row per month, model and number of months held, and one for all the month's models together."
+  usage: "The top of the private monthly page, through forward_log_against_list_v. Nothing reads it to choose, rank or weigh a stock."
+  limitations: "Before trading costs and tax and without ordinary dividends, on both sides. A stock with no price at some point stays at its last one, which is too kind after a failure: picks_stopped and listed_stopped count them. A renamed stock counts as stopped. Only the contribution book is written."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_against_list
+    physicalName: public.forward_log_against_list
+    physicalType: table # plain table: at most 180 rows a month recorded
+    properties:
+      - { name: period, physicalType: text, required: true, primaryKey: true, description: "the month the picks were recorded for, YYYY-MM" }
+      - { name: book, physicalType: text, required: true, primaryKey: true, description: "contribution or roth_monthly" }
+      - { name: model_id, physicalType: text, required: true, primaryKey: true, description: "the entry's model id; all: every model of the month together, each stock once" }
+      - { name: months, physicalType: int2, required: true, primaryKey: true, description: "how many months the picks were held, 1 to 36" }
+      - { name: models, physicalType: int2, required: true, description: "how many models' picks the row is of" }
+      - { name: picks, physicalType: int4, required: true, description: "how many stocks were picked" }
+      - { name: picks_stopped, physicalType: int4, required: true, description: "how many of them have no price at some point since" }
+      - { name: listed, physicalType: int4, required: true, description: "how many stocks the whole list has" }
+      - { name: listed_stopped, physicalType: int4, required: true, description: "how many of the list have no price at some point since" }
+      - { name: picks_return, physicalType: numeric, required: true, description: "the return of the same amount in each pick, 0.1 for 10%" }
+      - { name: list_return, physicalType: numeric, required: true, description: "the return of the same amount in every stock on the list" }
+      - { name: code_sha, physicalType: text, required: true, description: "the commit of the rig that worked it out" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was added" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log and Schwab's prices
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/against.py (rig record, once a month), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the view forward_log_against_list_v, for the private Grafana organization's Monthly Ranking dashboard
+  - property: clock
+    value: { event: "period and months", receipt: recorded_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/069_forward_log_against_list.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every month recorded, at each age from 1 to 36 months it has reached", timeliness: "with the next month recorded after the age is reached", uniqueness: "(period, book, model_id, months)", validity: "only an age that has been reached, of an entry in the log; insert-only (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a note in the report of rig record when they could not be added; the next run adds them, and the page's Months behind it does not grow", alert: "none" }
+  - property: alerts
+    value: "none: the next run adds what one missed"
+  - property: sensitivity
+    value: public market data # the averages of whole groups; which stocks were picked is in the forward log
+  - property: measure
+    value: { kind: table, target: public.forward_log_against_list }

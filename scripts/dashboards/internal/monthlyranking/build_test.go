@@ -8,6 +8,44 @@ import (
 	"testing"
 )
 
+// everyPanel is the page's panels as raw JSON, those inside a closed row included.
+func everyPanel(t *testing.T, out []byte) []json.RawMessage {
+	t.Helper()
+	var page struct{ Panels []json.RawMessage }
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	var all []json.RawMessage
+	for _, raw := range page.Panels {
+		var row struct {
+			Type   string
+			Panels []json.RawMessage
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Type == "row" {
+			all = append(all, row.Panels...)
+		} else {
+			all = append(all, raw)
+		}
+	}
+	return all
+}
+
+func panelsAs[P any](t *testing.T, out []byte) []P {
+	t.Helper()
+	var all []P
+	for _, raw := range everyPanel(t, out) {
+		var p P
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, p)
+	}
+	return all
+}
+
 // The message's wording rule, for the page: no word that reads as advice, the
 // evidence line and "Untested" always there, no dollar amounts.
 func TestWording(t *testing.T) {
@@ -16,14 +54,24 @@ func TestWording(t *testing.T) {
 		t.Fatal(err)
 	}
 	advice := regexp.MustCompile(`(?i)\b(?:buy|buys|buying|bought|sell|sells|selling|sold|should|recommend[a-z]*)\b`)
-	if w := advice.Find(out); w != nil {
+	// The operator's own top line is the one place with the word.
+	const top = "# Not known yet. This page is not yet a reason to buy."
+	if strings.Count(string(out), top) != 1 {
+		t.Errorf("the page does not say %q once", top)
+	}
+	if w := advice.Find([]byte(strings.ReplaceAll(string(out), top, ""))); w != nil {
 		t.Errorf("the page says %q", w)
 	}
 	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5",
 		"a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on",
 		// agreed with the operator, word for word (data-estate phase 3zza)
 		"Why the model placed it here.", "These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.",
-		"How stocks this volatile turned out from 1998 to 2019.", "It is history of the group, not a forecast for this stock."} {
+		"How stocks this volatile turned out from 1998 to 2019.", "It is history of the group, not a forecast for this stock.",
+		// the rule for the top line, approved before any result
+		"until one of the others holds", "the models pass the final test on years they have never seen, and at least 12 months of live picks are in the range that test predicts",
+		"at a yearly look, first in January 2030, the picks are ahead by at least 2.5 times the error of the difference",
+		"the models fail the final test, or are behind by as much at a yearly look",
+		"Before trading costs and tax, and without dividends, on both sides."} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the page does not say %q", want)
 		}
@@ -44,12 +92,12 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		Templating struct {
 			List []struct{ Name, Query string }
 		}
-		Panels []struct {
-			Title      string
-			Type       string
-			Datasource struct{ UID string }
-			Targets    []struct{ RawSQL string }
-		}
+	}
+	type panel struct {
+		Title      string
+		Type       string
+		Datasource struct{ UID string }
+		Targets    []struct{ RawSQL string }
 	}
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
@@ -57,10 +105,10 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if page.UID != "monthly-ranking" || len(page.Templating.List) != 1 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_outcomes": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_outcomes": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_against_list_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
 	queries := []string{page.Templating.List[0].Query}
-	for _, p := range page.Panels {
+	for _, p := range panelsAs[panel](t, out) {
 		if p.Type == "text" {
 			continue
 		}
@@ -70,7 +118,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 8 {
+	if len(queries) != 14 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
@@ -102,33 +150,28 @@ func TestLongTextHasRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page struct {
-		Panels []struct {
-			ID          int
-			Targets     []struct{ RawSQL string }
-			Type        string
-			FieldConfig struct {
-				Defaults struct {
-					Custom struct{ Inspect bool }
+	type panel struct {
+		ID          int
+		Targets     []struct{ RawSQL string }
+		Type        string
+		FieldConfig struct {
+			Defaults struct {
+				Custom struct{ Inspect bool }
+			}
+			Overrides []struct {
+				Matcher struct {
+					ID      string
+					Options any
 				}
-				Overrides []struct {
-					Matcher struct {
-						ID      string
-						Options any
-					}
-					Properties []struct {
-						ID    string
-						Value any
-					}
+				Properties []struct {
+					ID    string
+					Value any
 				}
 			}
 		}
 	}
-	if err := json.Unmarshal(out, &page); err != nil {
-		t.Fatal(err)
-	}
 	widths := map[string]float64{}
-	for _, p := range page.Panels {
+	for _, p := range panelsAs[panel](t, out) {
 		// A text longer than any width (a model id may be 80 characters with no space) is read whole by opening its cell.
 		if p.Type == "table" && !p.FieldConfig.Defaults.Custom.Inspect {
 			t.Errorf("panel %d: a cell does not open to its whole text", p.ID)
@@ -284,17 +327,12 @@ func TestPanelsOfABook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page struct {
-		Panels []struct {
-			Title   string
-			Targets []struct{ RawSQL string }
-		}
-	}
-	if err := json.Unmarshal(out, &page); err != nil {
-		t.Fatal(err)
+	type panel struct {
+		Title   string
+		Targets []struct{ RawSQL string }
 	}
 	seen := map[string]int{}
-	for _, p := range page.Panels {
+	for _, p := range panelsAs[panel](t, out) {
 		title, _, found := strings.Cut(p.Title, ": ")
 		book := map[string]string{"New money": "contribution", "Roth": "roth_monthly"}[title]
 		if !found || book == "" {
@@ -307,5 +345,45 @@ func TestPanelsOfABook(t *testing.T) {
 	}
 	if seen["contribution"] != 2 || seen["roth_monthly"] != 2 {
 		t.Errorf("panels of each book: %v", seen)
+	}
+}
+
+// The page opens on whether the models can be trusted, the picks come after
+// it, and what the rest is made of is closed (operator, 2026-12-30).
+func TestTheOrderAccepted(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Panels []struct {
+			ID        int
+			Type      string
+			Collapsed bool
+			GridPos   struct{ Y, H int }
+			Panels    []struct{ ID int }
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	var ids, closed []int
+	next := 0
+	for _, p := range page.Panels {
+		if p.GridPos.Y != next {
+			t.Errorf("panel %d stands at %d, and the one above it ends at %d", p.ID, p.GridPos.Y, next)
+		}
+		next = p.GridPos.Y + p.GridPos.H
+		if ids = append(ids, p.ID); p.Type == "row" {
+			if !p.Collapsed {
+				t.Error("Details is open")
+			}
+			for _, q := range p.Panels {
+				closed = append(closed, q.ID)
+			}
+		}
+	}
+	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 120 121 122 4 131 5 900] [6 112 101 151 152 201 202 301 401]"; got != want {
+		t.Errorf("the panels are %s, not %s", got, want)
 	}
 }

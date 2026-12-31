@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_against_list_v
+name: forward_log_against_list_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How the recorded picks did against the whole list, averaged over the months held 1, 3, 12 and 36 months: one line for all the models together and one for each kind of model and number of months ahead."
+  usage: "The first table of the private monthly page, and the same for each model under Details. A record, never an input."
+  limitations: "As forward_log_against_list. A model that replaces another of its kind goes on with its line. months_behind 0 and no figure until a month has been held that long."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_against_list_v
+    physicalName: public.forward_log_against_list_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: book, physicalType: text, description: "contribution" }
+      - { name: model, physicalType: text, description: "the kind of model, or all" }
+      - { name: horizon_months, physicalType: int4, description: "how many months ahead the model looks; NULL for all" }
+      - { name: months_held, physicalType: int4, description: "1, 3, 12 or 36" }
+      - { name: picks_return, physicalType: numeric, description: "the average return of the picks, 0.1 for 10%; NULL when none has been held that long" }
+      - { name: list_return, physicalType: numeric, description: "the average return of the whole list over the same months" }
+      - { name: points, physicalType: numeric, description: "the first less the second, in percentage points" }
+      - { name: months_behind, physicalType: int4, description: "how many recorded months are behind the average" }
+      - { name: picks_stopped, physicalType: int4, description: "picks held at their last price because they stopped trading" }
+      - { name: listed_stopped, physicalType: int4, description: "the same, of the whole list" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/069_forward_log_against_list.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/069_forward_log_against_list.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "all of the contribution book", timeliness: none, uniqueness: "(book, model, horizon_months, months_held)", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_against_list_v }
