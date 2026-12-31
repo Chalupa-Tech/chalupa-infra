@@ -41,6 +41,8 @@ kubectl -n ranking-rig wait --for=condition=complete --timeout=30m "job/fetch-dp
   A trim during a replica rebuild frees nothing and still succeeds.
   A trim by hand also removes the volume's local snapshots; its backups stay. Run none while a backup runs.
 - **`NodeSpaceOutsideVolumes`**: over 50 GB on the node belongs to no volume Longhorn knows, for a day.
+  The limit is where dpi2 and dpi3, with 106 GB of volumes each, come to 65% disk use; set it again if their volumes grow much.
+  Measured on 2026-12-31, before any clean-up: dpi3 78 GB, dpi2 44, tpi1 43, dpi1 31. Without the images no container has: about 31, 22, 12 and 11.
   First look for replica data it left behind (`kubectl -n longhorn-system get orphans.longhorn.io`, with the node in `.spec.nodeID`): clearing images does not free it, and deleting an orphan deletes that data for good.
   Then see what is large (`for d in /var/lib /var/lib/rancher/k3s/agent /var/log; do sudo du -xhd1 $d | sort -h | tail -5; done`).
   Count the images (`sudo k3s crictl images | wc -l`), see when the kubelet last started, and look for finished pods that hold old versions.

@@ -2225,8 +2225,10 @@ spec:
 
         # The other user of a node's disk: images, the journal, the system. Volumes
         # and images share one disk, so LonghornDiskFilling cannot say which grew.
-        # 50 GB is provisional: on 2026-12-30 dpi3 had 78, dpi2 44, tpi1 43 and
-        # dpi1 31 before any image was cleared. The last lines keep the rule
+        # 50 GB: dpi2 and dpi3, with 106 GB of volumes each, pass 65% disk use at
+        # 51 to 52. On 2026-12-31 dpi3 had 78, dpi2 44, tpi1 43 and dpi1 31;
+        # without the images no container has, about 31, 22, 12 and 11 (from the
+        # layer sizes on each node). The last lines keep the rule
         # quiet when the exporter gives no replicas, and on a node with a volume
         # whose size is missing: volumes would count as other space.
         - alert: NodeSpaceOutsideVolumes
