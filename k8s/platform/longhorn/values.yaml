@@ -6,7 +6,7 @@ longhorn:
   # -- Global settings
   defaultSettings:
     # Storage reservation: 25% of 234G NVMe (~58G) for what is no volume: the system, K3s and images. On 2026-12-30
-    # that took 31 GB on dpi1, 44 on dpi2 and 78 on dpi3, nearly all old images (docs/runbooks/disk-space.md).
+    # that took 31 GB on dpi1, 44 on dpi2 and 78 on dpi3, mostly images, in use and not (docs/runbooks/disk-space.md).
     storageOverProvisioningPercentage: 100
     storageMinimalAvailablePercentage: 25
     # For the default disk Longhorn makes on a new node only. dpi1-3 were lowered

@@ -13,12 +13,13 @@ The design, its measurements and its weak sides: chalupa-brain `workstreams/plat
 | Deleted data in `sharadar-db-1`, `timescaledb-1`, `-2` and `vmsingle-vmstack` | `trim-daily`, 10:20 UTC | `k8s/platform/longhorn/values.yaml` |
 | Deleted data in the attached volumes of the groups `backup-7d` and `backup-14d` | `trim-weekly`, Sundays 10:00 UTC | the same |
 
+- Each trim also removes the volume's local snapshots, so on a daily trimmed volume the 06:00 one lasts about four hours. Its backups stay.
 - A kubelet restart starts every image's 8 days again, so for 8 days after one nothing leaves by age.
 - Nothing trims `sharadar-data`, `sharadar-rig`, `canary` (in no group) or `filing-text` and `ranking-rig-data` (attached only while a Job runs, and Longhorn refuses to trim a detached volume).
 - Jobs of `filing-text` have no limit on purpose, so they and their image stay until someone deletes them.
-- Jobs of `sharadar` stay 7 days: that namespace's logs are not collected, so the finished pod is the only copy.
+- Jobs of `sharadar` stay 7 days: that namespace's logs are not collected, so the finished pod is the only copy. `restore-check` stays 1 day.
 - Practice rankings (py-ranking-rig, `PRACTICE_TTL`) stay 30 days, and hold their image as long.
-- The registry keeps every version: nodes fetch from it what they need again.
+- The registry keeps every version: nodes fetch our own images from it again. Images from outside (docker.io and others) come from their own registries, which promise nothing.
 
 ## The monthly ranking's image
 
@@ -35,12 +36,13 @@ kubectl -n ranking-rig wait --for=condition=complete --timeout=30m "job/fetch-dp
 ## When an alert fires
 
 - **`LonghornVolumeHoldsDeletedData`**: in every hourly reading of the last 26 hours (at least 20 of them) the volume took over 3 GB more than its files, local snapshots included.
-  See whether the last `trim-daily` or `trim-weekly` Job failed (`kubectl -n longhorn-system get jobs`), then "After a trim" in [longhorn-backups.md](longhorn-backups.md).
+  A volume in no trim group ("What leaves by itself") needs a trim by hand, or a group. For the others:
+  see whether the last `trim-daily` or `trim-weekly` Job failed (`kubectl -n longhorn-system get jobs`), then "After a trim" in [longhorn-backups.md](longhorn-backups.md).
   A trim during a replica rebuild frees nothing and still succeeds.
   A trim by hand also removes the volume's local snapshots; its backups stay. Run none while a backup runs.
 - **`NodeSpaceOutsideVolumes`**: over 50 GB on the node belongs to no volume Longhorn knows, for a day.
   First look for replica data it left behind (`kubectl -n longhorn-system get orphans.longhorn.io`, with the node in `.spec.nodeID`): clearing images does not free it, and deleting an orphan deletes that data for good.
-  Then see what is large (`sudo du -xhd1 /var/lib /var/lib/rancher/k3s/agent /var/log | sort -h | tail`).
+  Then see what is large (`for d in /var/lib /var/lib/rancher/k3s/agent /var/log; do sudo du -xhd1 $d | sort -h | tail -5; done`).
   Count the images (`sudo k3s crictl images | wc -l`), see when the kubelet last started, and look for finished pods that hold old versions.
 
 ## Turning the age limit on, one node at a time
@@ -72,7 +74,7 @@ sudo k3s crictl rmi --prune
 ```
 
 It keeps the image of every container, finished ones too.
-Check first that the registry answers (`sudo k3s crictl pull` of any image of ours), and look at the node's pods before the next node.
+Check first that the registry answers (`sudo k3s crictl pull` of any image of ours), read the list of images from outside registries it would remove (`sudo k3s crictl images`), and look at the node's pods before the next node.
 If a pod cannot fetch its image: stop, and clear no other node.
 
 **To see that the age limit works:** after this clean-up, which would take it too, pull an image nothing uses, for example `sudo k3s crictl pull docker.io/library/hello-world:linux`.
