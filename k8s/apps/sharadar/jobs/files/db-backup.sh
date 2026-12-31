@@ -10,7 +10,7 @@
 #
 # The record is written last, and nothing without one is ever restored: a dump cut short has none.
 # It holds a count and a hash of every table, and of the columns, indexes, constraints, triggers,
-# functions, views, policies, grants and chunks (not how far a sequence has counted), all read in the very snapshot the dump is made from. So a restore can be checked on any
+# functions, views, policies, grants and chunks (of a sequence, only that its next number is new), all read in the very snapshot the dump is made from. So a restore can be checked on any
 # later day, whatever the live database holds by then.
 #
 # rclone's crypt remote encrypts the content here, before it leaves the pod: Sharadar's written yes is
@@ -64,7 +64,14 @@ if [ "$mode" = stream ]; then
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/db-backup.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+unfinished=
+# A database this run made and could not fill is dropped, so that the next try can start. One that was
+# filled and differs stays, for a look at it, closed to every login but the superuser's.
+clean() {
+  [ -z "$unfinished" ] || query -d postgres -v db="$unfinished" <<<'DROP DATABASE IF EXISTS :"db" WITH (FORCE);' || true
+  rm -rf "$work"
+}
+trap clean EXIT
 
 # What the database holds, one line each: `table`, `objects` or `grant`, tab-separated.
 cat >"$work/facts.sql" <<'SQL'
@@ -81,6 +88,13 @@ SELECT format('SELECT %L, %L, count(*), coalesce(sum(hashtextextended(t::text, 0
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
 ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C" \gexec
+-- An identity column's next number must be a new one. Whether, not where: a sequence is in no snapshot.
+SELECT format('SELECT %L, %L, 1, coalesce(max(%I), 0) <= (SELECT last_value FROM %s) FROM %I.%I', 'objects',
+              format('identity %s.%s.%s', n.nspname, c.relname, a.attname), a.attname,
+              pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname), n.nspname, c.relname)
+FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE a.attidentity <> '' AND c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
+ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C", a.attnum \gexec
 WITH ours AS (
   SELECT oid, nspname, nspowner, nspacl FROM pg_namespace WHERE nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)'
 ), own_functions AS (
@@ -97,6 +111,10 @@ WITH ours AS (
   UNION ALL     -- the large-object functions the chart closes to everyone
   SELECT 'function ' || oid::regprocedure, coalesce(proacl, acldefault('f', proowner))
   FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proname ~ '^lo_'
+  UNION ALL
+  SELECT format('column %s.%I', a.attrelid::regclass, a.attname), a.attacl
+  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN ours ON ours.oid = c.relnamespace
+  WHERE a.attacl IS NOT NULL AND NOT a.attisdropped
   UNION ALL
   SELECT format('default %s %s %s', defaclrole::regrole, coalesce(defaclnamespace::regnamespace::text, '-'), defaclobjtype), defaclacl
   FROM pg_default_acl
@@ -133,35 +151,29 @@ WITH ours AS (
   SELECT 'hypertables', concat_ws(' ', hypertable_schema, hypertable_name, column_name, time_interval)
   FROM timescaledb_information.dimensions
   UNION ALL
-  SELECT 'chunks', concat_ws(' ', hypertable_schema, hypertable_name, chunk_schema, chunk_name, range_start, range_end, is_compressed)
+  SELECT 'chunks', concat_ws(' ', hypertable_schema, hypertable_name, chunk_schema, chunk_name, range_start, range_end, is_compressed,
+                             _timescaledb_functions.chunk_status(format('%I.%I', chunk_schema, chunk_name)::regclass))
   FROM timescaledb_information.chunks
   UNION ALL
   SELECT 'compression', concat_ws(' ', chunk, segmentby, orderby) FROM timescaledb_information.chunk_compression_settings
 )
 SELECT 'objects', kind, count(*), md5(string_agg(line, E'\n' ORDER BY line COLLATE "C")) FROM lines GROUP BY kind ORDER BY kind COLLATE "C";
 -- pg_dump leaves the database's own grants out: a restore makes them from these lines.
-SELECT 'grant', privilege, role FROM (
-  SELECT x.privilege_type AS privilege, CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END AS role
+SELECT 'grant', privilege, role, grantable FROM (
+  SELECT x.privilege_type AS privilege, CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END AS role, x.is_grantable AS grantable
   FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x
   WHERE d.datname = current_database() AND x.grantee <> d.datdba
 ) g ORDER BY role COLLATE "C", privilege COLLATE "C";
 SQL
 
 backup() {
-  local stamp month dumped stored bytes start
-  stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+  local stamp month dumped stored bytes kept start
+  # Its own folder for each try, so no other can write into it.
+  stamp=$(date -u +%Y-%m-%dT%H%M%SZ)-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
   month=${stamp:0:7}
   export WORK="$work" DIR="daily/$stamp"
   # Nothing here may write, the dump included.
   export PGOPTIONS="${PGOPTIONS:-} -c default_transaction_read_only=on"
-  {
-    printf 'format\t1\ntaken\t%s\n' "$stamp"
-    query -F $'\t' -c "SELECT 'postgres', current_setting('server_version')" \
-      -c "SELECT 'timescaledb', extversion FROM pg_extension WHERE extname = 'timescaledb'"
-  } >"$work/record"
-  [ -n "$(field timescaledb "$work/record")" ] || die "the database has no TimescaleDB"
-  # An empty database, made anew after a loss, must not become the newest dump or the month's.
-  [ "$(query -c 'SELECT count(*) > 0 FROM sharadar.pulls WHERE verified_at IS NOT NULL')" = t ] || die "the database holds no verified pull: not dumped"
   # \gset and \! hold one transaction open round both readings.
   cat >"$work/backup.sql" <<'SQL'
 SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ' ORDER BY n.nspname, c.relname) AS tables
@@ -173,6 +185,24 @@ BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;
 SET LOCAL lock_timeout = '10min';
 LOCK TABLE :tables IN ACCESS SHARE MODE;
 SELECT pg_export_snapshot() AS snapshot \gset
+-- A chunk made after the first LOCK looked and before the snapshot is locked now. One already compressed
+-- in between has another file than the snapshot says: its rows would be missing from the dump.
+LOCK TABLE :tables IN ACCESS SHARE MODE;
+SELECT count(*) > 0 AS moved FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'r' AND (n.nspname = '_timescaledb_internal' OR n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)')
+  AND c.relfilenode IS DISTINCT FROM pg_relation_filenode(c.oid) \gset
+\if :moved
+  SELECT 'stop', 'a table changed while the snapshot was taken: a load is running';
+  \quit
+\endif
+-- An empty database, made anew after a loss, must not become the newest dump or the month's.
+SELECT count(*) = 0 AS empty FROM sharadar.pulls WHERE verified_at IS NOT NULL \gset
+\if :empty
+  SELECT 'stop', 'the database holds no verified pull: not dumped';
+  \quit
+\endif
+SELECT 'postgres', current_setting('server_version');
+SELECT 'timescaledb', extversion FROM pg_extension WHERE extname = 'timescaledb';
 \setenv SNAPSHOT :snapshot
 \setenv SELF :self
 \! bash "$SELF" stream >&2
@@ -181,6 +211,7 @@ COMMIT;
 SQL
   start=$SECONDS
   query -F $'\t' -v self="$self" -v facts="$work/facts.sql" -f "$work/backup.sql" >"$work/facts"
+  [ -z "$(field stop "$work/facts")" ] || die "$(field stop "$work/facts")"
   # psql goes on after a failed \!, so the dump's own last act is what counts.
   [ -s "$work/dumped" ] || die "the dump did not finish; what it left has no record and goes by its age"
   dumped=$(cat "$work/dumped")
@@ -194,16 +225,24 @@ SQL
   [ "$stored" = "$dumped" ] || die "what is stored is not what was dumped"
   bytes=$(rclone lsf --format s "dumps:$DIR/dump")
   [[ $bytes =~ ^[1-9][0-9]*$ ]] || die "the stored dump's size could not be read"
-  printf 'sha256\t%s\nbytes\t%s\n' "$dumped" "$bytes" >>"$work/record"
-  cat "$work/facts" >>"$work/record"
+  {
+    printf 'format\t1\ntaken\t%s\nsha256\t%s\nbytes\t%s\n' "$stamp" "$dumped" "$bytes"
+    cat "$work/facts"
+  } >"$work/record"
+  [ -n "$(field timescaledb "$work/record")" ] || die "the database has no TimescaleDB"
   put_record "$DIR"
   echo "$DIR: $(field bytes "$work/record") bytes, $(grep -c '^table' "$work/record") tables, read back and equal in $((SECONDS - start)) s"
 
   rclone lsf -R --files-only dumps: >"$work/held"
-  if grep -q "^monthly/$month-[^/]*/record$" "$work/held"; then
-    echo "$month has its monthly dump"
-    return
-  fi
+  # The month is covered by a record these keys can read, with a dump of its size beside it.
+  while read -r kept; do
+    if rclone cat "dumps:$kept/record" >"$work/kept" 2>/dev/null </dev/null && [ -n "$(field bytes "$work/kept")" ] &&
+      [ "$(rclone lsf --format s "dumps:$kept/dump" 2>/dev/null </dev/null)" = "$(field bytes "$work/kept")" ]; then
+      echo "$month has its monthly dump"
+      return
+    fi
+    echo "$kept is not a whole dump: another is kept for $month"
+  done < <(sed -n "s|^\(monthly/$month-[^/]*\)/record\$|\1|p" "$work/held")
   # The stored object as it is, so MinIO copies it within itself; then read back like the first.
   rclone copyto "$store/$DIR/dump.bin" "$store/monthly/$stamp/dump.bin"
   [ "$(hash_of "dumps:monthly/$stamp/dump")" = "$dumped" ] || die "the monthly copy is not what was dumped"
@@ -217,7 +256,8 @@ put_record() {
 }
 
 restore() {
-  local dir=${1:-} into="${RESTORE_DB:-${PGDATABASE}_restored}" version privilege role start
+  local dir=${1:-} into="${RESTORE_DB:-${PGDATABASE}_restored}" version privilege role option start
+  [[ -z $dir || $dir =~ ^(daily|monthly)/[0-9A-Za-z-]+$ ]] || die "not a dump's folder: $dir"
   rclone lsf -R --files-only dumps: >"$work/held"
   if [ -z "$dir" ]; then
     dir=$(sed -n 's|^\(daily/[^/]*\)/record$|\1|p' "$work/held" | sort | tail -n 1)
@@ -235,7 +275,8 @@ restore() {
     die "the database $into exists: remove it first"
 
   start=$SECONDS
-  query -d postgres -v db="$into" <<<'CREATE DATABASE :"db" TEMPLATE template0;'
+  query -d postgres -v db="$into" <<<'CREATE DATABASE :"db" TEMPLATE template0 CONNECTION LIMIT 0;'
+  unfinished=$into
   query -d postgres -v db="$into" <<<'REVOKE ALL ON DATABASE :"db" FROM PUBLIC;'
   query -d "$into" -v v="$version" <<<"SET client_min_messages = error; CREATE EXTENSION timescaledb VERSION :'v';"
   query -d "$into" -c 'SELECT timescaledb_pre_restore()' >/dev/null
@@ -247,13 +288,15 @@ restore() {
   wait "$summing"
   [ "$(cut -c1-64 "$work/sum")" = "$(field sha256 "$work/record")" ] || die "the dump read is not the one recorded"
   query -d "$into" -c 'SELECT timescaledb_post_restore()' >/dev/null
-  while IFS=$'\t' read -r _ privilege role; do
+  while IFS=$'\t' read -r _ privilege role option; do
     [ "$role" = PUBLIC ] || role="\"$role\""
-    query -d postgres -v db="$into" <<<"GRANT $privilege ON DATABASE :\"db\" TO $role;"
+    query -d postgres -v db="$into" <<<"GRANT $privilege ON DATABASE :\"db\" TO $role$([ "$option" = f ] || echo " WITH GRANT OPTION");"
   done < <(grep '^grant' "$work/record")
   query -d "$into" -c ANALYZE
   echo "restored into $into in $((SECONDS - start)) s"
+  unfinished=
   compare "$into"
+  query -d postgres -v db="$into" <<<'ALTER DATABASE :"db" CONNECTION LIMIT -1;'
 }
 
 # The restored database against the record: every line of both, so a table too many counts as well.

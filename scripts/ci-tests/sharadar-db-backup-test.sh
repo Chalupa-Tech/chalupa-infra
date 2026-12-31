@@ -69,6 +69,9 @@ grep -q "are the ones dumped" "$work/out" || fail "the restore compared nothing"
 [ "$(sql "$back" "SELECT count(*) FROM sharadar_findings.check_findings")" = "$before" ] || fail "the restore does not hold the rows of the snapshot"
 [ "$(sql "$back" "SELECT count(*) FROM timescaledb_information.chunks WHERE is_compressed")" -gt 0 ] || fail "nothing is compressed in the restored database"
 refuse "exists: remove it first" restore
+refuse "not a dump's folder" restore ../daily
+limit() { sql postgres "SELECT datconnlimit FROM pg_database WHERE datname = '$back'"; }
+[ "$(limit)" = -1 ] || fail "a database that passed is still closed to its logins"
 
 # The restored database works: the loader writes and compresses, and may do no more than before.
 as() { sql "$back" "SET ROLE $1; $2"; }
@@ -96,13 +99,16 @@ differs "sharadar.sp500" "INSERT INTO sharadar.sp500 (date, action, sec_id, tick
 differs "indexes" "DROP INDEX sharadar.actions_sec_id_date_idx" "CREATE INDEX actions_sec_id_date_idx ON sharadar.actions (sec_id, date)"
 differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT ON sharadar.stocks FROM st_outsider"
 differs "relations" "ALTER TABLE sharadar.pulls ENABLE ROW LEVEL SECURITY" "ALTER TABLE sharadar.pulls DISABLE ROW LEVEL SECURITY"
+differs "grants" "GRANT UPDATE (ticker) ON sharadar.stocks TO st_outsider" "REVOKE UPDATE (ticker) ON sharadar.stocks FROM st_outsider"
+differs "grant" "GRANT CONNECT ON DATABASE $back TO sharadar_loader WITH GRANT OPTION" "REVOKE GRANT OPTION FOR CONNECT ON DATABASE $back FROM sharadar_loader"
 differs "triggers" "ALTER TABLE sharadar.pulls DISABLE TRIGGER pull_is_next" "ALTER TABLE sharadar.pulls ENABLE TRIGGER pull_is_next"
 
 # The month has its dump: a second backup adds a daily one only. The monthly one restores by name.
 sleep 1
 run backup || fail "the second backup"
 [ "$(dumps daily record.bin | wc -l | xargs) $(dumps monthly record.bin | wc -l | xargs)" = "2 1" ] || fail "not two daily dumps and one monthly"
-drop; run restore "$(dumps monthly record.bin | xargs dirname)" || fail "the monthly dump does not restore"
+monthly="$(dumps monthly record.bin | xargs dirname)"
+drop; run restore "$monthly" || fail "the monthly dump does not restore"
 
 # A pg_dump that dies halfway: the backup fails, and no restore takes what it left.
 printf '#!/usr/bin/env bash\n"%s" "$@" | head -c 20000\nexit 1\n' "$real" >"$work/bin/pg_dump"
@@ -121,12 +127,35 @@ sql "$back" "CREATE EXTENSION timescaledb; CREATE SCHEMA sharadar; CREATE TABLE 
 PGDATABASE="$back" refuse "holds no verified pull" backup
 [ "$(dumps daily dump.bin | wc -l | xargs)" = 3 ] || fail "an empty database left a dump"
 
+# A chunk made after the first lock and compressed after the snapshot: its rows would be missing.
+cat >"$work/make.sql" <<'SQL'
+INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (2, 2, 'T2', '2001-01-03', now(), 2);
+SQL
+cat >"$work/compress.sql" <<'SQL'
+SET lock_timeout = '20s';
+SELECT compress_chunk(c) FROM show_chunks('sharadar.metrics', older_than => '2002-01-01'::date) c;
+SQL
+raced="$work/raced.sh"
+awk -v w="$work" -v db="$PGDATABASE" '
+  function hook(f) { print "\\! PGOPTIONS= psql --no-psqlrc -q -v ON_ERROR_STOP=1 -d " db " -f " w "/" f " >&2 && touch " w "/" f ".ran" }
+  /^SELECT pg_export_snapshot/ { hook("make.sql"); print; hook("compress.sql"); next } { print }' "$script" >"$raced"
+if bash "$raced" backup >"$work/out" 2>&1; then fail "a chunk compressed under the snapshot was not seen"; fi
+[ -e "$work/make.sql.ran" ] && [ -e "$work/compress.sql.ran" ] || fail "the chunk was not made and compressed"
+grep -qF "a table changed while the snapshot was taken" "$work/out" || fail "failed for another reason than the chunk"
+
+# A monthly dump that lost bytes does not cover its month: the next backup keeps another.
+head -c 1000 "$work/store/$monthly/dump.bin" >"$work/short" && cp "$work/short" "$work/store/$monthly/dump.bin"
+sleep 1
+run backup || fail "the backup after the monthly dump was damaged"
+[ "$(dumps monthly record.bin | wc -l | xargs)" = 2 ] || fail "a damaged monthly dump still covers its month"
+
 # Damage in the store, and another password.
 dir="$(newest)"
 cp "$work/store/$dir/dump.bin" "$work/kept"
 size="$(wc -c <"$work/kept")"
 printf 'XXXX' | dd of="$work/store/$dir/dump.bin" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
 drop; if run restore; then fail "a damaged dump restored"; fi
+[ -z "$(limit)" ] || fail "a restore that failed left its database"
 cp "$work/kept" "$work/store/$dir/dump.bin"
 printf 'another password' >"$work/creds/crypt_password"
 drop; refuse "the record could not be read" restore

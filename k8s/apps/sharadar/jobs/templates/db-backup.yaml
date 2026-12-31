@@ -113,8 +113,10 @@ spec:
               secret:
                 secretName: sharadar-backup
                 defaultMode: 0440
+            # In memory: the record in the clear, a few KB, is the only thing written here.
             - name: tmp
               emptyDir:
+                medium: Memory
                 sizeLimit: 64Mi
 {{- end }}
 

@@ -115,4 +115,7 @@ minio_server_scoped_users:
         Resource: ["arn:aws:s3:::sharadar-backup", "arn:aws:s3:::sharadar-db-backup"]
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject"]
-        Resource: ["arn:aws:s3:::sharadar-backup/*", "arn:aws:s3:::sharadar-db-backup/*"]
+        Resource:
+          - "arn:aws:s3:::sharadar-backup/*"
+          - "arn:aws:s3:::sharadar-db-backup/daily/*"
+          - "arn:aws:s3:::sharadar-db-backup/monthly/*"

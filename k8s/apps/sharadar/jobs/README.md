@@ -136,7 +136,7 @@ kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 The keys are `backup`'s (`secret/sharadar/backup`). The bucket is not in the off-site copy.
 
 - **Kept:** every dump for 35 days (`daily/`), and the first good one of each month for 370 (`monthly/`). MinIO deletes by age (`ansible/roles/minio_server`, `expire_prefixes`); the Job's login cannot delete.
-- **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, views, policies, grants and chunks (not how far a sequence has counted). It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it.
+- **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, views, policies, grants and chunks (of a sequence, only that its next number is new). It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it.
 - **Not in it:** the logins and their passwords, which the database's chart makes.
 - `SharadarDatabaseBackupMissing` fires 50 hours after the last success.
 - It is a second way back beside `backup`, which keeps the first pulls and every diff.
@@ -153,7 +153,8 @@ python3 scripts/sharadar/ops.py delete scratch
 
 It restores the newest daily dump into a new database, `sharadar_restored`, and compares every line of the record; one that differs is named, and the Job fails.
 For another dump, add its folder to the container's command, after `restore`: `monthly/<time>`.
-It refuses when `sharadar_restored` exists: a second try starts with `delete scratch`.
+A database it could not fill is dropped again. One that is filled and differs stays for a look, closed to every login but the superuser's.
+It refuses when `sharadar_restored` exists: after a difference, or a pod killed halfway, start again with `delete scratch`.
 
 **Put the database back** after losing its volume: not yet done for real, so read it through first.
 

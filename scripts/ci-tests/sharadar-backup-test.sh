@@ -50,6 +50,8 @@ assert dumps not in [b["name"] for b in load("k8s/platform/openbao/values.yaml")
 kept, = [b for b in minio["minio_server_buckets"] if b["name"] == dumps]
 assert kept["expire_days"] == 0 and kept["expire_prefixes"] == [{"prefix": "daily/", "days": 35}, {"prefix": "monthly/", "days": 370}], kept
 assert [u["policy"] for u in minio["minio_server_scoped_users"] if any(dumps in r for s in u["statements"] for r in s["Resource"])] == ["sharadar-backup-put"]
+objects = [r for u in minio["minio_server_scoped_users"] for s in u["statements"] for r in s["Resource"] if dumps + "/" in r]
+assert objects == [f"arn:aws:s3:::{dumps}/daily/*", f"arn:aws:s3:::{dumps}/monthly/*"], objects
 assert jobs["dbBackup"]["image"] == load("k8s/apps/sharadar/db/values.yaml")["image"]["name"], "the dump's image is not the database's"
 touching = [u for u in minio["minio_server_scoped_users"] if any(bucket in r for s in u["statements"] for r in s["Resource"])]
 assert [u["policy"] for u in touching] == ["sharadar-backup-put"], touching
