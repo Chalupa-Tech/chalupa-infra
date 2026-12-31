@@ -299,7 +299,7 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "scratch-up"), 1)
         self.assertEqual(c.s, before)
         # Everything it made is what `delete scratch` names, with the rebuild's Jobs and no other template's.
-        for job, cron in (("r-1", "rebuild"), ("load-first-1", "load-first")):
+        for job, cron in (("r-1", "rebuild"), ("c-1", "db-restore-check"), ("load-first-1", "load-first")):
             c.add("jobs", job, NS, spec=crons[cron]["spec"]["jobTemplate"]["spec"])
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
         self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"),

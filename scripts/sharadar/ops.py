@@ -289,8 +289,8 @@ def claims(mode: str) -> list[tuple[str, str]]:
 def stop_writers(mode: str) -> None:
     """What makes or uses a volume goes first, so none appears behind the inventory."""
     if mode == "scratch":
-        for job in items("jobs", NS):       # a rebuild still running would start on the next scratch database
-            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") == "rebuild":
+        for job in items("jobs", NS):       # one still running would start on the next scratch database
+            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") in ("rebuild", "db-restore-check"):
                 delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)
@@ -345,7 +345,8 @@ def delete_data(mode: str) -> int:
     for handle, vol in known.items():
         print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
     if mode == "all":
-        print("Still to do by hand: the encrypted backup on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`;\n"
+        print("Still to do by hand: the encrypted backups on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`\n"
+              "and the same for local/sharadar-db-backup;\n"
               "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
               "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")
     return 0

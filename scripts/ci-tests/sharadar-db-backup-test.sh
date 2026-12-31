@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# The encrypted dump of the Sharadar database and its restore (data-estate phase 15), on a real
+# TimescaleDB: k8s/apps/sharadar/jobs/files/db-backup.sh against a local directory in place of MinIO.
+#
+#   sharadar-db-backup-test.sh DATABASE     called by sharadar-db-test.sh, whose migrated database
+#                                           with made-up rows this dumps, and restores as DATABASE_restored
+#
+# Needs that test's connection, pg_dump and pg_restore of the server's major version, helm, and rclone
+# (on PATH, or RCLONE_IMAGE=1 to take the chart's own out of its image with docker).
+set -euo pipefail
+
+export PGDATABASE="${1:?the database to dump}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+script="$root/k8s/apps/sharadar/jobs/files/db-backup.sh"
+back="${PGDATABASE}_restored"
+work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-dump.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1; }
+sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$1" -c "$2"; }
+
+if [ "${RCLONE_IMAGE:-}" = 1 ]; then
+  image="$(helm template j "$root/k8s/apps/sharadar/jobs" | sed -n 's/^ *image: "*\(rclone\/rclone:[^"]*\)"*$/\1/p' | sort -u)"
+  id="$(docker create "$image")"
+  mkdir "$work/tools"
+  docker cp "$id:/usr/local/bin/rclone" "$work/tools/rclone"
+  docker rm "$id" >/dev/null
+  PATH="$work/tools:$PATH"
+fi
+
+mkdir "$work/creds" "$work/store" "$work/bin"
+printf 'user' >"$work/creds/access_key"
+printf 'secret' >"$work/creds/secret_key"
+printf 'made-up password' >"$work/creds/crypt_password"
+printf 'made-up salt' >"$work/creds/crypt_salt"
+export CREDS_DIR="$work/creds" BACKUP_STORE="$work/store" RCLONE_CONFIG="$work/none.conf"
+run() { bash "$script" "$@" >"$work/out" 2>&1; }
+refuse() { # text, then the arguments
+  local text=$1; shift
+  if run "$@"; then fail "passed, but should say: $text"; fi
+  grep -qF -- "$text" "$work/out" || fail "did not say: $text"
+}
+drop() { psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $back WITH (FORCE)" >/dev/null 2>&1; }
+dumps() { (cd "$work/store" && find "$1" -name "$2" 2>/dev/null | sort); }
+newest() { dumps daily record.bin | tail -n 1 | xargs dirname; }
+
+# Rows whose text needs care, a bare name to look for in the store, and a chunk that is only partly compressed.
+sql "$PGDATABASE" "INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details)
+  VALUES (gen_random_uuid(), 'types', 'PLAINROWMARK', E'tab\\there \\\\N', '{\"a\": [1.50, null]}')"
+
+# A row written while the dump runs belongs to neither the dump nor its record: both read one snapshot.
+real="$(command -v pg_dump)"
+cat >"$work/bin/pg_dump" <<SH
+#!/usr/bin/env bash
+PGOPTIONS= psql --no-psqlrc -q -d "$PGDATABASE" -c "INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'late', 'T9', '{}')" || exit 1
+exec "$real" "\$@"
+SH
+chmod +x "$work/bin/pg_dump"
+before="$(sql "$PGDATABASE" "SELECT count(*) FROM sharadar_findings.check_findings")"
+PATH="$work/bin:$PATH" run backup || fail "the first backup"
+[ "$(sql "$PGDATABASE" "SELECT count(*) FROM sharadar_findings.check_findings")" = "$((before + 1))" ] || fail "the row was not written during the dump"
+[ "$(dumps daily dump.bin | wc -l | xargs) $(dumps monthly dump.bin | wc -l | xargs)" = "1 1" ] || fail "not one daily and one monthly dump: $(find "$work/store")"
+if grep -rqa "PLAINROWMARK\|check_findings\|made-up" "$work/store"; then fail "something readable is in the store"; fi
+while read -r f; do
+  [ "$(head -c 6 "$f")" = RCLONE ] || fail "$f is not encrypted"
+done < <(find "$work/store" -type f)
+
+run restore || fail "the restore"
+grep -q "are the ones dumped" "$work/out" || fail "the restore compared nothing"
+[ "$(sql "$back" "SELECT count(*) FROM sharadar_findings.check_findings")" = "$before" ] || fail "the restore does not hold the rows of the snapshot"
+[ "$(sql "$back" "SELECT count(*) FROM timescaledb_information.chunks WHERE is_compressed")" -gt 0 ] || fail "nothing is compressed in the restored database"
+refuse "exists: remove it first" restore
+
+# The restored database works: the loader writes and compresses, and may do no more than before.
+as() { sql "$back" "SET ROLE $1; $2"; }
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (2, 2, 'T2', '2022-01-03', now(), 2)"
+[ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')")" -ge 1 ] || fail "the restored database does not compress"
+if as sharadar_loader "DELETE FROM sharadar.stocks" 2>/dev/null; then fail "the loader deletes rows in the restored database"; fi
+for r in sharadar_loader sharadar_rig st_outsider; do
+  want="$(sql "$PGDATABASE" "SELECT has_database_privilege('$r', current_database(), 'CONNECT') || ' ' || has_database_privilege('$r', current_database(), 'TEMPORARY')")"
+  [ "$(sql "$back" "SELECT has_database_privilege('$r', current_database(), 'CONNECT') || ' ' || has_database_privilege('$r', current_database(), 'TEMPORARY')")" = "$want" ] || fail "$r's rights on the database are not $want"
+done
+
+# The comparison sees one changed value, a lost index and a grant too many.
+dir="$(newest)"
+drop; run restore || fail "the restore again"
+again() { PGDATABASE="$back" run compare "$dir"; }
+again || fail "an untouched restore does not compare"
+differs() { # what it must name, the change, what undoes it
+  sql "$back" "$2"
+  if again; then fail "missed: $2"; fi
+  grep -q "$1" "$work/out" || fail "did not name $1"
+  sql "$back" "$3"
+  again || fail "still different after: $3"
+}
+differs "sharadar.sp500" "INSERT INTO sharadar.sp500 (date, action, sec_id, ticker, received_at, first_pull) VALUES ('2020-01-02', 'added', -1, 'X', now(), 1)" "DELETE FROM sharadar.sp500 WHERE sec_id = -1"
+differs "indexes" "DROP INDEX sharadar.actions_sec_id_date_idx" "CREATE INDEX actions_sec_id_date_idx ON sharadar.actions (sec_id, date)"
+differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT ON sharadar.stocks FROM st_outsider"
+differs "triggers" "ALTER TABLE sharadar.pulls DISABLE TRIGGER pull_is_next" "ALTER TABLE sharadar.pulls ENABLE TRIGGER pull_is_next"
+
+# The month has its dump: a second backup adds a daily one only. The monthly one restores by name.
+sleep 1
+run backup || fail "the second backup"
+[ "$(dumps daily record.bin | wc -l | xargs) $(dumps monthly record.bin | wc -l | xargs)" = "2 1" ] || fail "not two daily dumps and one monthly"
+drop; run restore "$(dumps monthly record.bin | xargs dirname)" || fail "the monthly dump does not restore"
+
+# A pg_dump that dies halfway: the backup fails, and no restore takes what it left.
+printf '#!/usr/bin/env bash\n"%s" "$@" | head -c 20000\nexit 1\n' "$real" >"$work/bin/pg_dump"
+sleep 1
+if PATH="$work/bin:$PATH" run backup; then fail "a dump cut short passed"; fi
+grep -qF "the dump did not finish" "$work/out" || fail "a dump cut short failed for another reason"
+[ "$(dumps daily record.bin | wc -l | xargs)" = 2 ] || fail "a dump cut short has a record"
+half="$(comm -13 <(dumps daily record.bin | xargs -n1 dirname) <(dumps daily dump.bin | xargs -n1 dirname))"
+[ -z "$half" ] || refuse "has no record" restore "$half"
+drop; run restore || fail "what a cut dump left stopped the restore of the one before it"
+
+# Damage in the store, and another password.
+dir="$(newest)"
+cp "$work/store/$dir/dump.bin" "$work/kept"
+size="$(wc -c <"$work/kept")"
+printf 'XXXX' | dd of="$work/store/$dir/dump.bin" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
+drop; if run restore; then fail "a damaged dump restored"; fi
+cp "$work/kept" "$work/store/$dir/dump.bin"
+printf 'another password' >"$work/creds/crypt_password"
+drop; refuse "the record could not be read" restore
+drop
+echo "sharadar database dump: ok"
