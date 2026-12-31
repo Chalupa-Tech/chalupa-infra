@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-schwab-feed
-  tag: v0.32.0
+  tag: v0.33.0
 
 # Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
 # From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
@@ -50,6 +50,18 @@ feed:
   # minutes, which leaves time to retry refusals before 16:00. The most
   # rateLimit 100 allows (the feed wants 30 left for the other pollers).
   optionsWideRate: "70"
+  # The run of long-dated option chains (market-data phase 59): the New York
+  # time, 09:45 to 12:30, at which go-schwab-feed takes the S&P 500's chains
+  # that expire 270 to 1095 days out, strikes to 6x the price. Empty is off. Needs
+  # go-schwab-feed v0.33.0 or later: the chart refuses an older image.
+  # optionsLongDays is mon to fri, comma-separated (empty: all five);
+  # optionsLongRate chain requests a minute (empty: 40; at most rateLimit less
+  # 30, or the new pod stops at start); optionsLongWatchlist "true" takes the
+  # watchlist too.
+  optionsLongTime: "11:00"
+  optionsLongDays: ""
+  optionsLongRate: ""
+  optionsLongWatchlist: "true"
   # How often in regular hours the quote of every listed stock is kept
   # (market-data phase 60), 1m to 5m (the feed takes up to 30m, the alert
   # UniverseQuotesStopped does not); about 12 of the
@@ -72,7 +84,8 @@ resources:
     cpu: 10m
     memory: 32Mi
   limits:
-    memory: 128Mi
+    # 24Mi at most over two days (2026-12-30); a long-dated chain can be 4 MB.
+    memory: 256Mi
 
 # Daily price history CronJob (templates/prices-cronjob.yaml), market-data phase 28.
 prices:
