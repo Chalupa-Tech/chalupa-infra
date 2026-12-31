@@ -4121,13 +4121,24 @@ done
 # The chunks too, those made since the migration ran among them.
 [ "$(sql "SELECT count(*) > 3 AND bool_and(NOT has_table_privilege('marketstore', i.inhrelid, 'UPDATE, DELETE')) FROM pg_inherits i
           WHERE i.inhparent IN ('events'::regclass, 'option_snapshots'::regclass, 'quotes'::regclass, 'movers'::regclass, 'position_snapshots'::regclass)")" = t ] || fail "077: the store may change a chunk"
-sql "SELECT decompress_chunk(c, true) FROM show_chunks('option_snapshots', newer_than => TIMESTAMPTZ '2098-01-01') c; SELECT decompress_chunk(c, true) FROM show_chunks('events', newer_than => TIMESTAMPTZ '2098-01-01') c" >/dev/null
-sql "DELETE FROM option_snapshots WHERE symbol = 'T077'; DELETE FROM events WHERE symbol = 'T077'"
-# It refuses to finish while the login has the right by another way: through a role, or by becoming one.
-for how in "" "WITH INHERIT FALSE"; do for right in UPDATE TRUNCATE; do
-  if out="$( (echo "BEGIN; CREATE ROLE rt_grp NOLOGIN; GRANT $right ON public.movers TO rt_grp; GRANT rt_grp TO marketstore $how;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: finished with $right left through a role $how"; fi
+# Run again over the rights as they were, and TRUNCATE, with a compressed chunk there: all of them go, from its storage too.
+again077() { (echo "BEGIN; $1"; cat "$chart/migrations/077_store_only_adds.sql"; echo "${2:-}"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -tA -d "$db" 2>&1; }
+tables077="events, option_snapshots, quotes, movers, finra_short_interest, listing_snapshots, account_snapshots, position_snapshots, order_status_history, account_message_rejects"
+storage077="$(sql "SELECT s.compress_relid::regclass FROM _timescaledb_catalog.compression_settings s JOIN pg_inherits i ON i.inhrelid = s.relid WHERE i.inhparent = 'events'::regclass AND s.compress_relid IS NOT NULL LIMIT 1")"
+[ -n "$storage077" ] || fail "077: no compressed storage to look at"
+left077="SELECT 'left ' || count(*) FILTER (WHERE has_table_privilege('marketstore', r.t, 'UPDATE, DELETE, TRUNCATE')) || ' of ' || (count(*) > 12) FROM (SELECT unnest(string_to_array('$tables077', ', ')::regclass[]) AS t UNION ALL SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = ANY (string_to_array('$tables077', ', ')::regclass[]) UNION ALL SELECT '$storage077'::regclass) r;"
+out="$(again077 "GRANT UPDATE, DELETE, TRUNCATE ON $tables077 TO marketstore; ${left077/left /had }" "$left077")" || fail "077: did not run again: $out"
+grep -qx 'left 0 of true' <<<"$out" || fail "077: run again it leaves: $out"
+if grep -qx 'had 0 of true' <<<"$out"; then fail "077: the rights to take away were not there: $out"; fi
+# It refuses to finish while the login has the right by another way: through a role, by becoming one, or on the storage alone.
+for how in "" "WITH INHERIT FALSE"; do for right in "UPDATE ON movers" "TRUNCATE ON movers" "TRUNCATE ON $storage077"; do
+  if out="$(again077 "CREATE ROLE rt077 NOLOGIN; GRANT $right TO rt077; GRANT rt077 TO marketstore $how;")"; then fail "077: finished with $right left through a role $how"; fi
   grep -q '077: marketstore still changes rows of' <<<"$out" || fail "077: with a role that has $right $how: $out"
 done; done
+# A role it belongs to and can neither use nor become is no way.
+out="$(again077 "CREATE ROLE rt077 NOLOGIN; GRANT UPDATE ON movers TO rt077; GRANT rt077 TO marketstore WITH INHERIT FALSE, SET FALSE;")" || fail "077: stopped at a role the login cannot use: $out"
+sql "SELECT decompress_chunk(c, true) FROM show_chunks('option_snapshots', newer_than => TIMESTAMPTZ '2098-01-01') c; SELECT decompress_chunk(c, true) FROM show_chunks('events', newer_than => TIMESTAMPTZ '2098-01-01') c" >/dev/null
+sql "DELETE FROM option_snapshots WHERE symbol = 'T077'; DELETE FROM events WHERE symbol = 'T077'"
 if out="$( (echo "BEGIN; ALTER VIEW public.earnings_forecast_age OWNER TO pg_monitor;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: took over another role's view"; fi
 grep -q '077: public.earnings_forecast_age belongs to another role' <<<"$out" || fail "077: with another role's view: $out"
 # The age, in days: of the older of the two forecasts, 14 when one of them has not come in 14 days.

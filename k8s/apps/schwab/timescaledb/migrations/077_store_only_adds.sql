@@ -44,8 +44,11 @@ BEGIN
   SELECT string_agg(DISTINCT r.t::text, ', ') INTO bad
     FROM (SELECT unnest(added || ARRAY['public.events_current', 'public.finra_short_interest_latest']::regclass[]) AS t
           UNION ALL
-          SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = ANY (added)) r
-    JOIN pg_roles o ON pg_has_role('marketstore', o.oid, 'MEMBER')      -- itself, and each role it can become
+          SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = ANY (added)
+          UNION ALL      -- where a compressed chunk keeps its rows: no child of anything
+          SELECT s.compress_relid::regclass FROM pg_inherits i JOIN _timescaledb_catalog.compression_settings s ON s.relid = i.inhrelid
+           WHERE i.inhparent = ANY (added) AND s.compress_relid IS NOT NULL) r
+    JOIN pg_roles o ON pg_has_role('marketstore', o.oid, 'SET')      -- itself, and each role it can become
    WHERE has_any_column_privilege(o.oid, r.t, 'UPDATE') OR has_table_privilege(o.oid, r.t, 'DELETE, TRUNCATE');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '077: marketstore still changes rows of %: through which role?', bad;
