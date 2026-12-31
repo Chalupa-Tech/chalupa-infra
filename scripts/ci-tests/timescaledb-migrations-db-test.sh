@@ -4154,12 +4154,20 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   if out="$(migrate 2>&1)"; then fail "$n: lost a trigger"; fi
   grep -q "it has the trigger t071" <<<"$out" || fail "$n: refused a trigger for another reason: $out"
   sql "DROP TRIGGER t071 ON public.$t"
+  sql "CREATE INDEX i071 ON public.$t (symbol); ALTER TABLE public.$t ENABLE ROW LEVEL SECURITY"
+  if out="$(migrate 2>&1)"; then fail "$n: lost an index and row security"; fi
+  grep -q "row security" <<<"$out" && grep -q "the index i071" <<<"$out" || fail "$n: refused an index and row security for another reason: $out"
+  sql "DROP INDEX i071; ALTER TABLE public.$t DISABLE ROW LEVEL SECURITY"
   # While it runs: a transaction with an older snapshot reads the table only later, and a writer queues behind the copy.
   # The first must still find the rows, and the second's row must land in the new table.
-  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 'snapshot' FROM pg_class LIMIT 1; SELECT pg_sleep(12); SELECT 'rows ' || count(*) FROM public.$t; COMMIT" >"$work/old071" 2>&1 &
+  rm -f "$work/fifo071"; mkfifo "$work/fifo071"
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo071" >"$work/old071" 2>&1 &
   older=$!
-  for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '$db' AND wait_event = 'PgSleep' AND query LIKE '%REPEATABLE READ%' AND pid <> pg_backend_pid()")" = 1 ] && break; sleep 0.2; done
-  sleep 5   # the file waits for a transaction open for 5 seconds
+  exec 9>"$work/fifo071"
+  echo "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 'snapshot' FROM pg_class LIMIT 1;" >&9
+  for _ in $(seq 50); do grep -q snapshot "$work/old071" && break; sleep 0.2; done
+  grep -q snapshot "$work/old071" || fail "$n: the older transaction did not begin: $(cat "$work/old071")"
+  sleep 6   # the file waits for a transaction open for 5 seconds
   migrate >"$work/mig071" 2>&1 &
   moving=$!
   for _ in $(seq 100); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND mode = 'ShareRowExclusiveLock' AND granted")" = 1 ] && break; sleep 0.1; done
@@ -4168,6 +4176,14 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   queued=""
   for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND NOT granted")" = 1 ] && queued=1 && break; sleep 0.1; done
   [ -n "$queued" ] || fail "$n: no writer was queued behind the copy, so the case was not tried"
+  # The copy is done and the file waits for the older transaction, which only then reads the table and ends.
+  waiting=""
+  for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '$db' AND wait_event = 'PgSleep' AND query LIKE 'DO \$\$%not_carried_$n%'")" = 1 ] && waiting=1 && break; sleep 0.2; done
+  [ -n "$waiting" ] || fail "$n: the file did not wait for the older transaction: $(cat "$work/mig071")"
+  sleep 2
+  kill -0 "$moving" 2>/dev/null || fail "$n: the file ended with the older transaction still open: $(cat "$work/mig071")"
+  echo "SELECT 'rows ' || count(*) FROM public.$t; COMMIT;" >&9
+  exec 9>&-
   wait "$moving" || fail "$n over a table with rows: $(cat "$work/mig071")"
   wait "$writer" || fail "$n: the queued writer failed: $(cat "$work/writer071")"
   wait "$older" || fail "$n: the older transaction failed: $(cat "$work/old071")"

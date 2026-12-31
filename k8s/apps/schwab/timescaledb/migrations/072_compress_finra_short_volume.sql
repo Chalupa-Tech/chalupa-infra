@@ -35,7 +35,8 @@ BEGIN ATOMIC
   SELECT public.add_compression_policy(target, '7 days'::interval, if_not_exists => true);
 END;
 
--- What this file would leave on the old table or lose: another view or key on it, a trigger, a right on one column.
+-- What this file would leave on the old table or lose: another view or key on it, a trigger, a right on one column,
+-- row security, a foreign key, an index of another name, a publication. The chart gives it none of these.
 CREATE FUNCTION migrations.not_carried_072() RETURNS text
   LANGUAGE sql STABLE
   SET search_path = pg_catalog, pg_temp
@@ -50,7 +51,15 @@ AS $f$
        AND c.conrelid IS DISTINCT FROM 'public.finra_short_volume'::regclass
     UNION ALL SELECT 'it has the trigger ' || tgname FROM pg_trigger WHERE tgrelid = 'public.finra_short_volume'::regclass
     UNION ALL SELECT 'a right on its column ' || attname FROM pg_attribute
-     WHERE attrelid = 'public.finra_short_volume'::regclass AND attacl IS NOT NULL) o
+     WHERE attrelid = 'public.finra_short_volume'::regclass AND attacl IS NOT NULL
+    UNION ALL SELECT 'row security' FROM pg_class WHERE oid = 'public.finra_short_volume'::regclass AND (relrowsecurity OR relforcerowsecurity)
+    UNION ALL SELECT 'the policy ' || polname FROM pg_policy WHERE polrelid = 'public.finra_short_volume'::regclass
+    UNION ALL SELECT 'the key ' || conname FROM pg_constraint
+     WHERE conrelid = 'public.finra_short_volume'::regclass AND contype NOT IN ('p', 'c')
+    UNION ALL SELECT 'the index ' || c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+     WHERE i.indrelid = 'public.finra_short_volume'::regclass AND c.relname NOT IN ('finra_short_volume_pkey')
+    UNION ALL SELECT 'the publication ' || b.pubname FROM pg_publication_rel l JOIN pg_publication b ON b.oid = l.prpubid
+     WHERE l.prrelid = 'public.finra_short_volume'::regclass) o
 $f$;
 
 DO $$
@@ -112,6 +121,8 @@ BEGIN
     -- file ends; a request that waits goes before the writers this file's own lock holds up.
     -- A transaction that took its snapshot before this one commits would find the new table empty (its rows are newer
     -- than the snapshot), so one that has been open for 5 seconds is waited for as well; not one this file holds up.
+    -- Left open: a REPEATABLE READ transaction younger than that, or one waiting for this file, that reads the table only
+    -- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
     FOR i IN 1..60 LOOP
       IF EXISTS (SELECT 1 FROM pg_stat_activity a
                   WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
