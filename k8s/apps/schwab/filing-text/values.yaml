@@ -1,7 +1,9 @@
 ---
 # Temporary (news-signals phase 2x, December 2026): reads every annual report of 1996 to 2019 from the SEC once and
-# loads one number a report into public.annual_report_wording. When phase 2y has its answer, remove this chart and its
-# entry in k8s/bootstrap/user-apps-appset.yaml, then delete the volume: its class keeps it (reclaimPolicy Retain).
+# loads one number a report into public.annual_report_wording. The industry code in each kept header goes into
+# public.annual_report_industry (data-estate phase 5d). Once those codes are loaded and checked, and the operator has
+# chosen whether the texts are kept, that phase removes this chart and its entry in
+# k8s/bootstrap/user-apps-appset.yaml, then the volume: its class keeps it (reclaimPolicy Retain).
 
 # The ranking rig's image, for its Python and its database library. The code comes with each Job from py-ranking-rig's
 # main (scripts/filing_text/run.py), so this tag needs no release and does not follow the rig's.
