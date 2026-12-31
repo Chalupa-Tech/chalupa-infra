@@ -86,7 +86,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 | Table | Used for | Rows |
 |---|---|---:|
-| [annual_report_industry](timescaledb/annual_report_industry.yaml) | The industry code (SIC) each company had at each annual report (10-K, 10-K405) of 1996 to 2019, as the filing's header gave it, so that a past year can be read with the codes of its day. | - |
+| [annual_report_industry](timescaledb/annual_report_industry.yaml) | counts of how many ranked companies have an industry code of their day (data-estate phase 5d); no model reads it. | - |
 | [annual_report_wording](timescaledb/annual_report_wording.yaml) | a test of whether companies that reworded their annual report most fall behind (news-signals phase 2y); no model reads it. | - |
 
 ## Bought, and not in a database this register reads
