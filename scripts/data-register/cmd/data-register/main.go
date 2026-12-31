@@ -398,9 +398,11 @@ func build(root string) (*state, error) {
 		catKind[r.Name] = r.Kind
 	}
 	liveKind := map[string]string{}
+	liveEntries := map[string]int{}
 	for _, r := range s.measured.Relations {
 		if r.Name.State == value.Measured && r.Kind.Known() {
 			liveKind[r.Name.Text] = r.Kind.Text
+			liveEntries[r.Name.Text]++
 		}
 	}
 	ids := map[string]string{}
@@ -421,11 +423,13 @@ func build(root string) (*state, error) {
 		// A relation the same change turns into another kind: the last collection
 		// saw the old one, so neither its kind nor its measurement can match yet.
 		// Once a collection sees the new kind the word has to go.
-		changing := ms.ChangingFrom != "" && liveKind[ms.Target] == ms.ChangingFrom
+		changing := ms.ChangingFrom != "" && liveKind[ms.Target] == ms.ChangingFrom && liveEntries[ms.Target] == 1
 		if ms.ChangingFrom != "" && !changing {
 			live := liveKind[ms.Target]
 			if live == "" {
 				live = "relation it does not name"
+			} else if liveEntries[ms.Target] > 1 {
+				live = "relation it names more than once,"
 			}
 			s.problems = append(s.problems, fmt.Sprintf("%s: measure changingFrom %s, but the live database has %s a %s: remove changingFrom", r, ms.ChangingFrom, ms.Target, live))
 		}

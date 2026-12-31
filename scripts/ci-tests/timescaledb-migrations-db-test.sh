@@ -4158,15 +4158,23 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   if out="$(migrate 2>&1)"; then fail "$n: lost an index and row security"; fi
   grep -q "row security" <<<"$out" && grep -q "the index i071" <<<"$out" || fail "$n: refused an index and row security for another reason: $out"
   sql "DROP INDEX i071; ALTER TABLE public.$t DISABLE ROW LEVEL SECURITY"
-  # While it runs: a transaction with an older snapshot reads the table only later, and a writer queues behind the copy.
+  sql "GRANT SELECT ON public.$t TO rig_reader WITH GRANT OPTION; SET ROLE rig_reader; GRANT SELECT ON public.$t TO papertrader"
+  if out="$(migrate 2>&1)"; then fail "$n: took a right one login gave another"; fi
+  grep -q "a right given by rig_reader" <<<"$out" || fail "$n: refused a passed-on right for another reason: $out"
+  sql "REVOKE GRANT OPTION FOR SELECT ON public.$t FROM rig_reader CASCADE"
+  [ "$n" = 071 ] || sql "REVOKE SELECT ON public.$t FROM rig_reader"
+  [ "$(rights071 "$t")" = "$want_rights" ] || fail "$n fixture: rights $(rights071 "$t")"
+  # While it runs: a transaction with an older snapshot (072: one begun that has read nothing yet) reads the table only later, and a writer queues behind the copy.
   # The first must still find the rows, and the second's row must land in the new table.
   rm -f "$work/fifo071"; mkfifo "$work/fifo071"
   psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo071" >"$work/old071" 2>&1 &
   older=$!
   exec 9>"$work/fifo071"
-  echo "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 'snapshot' FROM pg_class LIMIT 1;" >&9
-  for _ in $(seq 50); do grep -q snapshot "$work/old071" && break; sleep 0.2; done
-  grep -q snapshot "$work/old071" || fail "$n: the older transaction did not begin: $(cat "$work/old071")"
+  echo "BEGIN ISOLATION LEVEL REPEATABLE READ;" >&9
+  [ "$n" = 072 ] || echo "SELECT count(*) FROM pg_class;" >&9
+  printf '%s\n' '\echo begun' >&9
+  for _ in $(seq 50); do grep -q begun "$work/old071" && break; sleep 0.2; done
+  grep -q begun "$work/old071" || fail "$n: the older transaction did not begin: $(cat "$work/old071")"
   sleep 6   # the file waits for a transaction open for 5 seconds
   migrate >"$work/mig071" 2>&1 &
   moving=$!
@@ -4217,6 +4225,12 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   grep -q "not the one this file makes: its policy" <<<"$out" || fail "$n: refused another policy for another reason: $out"
   sql "SELECT remove_compression_policy('public.$t')" >/dev/null
   out="$(migrate 2>&1)" || fail "$n: did not put its policy back: $out"
+  # Nor is another way of compressing.
+  sql "ALTER TABLE public.$t SET (timescaledb.compress_segmentby = 'symbol', timescaledb.compress_orderby = '$d'); DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '$n'"
+  if out="$(migrate 2>&1)"; then fail "$n: took a table compressed by symbol for its own"; fi
+  grep -q "not the one this file makes: its compression" <<<"$out" || fail "$n: refused another compression for another reason: $out"
+  sql "ALTER TABLE public.$t SET (timescaledb.compress_segmentby = '', timescaledb.compress_orderby = '$d, symbol')"
+  out="$(migrate 2>&1)" || fail "$n: refused its own table: $out"
   # A purge under FINRA's terms is still one DELETE, here on compressed chunks too.
   sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
   sql "DELETE FROM public.$t; DROP TABLE migrations.${t}_before_$n"

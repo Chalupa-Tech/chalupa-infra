@@ -36,7 +36,8 @@ BEGIN ATOMIC
 END;
 
 -- What this file would leave on the old table or lose: another view or key on it, a trigger, a right on one column,
--- row security, a foreign key, an index of another name, a publication. The chart gives it none of these.
+-- a right one login gave another, row security, a foreign key, an index of another name, a publication, or a view of
+-- the name that reads something else. The chart gives it none of these.
 CREATE FUNCTION migrations.not_carried_072() RETURNS text
   LANGUAGE sql STABLE
   SET search_path = pg_catalog, pg_temp
@@ -52,6 +53,11 @@ AS $f$
     UNION ALL SELECT 'it has the trigger ' || tgname FROM pg_trigger WHERE tgrelid = 'public.finra_short_volume'::regclass
     UNION ALL SELECT 'a right on its column ' || attname FROM pg_attribute
      WHERE attrelid = 'public.finra_short_volume'::regclass AND attacl IS NOT NULL
+    UNION ALL SELECT 'a right given by ' || a.grantor::regrole FROM pg_class c, aclexplode(c.relacl) a
+     WHERE c.oid = 'public.finra_short_volume'::regclass AND a.grantor <> c.relowner
+    UNION ALL SELECT 'its view does not read it' WHERE NOT EXISTS (
+      SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+       WHERE r.ev_class = 'public.finra_short_volume_latest'::regclass AND d.refobjid = 'public.finra_short_volume'::regclass)
     UNION ALL SELECT 'row security' FROM pg_class WHERE oid = 'public.finra_short_volume'::regclass AND (relrowsecurity OR relforcerowsecurity)
     UNION ALL SELECT 'the policy ' || polname FROM pg_policy WHERE polrelid = 'public.finra_short_volume'::regclass
     UNION ALL SELECT 'the key ' || conname FROM pg_constraint
@@ -62,6 +68,29 @@ AS $f$
      WHERE l.prrelid = 'public.finra_short_volume'::regclass) o
 $f$;
 
+-- What the change of names has to wait for, NULL when nothing.
+-- A transaction that took its snapshot before this file commits would find the new table empty (its rows are newer than
+-- the snapshot). One open for 5 seconds is waited for, also when it has read nothing yet; not one this file holds up.
+-- Left open: a REPEATABLE READ transaction younger than that, or one waiting for this file, that reads the table only
+-- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
+-- And the synchronous standby has to hold the copy: the commit waits for it with the readers locked out.
+CREATE FUNCTION migrations.waits_for_072(copied pg_lsn) RETURNS text
+  LANGUAGE sql VOLATILE
+  SET search_path = pg_catalog, pg_temp
+AS $f$
+  SELECT pg_stat_clear_snapshot();
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM pg_stat_activity a
+                  WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
+                    AND a.xact_start < clock_timestamp() - interval '5 seconds'
+                    AND NOT pg_backend_pid() = ANY (pg_blocking_pids(a.pid)))
+      THEN 'a transaction that began before the change is still open'
+    WHEN EXISTS (SELECT 1 FROM pg_stat_replication
+                  WHERE sync_state IN ('sync', 'quorum') AND (flush_lsn IS NULL OR flush_lsn < copied))
+      THEN 'the standby has not stored the copy yet'
+  END
+$f$;
+
 DO $$
 DECLARE
   wrapper  text;
@@ -69,6 +98,7 @@ DECLARE
   new_sum  text;
   problem  text;
   swapped  boolean := false;
+  copied   pg_lsn;
   g        record;
 BEGIN
   FOREACH wrapper IN ARRAY ARRAY['migrations.make_hypertable_072(regclass)', 'migrations.add_policy_072(regclass)'] LOOP
@@ -116,31 +146,29 @@ BEGIN
 
     ANALYZE public.finra_short_volume_072;
 
-    -- The view and the table under it, tried for a minute, each try waiting half a second at most, since later readers
+    copied := pg_current_wal_insert_lsn();
+
+    -- The table and its view, tried for a minute, each try waiting half a second at most, since later readers
     -- queue behind it. Not NOWAIT: that fails while a writer is queued for the table, and a writer is queued until this
     -- file ends; a request that waits goes before the writers this file's own lock holds up.
-    -- A transaction that took its snapshot before this one commits would find the new table empty (its rows are newer
-    -- than the snapshot), so one that has been open for 5 seconds is waited for as well; not one this file holds up.
-    -- Left open: a REPEATABLE READ transaction younger than that, or one waiting for this file, that reads the table only
-    -- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
+    -- Asked again under the locks: a try that finds something to wait for gives them back.
     FOR i IN 1..60 LOOP
-      IF EXISTS (SELECT 1 FROM pg_stat_activity a
-                  WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
-                    AND a.backend_xmin IS NOT NULL AND a.xact_start < clock_timestamp() - interval '5 seconds'
-                    AND NOT pg_backend_pid() = ANY (pg_blocking_pids(a.pid))) THEN
-        problem := 'a transaction that began before the change is still open';
-        PERFORM pg_sleep(1), pg_stat_clear_snapshot();
-        CONTINUE;
+      problem := migrations.waits_for_072(copied);
+      IF problem IS NULL THEN
+        BEGIN
+          SET LOCAL lock_timeout = '500ms';
+          LOCK TABLE public.finra_short_volume, public.finra_short_volume_latest IN ACCESS EXCLUSIVE MODE;
+          problem := migrations.waits_for_072(copied);
+          IF problem IS NOT NULL THEN
+            RAISE lock_not_available;
+          END IF;
+          swapped := true;
+          EXIT;
+        EXCEPTION WHEN lock_not_available THEN
+          problem := coalesce(problem, 'it was being read');
+        END;
       END IF;
-      BEGIN
-        SET LOCAL lock_timeout = '500ms';
-        LOCK TABLE public.finra_short_volume_latest IN ACCESS EXCLUSIVE MODE;
-        swapped := true;
-        EXIT;
-      EXCEPTION WHEN lock_not_available THEN
-        problem := 'it was being read';
-        PERFORM pg_sleep(1), pg_stat_clear_snapshot();
-      END;
+      PERFORM pg_sleep(1);
     END LOOP;
     IF NOT swapped THEN
       RAISE EXCEPTION '072: public.finra_short_volume could not be taken for a minute (%): run the migration again', problem;
@@ -196,16 +224,17 @@ BEGIN
   -- Made just now or found there: it has to be the table this file describes. add_compression_policy only warns when a
   -- policy with another interval is there already.
   SELECT string_agg(what, ', ') INTO problem FROM (
-    SELECT 'its chunks' AS what WHERE NOT EXISTS (
-      SELECT 1 FROM timescaledb_information.dimensions WHERE hypertable_schema = 'public' AND hypertable_name = 'finra_short_volume'
-         AND column_name = 'trade_report_date' AND time_interval = interval '30 days' AND num_partitions IS NULL)
+    SELECT 'its chunks' AS what WHERE (
+      SELECT string_agg(concat_ws(':', column_name, time_interval, num_partitions), ',' ORDER BY dimension_number)
+        FROM timescaledb_information.dimensions WHERE hypertable_schema = 'public' AND hypertable_name = 'finra_short_volume')
+      IS DISTINCT FROM 'trade_report_date:30 days'
     UNION ALL SELECT 'its key' WHERE NOT EXISTS (
       SELECT 1 FROM pg_constraint WHERE conrelid = 'public.finra_short_volume'::regclass AND contype = 'p'
          AND pg_get_constraintdef(oid) = 'PRIMARY KEY (trade_report_date, symbol, row_hash)')
     UNION ALL SELECT 'its compression' WHERE (
-      SELECT string_agg(attname || ':' || coalesce(segmentby_column_index::text, '-') || ':' || orderby_asc, ',' ORDER BY orderby_column_index)
+      SELECT string_agg(concat_ws(':', attname, coalesce('segment ' || segmentby_column_index, 'order'), orderby_asc), ',' ORDER BY segmentby_column_index, orderby_column_index)
         FROM timescaledb_information.compression_settings WHERE hypertable_schema = 'public' AND hypertable_name = 'finra_short_volume')
-      IS DISTINCT FROM 'trade_report_date:-:true,symbol:-:true'
+      IS DISTINCT FROM 'trade_report_date:order:t,symbol:order:t'
     UNION ALL SELECT 'its policy' WHERE (
       SELECT string_agg((config ->> 'compress_after') || ' ' || scheduled, ',') FROM timescaledb_information.jobs
        WHERE hypertable_schema = 'public' AND hypertable_name = 'finra_short_volume' AND proc_name = 'policy_compression')
@@ -221,3 +250,5 @@ DROP FUNCTION migrations.make_hypertable_072(regclass);
 DROP FUNCTION migrations.add_policy_072(regclass);
 -- squawk-ignore ban-drop-function
 DROP FUNCTION migrations.not_carried_072();
+-- squawk-ignore ban-drop-function
+DROP FUNCTION migrations.waits_for_072(pg_lsn);

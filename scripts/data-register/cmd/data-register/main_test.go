@@ -241,10 +241,12 @@ func TestMeasureKindAgainstCatalog(t *testing.T) {
 // refused once a collection shows the new one.
 func TestMeasureKindThatIsChanging(t *testing.T) {
 	measured := "table|public.x|"
-	problems := func(measure, live string) string {
+	problems := func(measure string, live ...string) string {
 		t.Helper()
-		m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Relations: []snapshot.Relation{relation("public.x", live)},
-			Datasets: map[string]*snapshot.Dataset{"i": {Selector: measured}}}
+		m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Datasets: map[string]*snapshot.Dataset{"i": {Selector: measured}}}
+		for _, kind := range live {
+			m.Relations = append(m.Relations, relation("public.x", kind))
+		}
 		c := strings.Replace(tableContract, "kind: KIND, target: public.x", measure, 1)
 		c = regexp.MustCompile(`(?m)^id: .*$`).ReplaceAllString(c, "id: i")
 		s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": c}))
@@ -276,6 +278,12 @@ func TestMeasureKindThatIsChanging(t *testing.T) {
 	for _, live := range []string{"hypertable", "view"} {
 		if got := problems(hyper+", changingFrom: table", live); !strings.Contains(got, "remove changingFrom") {
 			t.Errorf("live %s:\n%s", live, got)
+		}
+	}
+	// Two entries for the table say nothing certain, in either order.
+	for _, live := range [][]string{{"hypertable", "table"}, {"table", "hypertable"}} {
+		if got := problems(hyper+", changingFrom: table", live...); !strings.Contains(got, "remove changingFrom") || !strings.Contains(got, "contract now says") {
+			t.Errorf("live %v:\n%s", live, got)
 		}
 	}
 	if got := problems("kind: table, target: public.x, changingFrom: table", "table"); !strings.Contains(got, "must be another relation kind") {
