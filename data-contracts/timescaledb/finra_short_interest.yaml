@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.finra_short_interest
 name: finra_short_interest
-version: 1.0.5
+version: 1.1.0
 status: active
 domain: market-data
 description:
   purpose: FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
   usage: Written by go-market-store from the FINRA stream. The ranking rig may read it as rig_reader, for its short-interest input (py-ranking-rig rig/short_interest.py, data-estate phase 3o) in Jobs of the namespace sharadar, once a release with that file runs there. received_at does not date the history, so a point-in-time reader needs a publication rule of its own (limitations). The view finra_short_interest_latest gives the newest version of each (settlement_date, symbol) for the present.
-  limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
+  limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ. The plain table it was until migration 071 is kept for about a week as migrations.finra_short_interest_before_071, which only the owner reads; until it is dropped, a purge under FINRA's terms empties both.
 servers:
   - server: timescaledb
     type: postgresql
@@ -19,7 +19,7 @@ servers:
 schema:
   - name: finra_short_interest
     physicalName: public.finra_short_interest
-    physicalType: table # plain table: about 22,000 rows a settlement date, 24 dates a year
+    physicalType: hypertable # partitioned by settlement_date, 3-month chunks; about 22,000 rows a settlement date, 24 dates a year
     properties:
       - { name: settlement_date, physicalType: date, required: true, primaryKey: true }
       - { name: symbol, physicalType: text, required: true, primaryKey: true, description: FINRA's symbolCode }
@@ -51,9 +51,9 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/013_finra_short_interest.sql), live: none }
-      compression: none
+      compression: { declared: "after 30 days, no segmentby, ordered by settlement_date, symbol (migrations/071_compress_finra_short_interest.sql)", live: "not measured yet: the migration has not run" }
   - property: aging
-    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+    value: [{ tier: hot, until: "30 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
   - property: quality
     value: { completeness: "go-event-feed records a settlement date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total)", timeliness: "EventFeedPollerStale for poller finra_short_interest, a daily run", uniqueness: "primary key (settlement_date, symbol, row_hash); go-event-feed counts a repeated symbolCode within a date (eventfeed_finra_duplicate_rows_total)", validity: "the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or whole number (marketstore_finra_messages_skipped_total{reason})" }
   - property: backup
@@ -68,4 +68,4 @@ customProperties:
   - property: sensitivity
     value: public market data # licensed by FINRA's terms, non-commercial use
   - property: measure
-    value: { kind: table, target: public.finra_short_interest }
+    value: { kind: hypertable, target: public.finra_short_interest, timeColumn: settlement_date }

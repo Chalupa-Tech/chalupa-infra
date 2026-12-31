@@ -84,16 +84,6 @@
       "symbol",
       "row_hash"
      ]
-    },
-    {
-     "name": "finra_short_interest_newest",
-     "def": "CREATE INDEX finra_short_interest_newest ON public.finra_short_interest USING btree (settlement_date, symbol, received_at DESC)",
-     "table": "public.finra_short_interest",
-     "columns": [
-      "settlement_date",
-      "symbol",
-      "received_at"
-     ]
     }
    ],
    "constraints": [

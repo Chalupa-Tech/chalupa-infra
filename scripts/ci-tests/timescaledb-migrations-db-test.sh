@@ -4095,6 +4095,81 @@ out="$(again070 "GRANT TRUNCATE, UPDATE ON public.annual_report_industry TO mark
 grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" <<<"$out" || fail "070: run again it gives: $out"
 sql "DELETE FROM annual_report_industry"
 
+echo "== the FINRA tables become compressed hypertables with every row, right and comment; the old copy stays locked away (071, 072)"
+hyper071() { sql "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema = 'public' AND hypertable_name = '$1'"; }
+rights071() { sql "SELECT string_agg(a.grantee::regrole || ':' || a.privilege_type || ':' || a.is_grantable, ' ' ORDER BY a.grantee::regrole::text COLLATE \"C\", a.privilege_type)
+  FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = '$1'::regclass AND a.grantee <> c.relowner"; }
+comments071() { sql "SELECT md5(coalesce(obj_description('$1'::regclass, 'pg_class'), '-') || string_agg(attname || coalesce(col_description(attrelid, attnum), '-') || format_type(atttypid, atttypmod) || attnotnull, '|' ORDER BY attnum))
+  FROM pg_attribute WHERE attrelid = '$1'::regclass AND attnum > 0 AND NOT attisdropped"; }
+sum071() { sql "SELECT count(*) || ' ' || sum(hashtextextended(x::text, 0)::numeric) FROM $1 x"; }
+hash071() { case "$1" in finra_short_interest) echo "md5($2) || md5($2)" ;; *) echo "sha256(($2)::bytea)" ;; esac; }
+for spec in "071 finra_short_interest settlement_date 30 current_short_position" "072 finra_short_volume trade_report_date 7 short_volume"; do
+  read -r n t d after amount <<<"$spec"
+  [ "$(hyper071 "$t")" = 1 ] || fail "$n: $t is no hypertable on a new database"
+  [ "$(sql "SELECT to_regclass('migrations.${t}_before_$n') IS NULL")" = t ] || fail "$n: an empty old table was kept"
+  [ "$(policy "$t")" = "$after days" ] || fail "$n: the policy is $(policy "$t")"
+  [ "$(segmentby "$t")" = "" ] && [ "$(orderby "$t")" = "$d:true,symbol:true" ] || fail "$n: segmentby $(segmentby "$t"), orderby $(orderby "$t")"
+  want_rights="$(rights071 "$t")" want_view="$(rights071 "${t}_latest")" want_comments="$(comments071 "$t")"
+  # The live shape before the file: a plain table with rows of many dates, revisions among them, its rights and comments.
+  row071() { echo "INSERT INTO public.$t ($d, symbol, $amount, row_hash, received_at, source) VALUES ('$1', '$2', $3, $(hash071 "$t" "'$1$2$3'"), '$4', 's') ON CONFLICT ($d, symbol, row_hash) DO NOTHING"; }
+  plain071() {
+    sql "SELECT remove_compression_policy('public.$t')" >/dev/null
+    sql "BEGIN; CREATE TABLE public.plain071 (LIKE public.$t INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING COMMENTS);
+      DO \$\$ DECLARE g record; BEGIN
+        EXECUTE format('COMMENT ON TABLE public.plain071 IS %L', obj_description('public.$t'::regclass, 'pg_class'));
+        FOR g IN SELECT DISTINCT a.grantee::regrole AS r FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.plain071'::regclass AND a.grantee <> c.relowner LOOP EXECUTE format('REVOKE ALL ON public.plain071 FROM %s', g.r); END LOOP;
+        FOR g IN SELECT a.grantee::regrole AS r, a.privilege_type AS p FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.$t'::regclass AND a.grantee <> c.relowner LOOP EXECUTE format('GRANT %s ON public.plain071 TO %s', g.p, g.r); END LOOP;
+      END \$\$;
+      ALTER TABLE public.$t RENAME TO gone071; ALTER TABLE public.gone071 RENAME CONSTRAINT ${t}_pkey TO gone071_pkey;
+      ALTER TABLE public.plain071 RENAME TO $t; ALTER TABLE public.$t ADD CONSTRAINT ${t}_pkey PRIMARY KEY ($d, symbol, row_hash);
+      CREATE OR REPLACE VIEW public.${t}_latest AS $(sed -n "/CREATE OR REPLACE VIEW public.${t}_latest AS/,/;/p" "$chart"/migrations/"$n"_*.sql | sed 1d)
+      DROP TABLE public.gone071; COMMIT"
+    [ "$(hyper071 "$t")" = 0 ] || fail "$n fixture: still a hypertable"
+    sql "INSERT INTO public.$t ($d, symbol, $amount, row_hash, received_at, source)
+      SELECT day, 'S' || s, s * v, $(hash071 "$t" "day || ' ' || s || ' ' || v"), day + v * interval '1 day 1 microsecond', 's'
+        FROM generate_series(date '2025-01-15', date '2026-12-15', interval '15 days') g(x) CROSS JOIN LATERAL (SELECT x::date AS day) y, generate_series(1, 40) s, generate_series(1, 2) v
+      UNION ALL SELECT current_date, 'NEW', NULL, $(hash071 "$t" "'new'"), now(), 's'"
+    sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '$n'"
+  }
+  plain071
+  [ "$(rights071 "$t")" = "$want_rights" ] && [ "$(comments071 "$t")" = "$want_comments" ] || fail "$n fixture: rights or comments differ"
+  before="$(sum071 "$t")" latest="$(sum071 "${t}_latest")"
+  # A trigger or a second view is not carried over, so the file refuses it and leaves the table as it was.
+  sql "CREATE VIEW public.other071 AS SELECT symbol FROM public.$t"
+  if out="$(migrate 2>&1)"; then fail "$n: left a second view on the old table"; fi
+  grep -q "more than its view hangs on public.$t" <<<"$out" || fail "$n: refused a second view for another reason: $out"
+  [ "$(hyper071 "$t")" = 0 ] && [ "$(sum071 "$t")" = "$before" ] || fail "$n: a refused run changed the table"
+  sql "DROP VIEW public.other071; CREATE TRIGGER t071 BEFORE INSERT ON public.$t FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"
+  if out="$(migrate 2>&1)"; then fail "$n: lost a trigger"; fi
+  grep -q "has a trigger, which this file does not carry over" <<<"$out" || fail "$n: refused a trigger for another reason: $out"
+  sql "DROP TRIGGER t071 ON public.$t"
+  out="$(migrate 2>&1)" || fail "$n over a table with rows: $out"
+  grep -q "copied and compared, rows and hash $before" <<<"$out" || fail "$n: did not say what it copied: $out"
+  [ "$(hyper071 "$t")" = 1 ] && [ "$(sum071 "$t")" = "$before" ] && [ "$(sum071 "${t}_latest")" = "$latest" ] || fail "$n: the rows differ after the change"
+  [ "$(sum071 "migrations.${t}_before_$n")" = "$before" ] || fail "$n: the old copy differs"
+  [ -z "$(rights071 "migrations.${t}_before_$n")" ] || fail "$n: the old copy can be read: $(rights071 "migrations.${t}_before_$n")"
+  [ "$(rights071 "$t")" = "$want_rights" ] || fail "$n: rights $(rights071 "$t"), not $want_rights"
+  [ "$(rights071 "${t}_latest")" = "$want_view" ] || fail "$n: the view's rights $(rights071 "${t}_latest"), not $want_view"
+  [ "$(comments071 "$t")" = "$want_comments" ] || fail "$n: comments, types or NOT NULLs differ"
+  [ "$(sql "SELECT count(*) FROM pg_proc WHERE pronamespace = 'migrations'::regnamespace AND proname LIKE '%\\_$n'")" = 0 ] || fail "$n: a wrapper was left behind"
+  # Compressed: the same rows; as the store, a repeat adds nothing, a late revision of an old date and a new date are kept.
+  sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
+  [ "$(sum071 "$t")" = "$before" ] || fail "$n: compressing changed the rows"
+  sql "SET ROLE marketstore; INSERT INTO public.$t SELECT * FROM public.$t WHERE $d = '2025-01-15' ON CONFLICT ($d, symbol, row_hash) DO NOTHING" || fail "$n: a repeat into a compressed chunk is an error"
+  [ "$(sum071 "$t")" = "$before" ] || fail "$n: a repeat into a compressed chunk changed the rows"
+  sql "SET ROLE marketstore; $(row071 2025-01-15 S1 777 '2027-01-01'); $(row071 2027-06-01 S1 5 '2027-06-02')" || fail "$n: a revision or a new date is refused"
+  [ "$(sql "SELECT count(*) FROM $t")" = "$((${before% *} + 2))" ] || fail "$n: a revision or a new date is not stored"
+  [ "$(sql "SELECT $amount FROM ${t}_latest WHERE $d = '2025-01-15' AND symbol = 'S1'")" = 777 ] || fail "$n: the view does not show a late revision"
+  # Run again: nothing is copied, the policy is there once.
+  sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '$n'"
+  out="$(migrate 2>&1)" || fail "$n run again: $out"
+  [ "$(sql "SELECT count(*) FROM $t")" = "$((${before% *} + 2))" ] && [ "$(policy "$t")" = "$after days" ] || fail "$n run again changed something"
+  # A purge under FINRA's terms is still one DELETE, here on compressed chunks too.
+  sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
+  sql "DELETE FROM public.$t; DROP TABLE migrations.${t}_before_$n"
+  [ "$(sql "SELECT count(*) FROM $t")" = 0 ] || fail "$n: a purge left rows"
+done
+
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
   table="$(basename "$f" .yaml)"
