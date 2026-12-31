@@ -7,14 +7,14 @@
   "panels": [
     {
       "gridPos": {
-        "h": 6,
+        "h": 4,
         "w": 24,
         "x": 0,
         "y": 0
       },
       "id": 1,
       "options": {
-        "content": "# $answer\n\n$more\n\nThe table asks something simpler, and has no verdict of its own: did the stocks all four models picked do better than simply holding every stock on the list, the same amount in each? It averages every month that has been held that long, whatever month is selected.",
+        "content": "# $answer\n\n$more",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -140,10 +140,10 @@
         ]
       },
       "gridPos": {
-        "h": 9,
+        "h": 7,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "id": 111,
       "repeatDirection": "h",
@@ -160,14 +160,14 @@
     },
     {
       "gridPos": {
-        "h": 7,
+        "h": 5,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 11
       },
       "id": 3,
       "options": {
-        "content": "$chance\n\n**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\nBefore trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. Past ones include dividends and take an assumed loss for a failure.",
+        "content": "**Past, not live** is worked out afterwards, for years gone by. Before trading costs and tax. The first live month is January 2027.\n\n$chance",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -177,14 +177,14 @@
     },
     {
       "gridPos": {
-        "h": 5,
+        "h": 4,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 16
       },
       "id": 2,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has each by itself.",
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders. $late",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -197,113 +197,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "inspect": true
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "In short"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 1400
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 27
-      },
-      "id": 120,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT CASE WHEN count(*) = 0 THEN 'No picks are recorded for this month.' ELSE count(*) || CASE count(*) WHEN 1 THEN ' stock is' ELSE ' stocks are' END || ' picked by at least one of ' || max(t.models) || CASE max(t.models) WHEN 1 THEN ' model. ' ELSE ' models. ' END || CASE WHEN max(t.models) \u003e 1 THEN coalesce('Picked by all of them: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.n = t.models), 'None is picked by all of them') || '. ' ELSE '' END || CASE WHEN count(b.symbols) = 0 THEN 'There are no picks of last month to compare with.' ELSE coalesce(count(*) FILTER (WHERE t.symbol \u003c\u003e ALL (b.symbols)) || ' new since last month: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.symbol \u003c\u003e ALL (b.symbols)), 'None is new since last month') || '.' END END AS \"In short\" FROM (SELECT p.symbol, count(*) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b",
-          "refId": "A"
-        }
-      ],
-      "title": "",
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "inspect": true
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Model"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 260
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 24,
-        "x": 0,
-        "y": 30
-      },
-      "id": 121,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT DISTINCT ON (number) called AS \"Model\", CASE WHEN lead LIKE 'no reasons%' THEN lead ELSE n || ' of its ' || picks || ' mainly because: ' || lead END AS \"What it leaned on\" FROM (SELECT p.number, CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS called, split_part(p.counted_for, '; ', 1) AS lead, count(*) AS n, sum(count(*)) OVER (PARTITION BY p.number) AS picks FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.number, called, lead) leads ORDER BY number, n DESC, lead",
-          "refId": "A"
-        }
-      ],
-      "title": "What each model leaned on, $period",
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "One row a stock, the one most models pick first. A month in which nothing was recorded is empty; Details says so.",
+      "description": "The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -311,13 +205,13 @@
             "filterable": true,
             "inspect": true
           },
-          "noValue": ""
+          "noValue": "No stock was picked by two models or more, or nothing was recorded: Details says which."
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Against it"
+              "options": "Company"
             },
             "properties": [
               {
@@ -336,12 +230,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Company"
+              "options": "Main reason against it"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 220
+                "value": 380
               },
               {
                 "id": "custom.cellOptions",
@@ -355,12 +249,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Models that pick it"
+              "options": "Main reason for it"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 380
               },
               {
                 "id": "custom.cellOptions",
@@ -374,12 +268,50 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Picked last month?"
+              "options": "Models"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "New this month"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Risk"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
               },
               {
                 "id": "custom.cellOptions",
@@ -408,116 +340,27 @@
                 }
               }
             ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Why, what counted most first"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 520
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
           }
         ]
       },
       "gridPos": {
-        "h": 16,
+        "h": 9,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 20
       },
       "id": 122,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT t.symbol AS \"Stock\", t.company AS \"Company\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\", t.counted_against AS \"Against it\", CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\", CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b ORDER BY t.n DESC, t.rank, t.symbol",
+          "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b WHERE t.n \u003e 1 ORDER BY t.n DESC, t.rank, t.symbol",
           "refId": "A"
         }
       ],
-      "title": "Each pick, $period",
+      "title": "",
       "transparent": false,
       "type": "table"
-    },
-    {
-      "gridPos": {
-        "h": 4,
-        "w": 24,
-        "x": 0,
-        "y": 52
-      },
-      "id": 4,
-      "options": {
-        "content": "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\nThis is not why a stock was picked. It says how rough the ride has been for stocks that swing this much.",
-        "mode": "markdown"
-      },
-      "repeatDirection": "h",
-      "title": "Risk note: how stocks this bumpy turned out",
-      "transparent": false,
-      "type": "text"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "schwab-account"
-      },
-      "description": "The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "inspect": true
-          },
-          "decimals": 0,
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 56
-      },
-      "id": 131,
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average' WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' ELSE 'All stocks' END AS \"Group\", avg(h.doubled) AS \"Doubled or more\", avg(h.lost_half) AS \"Lost half or more\" FROM volatility_fifth_history_v h WHERE h.months = 36 GROUP BY ROLLUP (h.fifth) HAVING count(*) \u003e 0 ORDER BY h.fifth",
-          "refId": "A"
-        }
-      ],
-      "title": "Held for three years, 1998 to 2019",
-      "transparent": false,
-      "type": "table"
-    },
-    {
-      "gridPos": {
-        "h": 5,
-        "w": 24,
-        "x": 0,
-        "y": 64
-      },
-      "id": 5,
-      "options": {
-        "content": "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; how much it swung last month; how easy the stock is to trade; and how much of it is traded.\n\n**Nothing about the business.** They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise. The app places no orders.",
-        "mode": "markdown"
-      },
-      "repeatDirection": "h",
-      "title": "What the models look at",
-      "transparent": false,
-      "type": "text"
     },
     {
       "collapsed": true,
@@ -525,7 +368,190 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 29
+      },
+      "id": 901,
+      "panels": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": "none"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Company"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 300
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Main reason against it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 380
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Main reason for it"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 380
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Models"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "New this month"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 120
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Risk"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 90
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Stock"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 18,
+            "w": 24,
+            "x": 0,
+            "y": 30
+          },
+          "id": 123,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b WHERE t.n = 1 ORDER BY t.n DESC, t.rank, t.symbol",
+              "refId": "A"
+            }
+          ],
+          "title": "",
+          "transparent": false,
+          "type": "table"
+        }
+      ],
+      "title": "Picked by one model alone: $alone",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
       },
       "id": 900,
       "panels": [
@@ -534,7 +560,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 31
           },
           "id": 6,
           "options": {
@@ -543,6 +569,23 @@
           },
           "repeatDirection": "h",
           "title": "",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 43
+          },
+          "id": 7,
+          "options": {
+            "content": "The table asks something simpler, and has no verdict of its own: did the stocks that any of the four models picked, taken together, do better than simply holding every stock on the list, the same amount in each? It averages every month that has been held that long, whatever month is selected.\n\n**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\nBefore trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. Past ones include dividends and take an assumed loss for a failure.",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "What the first table counts",
           "transparent": false,
           "type": "text"
         },
@@ -667,7 +710,7 @@
             "h": 18,
             "w": 24,
             "x": 0,
-            "y": 82
+            "y": 52
           },
           "id": 112,
           "repeatDirection": "h",
@@ -721,7 +764,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 100
+            "y": 70
           },
           "id": 113,
           "repeatDirection": "h",
@@ -735,6 +778,146 @@
           "title": "How far chance alone can go",
           "transparent": false,
           "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 3,
+            "w": 24,
+            "x": 0,
+            "y": 77
+          },
+          "id": 5,
+          "options": {
+            "content": "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; how much it swung last month; how easy the stock is to trade; and how much of it is traded. They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise.",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "What the models look at",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Model"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 260
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 6,
+            "w": 24,
+            "x": 0,
+            "y": 80
+          },
+          "id": 121,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT DISTINCT ON (number) called AS \"Model\", CASE WHEN lead LIKE 'no reasons%' THEN lead ELSE n || ' of its ' || picks || ' mainly because: ' || lead END AS \"What it leaned on\" FROM (SELECT p.number, CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS called, split_part(p.counted_for, '; ', 1) AS lead, count(*) AS n, sum(count(*)) OVER (PARTITION BY p.number) AS picks FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.number, called, lead) leads ORDER BY number, n DESC, lead",
+              "refId": "A"
+            }
+          ],
+          "title": "What each model leaned on, $period",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 4,
+            "w": 24,
+            "x": 0,
+            "y": 86
+          },
+          "id": 4,
+          "options": {
+            "content": "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\nThis is not why a stock was picked. It says how rough the ride has been for stocks that swing this much.",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "How stocks this bumpy turned out",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "description": "The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "inspect": true
+              },
+              "decimals": 0,
+              "unit": "percentunit"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 90
+          },
+          "id": 131,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average' WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' ELSE 'All stocks' END AS \"Group\", avg(h.doubled) AS \"Doubled or more\", avg(h.lost_half) AS \"Lost half or more\" FROM volatility_fifth_history_v h WHERE h.months = 36 GROUP BY ROLLUP (h.fifth) HAVING count(*) \u003e 0 ORDER BY h.fifth",
+              "refId": "A"
+            }
+          ],
+          "title": "Held for three years, 1998 to 2019",
+          "transparent": false,
+          "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 5,
+            "w": 24,
+            "x": 0,
+            "y": 98
+          },
+          "id": 8,
+          "options": {
+            "content": "The reasons are those of the model that places the stock highest; the tables below have every model's, and all of each. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest.",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "How to read the reasons",
+          "transparent": false,
+          "type": "text"
         },
         {
           "datasource": {
@@ -812,7 +995,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 107
+            "y": 103
           },
           "id": 101,
           "repeatDirection": "h",
@@ -1030,7 +1213,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 116
+            "y": 112
           },
           "id": 151,
           "repeatDirection": "h",
@@ -1041,7 +1224,7 @@
               "refId": "A"
             }
           ],
-          "title": "New money: which model picked what, $period",
+          "title": "New money: every model's picks and all their reasons, $period",
           "transparent": false,
           "type": "table"
         },
@@ -1248,7 +1431,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 132
+            "y": 128
           },
           "id": 152,
           "repeatDirection": "h",
@@ -1317,7 +1500,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 148
+            "y": 144
           },
           "id": 201,
           "repeatDirection": "h",
@@ -1397,7 +1580,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 164
+            "y": 160
           },
           "id": 202,
           "repeatDirection": "h",
@@ -1502,7 +1685,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 180
+            "y": 176
           },
           "id": 301,
           "repeatDirection": "h",
@@ -1536,7 +1719,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 192
+            "y": 188
           },
           "id": 401,
           "repeatDirection": "h",
@@ -1630,6 +1813,42 @@
         "multi": false,
         "name": "chance",
         "query": "SELECT coalesce((SELECT '**How far chance alone can go:** from ' || to_char(to_date(c.first_month, 'YYYY-MM'), 'FMMonth YYYY') || ' to ' || to_char(to_date(c.until_month, 'YYYY-MM'), 'FMMonth YYYY') || ', before trading costs, ' || round(100 * c.ahead_year) || ' of 100 lists of ' || c.stocks || ' stocks picked by chance from our list did better than the whole list over a year, and the best tenth were ahead by about ' || trim(to_char(100 * c.tenth_year, 'FM990.0')) || ' points or more. So one good or bad year says little about skill. This is no test of our picks.' FROM forward_log_chance_v c), '') AS chance",
+        "refresh": 1,
+        "skipUrlSync": true,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "late",
+        "query": "SELECT coalesce('**These reasons were added later,** on ' || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '') FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix'",
+        "refresh": 1,
+        "skipUrlSync": true,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "alone",
+        "query": "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol HAVING count(*) = 1) alone",
         "refresh": 1,
         "skipUrlSync": true,
         "type": "query"

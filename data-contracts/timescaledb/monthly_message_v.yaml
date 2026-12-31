@@ -31,6 +31,8 @@ schema:
       - { name: rank, physicalType: int4, description: "its best place in a whole ranking, of a model that has reasons for it where one has" }
       - { name: main_for, physicalType: text, description: "what raised its score most, in words; NULL when no reasons were recorded" }
       - { name: main_against, physicalType: text, description: "what lowered its score most, in words; NULL when no reasons were recorded" }
+      - { name: risk, physicalType: text, description: "how much its price swung last month against the rest of the list: calmest, calm, average, bumpy or bumpiest; NULL when it is not known" }
+      - { name: explained_later, physicalType: date, description: "the day the month's reasons were recorded, when that was later; NULL otherwise" }
       - { name: is_new, physicalType: bool, description: "whether no model picked it the month before; NULL when that month was not recorded, or a model's picks of it are withheld" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }

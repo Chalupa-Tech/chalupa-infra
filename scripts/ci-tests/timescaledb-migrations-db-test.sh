@@ -1543,7 +1543,7 @@ import json, os
 d = json.load(open(os.environ["DASH"]))
 panels = [q for p in d["panels"] for q in [p, *p.get("panels", [])]]   # those inside the closed row too
 queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in panels for t in p.get("targets", [])]
-assert len(queries) == 18, len(queries)
+assert len(queries) == 20, len(queries)
 for q in queries:
     q = q.replace("$period", os.environ["MONTH"])
     assert "$" not in q, q
@@ -1652,7 +1652,7 @@ is68 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALT
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "2, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['not held'], NULL");
   $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SET LOCAL ROLE grafana_schwab_ddowell; $picks68 '2099-09'; ROLLBACK")" \
-  "1: 12m elastic net|1|AAA|nothing stands out|nothing stands out|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|nothing stands out|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth recorded for this stock"
+  "1: 12m elastic net|1|AAA|nothing stands out|-|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|-|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth recorded for this stock"
 # A held name that its ranking lacks (018 does not ask for it) is shown, without a place, reasons or
 # a fifth, never as neutral, and without the day the others' reasons were recorded.
 is68 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 ZZZ 10 "$r0"); 
@@ -1660,7 +1660,16 @@ is68 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons D
   $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
   SELECT string_agg(concat_ws('|', coalesce(rank::text, '-'), symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" \
   "1|AAA|one|two|5|reasons recorded later, on 2099-08-31,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking"
-# Later is more than a day after the entry.
+# Later is more than a day after the entry, or from the month's first open on: here an hour before it and at it, of an entry of that morning.
+# The first open is worked out in the view, so it is compared with 018's own for three years of months.
+[ "$(sql "SELECT count(*) FROM generate_series(DATE '2027-01-01', DATE '2029-12-01', INTERVAL '1 month') m, LATERAL (SELECT m::date AS first) f
+  WHERE (f.first + CASE extract(isodow FROM f.first) WHEN 6 THEN 2 WHEN 7 THEN 1 ELSE 0 END + TIME '09:30') AT TIME ZONE 'America/New_York' = forward_log_first_open(to_char(m, 'YYYY-MM'))")" = 36 ] || fail "068: the first open is not 018's"
+for h68 in "08:30 -" "09:30 2099-09-01"; do
+  is68 "recorded at ${h68% *} on the first weekday" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; SET LOCAL session_replication_role = replica;
+    UPDATE forward_log_entries SET recorded_at = TIMESTAMPTZ '2099-09-01 07:00:00-04' WHERE entry_id = '$E66'; SET LOCAL session_replication_role = origin;
+    INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', 'why', 'c0de', TIMESTAMPTZ '2099-09-01 ${h68% *}:00-04');
+    $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); SELECT coalesce(max(reasons_later)::text, '-') FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
+done
 for h68 in "23 0" "25 1"; do
   is68 "recorded ${h68% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
     INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', 'why', 'c0de', now() + INTERVAL '${h68% *} hours');
@@ -1797,11 +1806,11 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page069.sql" >"$work
 while IFS= read -r want69; do
   [ "$(grep -cxF -- "$want69" "$work/page069")" = 1 ] || fail "069: the page does not say once: $want69: $(cat "$work/page069")"
 done <<'ROWS'
-2 stocks are picked by at least one of 2 models. Picked by all of them: AAA. 1 new since last month: CCC.
+1 stock
 Simple model, 1 year ahead|1 of its 2 mainly because: one
 Tree model, 1 month ahead|no reasons recorded
-AAA||●● 2 of 2|one; two|x|Yes|Among the bumpiest
-CCC||●○ 1 of 2|three|nothing stands out|New|
+AAA||2 of 2|one|x|bumpiest|
+CCC||1 of 2|three||calmest|new
 ROWS
 grep -qE '^Live\|1 month later\|0\.0600*\|0\.0500*\|1\.00*\|2\|1 of 20 picks; 7 of 200 on the list\|taken over: 1, failed: 0, not known: 0$' "$work/page069" || fail "069: the page's record: $(cat "$work/page069")"
 grep -qxF 'Live|3 years later||||0||' "$work/page069" || fail "069: an age nothing has reached: $(cat "$work/page069")"
@@ -1810,11 +1819,14 @@ grep -qE '^Simple model, 1 year ahead\|Live\|1 month later\|0\.2000*\|0\.0500*\|
 grep -qE '^Among the calmest\|0\.110*\|0\.050*$' "$work/page069" || fail "069: the risk of the calmest: $(cat "$work/page069")"
 grep -qE '^All stocks\|0\.130*\|0\.160*$' "$work/page069" || fail "069: the risk of all stocks: $(cat "$work/page069")"
 { echo "BEGIN; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 1999-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for an empty month"
-grep -qxF 'No picks are recorded for this month.' "$work/page069" || fail "069: an empty month: $(cat "$work/page069")"
+grep -qxF '0 stocks' "$work/page069" || fail "069: an empty month: $(cat "$work/page069")"
 if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without any history"; fi
 { echo "BEGIN; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
-grep -qxF '1 stock is picked by at least one of 1 model. There are no picks of last month to compare with.' "$work/page069" || fail "069: the first month: $(cat "$work/page069")"
-grep -qxF 'AAA||● 1 of 1|a phrase|another|no picks last month|Among the bumpiest' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest|' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+    $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for late reasons"
+grep -qxF '**These reasons were added later,** on September 1, 2099, from the prices the ranking was made with. The picks did not change.' "$work/page069" || fail "069: late reasons are not said to be: $(cat "$work/page069")"
 for role in marketstore grafana monthly_report rig_reader; do
   for t in forward_log_against_list forward_log_against_list_v; do
     is69 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
@@ -1978,12 +1990,12 @@ out="$(migrate 2>&1)" || fail "073 re-run: $out"
 
 echo "== the monthly message (074): the month's picks for new money, a row a stock, and only names the gate let through"
 is74() { [ "$2" = "$3" ] || fail "074: $1: $2"; }
-said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
-is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|AAA|-|1|1|a phrase|another|-"
+said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(risk, '-'), coalesce(explained_later::text, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
+is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|AAA|-|1|1|a phrase|another|bumpiest|-|-"
 is74 "a month that was not recorded" "$(sql "SET ROLE monthly_report; $said74 '2098-12'")" "no row"
 is74 "where the final test stands" "$(sql "SET ROLE monthly_report; SELECT state FROM forward_log_final_test_v")" "not opened"
 # September: a model with reasons; one without, which places CCC higher; one whose names were withheld; and the equal mix, which is no model.
-# October: AAA again and DDD, without reasons, and a pick with no message line, which is told nowhere; what is new is not known, since
+# October: AAA again and DDD, with a set that says why there are none, which is no explanation, and a pick with no message line, which is told nowhere; what is new is not known, since
 # September has a model withheld. November: AAA again, and GGG, which is new. December: nothing may be named.
 e74() { echo "20000000-0000-0000-0000-00000000074$1"; }
 mix74="'equal_weight_mix', false, ARRAY['split_special'], 4"
@@ -1996,10 +2008,11 @@ months74="ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(lin
   $(entry "$(e74 5)" 2099-11 contribution "'m66'" 12 NULL "$(hx d4)" "$(hx d5)"); $(line "$(e74 5)" 1 AAA 10 "$r0"); $(line "$(e74 5)" 2 GGG 10 "$r0");
   $(ranking "$(e74 5)" AAA 1); $(ranking "$(e74 5)" GGG 2); $(msg "$(e74 5)" ranked 1 AAA); $(msg "$(e74 5)" ranked 2 GGG);
   $(entry "$(e74 6)" 2099-12 contribution "'m66'" 12 NULL "$(hx d5)" "$(hx d6)"); $(line "$(e74 6)" 1 AAA 10 "$r0"); $(ranking "$(e74 6)" AAA 1);
-  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha) VALUES ('$E66', $two, 0.1, 'c0de');
-  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'three'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL");"
-for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|-,3|1|1|CCC|-|2|3|nothing stands out|nothing stands out|-" "2099-10 1|0|0|AAA|-|1|1|-|-|-,1|0|0|DDD|-|1|2|-|-|-" \
-              "2099-11 1|0|0|AAA|-|1|1|-|-|false,1|0|0|GGG|-|1|2|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-"; do
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'three'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL");
+  $(of66 "$(e74 4)" "'{}'" NULL "'why'"); $(name66 "$(e74 4)" AAA "4, NULL, NULL, NULL, NULL");"
+for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|bumpiest|2099-09-01|-,3|1|1|CCC|-|2|3|nothing stands out|-|calmest|2099-09-01|-" "2099-10 1|0|0|AAA|-|1|1|-|-|bumpy|-|-,1|0|0|DDD|-|1|2|-|-|-|-|-" \
+              "2099-11 1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-|-|-"; do
   is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
 done
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do

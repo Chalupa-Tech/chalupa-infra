@@ -16,11 +16,11 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
             WHEN r.why_none IS NOT NULL THEN 'no reasons: ' || r.why_none
             WHEN cardinality(n.in_favour) = 0 THEN 'nothing stands out'
             ELSE array_to_string(n.in_favour, '; ') END AS counted_for,
-       CASE WHEN r.why_none IS NULL AND n.entry_id IS NOT NULL THEN coalesce(n.against, 'nothing stands out') END AS counted_against,
-       n.apart, n.fifth,
+       n.against AS counted_against,   -- empty where nothing stands out (operator, 2026-12-31)
+       n.apart, n.fifth, CASE WHEN n.entry_id IS NOT NULL THEN d.later END AS reasons_later,
        nullif(concat_ws('; ',
          CASE WHEN k.entry_id IS NULL THEN 'not in the recorded ranking' END,
-         CASE WHEN n.entry_id IS NOT NULL AND r.recorded_at > m.recorded_at + INTERVAL '1 day' THEN 'reasons recorded later, on ' || to_char(r.recorded_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') END,
+         CASE WHEN n.entry_id IS NOT NULL THEN 'reasons recorded later, on ' || to_char(d.later, 'YYYY-MM-DD') END,
          CASE WHEN n.entry_id IS NOT NULL AND n.fifth IS NULL THEN
            CASE WHEN EXISTS (SELECT 1 FROM public.forward_log_reason_names o WHERE o.entry_id = r.entry_id AND o.fifth IS NOT NULL)
                 THEN 'no fifth recorded for this stock' ELSE 'no fifths recorded for this model' END END), '') AS note
@@ -31,6 +31,10 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
   LEFT JOIN public.forward_log_rankings k ON k.entry_id = l.entry_id AND k.symbol = l.symbol
   LEFT JOIN public.forward_log_reasons r ON r.entry_id = m.entry_id
   LEFT JOIN public.forward_log_reason_names n ON n.entry_id = m.entry_id AND n.symbol = l.symbol
+  -- Later is more than a day after the ranking, or from the month's first open on (018's forward_log_first_open, which the page's login may not run).
+  LEFT JOIN LATERAL (SELECT (r.recorded_at AT TIME ZONE 'America/New_York')::date AS later FROM (SELECT to_date(m.period, 'YYYY-MM') AS first) f
+                      WHERE r.recorded_at > m.recorded_at + INTERVAL '1 day'
+                         OR r.recorded_at >= (f.first + CASE extract(isodow FROM f.first) WHEN 6 THEN 2 WHEN 7 THEN 1 ELSE 0 END + TIME '09:30') AT TIME ZONE 'America/New_York') d ON true
  WHERE m.names_shown;
 
 -- The history the page shows: the result made last (067 keeps every one), and only the figures.
@@ -68,10 +72,11 @@ COMMENT ON COLUMN public.forward_log_picks_v.rank IS 'its place in the model''s 
 COMMENT ON COLUMN public.forward_log_picks_v.symbol IS 'the symbol';
 COMMENT ON COLUMN public.forward_log_picks_v.company IS 'the company''s newest name in the listing (securities), without the kind of share; NULL when the pick has no security id or its name was never listed';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its score most, in words, the largest first; or why there are no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the name has no reasons';
+COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when nothing stands out, and when the name has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.apart IS 'the two inputs of trading, each by itself (forward_log_reason_names.apart)';
 COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
+COMMENT ON COLUMN public.forward_log_picks_v.reasons_later IS 'the day its reasons were recorded, when that was more than a day after the ranking or after the month''s first open; NULL otherwise';
+COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when that was later (reasons_later), and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
 COMMENT ON VIEW public.volatility_fifth_history_v IS
 'Used for: how the stocks of each fifth of volatility turned out, on the private monthly page: the newest result of volatility_fifth_outcomes.';
 COMMENT ON COLUMN public.volatility_fifth_history_v.fifth IS '1 the calmest, 5 the most volatile';

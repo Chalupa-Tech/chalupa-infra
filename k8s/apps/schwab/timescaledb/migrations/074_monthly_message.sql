@@ -2,7 +2,7 @@
 -- its company, how many models pick it, the main reason for it and against it, and whether it was picked the month before. The rest is on the
 -- private monthly page, which the message links to.
 --
--- The message reads this and forward_log_final_test_v (073), which says only whether the final test was opened. No figure of any stock is here.
+-- The message reads this and forward_log_final_test_v (073), which says only whether the final test was opened. Of a stock's figures there is one word, its risk.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
@@ -12,12 +12,12 @@ CREATE OR REPLACE VIEW public.monthly_message_v AS
 WITH models AS (
   SELECT m.period, m.number, m.entry_id,
          EXISTS (SELECT 1 FROM public.forward_log_message_lines s WHERE s.entry_id = m.entry_id AND s.section = 'ranked') AS told,
-         EXISTS (SELECT 1 FROM public.forward_log_reasons r WHERE r.entry_id = m.entry_id) AS explained
+         EXISTS (SELECT 1 FROM public.forward_log_reasons r WHERE r.entry_id = m.entry_id AND r.why_none IS NULL) AS explained
     FROM public.forward_log_models_v m
     JOIN public.forward_log_entries e ON e.entry_id = m.entry_id
    WHERE m.book = 'contribution' AND e.model <> 'equal_weight_mix'
 ), picks AS (
-  SELECT m.period, m.number, p.symbol, p.company, p.rank, p.counted_for LIKE 'no reasons%' AS silent, p.counted_for, p.counted_against
+  SELECT m.period, m.number, p.symbol, p.company, p.rank, p.counted_for LIKE 'no reasons%' AS silent, p.counted_for, p.counted_against, p.fifth, p.reasons_later
     FROM models m
     JOIN public.forward_log_message_lines s ON s.entry_id = m.entry_id AND s.section = 'ranked'
     JOIN public.forward_log_picks_v p ON p.period = m.period AND p.book = 'contribution' AND p.number = m.number AND p.symbol = s.symbol
@@ -30,10 +30,11 @@ WITH models AS (
   -- The reasons of the model that places the stock highest, of those that have reasons, as on the page.
   SELECT DISTINCT ON (p.period, p.symbol) p.period, p.symbol, p.company, p.rank, (count(*) OVER (PARTITION BY p.period, p.symbol))::integer AS picked_by,
          CASE WHEN NOT p.silent THEN split_part(p.counted_for, '; ', 1) END AS main_for,
-         CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against
+         CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against,
+         (ARRAY['calmest', 'calm', 'average', 'bumpy', 'bumpiest'])[p.fifth] AS risk   -- as the page says it
     FROM picks p ORDER BY p.period, p.symbol, p.silent, p.rank, p.number
 )
-SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
+SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against, s.risk, (SELECT max(k.reasons_later) FROM picks k WHERE k.period = o.period) AS explained_later,
        -- Not known beside a month of which a model's picks are withheld: that model may have picked it.
        CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM months b WHERE b.period = o.before AND b.models_withheld = 0)
             THEN NOT EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before AND b.symbol = s.symbol) END AS is_new
@@ -59,11 +60,13 @@ COMMENT ON VIEW public.monthly_message_v IS
 COMMENT ON COLUMN public.monthly_message_v.period IS 'the month, YYYY-MM';
 COMMENT ON COLUMN public.monthly_message_v.models IS 'how many models recorded picks for new money that month, the equal mix left out';
 COMMENT ON COLUMN public.monthly_message_v.models_withheld IS 'how many of them have picks that may not go to Discord: those are counted here and nowhere else';
-COMMENT ON COLUMN public.monthly_message_v.models_explained IS 'how many of them have their reasons, which are written after every entry of the month: as many as models once the recording is done';
+COMMENT ON COLUMN public.monthly_message_v.models_explained IS 'how many of them have their reasons, which are written after every entry of the month: as many as models once the recording is done; one whose reasons could not be worked out is not counted';
 COMMENT ON COLUMN public.monthly_message_v.symbol IS 'the symbol; NULL when none of the month''s may be named';
 COMMENT ON COLUMN public.monthly_message_v.company IS 'forward_log_picks_v.company: the company''s newest name in the listing; NULL when it is not known';
 COMMENT ON COLUMN public.monthly_message_v.picked_by IS 'how many of the models pick it';
 COMMENT ON COLUMN public.monthly_message_v.rank IS 'its best place in a whole ranking, 1 the best, of a model that has reasons for it where one has';
 COMMENT ON COLUMN public.monthly_message_v.main_for IS 'what raised its score most, in words; nothing stands out; NULL when no reasons were recorded';
-COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; nothing stands out; NULL when no reasons were recorded';
+COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; NULL when nothing stands out, and when no reasons were recorded';
+COMMENT ON COLUMN public.monthly_message_v.risk IS 'how much its price swung last month against the rest of the list, in five words from calmest to bumpiest; NULL when it is not known';
+COMMENT ON COLUMN public.monthly_message_v.explained_later IS 'the day the month''s reasons were recorded, when that was later (forward_log_picks_v.reasons_later); NULL otherwise';
 COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month was not recorded, or a model''s picks of it are withheld';

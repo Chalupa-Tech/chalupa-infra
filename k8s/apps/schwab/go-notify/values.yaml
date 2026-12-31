@@ -23,7 +23,8 @@ morning:
 
 # The monthly message (data-estate phase 3zza). enabled: false runs the job and
 # sends nothing (it logs that it sent nothing); true once the operator has
-# seen the message.
+# seen the message. Set it to false before an image older than v0.18.0 runs
+# again: that one keeps no record of what was sent.
 monthly:
   enabled: false
   # The month's whole ranking, in the private Grafana organization (orgId is

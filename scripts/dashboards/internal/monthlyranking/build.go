@@ -81,19 +81,22 @@ const (
 	openedOn = "to_char(t.opened_on, 'FMMonth FMDD, YYYY')"
 	lookedOn = "to_char(t.last_look_on, 'FMMonth FMDD, YYYY')"
 
-	trustText = "# $answer\n\n$more\n\n" +
-		"The table asks something simpler, and has no verdict of its own: did the stocks all four models picked do better than simply holding every stock on the list, the same amount in each? " +
-		"It averages every month that has been held that long, whatever month is selected."
+	trustText = "# $answer\n\n$more"
 
-	againstNote = "$chance\n\n**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
+	// underText is the line under the first table, and tableText what it leaves out, under Details.
+	underText = "**Past, not live** is worked out afterwards, for years gone by. Before trading costs and tax. The first live month is January 2027.\n\n$chance"
+
+	tableText = "The table asks something simpler, and has no verdict of its own: did the stocks that any of the four models picked, taken together, do better than simply holding every stock on the list, the same amount in each? " +
+		"It averages every month that has been held that long, whatever month is selected.\n\n" +
+		"**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
 		"These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\n" +
 		"Before trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +
 		"Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. " +
 		"Past ones include dividends and take an assumed loss for a failure."
 
 	looksText = "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; " +
-		"how much it swung last month; how easy the stock is to trade; and how much of it is traded.\n\n" +
-		"**Nothing about the business.** They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise. The app places no orders."
+		"how much it swung last month; how easy the stock is to trade; and how much of it is traded. " +
+		"They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise."
 
 	ruleText = "**What would change the top line** (approved on December 30 and 31, 2026, before any result)\n\n" +
 		"| The top line | When |\n|---|---|\n" +
@@ -139,10 +142,13 @@ const (
 	// whyText stands above the picks. Its first line was agreed with the
 	// operator, and so was historyText's (data-estate phase 3zza): change neither alone.
 	whyText = "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. " +
-		"It is not a forecast, and the model does not read news.\n\n" +
-		"The reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: " +
-		"a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. " +
-		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has each by itself."
+		"It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders."
+
+	// reasonsText is what the first reasons leave out, under Details.
+	reasonsText = "The reasons are those of the model that places the stock highest; the tables below have every model's, and all of each. The same words can count for one stock and against another: " +
+		"a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out. The past year leaves out the latest month. " +
+		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; the tables below have each by itself.\n\n" +
+		"**Risk** is how much the stock's price swung last month, against the others on the list, in five groups of one size: calmest, calm, average, bumpy, bumpiest."
 
 	historyText = "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n" +
 		"This is not why a stock was picked. It says how rough the ride has been for stocks that swing this much."
@@ -159,32 +165,18 @@ const (
 		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
 		" GROUP BY p.number, called, lead) leads ORDER BY number, n DESC, lead"
 
-	// shortQuery is the month in one sentence. A month with no pick says so.
-	shortQuery = "SELECT CASE WHEN count(*) = 0 THEN 'No picks are recorded for this month.' ELSE count(*) ||" +
-		" CASE count(*) WHEN 1 THEN ' stock is' ELSE ' stocks are' END || ' picked by at least one of ' || max(t.models) || CASE max(t.models) WHEN 1 THEN ' model. ' ELSE ' models. ' END ||" +
-		" CASE WHEN max(t.models) > 1 THEN coalesce('Picked by all of them: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.n = t.models), 'None is picked by all of them') || '. ' ELSE '' END ||" +
-		" CASE WHEN count(b.symbols) = 0 THEN 'There are no picks of last month to compare with.'" +
-		" ELSE coalesce(count(*) FILTER (WHERE t.symbol <> ALL (b.symbols)) || ' new since last month: ' || string_agg(t.symbol, ', ' ORDER BY t.symbol) FILTER (WHERE t.symbol <> ALL (b.symbols)), 'None is new since last month') || '.' END" +
-		" END AS \"In short\"" +
-		" FROM (SELECT p.symbol, count(*) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ") AS models" +
-		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol) t CROSS JOIN " + lastMonth
-
 	// lastMonth has one row: the symbols picked the month before, or NULL.
 	lastMonth = "(SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p" +
 		" WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND " + aPick + ") b"
 
-	// eachPickQuery has one row a stock. Last month is the calendar's: with no
-	// pick recorded for it there is nothing to compare with.
-	eachPickQuery = "SELECT t.symbol AS \"Stock\", t.company AS \"Company\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\"," +
-		" t.counted_against AS \"Against it\"," +
-		" CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\"," +
-		" CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\"" +
-		" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank," +
-		" count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ") AS models" +
-		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
-		" ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t" +
-		" CROSS JOIN " + lastMonth +
-		" ORDER BY t.n DESC, t.rank, t.symbol"
+	// lateQuery says when the month's reasons were written after its ranking
+	// was closed, or nothing.
+	lateQuery = "SELECT coalesce('**These reasons were added later,** on ' || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '')" +
+		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick
+
+	// aloneQuery is the closed row's title: how many stocks one model alone picks.
+	aloneQuery = "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p" +
+		" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol HAVING count(*) = 1) alone"
 
 	// riskQuery: three years. The fifths are of one size,
 	// so their plain average is that of all stocks.
@@ -220,6 +212,29 @@ func againstQuery(each bool) string {
 		" WHEN p.picks_taken_over_at_least IS NOT NULL THEN 'taken over: at least ' || " + share("p.picks_taken_over_at_least") + " || '; too few of the rest to say how they ended'" +
 		" WHEN p.picks_stopped IS NOT NULL THEN 'too few to say' END AS \"How those picks ended\"" +
 		" FROM forward_log_page_against_list_v p" + only + " ORDER BY p.horizon_months DESC, p.model, p.part DESC, p.months_held"
+}
+
+// eachPickQuery has one row a stock: those that two models or more pick, or
+// those of one alone (operator, 2026-12-31). Last month is the calendar's:
+// with no pick recorded for it there is nothing to compare with.
+func eachPickQuery(only string) string {
+	return "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\"," +
+		" coalesce(t.counted_against, '') AS \"Main reason against it\"," +
+		" CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\"," +
+		" CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\"" +
+		" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank," +
+		" count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ") AS models" +
+		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
+		" ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t" +
+		" CROSS JOIN " + lastMonth +
+		" WHERE t.n " + only + " ORDER BY t.n DESC, t.rank, t.symbol"
+}
+
+// eachPick is a table of eachPickQuery.
+func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
+	return wide(grid(id, "", eachPickQuery(only), y, h).
+		Filterable(true).
+		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120})
 }
 
 // share is a share of 0 to 1 in whole percent, as text.
@@ -358,23 +373,20 @@ func compose() (dashboard.Dashboard, error) {
 		WithVariable(said("answer", answerQuery)).
 		WithVariable(said("more", moreQuery)).
 		WithVariable(said("chance", chanceQuery)).
-		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 6)).
-		WithPanel(against(111, "Our picks against the whole list", false, 6, 9)).
-		WithPanel(words(3, "", againstNote, 15, 7)).
-		WithPanel(words(2, "The picks for $period", whyText, 22, 5)).
-		WithPanel(wide(grid(120, "", shortQuery, 27, 3), map[string]int{"In short": 1400})).
-		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, 30, 6), map[string]int{"Model": 260})).
-		WithPanel(wide(grid(122, "Each pick, $period", eachPickQuery, 36, 16).
-			Description("One row a stock, the one most models pick first. A month in which nothing was recorded is empty; Details says so.").
-			Filterable(true).
-			NoValue(""), map[string]int{"Stock": 80, "Company": 220, "Models that pick it": 130, "Why, what counted most first": 520, "Against it": 300, "Picked last month?": 130})).
-		WithPanel(words(4, "Risk note: how stocks this bumpy turned out", historyText, 52, 4)).
-		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, 56, 8).
-			Description("The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
-			Unit("percentunit").
-			Decimals(0)).
-		WithPanel(words(5, "What the models look at", looksText, 64, 5)).
-		WithRow(details(69)).
+		WithVariable(said("late", lateQuery)).
+		WithVariable(said("alone", aloneQuery)).
+		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 4)).
+		WithPanel(against(111, "Our picks against the whole list", false, 4, 7)).
+		WithPanel(words(3, "", underText, 11, 5)).
+		WithPanel(words(2, "The picks for $period", whyText+" $late", 16, 4)).
+		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 20, 9).
+			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out.")).
+		WithRow(dashboard.NewRowBuilder("Picked by one model alone: $alone").
+			Id(901).
+			GridPos(layout.Pos(0, 29, layout.GridWidth, 1)).
+			Collapsed(true).
+			WithPanel(eachPick(123, "= 1", "none", 30, 18))).
+		WithRow(details(30)).
 		Build()
 }
 
@@ -385,15 +397,24 @@ func details(y int) *dashboard.RowBuilder {
 		GridPos(layout.Pos(0, y, layout.GridWidth, 1)).
 		Collapsed(true).
 		WithPanel(words(6, "", ruleText, y+1, 12)).
-		WithPanel(against(112, "Each model's picks against the whole list", true, y+13, 18)).
-		WithPanel(wide(grid(113, "How far chance alone can go", chanceMoreQuery, y+31, 7).NoValue(""), map[string]int{"In full": 1400})).
-		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+38, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
-		WithPanel(picks(151, "New money: which model picked what, $period", "contribution", y+47)).
-		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+63)).
-		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+79)).
-		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+95)).
-		WithPanel(record(y + 111)).
-		WithPanel(grid(401, "Forward log", headQuery, y+123, 4).
+		WithPanel(words(7, "What the first table counts", tableText, y+13, 9)).
+		WithPanel(against(112, "Each model's picks against the whole list", true, y+22, 18)).
+		WithPanel(wide(grid(113, "How far chance alone can go", chanceMoreQuery, y+40, 7).NoValue(""), map[string]int{"In full": 1400})).
+		WithPanel(words(5, "What the models look at", looksText, y+47, 3)).
+		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, y+50, 6), map[string]int{"Model": 260})).
+		WithPanel(words(4, "How stocks this bumpy turned out", historyText, y+56, 4)).
+		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, y+60, 8).
+			Description("The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
+			Unit("percentunit").
+			Decimals(0)).
+		WithPanel(words(8, "How to read the reasons", reasonsText, y+68, 5)).
+		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+73, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
+		WithPanel(picks(151, "New money: every model's picks and all their reasons, $period", "contribution", y+82)).
+		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+98)).
+		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+114)).
+		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+130)).
+		WithPanel(record(y + 146)).
+		WithPanel(grid(401, "Forward log", headQuery, y+158, 4).
 			Description("The monthly message shows the first 12 digits of the log head as it was when sent."))
 }
 
