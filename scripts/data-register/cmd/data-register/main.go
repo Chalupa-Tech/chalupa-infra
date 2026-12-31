@@ -441,7 +441,7 @@ func build(root string) (*state, error) {
 			}
 		} else if !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
-		} else if d.Selector != ms.Selector() && !changing {
+		} else if d.Selector != ms.Selector() && !(changing && wasSelector(d.Selector, ms)) {
 			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, ms.Selector()))
 		}
 		if prev, ok := ids[c.ID]; ok {
@@ -711,4 +711,16 @@ func replayUnproven(c *contract.Contract, m *snapshot.Snapshot) []string {
 		return out
 	}
 	return append(out, "a stream the collection's stream list does not hold")
+}
+
+// wasSelector says whether a measurement is the changing relation's own, taken
+// while it still had its old kind: the same target, with no time column (a
+// plain table needs none) or the one the contract names.
+func wasSelector(measured string, m contract.Measure) bool {
+	was := contract.Measure{Kind: m.ChangingFrom, Target: m.Target}
+	if measured == was.Selector() {
+		return true
+	}
+	was.TimeColumn = m.TimeColumn
+	return measured == was.Selector()
 }

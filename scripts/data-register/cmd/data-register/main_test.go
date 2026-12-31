@@ -240,10 +240,11 @@ func TestMeasureKindAgainstCatalog(t *testing.T) {
 // collection may still show the old kind, and only that kind, and the word is
 // refused once a collection shows the new one.
 func TestMeasureKindThatIsChanging(t *testing.T) {
+	measured := "table|public.x|"
 	problems := func(measure, live string) string {
 		t.Helper()
 		m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Relations: []snapshot.Relation{relation("public.x", live)},
-			Datasets: map[string]*snapshot.Dataset{"i": {Selector: "table|public.x|"}}}
+			Datasets: map[string]*snapshot.Dataset{"i": {Selector: measured}}}
 		c := strings.Replace(tableContract, "kind: KIND, target: public.x", measure, 1)
 		c = regexp.MustCompile(`(?m)^id: .*$`).ReplaceAllString(c, "id: i")
 		s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": c}))
@@ -260,6 +261,14 @@ func TestMeasureKindThatIsChanging(t *testing.T) {
 	if strings.Contains(got, "the live database") || strings.Contains(got, "contract now says") {
 		t.Errorf("a declared change is flagged:\n%s", got)
 	}
+	// Only this table's own earlier measurement is let through.
+	for sel, ok := range map[string]bool{"table|public.x|t": true, "table|public.y|": false, "table|public.x|other": false, "view|public.x|": false} {
+		measured = sel
+		if got := problems(hyper+", changingFrom: table", "table"); strings.Contains(got, "contract now says") == ok {
+			t.Errorf("measured for %s:\n%s", sel, got)
+		}
+	}
+	measured = "table|public.x|"
 	// The chart has to give the new kind already (the test's chart has a table).
 	if !strings.Contains(got, "but "+inventory.CatalogFile+" has public.x a table") {
 		t.Errorf("a change the chart does not make is taken:\n%s", got)

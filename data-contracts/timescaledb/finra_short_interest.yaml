@@ -19,7 +19,7 @@ servers:
 schema:
   - name: finra_short_interest
     physicalName: public.finra_short_interest
-    physicalType: hypertable # partitioned by settlement_date, 3-month chunks; about 22,000 rows a settlement date, 24 dates a year
+    physicalType: hypertable # partitioned by settlement_date, 90-day chunks; about 22,000 rows a settlement date, 24 dates a year
     properties:
       - { name: settlement_date, physicalType: date, required: true, primaryKey: true }
       - { name: symbol, physicalType: text, required: true, primaryKey: true, description: FINRA's symbolCode }

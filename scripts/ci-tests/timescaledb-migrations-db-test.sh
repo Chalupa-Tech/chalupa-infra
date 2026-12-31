@@ -4148,13 +4148,33 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   # A trigger or a second view is not carried over, so the file refuses it and leaves the table as it was.
   sql "CREATE VIEW public.other071 AS SELECT symbol FROM public.$t"
   if out="$(migrate 2>&1)"; then fail "$n: left a second view on the old table"; fi
-  grep -q "more than its view hangs on public.$t" <<<"$out" || fail "$n: refused a second view for another reason: $out"
+  grep -q "more than its view hangs on it: .*other071" <<<"$out" || fail "$n: refused a second view for another reason: $out"
   [ "$(hyper071 "$t")" = 0 ] && [ "$(sum071 "$t")" = "$before" ] || fail "$n: a refused run changed the table"
   sql "DROP VIEW public.other071; CREATE TRIGGER t071 BEFORE INSERT ON public.$t FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"
   if out="$(migrate 2>&1)"; then fail "$n: lost a trigger"; fi
-  grep -q "has a trigger, which this file does not carry over" <<<"$out" || fail "$n: refused a trigger for another reason: $out"
+  grep -q "it has the trigger t071" <<<"$out" || fail "$n: refused a trigger for another reason: $out"
   sql "DROP TRIGGER t071 ON public.$t"
-  out="$(migrate 2>&1)" || fail "$n over a table with rows: $out"
+  # While it runs: a transaction with an older snapshot reads the table only later, and a writer queues behind the copy.
+  # The first must still find the rows, and the second's row must land in the new table.
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 'snapshot' FROM pg_class LIMIT 1; SELECT pg_sleep(12); SELECT 'rows ' || count(*) FROM public.$t; COMMIT" >"$work/old071" 2>&1 &
+  older=$!
+  for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '$db' AND wait_event = 'PgSleep' AND query LIKE '%REPEATABLE READ%' AND pid <> pg_backend_pid()")" = 1 ] && break; sleep 0.2; done
+  sleep 5   # the file waits for a transaction open for 5 seconds
+  migrate >"$work/mig071" 2>&1 &
+  moving=$!
+  for _ in $(seq 100); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND mode = 'ShareRowExclusiveLock' AND granted")" = 1 ] && break; sleep 0.1; done
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE marketstore; $(row071 2026-01-10 QUEUED 5 '2026-01-11')" >"$work/writer071" 2>&1 &
+  writer=$!
+  queued=""
+  for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND NOT granted")" = 1 ] && queued=1 && break; sleep 0.1; done
+  [ -n "$queued" ] || fail "$n: no writer was queued behind the copy, so the case was not tried"
+  wait "$moving" || fail "$n over a table with rows: $(cat "$work/mig071")"
+  wait "$writer" || fail "$n: the queued writer failed: $(cat "$work/writer071")"
+  wait "$older" || fail "$n: the older transaction failed: $(cat "$work/old071")"
+  grep -qx "rows ${before% *}" "$work/old071" || fail "$n: an older transaction read $(cat "$work/old071"), not ${before% *} rows"
+  [ "$(sql "SELECT count(*) FROM $t WHERE symbol = 'QUEUED'")" = 1 ] || fail "$n: the queued writer's row is not in the new table"
+  sql "DELETE FROM $t WHERE symbol = 'QUEUED'"
+  out="$(cat "$work/mig071")"
   grep -q "copied and compared, rows and hash $before" <<<"$out" || fail "$n: did not say what it copied: $out"
   [ "$(hyper071 "$t")" = 1 ] && [ "$(sum071 "$t")" = "$before" ] && [ "$(sum071 "${t}_latest")" = "$latest" ] || fail "$n: the rows differ after the change"
   [ "$(sum071 "migrations.${t}_before_$n")" = "$before" ] || fail "$n: the old copy differs"
@@ -4175,6 +4195,12 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '$n'"
   out="$(migrate 2>&1)" || fail "$n run again: $out"
   [ "$(sql "SELECT count(*) FROM $t")" = "$((${before% *} + 2))" ] && [ "$(policy "$t")" = "$after days" ] || fail "$n run again changed something"
+  # Another policy under the same name is not taken for this file's.
+  sql "SELECT remove_compression_policy('public.$t'); SELECT add_compression_policy('public.$t', INTERVAL '99 days'); DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '$n'" >/dev/null
+  if out="$(migrate 2>&1)"; then fail "$n: took a table with another policy for its own"; fi
+  grep -q "not the one this file makes: its policy" <<<"$out" || fail "$n: refused another policy for another reason: $out"
+  sql "SELECT remove_compression_policy('public.$t')" >/dev/null
+  out="$(migrate 2>&1)" || fail "$n: did not put its policy back: $out"
   # A purge under FINRA's terms is still one DELETE, here on compressed chunks too.
   sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
   sql "DELETE FROM public.$t; DROP TABLE migrations.${t}_before_$n"
