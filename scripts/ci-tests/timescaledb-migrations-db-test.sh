@@ -751,10 +751,10 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031, 047, 049, 058, 064, 065) reads exactly the rig's sixteen relations: every relation in the database,
+# The rig's role (016, 031, 047, 049, 058, 064, 065, 070) reads exactly the rig's seventeen relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-[ "$(rig_reads)" = "public.annual_report_wording public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_pointers public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
-  || fail "rig_reader reads other relations than the rig's sixteen: $(rig_reads)"
+[ "$(rig_reads)" = "public.annual_report_industry public.annual_report_wording public.corporate_actions public.finra_short_interest public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_pointers public.security_id_runs public.security_symbols public.statement_facts public.statement_fetch_counts" ] \
+  || fail "rig_reader reads other relations than the rig's seventeen: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -1632,6 +1632,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^universe_quote(s|_passes):
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(sec_company_names:(UPDATE|DELETE)|(sec_companies_to_read|security_id_(jobs|joins|pointers)|security_rule_(lists|facts|ids|symbols|runs)):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 065 takes UPDATE and DELETE on the annual reports' wording away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_wording:(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 070 takes UPDATE and DELETE on the annual reports' industry codes away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_industry:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -4050,6 +4052,48 @@ for less in "DROP CONSTRAINT annual_report_wording_pkey" "DROP CONSTRAINT annual
   grep -qE 'refusing to adopt public.annual_report_wording: without (PRIMARY KEY|CHECK)' <<<"$out" || fail "065: after $less: $out"
 done
 sql "DELETE FROM annual_report_wording"
+
+echo "== annual reports' industry codes: the store adds rows and changes none, and a row has a code or a reason (070)"
+w070() { sql "SET ROLE marketstore; INSERT INTO annual_report_industry (cik, accession, filed_on, sic, blank, code_version) VALUES (7, '$1', '$2', $3, 'c')"; }
+w070 0000000007-05-000001 2005-03-01 "2835, NULL" >/dev/null || fail "070: the store cannot add a row"
+w070 0000000007-05-000002 2019-12-31 "NULL, 'no_code'" >/dev/null || fail "070: the store cannot add a blank"
+if out="$(w070 0000000007-05-000001 2005-03-01 "2836, NULL" 2>&1)"; then fail "070: took the same filing twice"; fi
+while IFS='|' read -r acc filed rest; do
+  if out="$(w070 "$acc" "$filed" "$rest" 2>&1)"; then fail "070: took $acc $filed $rest"; fi
+  grep -q 'violates check constraint' <<<"$out" || fail "070: refused for another reason: $out"
+done <<'ROWS'
+0000000007-05-000003|2005-03-01|NULL, NULL
+0000000007-05-000003|2005-03-01|2835, 'no_code'
+0000000007-05-000003|2005-03-01|0, NULL
+0000000007-05-000003|2005-03-01|10000, NULL
+0000000007-05-000003|2005-03-01|NULL, 'other'
+0000000007-05-000003|2020-01-01|2835, NULL
+000000000705000003|2005-03-01|2835, NULL
+ROWS
+for change in "DELETE FROM annual_report_industry" "TRUNCATE annual_report_industry"; do
+  if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "070: the store ran $change"; fi
+done
+[ "$(sql "SELECT has_any_column_privilege('marketstore', 'annual_report_industry', 'UPDATE')")" = f ] || fail "070: the store may change a column"
+[ "$(sql "SET ROLE rig_reader; SELECT string_agg(coalesce(i.sic::text, i.blank), ' ' ORDER BY i.accession) || ' ' || count(i.*) FROM annual_report_industry i")" = "2835 no_code 2" ] \
+  || fail "070: rig_reader cannot read it"
+# A table of the same name without the key, without a check, or with another in its place, is not taken for this one.
+for less in "DROP CONSTRAINT annual_report_industry_pkey" "DROP CONSTRAINT annual_report_industry_sic_check" \
+            "DROP CONSTRAINT annual_report_industry_check, ADD CONSTRAINT annual_report_industry_check CHECK (sic < 100000000)"; do
+  if out="$( (echo "BEGIN; ALTER TABLE public.annual_report_industry $less;"; cat "$chart/migrations/070_annual_report_industry.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "070: adopted a table after $less"; fi
+  grep -qE 'refusing to adopt public.annual_report_industry: without (PRIMARY KEY|CHECK)' <<<"$out" || fail "070: after $less: $out"
+done
+again070() { (echo "BEGIN; $1"; cat "$chart/migrations/070_annual_report_industry.sql"; echo "${2:-}"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -tA -d "$db" 2>&1; }
+for other in "ALTER COLUMN filed_on DROP NOT NULL" "ALTER COLUMN recorded_at DROP DEFAULT" "ALTER COLUMN cik TYPE integer" "ADD COLUMN more text"; do
+  if out="$(again070 "ALTER TABLE public.annual_report_industry $other;")"; then fail "070: adopted a table after $other"; fi
+  grep -q 'refusing to adopt public.annual_report_industry: its columns are' <<<"$out" || fail "070: after $other: $out"
+done
+# Run again it changes no value of any row, and takes back what the two logins had beyond this file's grants.
+rows070="$(sql "SELECT count(*) || ' ' || md5(string_agg(i::text, ' ' ORDER BY i.cik, i.accession)) FROM annual_report_industry i")"
+out="$(again070 "GRANT TRUNCATE, UPDATE ON public.annual_report_industry TO marketstore, rig_reader;" \
+  "SELECT 'has ' || (SELECT count(*) || ' ' || md5(string_agg(i::text, ' ' ORDER BY i.cik, i.accession)) FROM public.annual_report_industry i) || ' ' || string_agg(grantee || ':' || privilege_type, ' ' ORDER BY grantee, privilege_type) FROM information_schema.role_table_grants WHERE table_name = 'annual_report_industry' AND grantee IN ('marketstore', 'rig_reader');")" \
+  || fail "070: did not run again: $out"
+grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" <<<"$out" || fail "070: run again it gives: $out"
+sql "DELETE FROM annual_report_industry"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

@@ -1,5 +1,5 @@
 # Suspended: it never runs by itself. py-ranking-rig's scripts/filing_text/run.py copies it into each Job and adds the
-# code, the step (`fetch` or `load`) and the declared SEC contact, which it reads from go-event-feed's Deployment.
+# code, the step (`fetch`, `load`, `codes` or `load-codes`) and the declared SEC contact, which it reads from go-event-feed's Deployment.
 # At most 2 requests a second, beside go-event-feed's 5, its statements-live's 1 and 2 of the rig's scripts/answer_key:
 # the SEC allows 10 for everything we run. So not while the answer key runs twice, or a filings-history Job of the feed. A refusal stops it.
 apiVersion: batch/v1
@@ -53,7 +53,7 @@ spec:
                 - { name: PGDATABASE, value: {{ .Values.database.name | quote }} }
                 - { name: PGUSER, value: {{ .Values.database.user | quote }} }
                 - { name: PGSSLMODE, value: require }
-                # No password: run.py adds it to a `load`. A `fetch` reads files from outside and needs no database.
+                # No password: run.py adds it to a `load` or `load-codes`. A `fetch` reads files from outside and needs no database.
               resources:
                 {{- toYaml .Values.resources | nindent 16 }}
               securityContext:
