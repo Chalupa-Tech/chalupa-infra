@@ -2204,11 +2204,12 @@ spec:
         # sharadar-db-1 (28 GB) and timescaledb-1 (over 20), and none of the volumes trimmed
         # weekly after the first trim. 20 of 26 samples: a volume only Jobs
         # mount cannot be trimmed, and is left out. State 2 is attached: a replaced
-        # volume keeps its claim's name, detached, beside the new one. The last part
+        # volume keeps its claim's name, detached, beside the new one, and `volume`
+        # stays in the result so the two never share a history. The last part
         # asks for it now, too: a volume detached an hour ago cannot be trimmed.
         - alert: LonghornVolumeHoldsDeletedData
           expr: |
-            {{- $excess := `(max by (pvc_namespace, pvc) (longhorn_volume_actual_size_bytes{pvc!=""} and on (volume) longhorn_volume_state == 2) - on (pvc_namespace, pvc) max by (pvc_namespace, pvc) (label_replace(label_replace(kubelet_volume_stats_used_bytes, "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")))` }}
+            {{- $excess := `(max by (pvc_namespace, pvc, volume) (longhorn_volume_actual_size_bytes{pvc!=""} and on (volume) longhorn_volume_state == 2) - on (pvc_namespace, pvc) group_left () max by (pvc_namespace, pvc) (label_replace(label_replace(kubelet_volume_stats_used_bytes, "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")))` }}
             min_over_time({{ $excess }}[26h:1h]) / 1e9 > 3
             and
             count_over_time({{ $excess }}[26h:1h]) >= 20
@@ -2246,8 +2247,8 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "{{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB on {{ "{{" }} $labels.node {{ "}}" }} is no volume: most likely old images"
-            description: "Unused images leave after 8 days once k3s has restarted with the limit, but each kubelet restart starts the count again and a finished pod keeps its image. `sudo k3s crictl images` on the node, then docs/runbooks/disk-space.md in chalupa-infra."
+            summary: "{{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB on {{ "{{" }} $labels.node {{ "}}" }} belongs to no volume Longhorn knows: old images, or data it left behind"
+            description: "Unused images leave after 8 days once k3s has restarted with the limit, but each kubelet restart starts the count again and a finished pod keeps its image. `kubectl -n longhorn-system get orphans.longhorn.io`, then `sudo k3s crictl images` on the node: docs/runbooks/disk-space.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

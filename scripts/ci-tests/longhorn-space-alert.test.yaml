@@ -717,6 +717,17 @@ tests:
         values: '2x347 3x143'
       - series: 'kubelet_volume_stats_used_bytes{namespace="n", persistentvolumeclaim="just-detached", node="a"}'
         values: '1000000000x347 _x132'
+      # Replaced at hour 27 under the same claim name: the new one has no history yet.
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="n", pvc="replaced", volume="v-old", node="a"}'
+        values: '9000000000x480'
+      - series: 'longhorn_volume_state{volume="v-old", node="a"}'
+        values: '2x323 3x156'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="n", pvc="replaced", volume="v-new", node="a"}'
+        values: '_x324 9000000000x156'
+      - series: 'longhorn_volume_state{volume="v-new", node="a"}'
+        values: '_x324 2x156'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="n", persistentvolumeclaim="replaced", node="a"}'
+        values: '1000000000x480'
     alert_rule_test:
       - eval_time: 12h
         alertname: LonghornVolumeHoldsDeletedData
@@ -724,8 +735,8 @@ tests:
       - eval_time: 30h
         alertname: LonghornVolumeHoldsDeletedData
         exp_alerts:
-          - exp_labels: {severity: warning, pvc_namespace: sharadar, pvc: sharadar-db-1}
-          - exp_labels: {severity: warning, pvc_namespace: schwab-ddowell, pvc: timescaledb-1}
+          - exp_labels: {severity: warning, pvc_namespace: sharadar, pvc: sharadar-db-1, volume: v-sharadar-db-1}
+          - exp_labels: {severity: warning, pvc_namespace: schwab-ddowell, pvc: timescaledb-1, volume: v-timescaledb-1}
 
   - name: space outside volumes fires after a day, volumes do not count, and a node with none is judged too
     interval: 5m

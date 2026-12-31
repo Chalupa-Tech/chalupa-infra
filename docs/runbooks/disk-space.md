@@ -38,7 +38,9 @@ kubectl -n ranking-rig wait --for=condition=complete --timeout=30m "job/fetch-dp
   See whether the last `trim-daily` or `trim-weekly` Job failed (`kubectl -n longhorn-system get jobs`), then "After a trim" in [longhorn-backups.md](longhorn-backups.md).
   A trim during a replica rebuild frees nothing and still succeeds.
   A trim by hand also removes the volume's local snapshots; its backups stay. Run none while a backup runs.
-- **`NodeSpaceOutsideVolumes`**: over 50 GB on the node is no volume, for a day.
+- **`NodeSpaceOutsideVolumes`**: over 50 GB on the node belongs to no volume Longhorn knows, for a day.
+  First look for replica data it left behind (`kubectl -n longhorn-system get orphans.longhorn.io`, with the node in `.spec.nodeID`): clearing images does not free it, and deleting an orphan deletes that data for good.
+  Then see what is large (`sudo du -xhd1 /var/lib /var/lib/rancher/k3s/agent /var/log | sort -h | tail`).
   Count the images (`sudo k3s crictl images | wc -l`), see when the kubelet last started, and look for finished pods that hold old versions.
 
 ## Turning the age limit on, one node at a time
@@ -79,8 +81,9 @@ It must still be there 7 days later and be gone after 9, with no kubelet restart
 ## A volume that only Jobs mount
 
 With `best-effort` locality Longhorn copies the whole volume to the node of the next Job.
-`defaultDataLocality` covers only new volumes whose StorageClass does not say; `longhorn-single` says `best-effort`, so give such a volume the class `longhorn`.
-For one that exists, find the volume behind the claim first (moves no data; both need the admin login). For `sharadar-data`:
+`defaultDataLocality` covers only new volumes whose StorageClass does not say; `longhorn-single` says `best-effort`.
+Do not give such a volume the class `longhorn` instead: that one deletes the data with the claim, where `longhorn-single` keeps it.
+Set it on the volume once it exists: find the volume behind the claim first (moves no data; both need the admin login). For `sharadar-data`:
 
 ```bash
 v=$(kubectl get pv "$(kubectl -n sharadar get pvc sharadar-data -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
