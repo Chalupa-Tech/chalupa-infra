@@ -29,13 +29,15 @@ WITH models AS (
     FROM models m GROUP BY m.period
 ), stocks AS (
   -- The reasons of the model that places the stock highest, of those that have reasons, as on the page.
-  SELECT DISTINCT ON (p.period, p.symbol) p.period, p.symbol, p.company, p.rank, (count(*) OVER (PARTITION BY p.period, p.symbol))::integer AS picked_by,
+  SELECT DISTINCT ON (p.period, p.symbol) p.period, p.symbol, p.company, p.rank, p.reasons_later, (count(*) OVER (PARTITION BY p.period, p.symbol))::integer AS picked_by,
          CASE WHEN NOT p.silent THEN split_part(p.counted_for, '; ', 1) END AS main_for,
          CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against,
          (ARRAY['calmest', 'calm', 'average', 'bumpy', 'bumpiest'])[p.fifth] AS risk   -- as the page says it
     FROM picks p ORDER BY p.period, p.symbol, p.silent, p.rank, p.number
 )
-SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against, s.risk, (SELECT max(k.reasons_later) FROM picks k WHERE k.period = o.period) AS explained_later,
+SELECT o.period, o.models, o.models_withheld, o.models_explained, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against, s.risk, 
+       -- Of the reasons the message shows: those of the stocks two models or more pick.
+       (SELECT max(k.reasons_later) FROM stocks k WHERE k.period = o.period AND k.picked_by > 1) AS explained_later,
        -- Not known beside a month of fewer models, or of which a model's picks are withheld: that model may have picked it.
        CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM months b WHERE b.period = o.before AND b.models_withheld = 0 AND b.models >= o.models)
             THEN NOT EXISTS (SELECT 1 FROM public.forward_log_picks_v b JOIN models m ON m.period = b.period AND m.number = b.number   -- told then or not
@@ -73,5 +75,5 @@ COMMENT ON COLUMN public.monthly_message_v.rank IS 'its best place in a whole ra
 COMMENT ON COLUMN public.monthly_message_v.main_for IS 'what raised its score most, in words; nothing stands out; NULL when no reasons were recorded';
 COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; NULL when nothing stands out, and when no reasons were recorded';
 COMMENT ON COLUMN public.monthly_message_v.risk IS 'how much its price swung last month against the rest of the list, in five words from calmest to bumpiest; NULL when it is not known';
-COMMENT ON COLUMN public.monthly_message_v.explained_later IS 'the last day on which reasons of the month''s picks were recorded later (forward_log_picks_v.reasons_later); NULL when none were';
+COMMENT ON COLUMN public.monthly_message_v.explained_later IS 'the last day on which the reasons shown for a stock that two models or more pick were recorded later (forward_log_picks_v.reasons_later); NULL when none were';
 COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month was not recorded, has fewer models than this one, or has a model whose picks are withheld';
