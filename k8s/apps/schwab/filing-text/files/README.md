@@ -34,9 +34,11 @@ The login is `report-texts`; its key is `vault_minio_report_texts_secret_key` in
 
 ```bash
 mc alias set texts http://192.168.2.51:9000 report-texts    # asks for the key
+mkdir reports-97 && cd reports-97
 mc cp texts/report-texts/97.tar texts/report-texts/97.sha256 .
+tail -n 1 97.sha256 | sha256sum -c                            # must say "97.tar: OK": the tar is whole
 tar xf 97.tar
-sha256sum -c 97.sha256 | grep -v ': OK$'                      # prints nothing when all is well
+sha256sum --quiet -c 97.sha256 && echo "every file is its original"
 gzip -dc www.sec.gov/Archives/edgar/data/<company>/0000320193-97-000012.txt.gz    # the text, ISO 8859-1
 ```
 

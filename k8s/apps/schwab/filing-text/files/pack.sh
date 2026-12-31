@@ -42,7 +42,7 @@ sort "$work/plain" >"$work/all"
 # The word counts can be made again from the texts. Any other file has to be known here, or it would be lost with the volume.
 grep -v '^counts/' "$work/all" >"$work/keep" || die "nothing to pack in $dir"
 sed -n 's|^www\.sec\.gov/Archives/edgar/data/[0-9]*/[0-9]*-\([0-9][0-9]\)-[0-9]*\.txt\.gz$|\1 &|p' "$work/keep" >"$work/texts"
-grep -E '^(www\.sec\.gov/Archives/edgar/full-index/[0-9]{4}/QTR[1-4]/master\.gz\.gz|gone\.txt)$' "$work/keep" >"$work/indexes" || die "the SEC's lists are not there"
+grep -E '^(www\.sec\.gov/Archives/edgar/full-index/(199[6-9]|20[01][0-9])/QTR[1-4]/master\.gz\.gz|gone\.txt)$' "$work/keep" >"$work/indexes" || die "the SEC's lists are not there"
 cut -c4- "$work/texts" >"$work/paths"
 sort "$work/paths" "$work/indexes" >"$work/known"
 comm -13 "$work/known" "$work/keep" >"$work/unknown"
@@ -51,6 +51,12 @@ grep -vE '^lost\.log$|\.tmp$|\.part$' "$work/unknown" >"$work/strange" || true
 [ ! -s "$work/strange" ] || { head -n 20 "$work/strange"; die "$(count "$work/strange") files are none this script knows (the first are above): nothing was packed"; }
 [ "$(count "$work/texts") $(count "$work/indexes")" = "$reports $lists" ] ||
   die "$(count "$work/texts") reports and $(count "$work/indexes") lists were found, not the $reports and $lists that were counted: nothing was packed"
+# The collection made one file of word counts for each report it read whole: they say which reports there are.
+sed 's|.*/||; s|\.txt\.gz$||' "$work/paths" >"$work/a"
+sed -n 's|^counts/.*/\([^/]*\)\.json\.gz$|\1|p' "$work/all" >"$work/b"
+sort "$work/a" >"$work/have"
+sort "$work/b" >"$work/want"
+cmp -s "$work/have" "$work/want" || { comm -3 "$work/have" "$work/want" | head -n 20; die "the reports are not those that were counted (the first that differ are above): nothing was packed"; }
 echo "$reports reports and $lists lists to pack; left out: $(grep -c '^counts/' "$work/all" || true) word counts, $(count "$work/unknown") leftovers"
 
 rclone lsf --files-only "$store" >"$work/stored" || die "the bucket could not be read"
@@ -86,6 +92,9 @@ while IFS= read -r name; do
   (cd "$work/back" && sha256sum -c "$work/hashes") >"$work/checked" 2>&1 || { grep -v ': OK$' "$work/checked" | head -n 20; die "$name.tar holds a file that is not its original"; }
   (cd "$work/back" && find . -type f) >"$work/unpacked"
   [ "$(count "$work/unpacked")" = "$(count "$work/files")" ] || die "$name.tar holds $(count "$work/unpacked") files, not $(count "$work/files")"
+  # Equal to its original is not enough: one that was cut short on the volume could be read nowhere.
+  sed -n '/\.gz$/p' "$work/files" | tr '\n' '\0' >"$work/zipped"
+  (cd "$work/back" && xargs -0 gunzip -t <"$work/zipped") >"$work/checked" 2>&1 || { head -n 20 "$work/checked"; die "$name: a file is no whole gzip"; }
   if [ -n "$packed" ]; then
     cp "$work/hashes" "$work/list"
     echo "$sent  $name.tar" >>"$work/list"
