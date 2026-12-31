@@ -147,7 +147,9 @@ BEGIN
 
     ANALYZE public.finra_short_volume_072;
 
-    copied := pg_current_wal_insert_lsn();
+    -- A new WAL file, for its side effect: it sends out what was written so far. The last page of an open transaction
+    -- otherwise stays here until something else commits, and the standby could not be seen to hold the copy.
+    copied := pg_switch_wal();
 
     -- The table and its view, tried for a minute, each try waiting half a second at most, since later readers
     -- queue behind it. Not NOWAIT: that fails while a writer is queued for the table, and a writer is queued until this
