@@ -99,6 +99,7 @@ differs() { # what it must name, the change, what undoes it
   again || fail "still different after: $3"
 }
 differs "sharadar.sp500" "INSERT INTO sharadar.sp500 (date, action, sec_id, ticker, received_at, first_pull) VALUES ('2020-01-02', 'added', -1, 'X', now(), 1)" "DELETE FROM sharadar.sp500 WHERE sec_id = -1"
+differs "sharadar_findings.check_findings" "UPDATE sharadar_findings.check_findings SET finding = 'PLAINROWMARL' WHERE finding = 'PLAINROWMARK'" "UPDATE sharadar_findings.check_findings SET finding = 'PLAINROWMARK' WHERE finding = 'PLAINROWMARL'"
 differs "indexes" "DROP INDEX sharadar.actions_sec_id_date_idx" "CREATE INDEX actions_sec_id_date_idx ON sharadar.actions (sec_id, date)"
 differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT ON sharadar.stocks FROM st_outsider"
 differs "relations" "ALTER TABLE sharadar.pulls ENABLE ROW LEVEL SECURITY" "ALTER TABLE sharadar.pulls DISABLE ROW LEVEL SECURITY"
@@ -168,6 +169,25 @@ printf 'XXXX' | dd of="$work/store/$monthly/dump.bin" bs=1 seek="$((size / 2))" 
 sleep 1
 run backup || fail "the backup after the monthly dump was damaged"
 [ "$(dumps monthly record.bin | wc -l | xargs)" = 2 ] || fail "a damaged monthly dump still covers its month"
+
+# The month's dump cannot be read to its end, though every byte came: it does not cover the month either.
+real_rclone="$(command -v rclone)"
+printf '#!/usr/bin/env bash\n"%s" "$@" || exit\ncase "$*" in "cat dumps:monthly/"*/dump) exit 1 ;; esac\n' "$real_rclone" >"$work/bin/rclone"
+chmod +x "$work/bin/rclone"
+rm "$work/bin/pg_dump"
+sleep 1
+if PATH="$work/bin:$PATH" run backup; then fail "a read of the monthly dump that failed was taken as good"; fi
+grep -q "is not a whole dump: another is kept" "$work/out" || fail "a monthly dump that cannot be read still covers its month"
+
+# An identity that would hand out a taken number: the dump is kept, and the Job says so and fails.
+sql "$PGDATABASE" "ALTER TABLE sharadar_figures.sets ALTER COLUMN set_no RESTART WITH 1"
+records="$(dumps daily record.bin | wc -l)"
+sleep 1
+refuse "next number is already taken in the live database" backup
+[ "$(dumps daily record.bin | wc -l)" = "$((records + 1))" ] || fail "the dump was not kept"
+sql "$PGDATABASE" "SELECT setval(pg_get_serial_sequence('sharadar_figures.sets', 'set_no'), 2)" >/dev/null
+sleep 1
+run backup || fail "the backup after the identity was put right"
 
 # Damage in the store, and another password.
 dir="$(newest)"

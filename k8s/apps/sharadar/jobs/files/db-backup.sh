@@ -264,7 +264,7 @@ SQL
   # The month is covered by a record these keys can read and the dump it describes, read whole again.
   while read -r kept; do
     if rclone cat "dumps:$kept/record" >"$work/kept" 2>/dev/null </dev/null && [ -n "$(field sha256 "$work/kept")" ] &&
-      [ "$(hash_of "dumps:$kept/dump" 2>/dev/null </dev/null)" = "$(field sha256 "$work/kept")" ]; then
+      stored=$(hash_of "dumps:$kept/dump" 2>/dev/null </dev/null) && [ "$stored" = "$(field sha256 "$work/kept")" ]; then
       echo "$month has its monthly dump"
       return
     fi
@@ -272,7 +272,8 @@ SQL
   done < <(sed -n "s|^\(monthly/$month-[^/]*\)/record\$|\1|p" "$work/held")
   # The stored object as it is, so MinIO copies it within itself; then read back like the first.
   rclone copyto "$store/$DIR/dump.bin" "$store/monthly/$stamp/dump.bin"
-  [ "$(hash_of "dumps:monthly/$stamp/dump")" = "$dumped" ] || die "the monthly copy is not what was dumped"
+  stored=$(hash_of "dumps:monthly/$stamp/dump")
+  [ "$stored" = "$dumped" ] || die "the monthly copy is not what was dumped"
   put_record "monthly/$stamp"
   echo "monthly/$stamp: the dump kept for $month"
 }
@@ -344,7 +345,11 @@ compare() {
 }
 
 case $mode in
-  backup) backup ;;
+  backup)
+    backup
+    # The dump is kept, since it may be the only one; the Job fails so that somebody repairs the database.
+    if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then die "the dump is kept, but this identity column's next number is already taken in the live database"; fi
+    ;;
   restore) restore "${2:-}" ;;
   compare)      # a database restored earlier, again
     rclone cat "dumps:${2:?the dump it came from}/record" >"$work/record"
