@@ -290,7 +290,11 @@ def stop_writers(mode: str) -> None:
     """What makes or uses a volume goes first, so none appears behind the inventory."""
     if mode == "scratch":
         for job in items("jobs", NS):       # one still running would start on the next scratch database
-            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") in ("rebuild", "db-restore-check"):
+            pod = job["spec"]["template"]
+            made_by = pod["metadata"].get("labels", {}).get("sharadar/template")
+            # A restore check pointed at the real server is putting the database back.
+            hosts = [e.get("value") for c in pod["spec"]["containers"] for e in c.get("env", []) if e["name"] == "PGHOST"]
+            if made_by == "rebuild" or (made_by == "db-restore-check" and hosts == [f"{SCRATCH}-rw"]):
                 delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)

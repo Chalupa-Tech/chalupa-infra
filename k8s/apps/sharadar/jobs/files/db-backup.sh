@@ -257,12 +257,15 @@ SQL
     cat "$work/facts"
   } >"$work/record"
   [ -n "$(field timescaledb "$work/record")" ] || die "the database has no TimescaleDB"
+  # Such a dump is kept, since it may be the only one, but as `rejected`: no restore takes it unless it is
+  # named. The Job fails, so that somebody repairs the database.
+  if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then
+    put_record "$DIR" rejected
+    die "$DIR is kept as rejected: this identity column's next number is already taken in the live database"
+  fi
   put_record "$DIR"
   echo "$DIR: $(field bytes "$work/record") bytes, $(grep -c '^table' "$work/record") tables, read back and equal in $((SECONDS - start)) s"
 
-  # Before the month's copy: a restore refuses this dump.
-  # The dump is kept, since it may be the only one; the Job fails so that somebody repairs the database.
-  if grep -E $'^objects\tidentity .*\tf$' "$work/facts" | cut -f 2; then die "the dump is kept, but this identity column's next number is already taken in the live database"; fi
   rclone lsf -R --files-only dumps: >"$work/held"
   # The month is covered by a record these keys can read and the dump it describes, read whole again.
   while read -r kept; do
@@ -282,20 +285,21 @@ SQL
 }
 
 put_record() {
-  rclone copyto "$work/record" "dumps:$1/record"
-  rclone cat "dumps:$1/record" | cmp - "$work/record" || die "$1: the record was not stored as written"
+  rclone copyto "$work/record" "dumps:$1/${2:-record}"
+  rclone cat "dumps:$1/${2:-record}" | cmp - "$work/record" || die "$1: the record was not stored as written"
 }
 
 restore() {
-  local dir=${1:-} into="${RESTORE_DB:-${PGDATABASE}_restored}" version privilege role option start
+  local dir=${1:-} into="${RESTORE_DB:-${PGDATABASE}_restored}" version privilege role option start record=record
   [[ -z $dir || $dir =~ ^(daily|monthly)/[0-9A-Za-z-]+$ ]] || die "not a dump's folder: $dir"
   rclone lsf -R --files-only dumps: >"$work/held"
   if [ -z "$dir" ]; then
     dir=$(sed -n 's|^\(daily/[^/]*\)/record$|\1|p' "$work/held" | sort | tail -n 1)
     [ -n "$dir" ] || die "no daily dump has a record"
   fi
-  grep -qxF "$dir/record" "$work/held" || die "$dir has no record: it is not a whole dump"
-  rclone cat "dumps:$dir/record" >"$work/record" || die "$dir: the record could not be read"
+  if grep -qxF "$dir/rejected" "$work/held"; then record=rejected; fi
+  grep -qxF "$dir/$record" "$work/held" || die "$dir has no record: it is not a whole dump"
+  rclone cat "dumps:$dir/$record" >"$work/record" || die "$dir: the record could not be read"
   [ "$(field format "$work/record")" = 1 ] || die "$dir: not a record this script can read"
   version=$(field timescaledb "$work/record")
   echo "$dir: PostgreSQL $(field postgres "$work/record"), TimescaleDB $version, $(field bytes "$work/record") bytes"

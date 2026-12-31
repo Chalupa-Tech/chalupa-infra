@@ -181,11 +181,13 @@ grep -q "is not a whole dump: another is kept" "$work/out" || fail "a monthly du
 
 # An identity that would hand out a taken number: the dump is kept, and the Job says so and fails.
 sql "$PGDATABASE" "ALTER TABLE sharadar_figures.sets ALTER COLUMN set_no RESTART WITH 1"
-records="$(dumps daily record.bin | wc -l)"
+records="$(dumps daily record.bin | wc -l | xargs)"
 rm -r "$work/store/monthly"
 sleep 1
 refuse "next number is already taken in the live database" backup
-[ "$(dumps daily record.bin | wc -l)" = "$((records + 1))" ] || fail "the dump was not kept"
+[ "$(dumps daily rejected.bin | wc -l | xargs) $(dumps daily record.bin | wc -l | xargs)" = "1 $records" ] || fail "the dump was not kept as rejected"
+drop; run restore || fail "a rejected dump stopped the restore of the good one before it"
+drop; refuse "next number is already taken, in the dump as well" restore "$(dumps daily rejected.bin | xargs dirname)"
 [ -z "$(dumps monthly dump.bin)" ] || fail "a dump that no restore takes became the month's"
 sql "$PGDATABASE" "SELECT setval(pg_get_serial_sequence('sharadar_figures.sets', 'set_no'), 2)" >/dev/null
 sleep 1

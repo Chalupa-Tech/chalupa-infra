@@ -152,6 +152,7 @@ python3 scripts/sharadar/ops.py delete scratch
 ```
 
 It restores the newest daily dump into a new database, `sharadar_restored`, and compares every line of the record; one that differs is named, and the Job fails.
+A dump kept as `rejected` (an identity column would hand out a taken number) is restored only when it is named.
 For another dump, add its folder to the container's command, after `restore`: `monthly/<time>`.
 A database it could not fill is dropped again. One that is filled and differs stays for a look, closed to every login but the superuser's.
 It refuses when `sharadar_restored` exists: after a difference, or a pod killed halfway, start again with `delete scratch`.
@@ -160,7 +161,7 @@ It refuses when `sharadar_restored` exists: after a difference, or a pod killed 
 
 1. Merge a change that sets `suspend: true` for `update`, `recurring`, `daily`, `reconcile` and `dbBackup` in `values.yaml`, so that nothing reads or writes. ArgoCD undoes a suspension made with `kubectl`. (`db-backup` refuses a database with no verified pull.)
 2. Let the chart make a new, empty `sharadar-db` with its logins and migrations.
-3. Run `db-restore-check` as above with `PGHOST` set to `sharadar-db-rw` and the password from `sharadar-db-superuser`.
+3. Run `db-restore-check` as above with `PGHOST` set to `sharadar-db-rw` and the password from `sharadar-db-superuser`. Before a second try, drop `sharadar_restored` there by hand (`DROP DATABASE sharadar_restored WITH (FORCE)`), and never `sharadar`.
 4. As the superuser, with nobody connected, rename the empty database `sharadar` to `sharadar_empty`, then `sharadar_restored` to `sharadar`.
 5. Sync the `sharadar-db` application in ArgoCD, and see its migration Job succeed: it applies to the restored database what was merged after the dump.
 6. Merge the change back. The next `update` loads the pulls newer than the dump that are still on the files volume.
