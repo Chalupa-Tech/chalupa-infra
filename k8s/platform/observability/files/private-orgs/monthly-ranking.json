@@ -184,7 +184,7 @@
       },
       "id": 2,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has them apart where they disagree.",
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has each by itself.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -778,7 +778,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "schwab-account"
           },
-          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -996,7 +996,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "schwab-account"
           },
-          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
           "fieldConfig": {
             "defaults": {
               "custom": {

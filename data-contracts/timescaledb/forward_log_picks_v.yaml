@@ -32,7 +32,7 @@ schema:
       - { name: company, physicalType: text, description: "the company's newest name in the listing, without the kind of share; NULL without a security id" }
       - { name: counted_for, physicalType: text, description: "what raised its score most, in words; or why there are no reasons" }
       - { name: counted_against, physicalType: text, description: "what lowered its score most, in words; NULL without reasons" }
-      - { name: apart, physicalType: text, description: "two inputs that say much the same and pulled apart, each in words" }
+      - { name: apart, physicalType: text, description: "the two inputs of trading, each by itself, in words and on the side it counted" }
       - { name: fifth, physicalType: int2, description: "1 the calmest, 5 the most volatile; NULL when it has none, or the entry has no reasons" }
       - { name: note, physicalType: text, description: "not in the ranking, reasons recorded later, or no fifth" }
 slaProperties:

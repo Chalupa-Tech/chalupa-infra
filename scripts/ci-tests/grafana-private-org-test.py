@@ -404,7 +404,7 @@ class LoginMapping(unittest.TestCase):
         [link] = re.findall(r'^  pageUrl: "(.*)"$', values, re.M)
         page = json.loads(MONTHLY.read_text())
         self.assertEqual(link, f"https://grafana.chalupatech.com/d/{page['uid']}?orgId={self.private_id}")
-        self.assertEqual([v["name"] for v in page["templating"]["list"]], ["period"], "go-notify adds var-period")
+        self.assertEqual([v["name"] for v in page["templating"]["list"] if not v["skipUrlSync"]], ["period"], "go-notify adds var-period, and no address sets another")
 
     def test_a_login_in_no_group_is_refused(self):
         self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")

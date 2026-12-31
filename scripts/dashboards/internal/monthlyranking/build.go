@@ -123,7 +123,7 @@ const (
 		"It is not a forecast, and the model does not read news.\n\n" +
 		"The reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: " +
 		"a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. " +
-		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has them apart where they disagree."
+		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has each by itself."
 
 	historyText = "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n" +
 		"This is not why a stock was picked. It says how rough the ride has been for stocks that swing this much."
@@ -293,7 +293,7 @@ func picks(id uint32, title, book string, y int) *table.PanelBuilder {
 		"Model": 150, "Counted for it": 300, "Company": 200, "Counted against it": 200, "Trading, apart": 240, "Volatility fifth": 100, "Note": 200,
 	}).
 		Description("The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. "+
-			"Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. "+
+			"Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself. The filter in a column's heading picks one model or symbol. "+
 			"The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
 			"the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. "+
 			"A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").

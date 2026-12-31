@@ -1695,7 +1695,7 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work
 1: 12m elastic net|4|DDD||no reasons: why|||1, calmest|||||0.46|0.47|-0.03|0.48|' ] || fail "068: the page's picks of a mix: $(cat "$work/page068")"
 # The company beside the symbol: the listing's name without the kind of share. A pick without a security id has none.
 while IFS='|' read -r listed68 want68; do
-  is68 "the company of '$listed68'" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 CCC 10 "$r0"); ALTER TABLE forward_log_lines DISABLE TRIGGER USER;
+  is68 "the company of '$listed68'" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; ALTER TABLE forward_log_lines DISABLE TRIGGER USER; $three66; $(line "$E66" 2 CCC 10 "$r0");
     INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) VALUES ($listed68, 'common', '2099-08-01', gen_random_uuid(), 'new_symbol');
     UPDATE forward_log_lines SET security_id = (SELECT max(security_id) FROM securities) WHERE entry_id = '$E66' AND symbol = 'AAA'; SET CONSTRAINTS ALL DEFERRED;
     INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha) VALUES ('$E66', $two, 0.1, 'c0de');

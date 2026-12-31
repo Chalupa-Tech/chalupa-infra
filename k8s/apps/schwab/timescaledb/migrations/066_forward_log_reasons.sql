@@ -156,4 +156,4 @@ COMMENT ON COLUMN public.forward_log_reason_names.parts IS 'how much each input 
 COMMENT ON COLUMN public.forward_log_reason_names.standings IS 'where it stands on each input: the share of the names the model scored below it, a tie counted half; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.in_favour IS 'the largest parts above 0 in words, the largest first, three at most; empty when none of them is large enough to name; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.against IS 'the largest part below 0 in words; NULL when none is large enough to name, and without a split';
-COMMENT ON COLUMN public.forward_log_reason_names.apart IS 'two inputs that say much the same, where one raised the score and the other lowered it: each in words. in_favour and against give their sum once; NULL where they do not pull apart';
+COMMENT ON COLUMN public.forward_log_reason_names.apart IS 'the two inputs of trading, each by itself, in words and on the side it counted. in_favour and against have their sum, once; NULL where the model has not both, and without a split';

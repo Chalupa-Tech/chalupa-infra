@@ -28,7 +28,7 @@ schema:
       - { name: standings, physicalType: "numeric[]", description: "the share of the names the model scored below it on each input" }
       - { name: in_favour, physicalType: "text[]", description: "the largest parts above 0 in words, three at most" }
       - { name: against, physicalType: text, description: "the largest part below 0 in words" }
-      - { name: apart, physicalType: text, description: "two inputs that say much the same, one part above 0 and one below: each in words; in_favour and against have their sum once" }
+      - { name: apart, physicalType: text, description: "the two inputs of trading, each by itself, in words and on the side it counted; in_favour and against have their sum, once" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:

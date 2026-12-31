@@ -69,7 +69,7 @@ COMMENT ON COLUMN public.forward_log_picks_v.symbol IS 'the symbol';
 COMMENT ON COLUMN public.forward_log_picks_v.company IS 'the company''s newest name in the listing (securities), without the kind of share; NULL when the pick has no security id or its name was never listed';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its score most, in words, the largest first; or why there are no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the name has no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.apart IS 'two inputs that say much the same and pulled apart, each in words (forward_log_reason_names.apart)';
+COMMENT ON COLUMN public.forward_log_picks_v.apart IS 'the two inputs of trading, each by itself (forward_log_reason_names.apart)';
 COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
 COMMENT ON VIEW public.volatility_fifth_history_v IS
