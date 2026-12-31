@@ -75,4 +75,4 @@ data:
       metrics:
         - age_seconds:
             usage: "GAUGE"
-            description: "How long since a new or changed earnings forecast, or a sales forecast, whichever is longer ago; at most 14 days"
+            description: "How long since a new or changed calendar row held an earnings forecast, or a sales forecast, whichever is longer ago; at most 14 days"

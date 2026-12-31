@@ -29,7 +29,7 @@ BEGIN
   RAISE EXCEPTION '077: one of the tables was in use for a minute: run the migration again';
 END $$;
 
-REVOKE UPDATE, DELETE ON public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest,
+REVOKE UPDATE, DELETE, TRUNCATE ON public.events, public.option_snapshots, public.quotes, public.movers, public.finra_short_interest,
   public.listing_snapshots, public.account_snapshots, public.position_snapshots, public.order_status_history,
   public.account_message_rejects FROM marketstore;
 REVOKE INSERT, UPDATE, DELETE ON public.events_current, public.finra_short_interest_latest FROM marketstore;
@@ -41,11 +41,12 @@ DECLARE
                             'public.listing_snapshots', 'public.account_snapshots', 'public.position_snapshots',
                             'public.order_status_history', 'public.account_message_rejects'];
 BEGIN
-  SELECT string_agg(r.t::text, ', ') INTO bad
+  SELECT string_agg(DISTINCT r.t::text, ', ') INTO bad
     FROM (SELECT unnest(added || ARRAY['public.events_current', 'public.finra_short_interest_latest']::regclass[]) AS t
           UNION ALL
           SELECT i.inhrelid::regclass FROM pg_inherits i WHERE i.inhparent = ANY (added)) r
-   WHERE has_any_column_privilege('marketstore', r.t, 'UPDATE') OR has_table_privilege('marketstore', r.t, 'DELETE');
+    JOIN pg_roles o ON pg_has_role('marketstore', o.oid, 'MEMBER')      -- itself, and each role it can become
+   WHERE has_any_column_privilege(o.oid, r.t, 'UPDATE') OR has_table_privilege(o.oid, r.t, 'DELETE, TRUNCATE');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '077: marketstore still changes rows of %: through which role?', bad;
   END IF;
@@ -63,8 +64,16 @@ SELECT extract(epoch FROM now() - least(
    AND e.source_event_id >= 'earnings:' AND e.source_event_id < 'earnings;'
    AND e.received_at > now() - INTERVAL '14 days';
 
+-- A view of this name made before by a role that may create here would have kept that owner.
+DO $$
+BEGIN
+  IF (SELECT c.relowner FROM pg_class c WHERE c.oid = 'public.earnings_forecast_age'::regclass) <> current_user::regrole THEN
+    RAISE EXCEPTION '077: public.earnings_forecast_age belongs to another role';
+  END IF;
+END $$;
+
 COMMENT ON VIEW public.earnings_forecast_age IS
-'Used for: the alert EarningsForecastsStopped: how long since Finnhub''s calendar last gave a new or changed earnings forecast, or a sales forecast, whichever is longer ago; 14 days when there was none in 14 days.';
+'Used for: the alert EarningsForecastsStopped: how long since a new or changed row of Finnhub''s calendar held an earnings forecast, or a sales forecast, whichever is longer ago (the forecast in it need not have changed: the question is whether Finnhub still gives it); 14 days when there was none in 14 days.';
 COMMENT ON COLUMN public.earnings_forecast_age.age_seconds IS 'seconds since the older of the two; at most 14 days';
 
 REVOKE INSERT, UPDATE, DELETE ON public.earnings_forecast_age FROM marketstore;

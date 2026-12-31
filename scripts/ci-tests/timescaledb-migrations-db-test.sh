@@ -4123,9 +4123,13 @@ done
           WHERE i.inhparent IN ('events'::regclass, 'option_snapshots'::regclass, 'quotes'::regclass, 'movers'::regclass, 'position_snapshots'::regclass)")" = t ] || fail "077: the store may change a chunk"
 sql "SELECT decompress_chunk(c, true) FROM show_chunks('option_snapshots', newer_than => TIMESTAMPTZ '2098-01-01') c; SELECT decompress_chunk(c, true) FROM show_chunks('events', newer_than => TIMESTAMPTZ '2098-01-01') c" >/dev/null
 sql "DELETE FROM option_snapshots WHERE symbol = 'T077'; DELETE FROM events WHERE symbol = 'T077'"
-# It refuses to finish while the login has the right by another way.
-if out="$( (echo "BEGIN; CREATE ROLE rt_grp NOLOGIN; GRANT UPDATE ON public.movers TO rt_grp; GRANT rt_grp TO marketstore;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: finished with the right left through a role"; fi
-grep -q '077: marketstore still changes rows of' <<<"$out" || fail "077: with a role that has the right: $out"
+# It refuses to finish while the login has the right by another way: through a role, or by becoming one.
+for how in "" "WITH INHERIT FALSE"; do for right in UPDATE TRUNCATE; do
+  if out="$( (echo "BEGIN; CREATE ROLE rt_grp NOLOGIN; GRANT $right ON public.movers TO rt_grp; GRANT rt_grp TO marketstore $how;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: finished with $right left through a role $how"; fi
+  grep -q '077: marketstore still changes rows of' <<<"$out" || fail "077: with a role that has $right $how: $out"
+done; done
+if out="$( (echo "BEGIN; ALTER VIEW public.earnings_forecast_age OWNER TO pg_monitor;"; cat "$chart/migrations/077_store_only_adds.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "077: took over another role's view"; fi
+grep -q '077: public.earnings_forecast_age belongs to another role' <<<"$out" || fail "077: with another role's view: $out"
 # The age, in days: of the older of the two forecasts, 14 when one of them has not come in 14 days.
 age077() {  # rows to add
   sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_id LIKE 'earnings:%'; $1; SET ROLE pg_monitor; SELECT 'age ' || round(age_seconds::numeric / 86400, 2) FROM ($query077) q; ROLLBACK" | grep '^age '

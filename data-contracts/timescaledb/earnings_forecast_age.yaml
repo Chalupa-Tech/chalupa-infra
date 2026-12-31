@@ -6,7 +6,7 @@ version: 0.1.0
 status: proposed
 domain: data-estate
 description:
-  purpose: "How long since Finnhub's calendar last gave a new or changed earnings forecast, or a sales forecast, whichever is longer ago."
+  purpose: "How long since a new or changed row of Finnhub's calendar held an earnings forecast, or a sales forecast, whichever is longer ago; the forecast in it need not have changed."
   usage: "The exporter reads it as pg_monitor."
   limitations: "It says 14 days when there was none in 14 days, and one forecast is enough to start it again: it does not see that most companies lost theirs."
 servers:

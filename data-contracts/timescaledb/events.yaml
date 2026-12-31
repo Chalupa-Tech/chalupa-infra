@@ -72,7 +72,7 @@ customProperties:
     value:
       - "EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415)"
       - "EventFeedPollerStale, producer (alert-rules.yaml:398)"
-      - "EarningsForecastsStopped: no new or changed forecast of earnings, or none of sales, in Finnhub's calendar for 7 days, read from the view earnings_forecast_age (alert-rules.yaml)"
+      - "EarningsForecastsStopped: no new or changed row of Finnhub's calendar has held an earnings forecast, or none a sales forecast, for 7 days, read from the view earnings_forecast_age (alert-rules.yaml)"
       - "transport only, durable market-store-events: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
   - property: sensitivity
     value: licensed market data # mixed: rows of sources kalshi and kalshi_history are for the operator's own Kalshi trading only, not to be passed on; Finnhub's rows are for our own use under its terms (data-licences brief); SEC filings are public
