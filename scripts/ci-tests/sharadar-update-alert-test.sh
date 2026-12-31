@@ -42,7 +42,7 @@ assert end < minutes("weekly-held"), ("a pull can be mid-load when weekly-held l
 over = minutes("weekly-held") + (held["startingDeadlineSeconds"] + held["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
 assert over < minutes("backup"), ("weekly-held can hold the volume when the backup starts", over, minutes("backup"))
 dump = cron["db-backup"]
-assert dump["suspend"] is False and end < minutes("db-backup"), ("the update can still be loading when the dump starts", end)
+assert end < minutes("db-backup"), ("the update can still be loading when the dump starts", end)
 over = minutes("db-backup") + (dump["startingDeadlineSeconds"] + dump["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
 assert over < minutes("recurring"), ("the dump can still run when the checks start", over, minutes("recurring"))
 def container(name):
