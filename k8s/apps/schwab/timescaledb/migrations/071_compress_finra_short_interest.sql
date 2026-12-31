@@ -73,7 +73,8 @@ $f$;
 -- the snapshot). One open for 5 seconds is waited for, also when it has read nothing yet; not one this file holds up.
 -- Left open: a REPEATABLE READ transaction younger than that, or one waiting for this file, that reads the table only
 -- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
--- And the synchronous standby has to hold the copy: the commit waits for it with the readers locked out.
+-- And while the commit has to wait for a standby, one has to be connected and hold the copy: the commit waits with the
+-- readers locked out.
 CREATE FUNCTION migrations.waits_for_071(copied pg_lsn) RETURNS text
   LANGUAGE sql VOLATILE
   SET search_path = pg_catalog, pg_temp
@@ -85,8 +86,8 @@ AS $f$
                     AND a.xact_start < clock_timestamp() - interval '5 seconds'
                     AND NOT pg_backend_pid() = ANY (pg_blocking_pids(a.pid)))
       THEN 'a transaction that began before the change is still open'
-    WHEN EXISTS (SELECT 1 FROM pg_stat_replication
-                  WHERE sync_state IN ('sync', 'quorum') AND (flush_lsn IS NULL OR flush_lsn < copied))
+    WHEN current_setting('synchronous_standby_names') <> '' AND NOT EXISTS (
+      SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum') AND flush_lsn >= copied)
       THEN 'the standby has not stored the copy yet'
   END
 $f$;
