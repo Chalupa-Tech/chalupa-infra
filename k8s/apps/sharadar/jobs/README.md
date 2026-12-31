@@ -171,3 +171,20 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
 5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
 6. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
+
+## record-list: the month's list into the permanent record
+
+`record-list` (data-estate phase 22) makes the list of three ideas and writes its ticker symbols and their places, and nothing else of Sharadar's, to the forward log in the market database.
+It is suspended until the operator has said yes to it, to the rig's gate (`rig/gates.yaml`, `sharadar: database`) and to a release that holds both (`recordList.tag`).
+The schedule fires twice on each of the first three mornings of a month, and the script works on the first weekday alone, before 7:30 AM Mountain; a second run finds the list recorded.
+A run prints one line: `recorded`, `held` (this very list was there), `not_due`, or `failed` with the kind of error and counts, and `CronJobFailed` fires on the last.
+A month not recorded by then cannot be made up.
+
+`rehearse-list` does everything but write, for the last month that has closed, and is given no login that could write:
+
+```bash
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-list rehearse-list-1
+```
+
+The writer's password is asked for once `recordList.suspend` is false.
+Run the OpenBao playbook first, which gives `sharadar-role` its policy (`sharadar-log-writer-policy`); then `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.
