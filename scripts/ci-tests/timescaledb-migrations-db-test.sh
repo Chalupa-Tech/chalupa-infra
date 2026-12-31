@@ -2824,7 +2824,7 @@ state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SEL
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
 # 041 and 044 replace 031's function, so a re-run of 031 is followed by one of each: every case here is read by 044's.
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044')"; migrate 2>&1; }
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044', '075')"; migrate 2>&1; }   # 075 replaces one function of 031's
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2955,6 +2955,20 @@ fw "$(log031 LATE "$is" "$is" 2090-01-09)" >/dev/null || fail "031: the log refu
 fw "$(log031 NOID NULL NULL 2090-01-09)" >/dev/null || fail "031: the log refused a name without an id"
 fw_refused "$(log031 LATE "$was" "$is" 2090-01-09)" "a pick with its symbol's old id" "forward_log_lines: LATE is written with security id $was"
 fw_refused "$(log031 LATE "$is" "$was" 2090-01-09)" "a ranked name with its symbol's old id" "forward_log_rankings: LATE is written with security id $was"
+# 075: of a list made of Sharadar's data the same mistakes are said without the stock or its id.
+derived031() {  # line's id, ranking's id, date
+  echo "BEGIN; $(panels="$dpanels" code="repeat('c', 40)" criteria="repeat('a', 64)" entry "$E31" 2099-03 contribution "'sharadar-ideas'" 12 NULL "$head031" "$(hx 31)" "$dtags" "$dsaid");
+    INSERT INTO forward_log_rankings (entry_id, symbol, rank, security_id) VALUES ('$E31', 'LATE', 1, $2);
+    INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id, security_id)
+      VALUES ('$E31', 1, 'LATE', 1, 10, '$3', '00000000-0000-0000-0000-0000000000ff', $1);
+    SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK"
+}
+fw "$(derived031 "$is" "$is" 2090-01-09)" >/dev/null || fail "075: a derived list with the right ids is refused"
+for bad in "$was $is 2090-01-09" "$is $was 2090-01-09" "$is $is 2090-02-25"; do
+  read -r line_id rank_id day <<<"$bad"
+  fw_refused "$(derived031 "$line_id" "$rank_id" "$day")" "075: a derived list with a wrong security id" "a name of a list made of licensed data, and"
+  if grep -E 'ERROR|DETAIL' <<<"$out" | grep -qE "LATE|security id ($was|$is)"; then fail "075: the refusal names the stock: $out"; fi
+done
 fw "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 31)");
     INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
       VALUES ('$E31', 1, 'LATE', 0.5, 1, 10, '2090-01-09', '00000000-0000-0000-0000-0000000000ff');

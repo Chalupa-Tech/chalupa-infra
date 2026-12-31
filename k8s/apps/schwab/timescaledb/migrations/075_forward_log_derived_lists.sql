@@ -120,6 +120,43 @@ DROP TRIGGER IF EXISTS forward_log_rankings_score ON public.forward_log_rankings
 CREATE TRIGGER forward_log_rankings_score BEFORE INSERT ON public.forward_log_rankings
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_score_guard();
 
+-- 031's check of a row's security id, as it was, but that it names no stock of such a list: its message is an error's first
+-- line, which is logged and handed on. For every other entry the message is word for word 031's.
+CREATE OR REPLACE FUNCTION public.forward_log_security_id_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
+DECLARE
+  on_day date;
+  last_day date;
+  want bigint;
+  who text;
+BEGIN
+  SELECT min(l.ref_close_date), max(l.ref_close_date) INTO on_day, last_day FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id;
+  IF on_day <> last_day AND (EXISTS (SELECT 1 FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id AND l.security_id IS NOT NULL)
+                             OR EXISTS (SELECT 1 FROM public.forward_log_rankings k WHERE k.entry_id = NEW.entry_id AND k.security_id IS NOT NULL)) THEN
+    RAISE EXCEPTION '%: entry % has security ids and closes of two dates, % and %', TG_TABLE_NAME, NEW.entry_id, on_day, last_day
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.security_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT CASE WHEN public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids) THEN 'a name of a list made of licensed data'
+              ELSE NEW.symbol || ' is written with security id ' || NEW.security_id END INTO who
+    FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
+  IF NOT EXISTS (SELECT 1 FROM public.security_id_runs d WHERE d.snapshot_date = on_day AND NOT d.skipped) THEN
+    RAISE EXCEPTION '%: %, and the listing of % was not read', TG_TABLE_NAME, who, coalesce(on_day::text, 'no known date') USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT y.security_id INTO want FROM public.security_symbols y
+   WHERE y.source = 'schwab' AND y.vendor = 'free' AND y.symbol = NEW.symbol AND y.valid_from <= on_day AND (y.valid_to IS NULL OR y.valid_to >= on_day);
+  IF NEW.security_id IS DISTINCT FROM want AND who LIKE 'a name of %' THEN
+    RAISE EXCEPTION '%: %, and it is not written with the security id it had on %', TG_TABLE_NAME, who, on_day USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.security_id IS DISTINCT FROM want THEN
+    RAISE EXCEPTION '%: %, and on % it had %', TG_TABLE_NAME, who, on_day, coalesce(want::text, 'none') USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NULL;
+END;
+$function$;
+
 -- MonthlyRankingNotRecorded must still fire when only such a list was recorded: the exporter's count (034) leaves them
 -- out by their tag.
 GRANT SELECT (vendor_tags) ON public.forward_log_entries TO pg_monitor;
