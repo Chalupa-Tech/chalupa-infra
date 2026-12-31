@@ -335,7 +335,7 @@ class MainOrganization(unittest.TestCase):
 
     METRIC = re.compile(r"schwab_(account|position)_\w+")
     TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
-                       r"|account_message_rejects|orders|transactions|forward_log_\w+|volatility_fifth_outcomes|monthly_report_v)\b", re.I)
+                       r"|account_message_rejects|orders|transactions|forward_log_\w+|volatility_fifth_outcomes|volatility_fifth_history_v|monthly_report_v)\b", re.I)
 
     def queries(self, node):
         if isinstance(node, dict):

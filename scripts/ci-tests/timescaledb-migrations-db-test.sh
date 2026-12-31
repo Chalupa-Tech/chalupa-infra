@@ -1622,10 +1622,9 @@ for bad in "'1998-13', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-00', '2016-12', 0.
   if out="$(sql "INSERT INTO volatility_fifth_outcomes (fifth, months, first_month, last_month, doubled, lost_half, middle, average, source, made_at) VALUES (5, 12, $bad, '2020-01-01')" 2>&1)"; then fail "067: history of $bad"; fi
   grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
 done
-for role in marketstore grafana; do
+for role in marketstore grafana grafana_schwab_ddowell; do   # the page reads the view of 068
   [ "$(sql "SELECT has_table_privilege('$role', 'volatility_fifth_outcomes', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: $role has a right on the history"
 done
-[ "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'volatility_fifth_outcomes', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: the page's login writes the history"
 [ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE TRIGGER|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
   "$chart/migrations/067_volatility_fifth_outcomes.sql" | uniq | paste -sd ',' -)" \
   = "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT" ] \
@@ -1677,8 +1676,10 @@ grep -qxF '1: 1m elastic net|1|BBB|no reasons: why|||||||||||no fifths recorded 
 # Of two results the page shows the one made last, whichever its name and whichever was copied last; of two made at once always the same.
 for made68 in "1 2 b 0.2|0.2" "2 1 a 0.1|0.1" "1 1 b 0.2|0.2"; do
   read -r a68 b68 which68 want68 <<<"$made68"
-  { echo "BEGIN;"
+  # The older result is copied a day after the newer one, so an order by the time of the copy would show it.
+  { echo "BEGIN; ALTER TABLE volatility_fifth_outcomes DISABLE TRIGGER USER;"
     for m68 in 12 36; do out67 5 "$m68" "0.1, 0.1, 0.1, 0.1" a "$a68"; echo ";"; out67 5 "$m68" "0.2, 0.2, 0.2, 0.2" b "$b68"; echo ";"; done
+    echo "UPDATE volatility_fifth_outcomes SET recorded_at = recorded_at + INTERVAL '1 day' WHERE source <> '$which68';"
     echo "SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } >"$work/page068.sql"
   psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails with two results"
   [ "$(grep -F '|AAA|a phrase|' "$work/page068")" = "1: 12m elastic net|1|AAA|a phrase|another|5, most volatile|$want68|$want68|$want68|$want68|" ] || fail "068: not result $which68, made last: $(cat "$work/page068")"
@@ -1690,11 +1691,16 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work
 [ "$(grep '^1: .*|no reasons: why|' "$work/page068")" = '1: 12m elastic net|1|AAA|no reasons: why||5, most volatile|0.12|0.13|-0.01|0.14|||||
 1: 12m elastic net|3|CCC|no reasons: why||3|||||0.36|0.37|-0.02|0.38|
 1: 12m elastic net|4|DDD|no reasons: why||1, calmest|||||0.46|0.47|-0.03|0.48|' ] || fail "068: the page's picks of a mix: $(cat "$work/page068")"
-for role in marketstore grafana forward_log_writer; do
-  [ "$(sql "SELECT has_table_privilege('$role', 'forward_log_picks_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "068: $role has a right on the picks"
+for view68 in forward_log_picks_v volatility_fifth_history_v; do
+  for role in marketstore grafana forward_log_writer; do
+    [ "$(sql "SELECT has_table_privilege('$role', '$view68', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "068: $role has a right on $view68"
+  done
+  if out="$( (echo "BEGIN; ALTER VIEW $view68 OWNER TO marketstore;"; cat "$chart/migrations/068_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "068: adopts the store's $view68"; fi
+  grep -q "068: refusing to adopt objects not owned by .*: $view68 owned by marketstore" <<<"$out" || fail "068: $view68: $out"
 done
-if out="$( (echo "BEGIN; ALTER VIEW forward_log_picks_v OWNER TO marketstore;"; cat "$chart/migrations/068_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "068: adopts a view of the store's"; fi
-grep -q "068: refusing to adopt objects not owned by .*: forward_log_picks_v owned by marketstore" <<<"$out" || fail "068: $out"
+# Another session could make a view between a check and the CREATE, which cannot be tried here: the order is read.
+is68 "the order of the ownership check" "$(grep -oE "^(CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" "$chart/migrations/068_monthly_page_picks.sql" | uniq | paste -sd ',' -)" \
+  "CREATE OR REPLACE VIEW,refusing to adopt,REVOKE ALL,GRANT SELECT"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '068'"
 out="$(migrate 2>&1)" || fail "068 re-run: $out"
 
@@ -1780,7 +1786,7 @@ done
 is69 "the page's login on the table" "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'forward_log_against_list', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 is69 "the order of the ownership check" "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE TRIGGER|CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
   "$chart/migrations/069_forward_log_against_list.sql" | uniq | paste -sd ',' -)" \
-  "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER,CREATE OR REPLACE VIEW,REVOKE ALL,GRANT SELECT"   # as 066's
+  "CREATE TABLE,CREATE OR REPLACE FUNCTION,CREATE OR REPLACE VIEW,LOCK TABLE,refusing to adopt,CREATE TRIGGER,REVOKE ALL,GRANT SELECT"   # as 066's
 for theirs in "TABLE forward_log_against_list" "FUNCTION forward_log_against_list_guard()" "VIEW forward_log_against_list_v"; do
   if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/069_forward_log_against_list.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "069: adopts the store's $theirs"; fi
   grep -q '069: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "069: $theirs: $out"
@@ -1942,8 +1948,8 @@ g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|line
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 # 067 and 068 give the history of a fifth and the monthly page's picks to neither.
-m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_picks_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
-g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_picks_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_picks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_picks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.
@@ -2626,7 +2632,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_outcomes:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \

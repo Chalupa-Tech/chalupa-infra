@@ -418,7 +418,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average' WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' ELSE 'All stocks' END AS \"Group\", avg(h.doubled) AS \"Doubled or more\", avg(h.lost_half) AS \"Lost half or more\" FROM volatility_fifth_outcomes h WHERE h.months = 36 AND h.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) GROUP BY ROLLUP (h.fifth) HAVING count(*) \u003e 0 ORDER BY h.fifth",
+          "rawSql": "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average' WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' ELSE 'All stocks' END AS \"Group\", avg(h.doubled) AS \"Doubled or more\", avg(h.lost_half) AS \"Lost half or more\" FROM volatility_fifth_history_v h WHERE h.months = 36 GROUP BY ROLLUP (h.fifth) HAVING count(*) \u003e 0 ORDER BY h.fifth",
           "refId": "A"
         }
       ],
@@ -812,7 +812,7 @@
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
               "refId": "A"
             }
           ],
@@ -992,7 +992,7 @@
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_outcomes h12 ON h12.fifth = p.fifth AND h12.months = 12 AND h12.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) LEFT JOIN volatility_fifth_outcomes h36 ON h36.fifth = p.fifth AND h36.months = 36 AND h36.source = (SELECT source FROM volatility_fifth_outcomes ORDER BY made_at DESC, source DESC LIMIT 1) WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
               "refId": "A"
             }
           ],

@@ -476,6 +476,10 @@
       "name": "public.universe_quotes"
     },
     {
+      "kind": "view",
+      "name": "public.volatility_fifth_history_v"
+    },
+    {
       "kind": "table",
       "name": "public.volatility_fifth_outcomes"
     }

@@ -6,18 +6,6 @@
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
-DO $$
-DECLARE
-  bad text;
-BEGIN
-  SELECT string_agg(c.relname || ' owned by ' || pg_get_userbyid(c.relowner), ', ') INTO bad FROM pg_class c
-   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'forward_log_picks_v'
-     AND pg_get_userbyid(c.relowner) <> current_user;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION '068: refusing to adopt objects not owned by %: %', current_user, bad;
-  END IF;
-END $$;
-
 -- A view reads its tables with its owner's rights, so the page's login gets no right on them. As in 052, an entry with a tag
 -- that is not free gives no name.
 CREATE OR REPLACE VIEW public.forward_log_picks_v AS
@@ -42,9 +30,28 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
   LEFT JOIN public.forward_log_reason_names n ON n.entry_id = m.entry_id AND n.symbol = l.symbol
  WHERE m.names_shown;
 
--- 020's default privileges give a new view to the store and to the main Grafana's login: neither has this one (052).
-REVOKE ALL ON public.forward_log_picks_v FROM marketstore, grafana;
-GRANT SELECT ON public.volatility_fifth_outcomes, public.forward_log_picks_v TO grafana_schwab_ddowell;
+-- The history the page shows: the result made last (067 keeps every one), and only the figures.
+CREATE OR REPLACE VIEW public.volatility_fifth_history_v AS
+SELECT h.fifth, h.months, h.doubled, h.lost_half, h.middle, h.average
+  FROM public.volatility_fifth_outcomes h
+ WHERE h.source = (SELECT n.source FROM public.volatility_fifth_outcomes n ORDER BY n.made_at DESC, n.source DESC LIMIT 1);
+
+-- Refuse a view an application role made first. Asked once both are replaced, and so locked, and before anything is granted.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(c.relname || ' owned by ' || pg_get_userbyid(c.relowner), ', ') INTO bad FROM pg_class c
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('forward_log_picks_v', 'volatility_fifth_history_v')
+     AND pg_get_userbyid(c.relowner) <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '068: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
+-- 020's default privileges give a new view to the store and to the main Grafana's login: neither has these (052).
+REVOKE ALL ON public.forward_log_picks_v, public.volatility_fifth_history_v FROM marketstore, grafana;
+GRANT SELECT ON public.forward_log_picks_v, public.volatility_fifth_history_v TO grafana_schwab_ddowell;
 
 COMMENT ON VIEW public.forward_log_picks_v IS
 'Used for: why each pick of a month is where it is, in words, on the private monthly page. One row per model and name it would hold. Entries on free data only.';
@@ -60,3 +67,11 @@ COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its sco
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the name has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
+COMMENT ON VIEW public.volatility_fifth_history_v IS
+'Used for: how the stocks of each fifth of volatility turned out, on the private monthly page: the newest result of volatility_fifth_outcomes.';
+COMMENT ON COLUMN public.volatility_fifth_history_v.fifth IS '1 the calmest, 5 the most volatile';
+COMMENT ON COLUMN public.volatility_fifth_history_v.months IS '12 or 36: how long the stocks were held';
+COMMENT ON COLUMN public.volatility_fifth_history_v.doubled IS 'the share that doubled or more, 0 to 1';
+COMMENT ON COLUMN public.volatility_fifth_history_v.lost_half IS 'the share that lost half or more, 0 to 1';
+COMMENT ON COLUMN public.volatility_fifth_history_v.middle IS 'the return of the middle stocks, 0.1 for 10%';
+COMMENT ON COLUMN public.volatility_fifth_history_v.average IS 'the average return, 0.1 for 10%';

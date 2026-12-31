@@ -41,6 +41,33 @@ BEGIN
 END;
 $$;
 
+-- What the page shows: the average over the months recorded so far, each month counting once. A model is one kind and one number of months
+-- ahead, so a model that replaces another of its kind goes on with its record and starts none of its own (operator, 2026-12-30). A line with
+-- no result yet is there, with 0 months.
+CREATE OR REPLACE VIEW public.forward_log_against_list_v AS
+WITH kinds AS (
+  SELECT DISTINCT e.book, e.model_id, e.model, e.horizon_months FROM public.forward_log_entries e
+   WHERE e.book = 'contribution' AND e.model <> 'equal_weight_mix'
+), shown AS (
+  SELECT 'contribution'::text AS book, 'all'::text AS model, NULL::integer AS horizon_months
+  UNION
+  SELECT k.book, k.model, k.horizon_months FROM kinds k
+), results AS (
+  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.period, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
+    FROM public.forward_log_against_list a
+    LEFT JOIN kinds k ON k.book = a.book AND k.model_id = a.model_id
+   WHERE a.model_id = 'all' OR k.model_id IS NOT NULL
+)
+SELECT s.book, s.model, s.horizon_months, h.months AS months_held,
+       avg(r.picks_return) AS picks_return, avg(r.list_return) AS list_return,
+       100 * (avg(r.picks_return) - avg(r.list_return)) AS points,
+       count(DISTINCT r.period)::integer AS months_behind,
+       coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
+  FROM shown s
+  CROSS JOIN (VALUES (1), (3), (12), (36)) AS h(months)
+  LEFT JOIN results r ON r.book = s.book AND r.model = s.model AND r.horizon_months IS NOT DISTINCT FROM s.horizon_months AND r.months = h.months
+ GROUP BY s.book, s.model, s.horizon_months, h.months;
+
 -- As in 066: refuse to adopt what an application role made first, before anything is granted or bound to it.
 LOCK TABLE public.forward_log_against_list IN ACCESS EXCLUSIVE MODE;
 DO $$
@@ -68,33 +95,6 @@ CREATE TRIGGER a_writer BEFORE INSERT ON public.forward_log_against_list
 DROP TRIGGER IF EXISTS guard ON public.forward_log_against_list;
 CREATE TRIGGER guard BEFORE INSERT ON public.forward_log_against_list
   FOR EACH ROW EXECUTE FUNCTION public.forward_log_against_list_guard();
-
--- What the page shows: the average over the months recorded so far, each month counting once. A model is one kind and one number of months
--- ahead, so a model that replaces another of its kind goes on with its record and starts none of its own (operator, 2026-12-30). A line with
--- no result yet is there, with 0 months.
-CREATE OR REPLACE VIEW public.forward_log_against_list_v AS
-WITH kinds AS (
-  SELECT DISTINCT e.book, e.model_id, e.model, e.horizon_months FROM public.forward_log_entries e
-   WHERE e.book = 'contribution' AND e.model <> 'equal_weight_mix'
-), shown AS (
-  SELECT 'contribution'::text AS book, 'all'::text AS model, NULL::integer AS horizon_months
-  UNION
-  SELECT k.book, k.model, k.horizon_months FROM kinds k
-), results AS (
-  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.period, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
-    FROM public.forward_log_against_list a
-    LEFT JOIN kinds k ON k.book = a.book AND k.model_id = a.model_id
-   WHERE a.model_id = 'all' OR k.model_id IS NOT NULL
-)
-SELECT s.book, s.model, s.horizon_months, h.months AS months_held,
-       avg(r.picks_return) AS picks_return, avg(r.list_return) AS list_return,
-       100 * (avg(r.picks_return) - avg(r.list_return)) AS points,
-       count(DISTINCT r.period)::integer AS months_behind,
-       coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
-  FROM shown s
-  CROSS JOIN (VALUES (1), (3), (12), (36)) AS h(months)
-  LEFT JOIN results r ON r.book = s.book AND r.model = s.model AND r.horizon_months IS NOT DISTINCT FROM s.horizon_months AND r.months = h.months
- GROUP BY s.book, s.model, s.horizon_months, h.months;
 
 -- 020's default privileges give both to the store and to the main Grafana's login: neither has them (052).
 REVOKE ALL ON public.forward_log_against_list, public.forward_log_against_list_v FROM marketstore, grafana;
