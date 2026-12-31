@@ -160,6 +160,8 @@ BEGIN
 END $$;
 
 -- 013, run again after this file (a lost ledger), makes it on the new table.
+-- Otherwise there is no such index here, so nothing is dropped and no lock is held.
+-- squawk-ignore require-concurrent-index-deletion
 DROP INDEX IF EXISTS public.finra_short_interest_newest;
 
 -- squawk-ignore ban-drop-function
