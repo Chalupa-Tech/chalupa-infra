@@ -9,8 +9,8 @@
 #                                what the record says
 #
 # The record is written last, and nothing without one is ever restored: a dump cut short has none.
-# It holds a count and a hash of every table, and of the columns, indexes, triggers, functions, grants
-# and chunks, all read in the very snapshot the dump is made from. So a restore can be checked on any
+# It holds a count and a hash of every table, and of the columns, indexes, constraints, triggers,
+# functions, views, policies, grants and chunks (not how far a sequence has counted), all read in the very snapshot the dump is made from. So a restore can be checked on any
 # later day, whatever the live database holds by then.
 #
 # rclone's crypt remote encrypts the content here, before it leaves the pod: Sharadar's written yes is
@@ -107,8 +107,15 @@ WITH ours AS (
   LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
   WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm')
   UNION ALL
-  SELECT 'relations', concat_ws(' ', c.oid::regclass, c.relkind, c.relpersistence, c.relowner::regrole)
+  SELECT 'relations', concat_ws(' ', c.oid::regclass, c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity, c.relowner::regrole)
   FROM pg_class c JOIN ours ON ours.oid = c.relnamespace
+  UNION ALL
+  SELECT 'policies', concat_ws(' ', o.polrelid::regclass, o.polname, o.polcmd, o.polpermissive, o.polroles::regrole[],
+                               pg_get_expr(o.polqual, o.polrelid), pg_get_expr(o.polwithcheck, o.polrelid))
+  FROM pg_policy o JOIN pg_class c ON c.oid = o.polrelid JOIN ours ON ours.oid = c.relnamespace
+  UNION ALL
+  SELECT 'views', concat_ws(' ', c.oid::regclass, pg_get_viewdef(c.oid))
+  FROM pg_class c JOIN ours ON ours.oid = c.relnamespace WHERE c.relkind IN ('v', 'm')
   UNION ALL
   SELECT 'indexes', pg_get_indexdef(i.indexrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN ours ON ours.oid = c.relnamespace
   UNION ALL
@@ -139,7 +146,7 @@ WHERE d.datname = current_database() AND x.grantee <> d.datdba ORDER BY 3 COLLAT
 SQL
 
 backup() {
-  local stamp month dumped stored start
+  local stamp month dumped stored bytes start
   stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
   month=${stamp:0:7}
   export WORK="$work" DIR="daily/$stamp"
@@ -151,9 +158,18 @@ backup() {
       -c "SELECT 'timescaledb', extversion FROM pg_extension WHERE extname = 'timescaledb'"
   } >"$work/record"
   [ -n "$(field timescaledb "$work/record")" ] || die "the database has no TimescaleDB"
+  # An empty database, made anew after a loss, must not become the newest dump or the month's.
+  [ "$(query -c 'SELECT count(*) > 0 FROM sharadar.pulls WHERE verified_at IS NOT NULL')" = t ] || die "the database holds no verified pull: not dumped"
   # \gset and \! hold one transaction open round both readings.
   cat >"$work/backup.sql" <<'SQL'
+SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ' ORDER BY n.nspname, c.relname) AS tables
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^(pg_|_timescaledb|timescaledb_|information_schema$)' \gset
 BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;
+-- Before the snapshot, on every chunk too, and held to the end: a load started by hand could otherwise
+-- compress a chunk between the two readings, and an older snapshot then finds that chunk empty.
+SET LOCAL lock_timeout = '10min';
+LOCK TABLE :tables IN ACCESS SHARE MODE;
 SELECT pg_export_snapshot() AS snapshot \gset
 \setenv SNAPSHOT :snapshot
 \setenv SELF :self
@@ -174,7 +190,9 @@ SQL
   [ "$(rclone cat --head 6 "$store/$DIR/dump.bin")" = RCLONE ] || die "what is stored is not encrypted"
   stored=$(hash_of "dumps:$DIR/dump")
   [ "$stored" = "$dumped" ] || die "what is stored is not what was dumped"
-  printf 'sha256\t%s\nbytes\t%s\n' "$dumped" "$(rclone lsf --format s "dumps:$DIR/dump")" >>"$work/record"
+  bytes=$(rclone lsf --format s "dumps:$DIR/dump")
+  [[ $bytes =~ ^[1-9][0-9]*$ ]] || die "the stored dump's size could not be read"
+  printf 'sha256\t%s\nbytes\t%s\n' "$dumped" "$bytes" >>"$work/record"
   cat "$work/facts" >>"$work/record"
   put_record "$DIR"
   echo "$DIR: $(field bytes "$work/record") bytes, $(grep -c '^table' "$work/record") tables, read back and equal in $((SECONDS - start)) s"
@@ -248,7 +266,7 @@ compare() {
     die "the restored database is not the one dumped"
   fi
   grep '^table' "$work/facts" | cut -f 2,3
-  echo "$(grep -c '^table' "$work/facts") tables, their objects and grants are the ones dumped; compared in $((SECONDS - start)) s"
+  echo "$(grep -c '^table' "$work/facts") tables, and the objects and grants the record lists, are the ones dumped; compared in $((SECONDS - start)) s"
 }
 
 case $mode in

@@ -95,6 +95,7 @@ differs() { # what it must name, the change, what undoes it
 differs "sharadar.sp500" "INSERT INTO sharadar.sp500 (date, action, sec_id, ticker, received_at, first_pull) VALUES ('2020-01-02', 'added', -1, 'X', now(), 1)" "DELETE FROM sharadar.sp500 WHERE sec_id = -1"
 differs "indexes" "DROP INDEX sharadar.actions_sec_id_date_idx" "CREATE INDEX actions_sec_id_date_idx ON sharadar.actions (sec_id, date)"
 differs "grants" "GRANT SELECT ON sharadar.stocks TO st_outsider" "REVOKE SELECT ON sharadar.stocks FROM st_outsider"
+differs "relations" "ALTER TABLE sharadar.pulls ENABLE ROW LEVEL SECURITY" "ALTER TABLE sharadar.pulls DISABLE ROW LEVEL SECURITY"
 differs "triggers" "ALTER TABLE sharadar.pulls DISABLE TRIGGER pull_is_next" "ALTER TABLE sharadar.pulls ENABLE TRIGGER pull_is_next"
 
 # The month has its dump: a second backup adds a daily one only. The monthly one restores by name.
@@ -110,8 +111,15 @@ if PATH="$work/bin:$PATH" run backup; then fail "a dump cut short passed"; fi
 grep -qF "the dump did not finish" "$work/out" || fail "a dump cut short failed for another reason"
 [ "$(dumps daily record.bin | wc -l | xargs)" = 2 ] || fail "a dump cut short has a record"
 half="$(comm -13 <(dumps daily record.bin | xargs -n1 dirname) <(dumps daily dump.bin | xargs -n1 dirname))"
-[ -z "$half" ] || refuse "has no record" restore "$half"
+[ -n "$half" ] || fail "the cut dump left nothing in the store, so its refusal was not tried"
+refuse "has no record" restore "$half"
 drop; run restore || fail "what a cut dump left stopped the restore of the one before it"
+
+# A database with no verified pull, as one made anew after a loss, is not dumped.
+drop; psql --no-psqlrc -q -d postgres -c "CREATE DATABASE $back TEMPLATE template0"
+sql "$back" "CREATE EXTENSION timescaledb; CREATE SCHEMA sharadar; CREATE TABLE sharadar.pulls (verified_at timestamptz)" 2>/dev/null
+PGDATABASE="$back" refuse "holds no verified pull" backup
+[ "$(dumps daily dump.bin | wc -l | xargs)" = 3 ] || fail "an empty database left a dump"
 
 # Damage in the store, and another password.
 dir="$(newest)"

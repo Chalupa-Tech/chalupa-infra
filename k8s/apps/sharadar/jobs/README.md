@@ -136,7 +136,7 @@ kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 The keys are `backup`'s (`secret/sharadar/backup`). The bucket is not in the off-site copy.
 
 - **Kept:** every dump for 35 days (`daily/`), and the first good one of each month for 370 (`monthly/`). MinIO deletes by age (`ansible/roles/minio_server`, `expire_prefixes`); the Job's login cannot delete.
-- **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, grants and chunks. It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it.
+- **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, views, policies, grants and chunks (not how far a sequence has counted). It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it.
 - **Not in it:** the logins and their passwords, which the database's chart makes.
 - `SharadarDatabaseBackupMissing` fires 50 hours after the last success.
 - It is a second way back beside `backup`, which keeps the first pulls and every diff.
@@ -157,11 +157,11 @@ It refuses when `sharadar_restored` exists: a second try starts with `delete scr
 
 **Put the database back** after losing its volume: not yet done for real, so read it through first.
 
-1. Suspend `update`, `recurring`, `daily`, `reconcile` and `db-backup`, so that nothing reads or writes, and no dump is made of an empty database.
+1. Merge a change that sets `suspend: true` for `update`, `recurring`, `daily`, `reconcile` and `dbBackup` in `values.yaml`, so that nothing reads or writes. ArgoCD undoes a suspension made with `kubectl`. (`db-backup` refuses a database with no verified pull.)
 2. Let the chart make a new, empty `sharadar-db` with its logins and migrations.
 3. Run `db-restore-check` as above with `PGHOST` set to `sharadar-db-rw` and the password from `sharadar-db-superuser`.
 4. As the superuser, with nobody connected, rename the empty database `sharadar` to `sharadar_empty`, then `sharadar_restored` to `sharadar`.
-5. Resume the CronJobs. The next `update` loads the pulls newer than the dump that are still on the files volume.
+5. Merge the change back. The next `update` loads the pulls newer than the dump that are still on the files volume.
 
 ## rig-task: a ranking-rig trial on the licensed rows
 

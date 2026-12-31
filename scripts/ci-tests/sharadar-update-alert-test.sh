@@ -3,7 +3,7 @@
 # 3zt) and SharadarDatabaseBackupMissing (phase 15): renders alert-rules.yaml, takes the rules out and runs them against the series in
 # sharadar-update-alert.test.yaml. Also: the update must be over before the check for a held weekly pull
 # and before the backup of the same files starts, and that check runs the
-# update's release; the database's dump starts after the update and is over before the checks.
+# update's release; the database's dump starts after the update and is over before `recurring`.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path). No cluster.
 set -euo pipefail
 

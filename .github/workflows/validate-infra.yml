@@ -137,6 +137,7 @@ jobs:
               - 'scripts/ci-tests/sharadar-db-test.sh'
               # The database's dump and restore run there too.
               - 'k8s/apps/sharadar/jobs/files/db-backup.sh'
+              - 'k8s/apps/sharadar/jobs/values.yaml'
               - 'scripts/ci-tests/sharadar-db-backup-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'

@@ -87,6 +87,8 @@ spec:
                     labelSelector:
                       matchExpressions:
                         - {key: sharadar/template, operator: Exists}
+                        # These two mount another volume or none.
+                        - {key: sharadar/template, operator: NotIn, values: [db-backup, db-restore-check]}
           {{- end }}
           securityContext:
             runAsNonRoot: true
