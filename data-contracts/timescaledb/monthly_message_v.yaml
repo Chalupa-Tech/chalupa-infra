@@ -24,6 +24,8 @@ schema:
       - { name: period, physicalType: text, description: "the month, YYYY-MM" }
       - { name: models, physicalType: int4, description: "how many models recorded picks for new money that month, the equal mix left out" }
       - { name: models_withheld, physicalType: int4, description: "how many of them have picks that may not go to Discord" }
+      - { name: models_explained, physicalType: int4, description: "how many of them have their reasons, which are written after every entry of the month" }
+      - { name: models_before, physicalType: int4, description: "how many models recorded picks the month before; 0 when none did" }
       - { name: symbol, physicalType: text, description: "the symbol; NULL when none of the month's may be named" }
       - { name: company, physicalType: text, description: "the company's newest name in the listing (forward_log_picks_v.company); NULL when it is not known" }
       - { name: picked_by, physicalType: int4, description: "how many of the models pick it" }

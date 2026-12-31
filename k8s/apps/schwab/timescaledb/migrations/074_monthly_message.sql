@@ -11,7 +11,8 @@ SET LOCAL lock_timeout = '10s';
 CREATE OR REPLACE VIEW public.monthly_message_v AS
 WITH models AS (
   SELECT m.period, m.number, m.entry_id,
-         EXISTS (SELECT 1 FROM public.forward_log_message_lines s WHERE s.entry_id = m.entry_id AND s.section = 'ranked') AS told
+         EXISTS (SELECT 1 FROM public.forward_log_message_lines s WHERE s.entry_id = m.entry_id AND s.section = 'ranked') AS told,
+         EXISTS (SELECT 1 FROM public.forward_log_reasons r WHERE r.entry_id = m.entry_id) AS explained
     FROM public.forward_log_models_v m
     JOIN public.forward_log_entries e ON e.entry_id = m.entry_id
    WHERE m.book = 'contribution' AND e.model <> 'equal_weight_mix'
@@ -22,6 +23,7 @@ WITH models AS (
     JOIN public.forward_log_picks_v p ON p.period = m.period AND p.book = 'contribution' AND p.number = m.number AND p.symbol = s.symbol
 ), months AS (
   SELECT m.period, count(*)::integer AS models, (count(*) FILTER (WHERE NOT m.told))::integer AS models_withheld,
+         (count(*) FILTER (WHERE m.explained))::integer AS models_explained,
          to_char(to_date(m.period, 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AS before
     FROM models m GROUP BY m.period
 ), stocks AS (
@@ -31,7 +33,8 @@ WITH models AS (
          CASE WHEN NOT p.silent THEN split_part(p.counted_against, '; ', 1) END AS main_against
     FROM picks p ORDER BY p.period, p.symbol, p.silent, p.rank, p.number
 )
-SELECT o.period, o.models, o.models_withheld, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
+SELECT o.period, o.models, o.models_withheld, o.models_explained,
+       coalesce((SELECT b.models FROM months b WHERE b.period = o.before), 0) AS models_before, s.symbol, s.company, s.picked_by, s.rank, s.main_for, s.main_against,
        CASE WHEN s.symbol IS NOT NULL AND EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before)
             THEN NOT EXISTS (SELECT 1 FROM picks b WHERE b.period = o.before AND b.symbol = s.symbol) END AS is_new
   FROM months o LEFT JOIN stocks s ON s.period = o.period;
@@ -56,6 +59,8 @@ COMMENT ON VIEW public.monthly_message_v IS
 COMMENT ON COLUMN public.monthly_message_v.period IS 'the month, YYYY-MM';
 COMMENT ON COLUMN public.monthly_message_v.models IS 'how many models recorded picks for new money that month, the equal mix left out';
 COMMENT ON COLUMN public.monthly_message_v.models_withheld IS 'how many of them have picks that may not go to Discord: those are counted here and nowhere else';
+COMMENT ON COLUMN public.monthly_message_v.models_explained IS 'how many of them have their reasons, which are written after every entry of the month: as many as models once the recording is done';
+COMMENT ON COLUMN public.monthly_message_v.models_before IS 'how many models recorded picks the month before; 0 when none did';
 COMMENT ON COLUMN public.monthly_message_v.symbol IS 'the symbol; NULL when none of the month''s may be named';
 COMMENT ON COLUMN public.monthly_message_v.company IS 'forward_log_picks_v.company: the company''s newest name in the listing; NULL when it is not known';
 COMMENT ON COLUMN public.monthly_message_v.picked_by IS 'how many of the models pick it';
