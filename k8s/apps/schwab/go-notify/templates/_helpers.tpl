@@ -46,6 +46,13 @@ env:
     value: {{ .Values.monthly.enabled | quote }}
   - name: NOTIFY_MONTHLY_PAGE_URL
     value: {{ .Values.monthly.pageUrl | quote }}
+  {{- if eq .runMode "monthly" }}
+  # Which months were sent is in NATS (the bucket NOTIFY_MONTHLY).
+  - name: NATS_URL
+    value: {{ .Values.nats.url | quote }}
+  - name: NATS_STREAM_REPLICAS
+    value: {{ .Values.nats.streamReplicas | quote }}
+  {{- end }}
   # pgx reads the PG* variables, so the password is never part of a URL.
   - name: PGHOST
     value: {{ .Values.database.host | quote }}
@@ -54,7 +61,7 @@ env:
   - name: PGDATABASE
     value: {{ .Values.database.name | quote }}
   # A job that reads its own view logs in as its own role (dbUser, dbSecret):
-  # the monthly job reads monthly_report_v (and nyse_closures) as monthly_report.
+  # the monthly job reads monthly_message_v as monthly_report.
   - name: PGUSER
     value: {{ .dbUser | default .Values.database.user | quote }}
   - name: PGSSLMODE

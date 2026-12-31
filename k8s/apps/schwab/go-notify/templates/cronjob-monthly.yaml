@@ -1,9 +1,9 @@
-# The monthly message (RUN_MODE=monthly, data-estate phase 1z): the forward
-# log's rankings for the month, marked untested, and each model's record
-# against the S&P 500 fund. Runs on the 1st to the 7th and sends only on the
-# month's first market day. (Day of month and day of week are not both set:
+# The monthly message (RUN_MODE=monthly, data-estate phase 3zza): the month's
+# picks for new money, marked untested, with links to the monthly page. Runs on
+# the 1st to the 7th and sends the month once: the NATS bucket NOTIFY_MONTHLY
+# says which months were sent. (Day of month and day of week are not both set:
 # with both, cron fires on either.) Sends nothing while monthly.enabled is
-# false; it reads monthly_report_v and nyse_closures as monthly_report.
+# false; it reads monthly_message_v and forward_log_final_test_v as monthly_report.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -19,8 +19,7 @@ spec:
   jobTemplate:
     spec:
       ttlSecondsAfterFinished: 3600
-      # No retry: a failure after Discord took the message would post it twice.
-      # The job sends once; a failed send is for the operator to look at.
+      # No retry at once: the next scheduled run tries a refused message again.
       backoffLimit: 0
       # Cap any single Job at 5 min: a run is a database connection, one
       # query, well under a minute.
