@@ -2,10 +2,10 @@
 # Temporary (news-signals phase 2x, December 2026): reads every annual report of 1996 to 2019 from the SEC once and
 # loads one number a report into public.annual_report_wording. The industry code in each kept header goes into
 # public.annual_report_industry (data-estate phase 5d).
-# WHEN IT GOES: only after those codes are loaded and checked AND the operator has said what becomes of the texts. If
-# they are to be kept somewhere else, the copy is made there and read back first. Then this chart and its entry in
-# k8s/bootstrap/user-apps-appset.yaml are removed, and the volume is deleted by hand, on the operator's word: its class
-# keeps it (reclaimPolicy Retain). Until then the claim, the volume and its nightly backup all stay.
+# WHEN IT GOES: the codes are loaded and checked (2026-12-31), and the operator chose to keep the texts on the NAS, packed
+# (`pack` below). Once that copy is read back whole, this chart and its entry in k8s/bootstrap/user-apps-appset.yaml are
+# removed, and the volume is deleted by hand, on the operator's word: its class keeps it (reclaimPolicy Retain). Until
+# then the claim, the volume and its nightly backup all stay.
 
 # The ranking rig's image, for its Python and its database library. The code comes with each Job from py-ranking-rig's
 # main (scripts/filing_text/run.py), so this tag needs no release and does not follow the rig's.
@@ -38,3 +38,21 @@ resources:
   limits:
     cpu: "3"
     memory: 2Gi
+
+# The texts, packed onto the NAS and read back (operator, 2026-12-31): files/pack.sh, files/README.md. A suspended
+# template: kubectl -n schwab-ddowell create job --from=cronjob/filing-text-pack filing-text-pack-1
+pack:
+  rcloneImage: rclone/rclone:1.76.0
+  minioEndpoint: http://192.168.2.51:9000
+  bucket: report-texts # ansible/roles/minio_server
+  # access_key and secret_key, from Ansible Vault (control-plane-backups.yml --tags report-texts)
+  secretPath: secret/data/schwab-ddowell/report-texts
+  # One year's texts unpacked, to be compared with their originals: about 1.5 GB, on the node's own disk.
+  scratch: 4Gi
+  deadline: 28800
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
