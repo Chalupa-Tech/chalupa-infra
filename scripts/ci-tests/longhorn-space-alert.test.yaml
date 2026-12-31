@@ -675,26 +675,42 @@ tests:
     input_series:
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="sharadar-db-1", volume="v-sharadar-db-1", node="a"}'
         values: '38400000000x40'
+      - series: 'longhorn_volume_state{volume="v-sharadar-db-1", node="a"}'
+        values: '2x40'
       - series: 'kubelet_volume_stats_used_bytes{namespace="sharadar", persistentvolumeclaim="sharadar-db-1", node="a"}'
         values: '10400000000x40'
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="schwab-ddowell", pvc="timescaledb-1", volume="v-timescaledb-1", node="a"}'
         values: '29600000000x40'
+      - series: 'longhorn_volume_state{volume="v-timescaledb-1", node="a"}'
+        values: '2x40'
       - series: 'kubelet_volume_stats_used_bytes{namespace="schwab-ddowell", persistentvolumeclaim="timescaledb-1", node="a"}'
         values: '14000000000x40'
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="nats", pvc="nats-js-nats-0", volume="v-nats-js-nats-0", node="a"}'
         values: '2600000000x40'
+      - series: 'longhorn_volume_state{volume="v-nats-js-nats-0", node="a"}'
+        values: '2x40'
       - series: 'kubelet_volume_stats_used_bytes{namespace="nats", persistentvolumeclaim="nats-js-nats-0", node="a"}'
         values: '700000000x40'
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="observability", pvc="trimmed-daily", volume="v-trimmed-daily", node="a"}'
         values: '9000000000 9000000000 10000000000 10000000000 11000000000 11000000000 12000000000 12000000000 13000000000 13000000000 14000000000 14000000000 15000000000 15000000000 16000000000 16000000000 17000000000 17000000000 18000000000 18000000000 19000000000 19000000000 20000000000 20000000000 9000000000 9000000000 10000000000 10000000000 11000000000 11000000000 12000000000 12000000000 13000000000 13000000000 14000000000 14000000000 15000000000 15000000000 16000000000 16000000000 17000000000'
+      - series: 'longhorn_volume_state{volume="v-trimmed-daily", node="a"}'
+        values: '2x40'
       - series: 'kubelet_volume_stats_used_bytes{namespace="observability", persistentvolumeclaim="trimmed-daily", node="a"}'
         values: '8600000000x40'
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="jobs-only", volume="v-jobs-only", node="a"}'
         values: '36000000000x40'
+      - series: 'longhorn_volume_state{volume="v-jobs-only", node="a"}'
+        values: '2x40'
       - series: 'kubelet_volume_stats_used_bytes{namespace="sharadar", persistentvolumeclaim="jobs-only", node="a"}'
         values: '_x10 31000000000x3 _x27'
       - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="sharadar", pvc="never-mounted", volume="v-never-mounted", node="a"}'
         values: '36000000000x40'
+      - series: 'longhorn_volume_state{volume="v-never-mounted", node="a"}'
+        values: '2x40'
+      - series: 'longhorn_volume_actual_size_bytes{pvc_namespace="nats", pvc="nats-js-nats-0", volume="v-replaced", node="b"}'
+        values: '9000000000x40'
+      - series: 'longhorn_volume_state{volume="v-replaced", node="b"}'
+        values: '3x40'
     alert_rule_test:
       - eval_time: 12h
         alertname: LonghornVolumeHoldsDeletedData
@@ -755,3 +771,26 @@ tests:
       - eval_time: 26h
         alertname: NodeSpaceOutsideVolumes
         exp_alerts: []
+
+  - name: a node with a volume whose size is missing is not judged, the others are
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '52000000000x400'
+      - series: 'longhorn_cr_replica_info{node="a", volume="no-size", replica="no-size-r"}'
+        values: '1x400'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '252000000000x400'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '52000000000x400'
+      - series: 'longhorn_cr_replica_info{node="b", volume="sized", replica="sized-r"}'
+        values: '1x400'
+      - series: 'longhorn_volume_actual_size_bytes{volume="sized", pvc="p", pvc_namespace="n", node="b"}'
+        values: '10000000000x400'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: NodeSpaceOutsideVolumes
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b}
