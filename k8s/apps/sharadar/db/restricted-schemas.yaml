@@ -14,3 +14,9 @@ restricted_sets:
     # row with no table loaded, and neither reads a finding.
     released: [sharadar.verify_pull(integer), sharadar.drop_unloaded_pull(text)]
     why: The stocks behind the weekly comparison's counts, each with how Sharadar differs; licensed as the tables are
+  - schema: sharadar_figures
+    owner: sharadar_figures_owner
+    readers: []
+    writers: [sharadar_figures]
+    released: [sharadar.verify_pull(integer), sharadar.drop_unloaded_pull(text)]   # neither reads a figure
+    why: Monthly figures made from the Sharadar tables, some of them the vendor's own values
