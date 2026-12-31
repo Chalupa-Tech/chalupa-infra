@@ -175,7 +175,8 @@ const (
 
 	// lateQuery says when the month's reasons were written after its ranking
 	// was closed, or nothing.
-	lateQuery = "SELECT coalesce('**These reasons were added later,** on ' || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '')" +
+	lateQuery = "SELECT coalesce(CASE WHEN count(DISTINCT coalesce(p.reasons_later::text, '')) FILTER (WHERE p.counted_for NOT LIKE 'no reasons%') = 1" +
+		" THEN '**These reasons were added later,** on ' ELSE '**Some of these reasons were added later,** the last of them on ' END || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '')" +
 		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick
 
 	// aloneQuery is the closed row's title: how many stocks one model alone picks.

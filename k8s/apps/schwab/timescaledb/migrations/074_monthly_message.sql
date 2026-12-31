@@ -19,8 +19,9 @@ WITH models AS (
 ), picks AS (
   SELECT m.period, m.number, p.symbol, p.company, p.rank, p.counted_for LIKE 'no reasons%' AS silent, p.counted_for, p.counted_against, p.fifth, p.reasons_later
     FROM models m
-    JOIN public.forward_log_message_lines s ON s.entry_id = m.entry_id AND s.section = 'ranked'
-    JOIN public.forward_log_picks_v p ON p.period = m.period AND p.book = 'contribution' AND p.number = m.number AND p.symbol = s.symbol
+    JOIN public.forward_log_picks_v p ON p.period = m.period AND p.book = 'contribution' AND p.number = m.number
+   -- A model counts once for a stock, on however many lines of its message the stock is.
+   WHERE EXISTS (SELECT 1 FROM public.forward_log_message_lines s WHERE s.entry_id = m.entry_id AND s.section = 'ranked' AND s.symbol = p.symbol)
 ), months AS (
   SELECT m.period, count(*)::integer AS models, (count(*) FILTER (WHERE NOT m.told))::integer AS models_withheld,
          (count(*) FILTER (WHERE m.explained))::integer AS models_explained,
@@ -72,5 +73,5 @@ COMMENT ON COLUMN public.monthly_message_v.rank IS 'its best place in a whole ra
 COMMENT ON COLUMN public.monthly_message_v.main_for IS 'what raised its score most, in words; nothing stands out; NULL when no reasons were recorded';
 COMMENT ON COLUMN public.monthly_message_v.main_against IS 'what lowered its score most, in words; NULL when nothing stands out, and when no reasons were recorded';
 COMMENT ON COLUMN public.monthly_message_v.risk IS 'how much its price swung last month against the rest of the list, in five words from calmest to bumpiest; NULL when it is not known';
-COMMENT ON COLUMN public.monthly_message_v.explained_later IS 'the day the month''s reasons were recorded, when that was later (forward_log_picks_v.reasons_later); NULL otherwise';
-COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month was not recorded, or a model''s picks of it are withheld';
+COMMENT ON COLUMN public.monthly_message_v.explained_later IS 'the last day on which reasons of the month''s picks were recorded later (forward_log_picks_v.reasons_later); NULL when none were';
+COMMENT ON COLUMN public.monthly_message_v.is_new IS 'whether no model picked it the month before; NULL when that month was not recorded, has fewer models than this one, or has a model whose picks are withheld';

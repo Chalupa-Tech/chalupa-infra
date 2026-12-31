@@ -2026,7 +2026,7 @@ done
 # A second model in November and one in October: that second one may have picked a stock the month before, had it been there, so nothing is said to be new, however many stocks that month has.
 more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);
   $(line "$(e74 7)" 2 GGG 10 "$r0"); $(ranking "$(e74 7)" GGG 2); $(msg "$(e74 7)" ranked 2 GGG);
-  $(line "$(e74 4)" 4 MMM 10 "$r0"); $(ranking "$(e74 4)" MMM 4); $(line "$(e74 4)" 5 NNN 10 "$r0"); $(ranking "$(e74 4)" NNN 5);"
+  $(line "$(e74 4)" 4 MMM 10 "$r0"); $(ranking "$(e74 4)" MMM 4); $(line "$(e74 4)" 5 NNN 10 "$r0"); $(ranking "$(e74 4)" NNN 5); $(msg "$(e74 4)" ranked 3 MMM); $(msg "$(e74 4)" ranked 4 NNN);"
 is74 "a month after one of fewer models" "$(sql "BEGIN; $months74 $more74 SET LOCAL ROLE monthly_report;
   SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "2|AAA|1|-,2|BBB|1|-,2|FFF|1|-,2|GGG|2|-"
 # And a month of more models before it, none withheld, does say what is new, with fewer stocks too: HHH and JJJ, and not GGG, which the second model alone had picked.
@@ -2035,15 +2035,23 @@ prior74="$(entry "$(e74 8)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d6)" "$(h
   $(line "$(e74 5)" 5 JJJ 10 "$r0"); $(ranking "$(e74 5)" JJJ 5); $(msg "$(e74 5)" ranked 5 JJJ);"
 is74 "a month after one of more models" "$(sql "BEGIN; $months74 $prior74 SET LOCAL ROLE monthly_report;
   SELECT string_agg(concat_ws('|', models, symbol, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "1|AAA|false,1|FFF|false,1|GGG|false,1|HHH|true,1|JJJ|true"
-page74() {  # month, more statements, each stock of the page's two tables with what it says of new
+# Two models in both months: GGG is new and both pick it, one of them on two lines of its message, which is one model still. Only the second model's reasons came later.
+two74="$more74 $(msg "$(e74 7)" ranked 3 GGG); $(entry "$(e74 9)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d7)" "$(hx d8)"); $(line "$(e74 9)" 1 BBB 10 "$r0"); $(ranking "$(e74 9)" BBB 1); $(msg "$(e74 9)" ranked 1 BBB);
+  $(of66 "$(e74 5)" "$two" 0.1 NULL); $(name66 "$(e74 5)" AAA "4, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL");
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$(e74 7)', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-11-03 12:00:00-05'); $(name66 "$(e74 7)" GGG "4, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['two'], NULL");"
+is74 "a new stock both models pick" "$(sql "BEGIN; $months74 $two74 SET LOCAL ROLE monthly_report;
+  SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "2|AAA|1|false,2|BBB|1|false,2|FFF|1|false,2|GGG|2|true"
+page74() {  # month, more statements, each stock with what the page says of new: the table of shared picks first, then the one behind the click
   { echo "BEGIN; $months74 $2 SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql "$1"; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
-  [ "$(awk -F'|' 'NF == 7 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | sort | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
+  [ "$(awk -F'|' 'NF == 7 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
 }
-page74 2099-11 "" "AAA:,FFF:,GGG:new"   # the page's tables say the same
-page74 2099-11 "$prior74" "AAA:,FFF:,GGG:,HHH:new,JJJ:new"
-page74 2099-11 "$more74" "AAA:,BBB:,FFF:,GGG:"
+page74 2099-11 "" "AAA:,GGG:new,FFF:"   # the page's tables say the same
+page74 2099-11 "$prior74" "AAA:,GGG:,FFF:,HHH:new,JJJ:new"
+page74 2099-11 "$more74" "GGG:,AAA:,BBB:,FFF:"
 grep -q '^GGG||2 of 2|' "$work/page074" || fail "074: a stock both models pick: $(cat "$work/page074")"
-page74 2099-09 "" "AAA:,BBB:,CCC:"
+page74 2099-11 "$two74" "GGG:new,AAA:,BBB:,FFF:"
+grep -q '^\*\*Some of these reasons were added later,\*\* the last of them on November 3, 2099, ' "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
+page74 2099-09 "" "CCC:,AAA:,BBB:"
 grep -qxF 'CCC||2 of 3|nothing stands out||calmest|' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")"   # not the one that places it higher
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f

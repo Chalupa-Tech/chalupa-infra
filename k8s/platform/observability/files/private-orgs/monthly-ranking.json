@@ -1830,7 +1830,7 @@
         "includeAll": false,
         "multi": false,
         "name": "late",
-        "query": "SELECT coalesce('**These reasons were added later,** on ' || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '') FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix'",
+        "query": "SELECT coalesce(CASE WHEN count(DISTINCT coalesce(p.reasons_later::text, '')) FILTER (WHERE p.counted_for NOT LIKE 'no reasons%') = 1 THEN '**These reasons were added later,** on ' ELSE '**Some of these reasons were added later,** the last of them on ' END || to_char(max(p.reasons_later), 'FMMonth FMDD, YYYY') || ', from the prices the ranking was made with. The picks did not change.', '') FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix'",
         "refresh": 1,
         "skipUrlSync": true,
         "type": "query"
