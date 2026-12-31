@@ -6,9 +6,9 @@
 #
 # One tar for each year in the filing numbers, and one for the SEC's lists. For each: the hash of every original, the
 # tar into the bucket, the tar read back from there and held against what was sent, and every file in it against its
-# original's hash. Only then is the list of hashes stored, under the tar's name: so a tar with its list is whole, and a
-# run that stopped goes on after the last such one, once that list is still the volume's. The hashes of the tars
-# themselves come last, in tars.sha256. Nothing is deleted here or there.
+# original's hash. Only then is the list of hashes stored, under the tar's name and with the tar's own hash as its last
+# line: so a tar with a list is whole, one without was never finished and is packed again, and a run that stopped goes
+# on from there. A tar with a list is never written again. Nothing is deleted here or there.
 #
 # No command whose failure matters stands before a pipe: sh takes the last one's word for the whole.
 set -eu
@@ -42,7 +42,7 @@ sort "$work/plain" >"$work/all"
 # The word counts can be made again from the texts. Any other file has to be known here, or it would be lost with the volume.
 grep -v '^counts/' "$work/all" >"$work/keep" || die "nothing to pack in $dir"
 sed -n 's|^www\.sec\.gov/Archives/edgar/data/[0-9]*/[0-9]*-\([0-9][0-9]\)-[0-9]*\.txt\.gz$|\1 &|p' "$work/keep" >"$work/texts"
-grep -E '^(www\.sec\.gov/Archives/edgar/full-index/[0-9]{4}/QTR[1-4]/[^/]*|gone\.txt)$' "$work/keep" >"$work/indexes" || die "the SEC's lists are not there"
+grep -E '^(www\.sec\.gov/Archives/edgar/full-index/[0-9]{4}/QTR[1-4]/master\.gz\.gz|gone\.txt)$' "$work/keep" >"$work/indexes" || die "the SEC's lists are not there"
 cut -c4- "$work/texts" >"$work/paths"
 sort "$work/paths" "$work/indexes" >"$work/known"
 comm -13 "$work/known" "$work/keep" >"$work/unknown"
@@ -57,44 +57,44 @@ rclone lsf --files-only "$store" >"$work/stored" || die "the bucket could not be
 cut -c1-2 "$work/texts" >"$work/years"
 sort -u "$work/years" >"$work/names"
 echo indexes >>"$work/names"
-: >"$work/tars"
 while IFS= read -r name; do
   if [ "$name" = indexes ]; then cp "$work/indexes" "$work/files"; else sed -n "s/^$name //p" "$work/texts" >"$work/files"; fi
   tr '\n' '\0' <"$work/files" >"$work/files0"
   xargs -0 sha256sum <"$work/files0" >"$work/hashes" || die "$name: an original could not be read"
   [ "$(count "$work/hashes")" = "$(count "$work/files")" ] || die "$name: not every original has a hash"
-  sent=
+  packed=
   if grep -qxF "$name.sha256" "$work/stored"; then
     get "$name.sha256" "$work/list"
-    cmp -s "$work/list" "$work/hashes" || die "$name.sha256 is stored and is not the volume's: look before anything is packed over it"
+    sed '$d' "$work/list" >"$work/originals"
+    cmp -s "$work/originals" "$work/hashes" || die "$name.sha256 is stored and is not the volume's: look before anything is packed over it"
+    tail -n 1 "$work/list" >"$work/last"
+    [ "$(cut -c65- "$work/last")" = "  $name.tar" ] || die "$name.sha256 does not end with the hash of its tar"
+    sent=$(cut -c1-64 "$work/last")
   else
     tar -cf "$work/new.tar" -T "$work/files" || die "$name could not be packed"
     sent=$(hash_of "$work/new.tar")
     rclone copyto "$work/new.tar" "$store/$name.tar" || die "$name.tar was not stored"
     rm "$work/new.tar"
+    packed=yes
   fi
   # Read back in every run, also one packed before: what this prints at its end is true now.
   get "$name.tar" "$work/back.tar"
-  now=$(hash_of "$work/back.tar")
-  [ -z "$sent" ] || [ "$sent" = "$now" ] || die "$name.tar is not stored as it was sent"
+  [ "$(hash_of "$work/back.tar")" = "$sent" ] || die "$name.tar is not stored as it was sent"
   rm -rf "$work/back"; mkdir "$work/back"
   tar -xf "$work/back.tar" -C "$work/back" || die "$name.tar does not unpack"
   rm "$work/back.tar"
   (cd "$work/back" && sha256sum -c "$work/hashes") >"$work/checked" 2>&1 || { grep -v ': OK$' "$work/checked" | head -n 20; die "$name.tar holds a file that is not its original"; }
   (cd "$work/back" && find . -type f) >"$work/unpacked"
   [ "$(count "$work/unpacked")" = "$(count "$work/files")" ] || die "$name.tar holds $(count "$work/unpacked") files, not $(count "$work/files")"
-  [ -z "$sent" ] || put "$work/hashes" "$name.sha256"
+  if [ -n "$packed" ]; then
+    cp "$work/hashes" "$work/list"
+    echo "$sent  $name.tar" >>"$work/list"
+    put "$work/list" "$name.sha256"
+  fi
   cat "$work/hashes" >>"$work/done"
-  echo "$now  $name.tar" >>"$work/tars"
   echo "$name: $(count "$work/files") files, read back and equal"
 done <"$work/names"
 
 [ "$(count "$work/done")" = "$((reports + lists))" ] || die "$(count "$work/done") files were packed, not $((reports + lists))"
-if grep -qxF tars.sha256 "$work/stored"; then
-  get tars.sha256 "$work/list"
-  cmp -s "$work/list" "$work/tars" || die "a tar is not the one an earlier run stored (tars.sha256)"
-else
-  put "$work/tars" tars.sha256
-fi
 put "$here/README.md" README.md
 echo "all $(count "$work/done") files are in $store, read back and equal: OK"

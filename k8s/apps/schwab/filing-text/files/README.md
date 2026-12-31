@@ -23,7 +23,7 @@ This is the only copy we keep. It is not copied off-site.
 - `96.tar` to `19.tar`: the reports, by the two digits of the year in the filing number (`0000320193-97-000012` is in `97.tar`).
 - `indexes.tar`: the SEC's quarterly lists, which say for each company, form and day which file is the report, and `gone.txt`, the filings the SEC does not have.
 - `<name>.sha256`: the hash of every file in the tar of that name, taken from the original before it was packed. The tar was read back from here and every file compared with it.
-- `tars.sha256`: the hash of each tar.
+  Its last line is the hash of the tar itself.
 
 The word counts made from the texts are not here: `scripts/filing_text` makes them again.
 

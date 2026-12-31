@@ -60,7 +60,7 @@ for i in range(300):   # more than one command line of names, over two years
     year = ("97", "03")[i % 2]
     put(f"{data}/{1000 + i % 7}/0000320193-{year}-{i:06d}.txt.gz", gzip.compress(f"report {i}\n".encode() * 50))
 for q in (1, 2):
-    put(f"{index}/1997/QTR{q}/master.gz", b"list %d" % q)
+    put(f"{index}/1997/QTR{q}/master.gz.gz", b"list %d" % q)
 put("gone.txt", b"0000320193-97-999999\n")
 put("lost.log", b"dropped\n")
 put("counts/1/1997/0000320193-97-000000.json.gz", b"counts")
@@ -71,11 +71,11 @@ PY
 fresh; passes "the first run"
 grep -qF "300 reports and 3 lists to pack; left out: 1 word counts, 1 leftovers" "$work/out" || { cat "$work/out"; fail "what it packs"; }
 grep -qF "all 303 files are in" "$work/out" || fail "what it packed"
-[ "$(find "$work/store" -type f | sed "s|.*/||" | LC_ALL=C sort | xargs)" = "03.sha256 03.tar 97.sha256 97.tar README.md indexes.sha256 indexes.tar tars.sha256" ] || fail "stored: $(ls "$work/store")"
+[ "$(find "$work/store" -type f | sed "s|.*/||" | LC_ALL=C sort | xargs)" = "03.sha256 03.tar 97.sha256 97.tar README.md indexes.sha256 indexes.tar" ] || fail "stored: $(ls "$work/store")"
 mkdir "$work/open"; for t in "$work"/store/*.tar; do tar -xf "$t" -C "$work/open"; done
 (cd "$work/src" && find www.sec.gov gone.txt -type f | while read -r f; do cmp "$f" "$work/open/$f"; done)
 [ "$(find "$work/open" -type f | wc -l | tr -d ' ')" = 303 ] || fail "another number of files is in the tars"
-cat "$work"/store/{03,97,indexes}.sha256 >"$work/lists"; (cd "$work/open" && sha256sum -c "$work/lists" >/dev/null) || fail "the lists of hashes"
+cp "$work"/store/*.tar "$work/open/"; cat "$work"/store/*.sha256 >"$work/lists"; (cd "$work/open" && sha256sum -c "$work/lists" >/dev/null) || fail "the lists of hashes"
 
 # Again: nothing is packed twice, and what is stored is read again.
 cp "$work/store/97.tar" "$work/before"; touch -t 200001010000 "$work/store/97.tar"; passes "the second run"
@@ -88,6 +88,10 @@ name = sys.argv[1]
 with tarfile.open(name) as t: at = next(m for m in t if m.isfile()).offset_data
 with open(name, "r+b") as f: f.seek(at + 5); f.write(b"\xff\xff\xff\xff")
 PY
+stops "97.tar is not stored as it was sent"
+
+# The same, where the tar's own hash was made of the damaged one: each file is still held against its original.
+new=$(sha256sum "$work/store/97.tar" | cut -c1-64); sed -i.old "s/^[0-9a-f]*  97.tar$/$new  97.tar/" "$work/store/97.sha256"; rm "$work/store/97.sha256.old"
 stops "97.tar holds a file that is not its original"
 
 # A tar cut short, with no list yet: a run that stopped. The next packs it again.
@@ -95,7 +99,9 @@ fresh; passes "the run before"; rm "$work/store/97.sha256"; head -c 20000 "$work
 cmp <(tar -tf "$work/before" | sort) <(tar -tf "$work/store/97.tar" | sort) || fail "97.tar is not whole after a stop"
 
 # A tar with a file too many.
-fresh; passes "the run before"; (cd "$work/src" && touch extra && tar -rf "$work/store/03.tar" extra && rm extra); stops "03.tar holds 151 files, not 150"
+fresh; passes "the run before"; (cd "$work/src" && touch extra && tar -rf "$work/store/03.tar" extra && rm extra)
+new=$(sha256sum "$work/store/03.tar" | cut -c1-64); sed -i.old "s/^[0-9a-f]*  03.tar$/$new  03.tar/" "$work/store/03.sha256"; rm "$work/store/03.sha256.old"
+stops "03.tar holds 151 files, not 150"
 
 # An original changed after it was packed; and a file the script does not know.
 fresh; passes "the run before"; f=$(find "$work/src" -name '*-97-000002.txt.gz'); echo other >"$f"; stops "97.sha256 is stored and is not the volume's"
@@ -117,7 +123,10 @@ name = sys.argv[1]
 with tarfile.open(name) as t: end = max(m.offset_data + -(-m.size // 512) * 512 for m in t)
 with open(name, "r+b") as f: f.truncate(end)
 PY
-stops "FAIL: "; grep -qE "a tar is not the one an earlier run stored|97.tar does not unpack" "$work/out" || fail "a tar without its end"
+stops "97.tar is not stored as it was sent"
+
+# One of the SEC's lists is missing, and what a stopped run left of it is there: the number of files is the same.
+fresh; m="$work/src/www.sec.gov/Archives/edgar/full-index/1997/QTR1/master.gz"; mv "$m.gz" "$m.part"; stops "300 reports and 2 lists were found"
 
 # The tar's name is only a folder, with a whole tar in it.
 fresh; passes "the run before"; mv "$work/store/97.tar" "$work/moved"; mkdir "$work/store/97.tar"; mv "$work/moved" "$work/store/97.tar/x"; stops "97.tar could not be read back"
