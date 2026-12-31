@@ -7,8 +7,8 @@ status: proposed
 domain: data-estate
 description:
   purpose: "How the recorded picks did against the whole list, averaged over the months held 1, 3, 12 and 36 months: one line for all the models together and one for each kind of model and number of months ahead."
-  usage: "The first table of the private monthly page, and the same for each model under Details. A record, never an input."
-  limitations: "As forward_log_against_list. A model that replaces another of its kind goes on with its line. months_behind 0 and no figure until a month has been held that long."
+  usage: "The live lines of forward_log_page_against_list_v, the first table of the private monthly page. A record, never an input."
+  limitations: "As forward_log_against_list. A model that replaces another of its kind goes on with its line. How a stopped pick ended is known only where the operator recorded it (corporate_actions, source manual). months_behind 0 and no figure until a month has been held that long."
 servers:
   - server: timescaledb
     type: postgresql
@@ -29,8 +29,12 @@ schema:
       - { name: list_return, physicalType: numeric, description: "the average return of the whole list over the same months" }
       - { name: points, physicalType: numeric, description: "the first less the second, in percentage points" }
       - { name: months_behind, physicalType: int4, description: "how many recorded months are behind the average" }
-      - { name: picks_stopped, physicalType: int4, description: "picks held at their last price because they stopped trading" }
-      - { name: listed_stopped, physicalType: int4, description: "the same, of the whole list" }
+      - { name: picks, physicalType: int4, description: "how many picks, over those months: a stock picked in two months counts twice" }
+      - { name: picks_stopped, physicalType: int4, description: "how many of them stopped trading, and are held at their last price" }
+      - { name: picks_taken_over, physicalType: int4, description: "how many of the stopped were taken over, as far as the operator recorded it" }
+      - { name: picks_failed, physicalType: int4, description: "how many of the stopped were delisted without a buyer, as far as the operator recorded it" }
+      - { name: listed, physicalType: int4, description: "the stocks of the whole list, over those months" }
+      - { name: listed_stopped, physicalType: int4, description: "how many of them stopped trading" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:
@@ -44,7 +48,7 @@ customProperties:
     value: direct # SQL view, no transport
   - property: readers
     value:
-      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+      - the view forward_log_page_against_list_v, for the private Grafana organization's Monthly Ranking dashboard
   - property: clock
     value: { event: "period", receipt: none }
   - property: policy

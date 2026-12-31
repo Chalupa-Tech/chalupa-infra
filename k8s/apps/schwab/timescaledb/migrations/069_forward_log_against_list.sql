@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_against_list (
   models         smallint    NOT NULL CHECK (models > 0 AND (models = 1 OR model_id = 'all')),
   picks          integer     NOT NULL CHECK (picks > 0),
   picks_stopped  integer     NOT NULL CHECK (picks_stopped BETWEEN 0 AND picks),
+  stopped        text[]      NOT NULL CHECK (cardinality(stopped) = picks_stopped AND array_position(stopped, NULL) IS NULL),
   listed         integer     NOT NULL CHECK (listed >= picks),
   listed_stopped integer     NOT NULL CHECK (listed_stopped BETWEEN picks_stopped AND listed),
   picks_return   numeric     NOT NULL CHECK (picks_return >= -1 AND picks_return < 'Infinity'::numeric),
@@ -42,8 +43,11 @@ END;
 $$;
 
 -- What the page shows: the average over the months recorded so far, each month counting once. A model is one kind and one number of months
--- ahead, so a model that replaces another of its kind goes on with its record and starts none of its own (operator, 2026-12-30). A line with
--- no result yet is there, with 0 months.
+-- ahead, so a model that replaces another of its kind goes on in the same line: the table has no verdict (073 has). A line with no result
+-- yet is there, with 0 months.
+--
+-- How a stopped pick ended is known where the operator recorded it (`rig action`): a merger is a takeover, a delisting a failure. It is
+-- looked up at each read, since it can be recorded long after the row. Every other one is not known: no free source says why a stock stopped.
 CREATE OR REPLACE VIEW public.forward_log_against_list_v AS
 WITH kinds AS (
   SELECT DISTINCT e.book, e.model_id, e.model, e.horizon_months FROM public.forward_log_entries e
@@ -53,16 +57,26 @@ WITH kinds AS (
   UNION
   SELECT k.book, k.model, k.horizon_months FROM kinds k
 ), results AS (
-  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.period, a.months, a.picks_return, a.list_return, a.picks_stopped, a.listed_stopped
+  SELECT a.book, coalesce(k.model, 'all') AS model, k.horizon_months, a.period, a.months, a.picks_return, a.list_return, a.picks, a.picks_stopped, a.listed, a.listed_stopped, h.taken_over, h.failed
     FROM public.forward_log_against_list a
     LEFT JOIN kinds k ON k.book = a.book AND k.model_id = a.model_id
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE x.action = 'merger') AS taken_over, count(*) FILTER (WHERE x.action = 'delisting') AS failed
+        FROM unnest(a.stopped) AS s(symbol)
+        CROSS JOIN LATERAL (
+          SELECT c.action FROM public.corporate_actions c
+           WHERE c.source = 'manual' AND c.symbol = s.symbol AND c.action IN ('merger', 'delisting')
+             AND c.effective_date >= to_date(a.period, 'YYYY-MM') - 7 AND c.effective_date < to_date(a.period, 'YYYY-MM') + make_interval(months => a.months + 1)
+           ORDER BY c.recorded_at DESC, c.action_id DESC LIMIT 1) x) h
    WHERE a.model_id = 'all' OR k.model_id IS NOT NULL
 )
 SELECT s.book, s.model, s.horizon_months, h.months AS months_held,
        avg(r.picks_return) AS picks_return, avg(r.list_return) AS list_return,
        100 * (avg(r.picks_return) - avg(r.list_return)) AS points,
        count(DISTINCT r.period)::integer AS months_behind,
-       coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
+       coalesce(sum(r.picks), 0)::integer AS picks, coalesce(sum(r.picks_stopped), 0)::integer AS picks_stopped,
+       coalesce(sum(r.taken_over), 0)::integer AS picks_taken_over, coalesce(sum(r.failed), 0)::integer AS picks_failed,
+       coalesce(sum(r.listed), 0)::integer AS listed, coalesce(sum(r.listed_stopped), 0)::integer AS listed_stopped
   FROM shown s
   CROSS JOIN (VALUES (1), (3), (12), (36)) AS h(months)
   LEFT JOIN results r ON r.book = s.book AND r.model = s.model AND r.horizon_months IS NOT DISTINCT FROM s.horizon_months AND r.months = h.months
@@ -110,6 +124,7 @@ COMMENT ON COLUMN public.forward_log_against_list.months IS 'how many months the
 COMMENT ON COLUMN public.forward_log_against_list.models IS 'how many models'' picks the row is of';
 COMMENT ON COLUMN public.forward_log_against_list.picks IS 'how many stocks were picked';
 COMMENT ON COLUMN public.forward_log_against_list.picks_stopped IS 'how many of them have no price at some point since: each is held at its last one, which is too kind after a failure';
+COMMENT ON COLUMN public.forward_log_against_list.stopped IS 'their symbols, as the log has them: how each ended can be recorded later (corporate_actions, source manual)';
 COMMENT ON COLUMN public.forward_log_against_list.listed IS 'how many stocks the whole list has';
 COMMENT ON COLUMN public.forward_log_against_list.listed_stopped IS 'how many of the list have no price at some point since, held as above';
 COMMENT ON COLUMN public.forward_log_against_list.picks_return IS 'the return of the same amount in each pick, bought at the last close before the month: 0.1 for 10%';
@@ -126,5 +141,9 @@ COMMENT ON COLUMN public.forward_log_against_list_v.picks_return IS 'the average
 COMMENT ON COLUMN public.forward_log_against_list_v.list_return IS 'the average return of the whole list over the same months';
 COMMENT ON COLUMN public.forward_log_against_list_v.points IS 'the first less the second, in percentage points';
 COMMENT ON COLUMN public.forward_log_against_list_v.months_behind IS 'how many recorded months are behind the average';
-COMMENT ON COLUMN public.forward_log_against_list_v.picks_stopped IS 'picks held at their last price because they stopped trading, over those months';
-COMMENT ON COLUMN public.forward_log_against_list_v.listed_stopped IS 'the same, of the whole list';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks IS 'how many picks, over those months: a stock picked in two months counts twice';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks_stopped IS 'how many of them stopped trading, and are held at their last price';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks_taken_over IS 'how many of the stopped were taken over, as far as the operator recorded it';
+COMMENT ON COLUMN public.forward_log_against_list_v.picks_failed IS 'how many of the stopped were delisted without a buyer, as far as the operator recorded it';
+COMMENT ON COLUMN public.forward_log_against_list_v.listed IS 'the stocks of the whole list, over those months';
+COMMENT ON COLUMN public.forward_log_against_list_v.listed_stopped IS 'how many of them stopped trading';

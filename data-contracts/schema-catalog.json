@@ -216,6 +216,14 @@
       "name": "public.forward_log_events"
     },
     {
+      "kind": "table",
+      "name": "public.forward_log_final_test"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_final_test_v"
+    },
+    {
       "kind": "view",
       "name": "public.forward_log_head_v"
     },
@@ -230,6 +238,14 @@
     {
       "kind": "view",
       "name": "public.forward_log_models_v"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_page_against_list_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_past_against_list"
     },
     {
       "kind": "view",

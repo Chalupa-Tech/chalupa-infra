@@ -28,6 +28,7 @@ schema:
       - { name: models, physicalType: int2, required: true, description: "how many models' picks the row is of" }
       - { name: picks, physicalType: int4, required: true, description: "how many stocks were picked" }
       - { name: picks_stopped, physicalType: int4, required: true, description: "how many of them have no price at some point since" }
+      - { name: stopped, physicalType: "text[]", required: true, description: "their symbols, as the log has them: how each ended may be recorded later (corporate_actions, source manual)" }
       - { name: listed, physicalType: int4, required: true, description: "how many stocks the whole list has" }
       - { name: listed_stopped, physicalType: int4, required: true, description: "how many of the list have no price at some point since" }
       - { name: picks_return, physicalType: numeric, required: true, description: "the return of the same amount in each pick, 0.1 for 10%" }
@@ -65,6 +66,6 @@ customProperties:
   - property: alerts
     value: "none: the next run adds what one missed"
   - property: sensitivity
-    value: public market data # the averages of whole groups; which stocks were picked is in the forward log
+    value: public market data # the averages of whole groups, and the symbols of picks that stopped, as the forward log has them
   - property: measure
     value: { kind: table, target: public.forward_log_against_list }

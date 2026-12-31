@@ -6,7 +6,7 @@
 //
 // It is served only in the tenant's private Grafana organization
 // (docs/runbooks/grafana-private-organization.md) and reads the forward log's
-// page views (migrations 052, 068 and 069), nothing of the account and nothing
+// page views (migrations 052, 068 and 073), nothing of the account and nothing
 // of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
@@ -41,28 +41,50 @@ const (
 	periodQuery = "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period" +
 		" UNION SELECT period FROM forward_log_models_v ORDER BY period DESC"
 
-	// trustText is the operator's top line. It changes by the rule in ruleText
-	// alone, which they approved on 2026-12-30, before any result.
-	trustText = "# Not known yet. This page is not yet a reason to buy.\n\n" +
-		"The test: did the stocks they picked do better than simply holding every stock on the list, the same amount in each? " +
-		"The table averages the recorded months that have been held that long, whatever month is selected."
+	// answerQuery is the top line, and moreQuery the sentence under it: where
+	// the final test stands (migration 073), from the day of its opening on. They
+	// change by the rule in ruleText alone (operator, 2026-12-30 and 2026-12-31).
+	answerQuery = "SELECT CASE t.state" +
+		" WHEN 'missed' THEN CASE t.looks WHEN 1 THEN 'The model did not pass the final test when it was opened on ' || " + openedOn +
+		" ELSE 'The model has not passed the final test, last looked at on ' || " + lookedOn + " END || '. This page is not a reason to buy.'" +
+		" WHEN 'passed' THEN 'Not known yet, but the model passed the final test on ' || " + lookedOn + " || '. This page is not yet a reason to buy.'" +
+		" WHEN 'yes' THEN 'Yes, so far. The model passed the final test on ' || " + lookedOn + " || ', and its live picks do as the test predicts.'" +
+		" WHEN 'no' THEN 'No. The model did not pass the final test at any of its six looks.'" +
+		" ELSE 'Not known yet. This page is not yet a reason to buy.' END AS answer FROM forward_log_final_test_v t"
 
-	againstNote = "January 2027 is the first month. A month or two says very little; the one-year results start in January 2028.\n\n" +
-		"Before trading costs and tax, and without dividends, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +
-		"A stock that stopped trading is counted at its last price, which is too kind when the company failed: *Stopped* says how many, of the picks and of the list."
+	moreQuery = "SELECT CASE t.state" +
+		" WHEN 'missed' THEN 'This is not the last word: the same test is looked at once a year for five years, and only the last look is final. Looks taken: ' || t.looks || ' of 6.'" +
+		" WHEN 'passed' THEN 'Still missing: 12 months of live picks in the range the test predicts.'" +
+		" WHEN 'yes' THEN 'Yes is about the model: real money stays a decision of its own.'" +
+		" WHEN 'no' THEN 'The last look was on ' || " + lookedOn + " || '.'" +
+		" ELSE 'The final test, on years no model has seen, has not been opened yet.' END AS more FROM forward_log_final_test_v t"
+
+	openedOn = "to_char(t.opened_on, 'FMMonth FMDD, YYYY')"
+	lookedOn = "to_char(t.last_look_on, 'FMMonth FMDD, YYYY')"
+
+	trustText = "# $answer\n\n$more\n\n" +
+		"The table asks something simpler, and has no verdict of its own: did the stocks all four models picked do better than simply holding every stock on the list, the same amount in each? " +
+		"It averages every month that has been held that long, whatever month is selected."
+
+	againstNote = "**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
+		"These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\n" +
+		"Before trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +
+		"Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. " +
+		"Past ones include dividends and take an assumed loss for a failure."
 
 	looksText = "Six things, all from the stock's price and trading: how the price did last month; how it did over the past year; how near it is to its 12-month high; " +
 		"how much it swung last month; how easy the stock is to trade; and how much of it is traded.\n\n" +
 		"**Nothing about the business.** They do not see profits, debt, news or what insiders do. **Untested** until a model's stage says otherwise. The app places no orders."
 
-	ruleText = "**What would change the top line** (approved on December 30, 2026, before any result)\n\n" +
+	ruleText = "**What would change the top line** (approved on December 30 and 31, 2026, before any result)\n\n" +
 		"| The top line | When |\n|---|---|\n" +
-		"| Not known yet | until one of the others holds |\n" +
-		"| Yes, so far | the models pass the final test on years they have never seen, and at least 12 months of live picks are in the range that test predicts |\n" +
-		"| Yes, by the live record too | at a yearly look, first in January 2030, the picks are ahead by at least 2.5 times the error of the difference |\n" +
-		"| No | the models fail the final test, or are behind by as much at a yearly look |\n\n" +
-		"Compared are all four models' picks together, held for a year, after trading costs, with the whole list. " +
-		"A model that is replaced does not start the record again. Yes is about the models: real money stays a decision of its own.\n\n" +
+		"| Not known yet | until the final test is opened; and after it is passed, until at least 12 months of live picks are in the range that test predicts |\n" +
+		"| Did not pass the final test | from the very day a look is not passed, while there are looks to come |\n" +
+		"| Yes, so far | a look is passed, and at least 12 months of live picks are in the range that test predicts |\n" +
+		"| No | the last of the six looks is not passed |\n\n" +
+		"The final test is one test of one named model: its return after trading costs, less that of a fund, first on years no model has seen and then on the live months too. " +
+		"It is looked at when it is opened and once a year for five years, and how much each look asks for is written down before the opening. " +
+		"The table at the top is of all four models and decides nothing. Yes is about the model: real money stays a decision of its own.\n\n" +
 		"Evidence before any live result: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); " +
 		"the AI-run funds on record trailed or matched the index."
 
@@ -100,7 +122,8 @@ const (
 	whyText = "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. " +
 		"It is not a forecast, and the model does not read news.\n\n" +
 		"The reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: " +
-		"a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month."
+		"a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. " +
+		"How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has them apart where they disagree."
 
 	historyText = "**How stocks this volatile turned out from 1998 to 2019.** It is history of the group, not a forecast for this stock.\n\n" +
 		"This is not why a stock was picked. It says how rough the ride has been for stocks that swing this much."
@@ -133,11 +156,11 @@ const (
 
 	// eachPickQuery has one row a stock. Last month is the calendar's: with no
 	// pick recorded for it there is nothing to compare with.
-	eachPickQuery = "SELECT t.symbol AS \"Stock\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\"," +
+	eachPickQuery = "SELECT t.symbol AS \"Stock\", t.company AS \"Company\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\"," +
 		" t.counted_against AS \"Against it\"," +
 		" CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\"," +
 		" CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\"" +
-		" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.counted_for, p.counted_against, p.fifth, p.rank," +
+		" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank," +
 		" count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ") AS models" +
 		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
 		" ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t" +
@@ -160,16 +183,39 @@ const called = "CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightg
 	" || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END"
 
 // againstQuery is how the picks did against the whole list: all the models
-// together, or a row for each model as well.
+// together, or a row for each model as well. A live line counts stocks and a
+// past one has shares of them (migration 073).
 func againstQuery(each bool) string {
 	first, only := "", " WHERE p.model = 'all'"
 	if each {
 		first, only = called+" AS \"Model\", ", " WHERE p.model <> 'all'"
 	}
-	return "SELECT " + first + "CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\"," +
+	return "SELECT " + first + "CASE p.part WHEN 'past' THEN 'Past, not live: ' || left(p.first_month, 4) || ' to ' || left(to_char(to_date(p.last_month, 'YYYY-MM') + make_interval(months => p.months_held), 'YYYY-MM'), 4) ELSE 'Live' END AS \"Results\"," +
+		" CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\"," +
 		" p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\"," +
-		" CASE WHEN p.months_behind > 0 THEN p.picks_stopped || ' and ' || p.listed_stopped END AS \"Stopped\"" +
-		" FROM forward_log_against_list_v p" + only + " ORDER BY p.horizon_months DESC, p.model, p.months_held"
+		" CASE WHEN p.part = 'live' THEN CASE WHEN p.months_behind > 0 THEN p.picks_stopped || ' of ' || p.picks || ' picks; ' || p.listed_stopped || ' of ' || p.listed || ' on the list' END" +
+		" ELSE concat_ws('; ', " + share("p.picks_stopped") + " || ' of the picks', " + share("p.listed_stopped") + " || ' of the list') END AS \"Stopped trading\"," +
+		" CASE WHEN p.part = 'live' THEN CASE WHEN p.picks_stopped > 0 THEN 'taken over: ' || p.picks_taken_over || ', failed: ' || p.picks_failed || ', not known: ' || (p.picks_stopped - p.picks_taken_over - p.picks_failed) END" +
+		" WHEN p.picks_taken_over IS NOT NULL THEN 'taken over: ' || " + share("p.picks_taken_over") + " || ', failed: ' || " + share("p.picks_failed") +
+		" || ', other or not known: ' || " + share("greatest(0, 1 - p.picks_taken_over - p.picks_failed)") +
+		" WHEN p.picks_taken_over_at_least IS NOT NULL THEN 'taken over: at least ' || " + share("p.picks_taken_over_at_least") + " || '; too few of the rest to say how they ended'" +
+		" WHEN p.picks_stopped IS NOT NULL THEN 'too few to say' END AS \"How those picks ended\"" +
+		" FROM forward_log_page_against_list_v p" + only + " ORDER BY p.horizon_months DESC, p.model, p.part DESC, p.months_held"
+}
+
+// share is a share of 0 to 1 in whole percent, as text.
+func share(column string) string {
+	return "round(100 * " + column + ") || '%'"
+}
+
+// said is a hidden variable with one text of the database in it, for the
+// words at the top. Render keeps it out of the page's address.
+func said(name, query string) *dashboard.QueryVariableBuilder {
+	return dashboard.NewQueryVariableBuilder(name).
+		Datasource(datasources.SchwabAccount()).
+		Query(dashboard.StringOrMap{String: &query}).
+		Hide(dashboard.VariableHideHideVariable).
+		Refresh(dashboard.VariableRefreshOnDashboardLoad)
 }
 
 func periodVar() *dashboard.QueryVariableBuilder {
@@ -231,8 +277,8 @@ var outcomes = []struct{ column, title string }{
 // volatility it is in, and how that fifth turned out in the past. What counted
 // for it and against it are columns of their own.
 func picks(id uint32, title, book string, y int) *table.PanelBuilder {
-	query := "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\"," +
-		" p.counted_against AS \"Counted against it\"," +
+	query := "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.company AS \"Company\", p.counted_for AS \"Counted for it\"," +
+		" p.counted_against AS \"Counted against it\", p.apart AS \"Trading, apart\"," +
 		" CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\""
 	for _, months := range []string{"12", "36"} {
 		for _, o := range outcomes {
@@ -244,9 +290,10 @@ func picks(id uint32, title, book string, y int) *table.PanelBuilder {
 		" LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36" +
 		" WHERE p.period = '$period' AND p.book = '" + book + "' ORDER BY p.number, p.rank"
 	return wide(grid(id, title, query, y, 16), map[string]int{
-		"Model": 150, "Counted for it": 300, "Counted against it": 200, "Volatility fifth": 100, "Note": 200,
+		"Model": 150, "Counted for it": 300, "Company": 200, "Counted against it": 200, "Trading, apart": 240, "Volatility fifth": 100, "Note": 200,
 	}).
-		Description("The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. "+
+		Description("The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. "+
+			"Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. "+
 			"The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: "+
 			"the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. "+
 			"A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
@@ -278,7 +325,8 @@ func against(id uint32, title string, each bool, y, h int) *table.PanelBuilder {
 	for _, column := range []string{"Our picks", "The whole list"} {
 		p = p.OverrideByName(column, []dashboard.DynamicConfigValue{{Id: "unit", Value: "percentunit"}, {Id: "decimals", Value: 1}})
 	}
-	return p.OverrideByName("Difference, points", []dashboard.DynamicConfigValue{{Id: "decimals", Value: 1}})
+	return wide(p.OverrideByName("Difference, points", []dashboard.DynamicConfigValue{{Id: "decimals", Value: 1}}),
+		map[string]int{"Results": 210, "Stopped trading": 260, "How those picks ended": 380})
 }
 
 func compose() (dashboard.Dashboard, error) {
@@ -288,23 +336,25 @@ func compose() (dashboard.Dashboard, error) {
 		Tags([]string{"forward-log"}).
 		Timepicker(dashboard.NewTimePickerBuilder().Hidden(true)).
 		WithVariable(periodVar()).
-		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 5)).
-		WithPanel(against(111, "Our picks against the whole list", false, 5, 7)).
-		WithPanel(words(3, "", againstNote, 12, 4)).
-		WithPanel(words(2, "The picks for $period", whyText, 16, 5)).
-		WithPanel(wide(grid(120, "", shortQuery, 21, 3), map[string]int{"In short": 1400})).
-		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, 24, 6), map[string]int{"Model": 260})).
-		WithPanel(wide(grid(122, "Each pick, $period", eachPickQuery, 30, 16).
+		WithVariable(said("answer", answerQuery)).
+		WithVariable(said("more", moreQuery)).
+		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 6)).
+		WithPanel(against(111, "Our picks against the whole list", false, 6, 9)).
+		WithPanel(words(3, "", againstNote, 15, 5)).
+		WithPanel(words(2, "The picks for $period", whyText, 20, 5)).
+		WithPanel(wide(grid(120, "", shortQuery, 25, 3), map[string]int{"In short": 1400})).
+		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, 28, 6), map[string]int{"Model": 260})).
+		WithPanel(wide(grid(122, "Each pick, $period", eachPickQuery, 34, 16).
 			Description("One row a stock, the one most models pick first. A month in which nothing was recorded is empty; Details says so.").
 			Filterable(true).
-			NoValue(""), map[string]int{"Stock": 90, "Models that pick it": 130, "Why, what counted most first": 520, "Against it": 300, "Picked last month?": 130})).
-		WithPanel(words(4, "Risk note: how stocks this bumpy turned out", historyText, 46, 4)).
-		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, 50, 8).
+			NoValue(""), map[string]int{"Stock": 80, "Company": 220, "Models that pick it": 130, "Why, what counted most first": 520, "Against it": 300, "Picked last month?": 130})).
+		WithPanel(words(4, "Risk note: how stocks this bumpy turned out", historyText, 50, 4)).
+		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, 54, 8).
 			Description("The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
 			Unit("percentunit").
 			Decimals(0)).
-		WithPanel(words(5, "What the models look at", looksText, 58, 5)).
-		WithRow(details(63)).
+		WithPanel(words(5, "What the models look at", looksText, 62, 5)).
+		WithRow(details(67)).
 		Build()
 }
 
@@ -314,15 +364,15 @@ func details(y int) *dashboard.RowBuilder {
 		Id(900).
 		GridPos(layout.Pos(0, y, layout.GridWidth, 1)).
 		Collapsed(true).
-		WithPanel(words(6, "", ruleText, y+1, 11)).
-		WithPanel(against(112, "Each model's picks against the whole list", true, y+12, 14)).
-		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+26, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
-		WithPanel(picks(151, "New money: which model picked what, $period", "contribution", y+35)).
-		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+51)).
-		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+67)).
-		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+83)).
-		WithPanel(record(y + 99)).
-		WithPanel(grid(401, "Forward log", headQuery, y+111, 4).
+		WithPanel(words(6, "", ruleText, y+1, 12)).
+		WithPanel(against(112, "Each model's picks against the whole list", true, y+13, 18)).
+		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+31, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
+		WithPanel(picks(151, "New money: which model picked what, $period", "contribution", y+40)).
+		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+56)).
+		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+72)).
+		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+88)).
+		WithPanel(record(y + 104)).
+		WithPanel(grid(401, "Forward log", headQuery, y+116, 4).
 			Description("The monthly message shows the first 12 digits of the log head as it was when sent."))
 }
 
@@ -347,6 +397,12 @@ func encode() ([]byte, error) {
 	model, err := compose()
 	if err != nil {
 		return nil, fmt.Errorf("compose: %w", err)
+	}
+	apart := true
+	for i := range model.Templating.List {
+		if v := &model.Templating.List[i]; v.Hide != nil && *v.Hide == dashboard.VariableHideHideVariable {
+			v.SkipUrlSync = &apart // the page's address neither carries nor changes what the top line says
+		}
 	}
 	raw, err := json.Marshal(model)
 	if err != nil {

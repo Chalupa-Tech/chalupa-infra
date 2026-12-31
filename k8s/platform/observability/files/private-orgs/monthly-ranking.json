@@ -7,14 +7,14 @@
   "panels": [
     {
       "gridPos": {
-        "h": 5,
+        "h": 6,
         "w": 24,
         "x": 0,
         "y": 0
       },
       "id": 1,
       "options": {
-        "content": "# Not known yet. This page is not yet a reason to buy.\n\nThe test: did the stocks they picked do better than simply holding every stock on the list, the same amount in each? The table averages the recorded months that have been held that long, whatever month is selected.",
+        "content": "# $answer\n\n$more\n\nThe table asks something simpler, and has no verdict of its own: did the stocks all four models picked do better than simply holding every stock on the list, the same amount in each? It averages every month that has been held that long, whatever month is selected.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -79,21 +79,78 @@
                 "value": 1
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "How those picks ended"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 380
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Results"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stopped trading"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
           }
         ]
       },
       "gridPos": {
-        "h": 7,
+        "h": 9,
         "w": 24,
         "x": 0,
-        "y": 5
+        "y": 6
       },
       "id": 111,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' and ' || p.listed_stopped END AS \"Stopped\" FROM forward_log_against_list_v p WHERE p.model = 'all' ORDER BY p.horizon_months DESC, p.model, p.months_held",
+          "rawSql": "SELECT CASE p.part WHEN 'past' THEN 'Past, not live: ' || left(p.first_month, 4) || ' to ' || left(to_char(to_date(p.last_month, 'YYYY-MM') + make_interval(months =\u003e p.months_held), 'YYYY-MM'), 4) ELSE 'Live' END AS \"Results\", CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.part = 'live' THEN CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' of ' || p.picks || ' picks; ' || p.listed_stopped || ' of ' || p.listed || ' on the list' END ELSE concat_ws('; ', round(100 * p.picks_stopped) || '%' || ' of the picks', round(100 * p.listed_stopped) || '%' || ' of the list') END AS \"Stopped trading\", CASE WHEN p.part = 'live' THEN CASE WHEN p.picks_stopped \u003e 0 THEN 'taken over: ' || p.picks_taken_over || ', failed: ' || p.picks_failed || ', not known: ' || (p.picks_stopped - p.picks_taken_over - p.picks_failed) END WHEN p.picks_taken_over IS NOT NULL THEN 'taken over: ' || round(100 * p.picks_taken_over) || '%' || ', failed: ' || round(100 * p.picks_failed) || '%' || ', other or not known: ' || round(100 * greatest(0, 1 - p.picks_taken_over - p.picks_failed)) || '%' WHEN p.picks_taken_over_at_least IS NOT NULL THEN 'taken over: at least ' || round(100 * p.picks_taken_over_at_least) || '%' || '; too few of the rest to say how they ended' WHEN p.picks_stopped IS NOT NULL THEN 'too few to say' END AS \"How those picks ended\" FROM forward_log_page_against_list_v p WHERE p.model = 'all' ORDER BY p.horizon_months DESC, p.model, p.part DESC, p.months_held",
           "refId": "A"
         }
       ],
@@ -103,14 +160,14 @@
     },
     {
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 15
       },
       "id": 3,
       "options": {
-        "content": "January 2027 is the first month. A month or two says very little; the one-year results start in January 2028.\n\nBefore trading costs and tax, and without dividends, on both sides. Picking new stocks each month would cost more to trade than holding the list. A stock that stopped trading is counted at its last price, which is too kind when the company failed: *Stopped* says how many, of the picks and of the list.",
+        "content": "**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\nBefore trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. Past ones include dividends and take an assumed loss for a failure.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -123,11 +180,11 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 16
+        "y": 20
       },
       "id": 2,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month.",
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.\n\nThe reasons are those of the model that places the stock highest; Details has every model's. The same words can count for one stock and against another: a model may have learned that a weak last month counts for a stock. The past year leaves out the latest month. How easy a stock is to trade and how much of it is traded say much the same, so they count here as one; Details has them apart where they disagree.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -173,7 +230,7 @@
         "h": 3,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 25
       },
       "id": 120,
       "repeatDirection": "h",
@@ -226,7 +283,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 28
       },
       "id": 121,
       "repeatDirection": "h",
@@ -266,6 +323,25 @@
               {
                 "id": "custom.width",
                 "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Company"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
               },
               {
                 "id": "custom.cellOptions",
@@ -322,7 +398,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 90
+                "value": 80
               },
               {
                 "id": "custom.cellOptions",
@@ -358,14 +434,14 @@
         "h": 16,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 34
       },
       "id": 122,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT t.symbol AS \"Stock\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\", t.counted_against AS \"Against it\", CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\", CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b ORDER BY t.n DESC, t.rank, t.symbol",
+          "rawSql": "SELECT t.symbol AS \"Stock\", t.company AS \"Company\", repeat('●', t.n::integer) || repeat('○', (t.models - t.n)::integer) || ' ' || t.n || ' of ' || t.models AS \"Models that pick it\", t.counted_for AS \"Why, what counted most first\", t.counted_against AS \"Against it\", CASE WHEN b.symbols IS NULL THEN 'no picks last month' WHEN t.symbol = ANY (b.symbols) THEN 'Yes' ELSE 'New' END AS \"Picked last month?\", CASE t.fifth WHEN 4 THEN 'Bumpier than most' WHEN 5 THEN 'Among the bumpiest' END AS \"Risk\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b ORDER BY t.n DESC, t.rank, t.symbol",
           "refId": "A"
         }
       ],
@@ -378,7 +454,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 46
+        "y": 50
       },
       "id": 4,
       "options": {
@@ -411,7 +487,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 54
       },
       "id": 131,
       "repeatDirection": "h",
@@ -431,7 +507,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 58
+        "y": 62
       },
       "id": 5,
       "options": {
@@ -449,20 +525,20 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 63
+        "y": 67
       },
       "id": 900,
       "panels": [
         {
           "gridPos": {
-            "h": 11,
+            "h": 12,
             "w": 24,
             "x": 0,
-            "y": 64
+            "y": 68
           },
           "id": 6,
           "options": {
-            "content": "**What would change the top line** (approved on December 30, 2026, before any result)\n\n| The top line | When |\n|---|---|\n| Not known yet | until one of the others holds |\n| Yes, so far | the models pass the final test on years they have never seen, and at least 12 months of live picks are in the range that test predicts |\n| Yes, by the live record too | at a yearly look, first in January 2030, the picks are ahead by at least 2.5 times the error of the difference |\n| No | the models fail the final test, or are behind by as much at a yearly look |\n\nCompared are all four models' picks together, held for a year, after trading costs, with the whole list. A model that is replaced does not start the record again. Yes is about the models: real money stays a decision of its own.\n\nEvidence before any live result: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); the AI-run funds on record trailed or matched the index.",
+            "content": "**What would change the top line** (approved on December 30 and 31, 2026, before any result)\n\n| The top line | When |\n|---|---|\n| Not known yet | until the final test is opened; and after it is passed, until at least 12 months of live picks are in the range that test predicts |\n| Did not pass the final test | from the very day a look is not passed, while there are looks to come |\n| Yes, so far | a look is passed, and at least 12 months of live picks are in the range that test predicts |\n| No | the last of the six looks is not passed |\n\nThe final test is one test of one named model: its return after trading costs, less that of a fund, first on years no model has seen and then on the live months too. It is looked at when it is opened and once a year for five years, and how much each look asks for is written down before the opening. The table at the top is of all four models and decides nothing. Yes is about the model: real money stays a decision of its own.\n\nEvidence before any live result: about 1 chance in 10 to 1 in 5 that a model like this beats the index after tax (a judgement); the AI-run funds on record trailed or matched the index.",
             "mode": "markdown"
           },
           "repeatDirection": "h",
@@ -527,21 +603,78 @@
                     "value": 1
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "How those picks ended"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 380
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Results"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 210
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Stopped trading"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 260
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
               }
             ]
           },
           "gridPos": {
-            "h": 14,
+            "h": 18,
             "w": 24,
             "x": 0,
-            "y": 75
+            "y": 80
           },
           "id": 112,
           "repeatDirection": "h",
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS \"Model\", CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' and ' || p.listed_stopped END AS \"Stopped\" FROM forward_log_against_list_v p WHERE p.model \u003c\u003e 'all' ORDER BY p.horizon_months DESC, p.model, p.months_held",
+              "rawSql": "SELECT CASE p.model WHEN 'elastic_net' THEN 'Simple model' WHEN 'lightgbm' THEN 'Tree model' ELSE replace(p.model, '_', ' ') END || CASE p.horizon_months WHEN 12 THEN ', 1 year ahead' WHEN 1 THEN ', 1 month ahead' ELSE ', ' || p.horizon_months || ' months ahead' END AS \"Model\", CASE p.part WHEN 'past' THEN 'Past, not live: ' || left(p.first_month, 4) || ' to ' || left(to_char(to_date(p.last_month, 'YYYY-MM') + make_interval(months =\u003e p.months_held), 'YYYY-MM'), 4) ELSE 'Live' END AS \"Results\", CASE p.months_held WHEN 1 THEN '1 month' WHEN 3 THEN '3 months' WHEN 12 THEN '1 year' ELSE '3 years' END || ' later' AS \"Time since the pick\", p.picks_return AS \"Our picks\", p.list_return AS \"The whole list\", p.points AS \"Difference, points\", p.months_behind AS \"Months behind it\", CASE WHEN p.part = 'live' THEN CASE WHEN p.months_behind \u003e 0 THEN p.picks_stopped || ' of ' || p.picks || ' picks; ' || p.listed_stopped || ' of ' || p.listed || ' on the list' END ELSE concat_ws('; ', round(100 * p.picks_stopped) || '%' || ' of the picks', round(100 * p.listed_stopped) || '%' || ' of the list') END AS \"Stopped trading\", CASE WHEN p.part = 'live' THEN CASE WHEN p.picks_stopped \u003e 0 THEN 'taken over: ' || p.picks_taken_over || ', failed: ' || p.picks_failed || ', not known: ' || (p.picks_stopped - p.picks_taken_over - p.picks_failed) END WHEN p.picks_taken_over IS NOT NULL THEN 'taken over: ' || round(100 * p.picks_taken_over) || '%' || ', failed: ' || round(100 * p.picks_failed) || '%' || ', other or not known: ' || round(100 * greatest(0, 1 - p.picks_taken_over - p.picks_failed)) || '%' WHEN p.picks_taken_over_at_least IS NOT NULL THEN 'taken over: at least ' || round(100 * p.picks_taken_over_at_least) || '%' || '; too few of the rest to say how they ended' WHEN p.picks_stopped IS NOT NULL THEN 'too few to say' END AS \"How those picks ended\" FROM forward_log_page_against_list_v p WHERE p.model \u003c\u003e 'all' ORDER BY p.horizon_months DESC, p.model, p.part DESC, p.months_held",
               "refId": "A"
             }
           ],
@@ -625,7 +758,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 89
+            "y": 98
           },
           "id": 101,
           "repeatDirection": "h",
@@ -645,7 +778,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "schwab-account"
           },
-          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -656,6 +789,25 @@
               "noValue": ""
             },
             "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Company"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
               {
                 "matcher": {
                   "id": "byName",
@@ -722,6 +874,25 @@
                   {
                     "id": "custom.width",
                     "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Trading, apart"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 240
                   },
                   {
                     "id": "custom.cellOptions",
@@ -805,14 +976,14 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 98
+            "y": 107
           },
           "id": 151,
           "repeatDirection": "h",
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.company AS \"Company\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", p.apart AS \"Trading, apart\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'contribution' ORDER BY p.number, p.rank",
               "refId": "A"
             }
           ],
@@ -825,7 +996,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "schwab-account"
           },
-          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
+          "description": "The names each model would hold, best first; Place is the place in its whole ranking, so names it would not hold leave gaps. Trading, apart: how easy a stock is to trade and how much of it is traded count as one reason, and stand here each by itself where one raised the score and the other lowered it. The filter in a column's heading picks one model or symbol. The 12m and 36m columns are of every stock in the same fifth of volatility, held 12 or 36 months, and never of this stock alone: the share that doubled or more, the share that lost half or more, the return of the middle stocks, and the average, which a few large gains pull up. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -836,6 +1007,25 @@
               "noValue": ""
             },
             "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Company"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
               {
                 "matcher": {
                   "id": "byName",
@@ -902,6 +1092,25 @@
                   {
                     "id": "custom.width",
                     "value": 200
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Trading, apart"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 240
                   },
                   {
                     "id": "custom.cellOptions",
@@ -985,14 +1194,14 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 114
+            "y": 123
           },
           "id": 152,
           "repeatDirection": "h",
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
+              "rawSql": "SELECT p.name AS \"Model\", p.rank AS \"Place\", p.symbol AS \"Symbol\", p.company AS \"Company\", p.counted_for AS \"Counted for it\", p.counted_against AS \"Counted against it\", p.apart AS \"Trading, apart\", CASE p.fifth WHEN 1 THEN '1, calmest' WHEN 5 THEN '5, most volatile' ELSE p.fifth::text END AS \"Volatility fifth\", h12.doubled AS \"12m: doubled\", h12.lost_half AS \"12m: lost half\", h12.middle AS \"12m: middle\", h12.average AS \"12m: average\", h36.doubled AS \"36m: doubled\", h36.lost_half AS \"36m: lost half\", h36.middle AS \"36m: middle\", h36.average AS \"36m: average\", p.note AS \"Note\" FROM forward_log_picks_v p LEFT JOIN volatility_fifth_history_v h12 ON h12.fifth = p.fifth AND h12.months = 12 LEFT JOIN volatility_fifth_history_v h36 ON h36.fifth = p.fifth AND h36.months = 36 WHERE p.period = '$period' AND p.book = 'roth_monthly' ORDER BY p.number, p.rank",
               "refId": "A"
             }
           ],
@@ -1054,7 +1263,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 130
+            "y": 139
           },
           "id": 201,
           "repeatDirection": "h",
@@ -1134,7 +1343,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 146
+            "y": 155
           },
           "id": 202,
           "repeatDirection": "h",
@@ -1239,7 +1448,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 162
+            "y": 171
           },
           "id": 301,
           "repeatDirection": "h",
@@ -1273,7 +1482,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 174
+            "y": 183
           },
           "id": 401,
           "repeatDirection": "h",
@@ -1315,6 +1524,42 @@
         "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v ORDER BY period DESC",
         "refresh": 1,
         "skipUrlSync": false,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "answer",
+        "query": "SELECT CASE t.state WHEN 'missed' THEN CASE t.looks WHEN 1 THEN 'The model did not pass the final test when it was opened on ' || to_char(t.opened_on, 'FMMonth FMDD, YYYY') ELSE 'The model has not passed the final test, last looked at on ' || to_char(t.last_look_on, 'FMMonth FMDD, YYYY') END || '. This page is not a reason to buy.' WHEN 'passed' THEN 'Not known yet, but the model passed the final test on ' || to_char(t.last_look_on, 'FMMonth FMDD, YYYY') || '. This page is not yet a reason to buy.' WHEN 'yes' THEN 'Yes, so far. The model passed the final test on ' || to_char(t.last_look_on, 'FMMonth FMDD, YYYY') || ', and its live picks do as the test predicts.' WHEN 'no' THEN 'No. The model did not pass the final test at any of its six looks.' ELSE 'Not known yet. This page is not yet a reason to buy.' END AS answer FROM forward_log_final_test_v t",
+        "refresh": 1,
+        "skipUrlSync": true,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "more",
+        "query": "SELECT CASE t.state WHEN 'missed' THEN 'This is not the last word: the same test is looked at once a year for five years, and only the last look is final. Looks taken: ' || t.looks || ' of 6.' WHEN 'passed' THEN 'Still missing: 12 months of live picks in the range the test predicts.' WHEN 'yes' THEN 'Yes is about the model: real money stays a decision of its own.' WHEN 'no' THEN 'The last look was on ' || to_char(t.last_look_on, 'FMMonth FMDD, YYYY') || '.' ELSE 'The final test, on years no model has seen, has not been opened yet.' END AS more FROM forward_log_final_test_v t",
+        "refresh": 1,
+        "skipUrlSync": true,
         "type": "query"
       }
     ]

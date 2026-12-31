@@ -10,12 +10,14 @@ SET LOCAL lock_timeout = '10s';
 -- that is not free gives no name.
 CREATE OR REPLACE VIEW public.forward_log_picks_v AS
 SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.symbol,
+       -- The listing's name without what kind of share it is: 'Apple Inc. - Common Stock' and 'Agilent Technologies, Inc. Common Stock'.
+       nullif(btrim(regexp_replace(y.name, '\s*(\s-\s.*|\(?(Class|Series) [A-Z]\M.*|(Common|Ordinary|Capital|Voting) (Stock|Shares?)\M.*|(American|Global) Depositary.*|Depositary (Shares?|Receipts?)\M.*)$', '', 'i'), ' ,-'), '') AS company,
        CASE WHEN n.entry_id IS NULL THEN 'no reasons recorded'
             WHEN r.why_none IS NOT NULL THEN 'no reasons: ' || r.why_none
             WHEN cardinality(n.in_favour) = 0 THEN 'nothing stands out'
             ELSE array_to_string(n.in_favour, '; ') END AS counted_for,
        CASE WHEN r.why_none IS NULL AND n.entry_id IS NOT NULL THEN coalesce(n.against, 'nothing stands out') END AS counted_against,
-       n.fifth,
+       n.apart, n.fifth,
        nullif(concat_ws('; ',
          CASE WHEN k.entry_id IS NULL THEN 'not in the recorded ranking' END,
          CASE WHEN n.entry_id IS NOT NULL AND r.recorded_at > m.recorded_at + INTERVAL '1 day' THEN 'reasons recorded later, on ' || to_char(r.recorded_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') END,
@@ -25,6 +27,7 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
   FROM public.forward_log_models_v m
   JOIN public.forward_log_entries e ON e.entry_id = m.entry_id
   JOIN public.forward_log_lines l ON l.entry_id = m.entry_id
+  LEFT JOIN public.securities y ON y.security_id = l.security_id
   LEFT JOIN public.forward_log_rankings k ON k.entry_id = l.entry_id AND k.symbol = l.symbol
   LEFT JOIN public.forward_log_reasons r ON r.entry_id = m.entry_id
   LEFT JOIN public.forward_log_reason_names n ON n.entry_id = m.entry_id AND n.symbol = l.symbol
@@ -63,8 +66,10 @@ COMMENT ON COLUMN public.forward_log_picks_v.model IS 'the kind of model, or equ
 COMMENT ON COLUMN public.forward_log_picks_v.horizon_months IS 'how many months ahead it looks; NULL for a mix';
 COMMENT ON COLUMN public.forward_log_picks_v.rank IS 'its place in the model''s whole ranking, 1 the best (forward_log_ranking_v): places of names it would not hold are left out; NULL when the ranking lacks the name, which note says';
 COMMENT ON COLUMN public.forward_log_picks_v.symbol IS 'the symbol';
+COMMENT ON COLUMN public.forward_log_picks_v.company IS 'the company''s newest name in the listing (securities), without the kind of share; NULL when the pick has no security id or its name was never listed';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its score most, in words, the largest first; or why there are no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when the name has no reasons';
+COMMENT ON COLUMN public.forward_log_picks_v.apart IS 'two inputs that say much the same and pulled apart, each in words (forward_log_reason_names.apart)';
 COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when it is more than a day after the ranking, and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
 COMMENT ON VIEW public.volatility_fifth_history_v IS

@@ -55,11 +55,14 @@ func TestWording(t *testing.T) {
 	}
 	advice := regexp.MustCompile(`(?i)\b(?:buy|buys|buying|bought|sell|sells|selling|sold|should|recommend[a-z]*)\b`)
 	// The operator's own top line is the one place with the word.
-	const top = "# Not known yet. This page is not yet a reason to buy."
-	if strings.Count(string(out), top) != 1 {
-		t.Errorf("the page does not say %q once", top)
+	rest := string(out)
+	for _, top := range []string{"Not known yet. This page is not yet a reason to buy.", ". This page is not yet a reason to buy.", ". This page is not a reason to buy."} {
+		if strings.Count(rest, top) != 1 {
+			t.Errorf("the page does not say %q once more", top)
+		}
+		rest = strings.Replace(rest, top, "", 1)
 	}
-	if w := advice.Find([]byte(strings.ReplaceAll(string(out), top, ""))); w != nil {
+	if w := advice.FindString(rest); w != "" {
 		t.Errorf("the page says %q", w)
 	}
 	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5",
@@ -68,10 +71,14 @@ func TestWording(t *testing.T) {
 		"Why the model placed it here.", "These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news.",
 		"How stocks this volatile turned out from 1998 to 2019.", "It is history of the group, not a forecast for this stock.",
 		// the rule for the top line, approved before any result
-		"until one of the others holds", "the models pass the final test on years they have never seen, and at least 12 months of live picks are in the range that test predicts",
-		"at a yearly look, first in January 2030, the picks are ahead by at least 2.5 times the error of the difference",
-		"the models fail the final test, or are behind by as much at a yearly look",
-		"Before trading costs and tax, and without dividends, on both sides."} {
+		"until the final test is opened; and after it is passed, until at least 12 months of live picks are in the range that test predicts",
+		"from the very day a look is not passed, while there are looks to come",
+		"a look is passed, and at least 12 months of live picks are in the range that test predicts",
+		"the last of the six looks is not passed",
+		"The table at the top is of all four models and decides nothing.",
+		"Past, not live",
+		"Before trading costs and tax, on both sides.",
+		"Live results leave out dividends and count a stock that stopped trading at its last price"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the page does not say %q", want)
 		}
@@ -102,12 +109,15 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.UID != "monthly-ranking" || len(page.Templating.List) != 1 || page.Templating.List[0].Name != "period" {
+	if page.UID != "monthly-ranking" || len(page.Templating.List) != 3 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_against_list_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
-	queries := []string{page.Templating.List[0].Query}
+	var queries []string
+	for _, v := range page.Templating.List {
+		queries = append(queries, v.Query)
+	}
 	for _, p := range panelsAs[panel](t, out) {
 		if p.Type == "text" {
 			continue
@@ -118,7 +128,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 14 {
+	if len(queries) != 16 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
@@ -287,7 +297,7 @@ func TestPicksPanels(t *testing.T) {
 		for _, m := range regexp.MustCompile(`AS "([^"]+)"`).FindAllStringSubmatch(query, -1) {
 			columns = append(columns, m[1])
 		}
-		want := "Model, Place, Symbol, Counted for it, Counted against it, Volatility fifth, 12m: doubled, 12m: lost half, 12m: middle, 12m: average," +
+		want := "Model, Place, Symbol, Company, Counted for it, Counted against it, Trading, apart, Volatility fifth, 12m: doubled, 12m: lost half, 12m: middle, 12m: average," +
 			" 36m: doubled, 36m: lost half, 36m: middle, 36m: average, Note"
 		if got := strings.Join(columns, ", "); got != want {
 			t.Errorf("%s: columns %s", book, got)
@@ -385,5 +395,47 @@ func TestTheOrderAccepted(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 120 121 122 4 131 5 900] [6 112 101 151 152 201 202 301 401]"; got != want {
 		t.Errorf("the panels are %s, not %s", got, want)
+	}
+}
+
+// The top line and the sentence under it are the database's, for each state
+// the final test can be in, and no address can change them.
+func TestTheTopLineIsTheTests(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Templating struct {
+			List []struct {
+				Name, Query string
+				Hide        int
+				SkipUrlSync bool
+				Refresh     int
+			}
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range page.Templating.List {
+		if own := v.Name != "period"; own != (v.Hide == 2) || own != v.SkipUrlSync || v.Refresh != 1 {
+			t.Errorf("%s: hidden %d, out of the address %v, refresh %d", v.Name, v.Hide, v.SkipUrlSync, v.Refresh)
+		} else if own {
+			for _, state := range []string{"missed", "passed", "yes", "no"} {
+				if strings.Count(v.Query, "WHEN '"+state+"' THEN") != 1 {
+					t.Errorf("%s has no words for %q", v.Name, state)
+				}
+			}
+		}
+	}
+	type panel struct {
+		ID      int
+		Options struct{ Content string }
+	}
+	for _, p := range panelsAs[panel](t, out) {
+		if p.ID == 1 && !strings.HasPrefix(p.Options.Content, "# $answer\n\n$more\n\n") {
+			t.Errorf("the page opens on %q", p.Options.Content)
+		}
 	}
 }

@@ -1,0 +1,73 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_past_against_list
+name: forward_log_past_against_list
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What the monthly page's first table would have shown in the past, worked out afterwards: the average return of the picks and of the whole list, held 1, 3, 12 and 36 months."
+  usage: "Shown on the monthly page, marked as past and not live, until live results are a year old (forward_log_page_against_list_v). Never an input: nothing reads it to choose, rank or weigh a stock."
+  limitations: "Before trading costs and tax, with dividends, and with an assumed loss for a stock that failed: the live table (forward_log_against_list) is without dividends and at the last price. Empty until a rig that writes it has recorded a month."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_past_against_list
+    physicalName: public.forward_log_past_against_list
+    physicalType: table # plain table: twenty rows a result
+    properties:
+      - { name: source, physicalType: text, required: true, primaryKey: true, description: "the rig's saved results it was copied from" }
+      - { name: made_at, physicalType: timestamptz, required: true, description: "when the newest of those runs started; the page shows the result made last" }
+      - { name: model, physicalType: text, required: true, primaryKey: true, description: "the kind of model, or all" }
+      - { name: horizon_months, physicalType: int2, required: true, primaryKey: true, description: "how many months ahead the model looks; 0 for all" }
+      - { name: months_held, physicalType: int2, required: true, primaryKey: true, description: "1, 3, 12 or 36" }
+      - { name: first_month, physicalType: text, required: true, description: "the month end of the first purchase, YYYY-MM" }
+      - { name: last_month, physicalType: text, required: true, description: "the month end of the last one" }
+      - { name: months_behind, physicalType: int4, required: true, description: "how many monthly purchases are behind the averages" }
+      - { name: picks_return, physicalType: numeric, required: true, description: "the average return of the picks, 0.1 for 10%" }
+      - { name: list_return, physicalType: numeric, required: true, description: "the same of every stock on the list" }
+      - { name: picks_stopped, physicalType: numeric, description: "of the picks, those that stopped trading while held: share, 0 to 1; NULL where it would tell of a few companies" }
+      - { name: listed_stopped, physicalType: numeric, description: "the same of the whole list" }
+      - { name: picks_taken_over, physicalType: numeric, description: "of the picks that stopped, those taken over: share, 0 to 1; NULL where it would tell of a few companies" }
+      - { name: picks_failed, physicalType: numeric, description: "of the picks that stopped, those that failed: share, 0 to 1; NULL where it would tell of a few companies" }
+      - { name: picks_taken_over_at_least, physicalType: numeric, description: "of the picks that stopped, those taken over, said down to a twentieth or coarser" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was copied here" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from the rig's saved results named in source
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/pastagainst.py (rig record), as forward_log_writer, from saved results of scripts/published/pagetable.py and stopcounts.py
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the view forward_log_page_against_list_v, for the private Grafana organization's Monthly Ranking dashboard
+  - property: clock
+    value: { event: "first_month to last_month", receipt: recorded_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "all the models together and each model, at four holding periods", timeliness: "with the first month recorded after the rig has a new result", uniqueness: "(source, model, horizon_months, months_held)", validity: "shares from 0 to 1, returns of -1 or more (checks); a result is whole at commit and never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a note in the report of rig record when they could not be written; the page has no past lines, or still the previous result's", alert: "none" }
+  - property: alerts
+    value: "none: twenty rows that do not change"
+  - property: sensitivity
+    value: public market data # averages of whole groups derived from Sharadar's licensed data; kept in our own database, and not in this public repository (operator, 2026-12-31)
+  - property: measure
+    value: { kind: table, target: public.forward_log_past_against_list }

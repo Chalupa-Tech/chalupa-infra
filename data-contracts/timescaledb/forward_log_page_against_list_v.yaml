@@ -1,0 +1,74 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_page_against_list_v
+name: forward_log_page_against_list_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The first table of the private monthly page: the live results of the picks against the whole list, and the past ones until a live result is a year old."
+  usage: "The page's first table (all models together) and the same for each model under Details. A record, never an input."
+  limitations: "part says live or past. A live line counts stocks, a past one has shares of them. As forward_log_against_list_v and forward_log_past_against_list."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_page_against_list_v
+    physicalName: public.forward_log_page_against_list_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: part, physicalType: text, description: "live, or past: worked out afterwards" }
+      - { name: first_month, physicalType: text, description: "of a past line: the month end of the first purchase, YYYY-MM" }
+      - { name: last_month, physicalType: text, description: "of a past line: that of the last" }
+      - { name: model, physicalType: text, description: "the kind of model, or all" }
+      - { name: horizon_months, physicalType: int4, description: "how many months ahead the model looks; NULL for all" }
+      - { name: months_held, physicalType: int4, description: "1, 3, 12 or 36" }
+      - { name: picks_return, physicalType: numeric, description: "the average return of the picks, 0.1 for 10%" }
+      - { name: list_return, physicalType: numeric, description: "the average return of the whole list" }
+      - { name: points, physicalType: numeric, description: "the first less the second, in percentage points" }
+      - { name: months_behind, physicalType: int4, description: "how many months are behind the averages" }
+      - { name: picks, physicalType: int4, description: "of a live line: how many picks" }
+      - { name: listed, physicalType: int4, description: "of a live line: how many stocks of the list" }
+      - { name: picks_stopped, physicalType: numeric, description: "the picks that stopped trading: a count of a live line, a share of a past one, as the three below" }
+      - { name: listed_stopped, physicalType: numeric, description: "the same of the whole list" }
+      - { name: picks_taken_over, physicalType: numeric, description: "how many of the picks that stopped were taken over, as far as it is known" }
+      - { name: picks_failed, physicalType: numeric, description: "how many of them failed, as far as it is known" }
+      - { name: picks_taken_over_at_least, physicalType: numeric, description: "of a past line: the share that was taken over, said down" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from forward_log_against_list_v and forward_log_past_against_list
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/073_monthly_page_past_and_verdict.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "all of the contribution book", timeliness: none, uniqueness: "(part, model, horizon_months, months_held)", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_page_against_list_v }

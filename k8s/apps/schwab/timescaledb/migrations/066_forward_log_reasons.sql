@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_reason_names (
   standings numeric[] CHECK (0 <= ALL (standings) AND 1 >= ALL (standings)),
   in_favour text[]    CHECK (cardinality(in_favour) <= 3 AND array_position(in_favour, NULL) IS NULL AND array_position(in_favour, '') IS NULL),
   against   text      CHECK (against ~ '\S'),
+  apart     text      CHECK (apart ~ '\S'),
   PRIMARY KEY (entry_id, symbol),
   FOREIGN KEY (entry_id, symbol) REFERENCES public.forward_log_rankings (entry_id, symbol)
 );
@@ -66,7 +67,7 @@ BEGIN
     RAISE EXCEPTION 'the reasons of a name are written with their set, in the transaction that inserted it' USING ERRCODE = 'check_violation';
   END IF;
   IF of.base IS NULL THEN
-    IF num_nonnulls(NEW.parts, NEW.standings, NEW.in_favour, NEW.against) > 0 THEN
+    IF num_nonnulls(NEW.parts, NEW.standings, NEW.in_favour, NEW.against, NEW.apart) > 0 THEN
       RAISE EXCEPTION 'a set without a split gives a name its fifth alone' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -155,3 +156,4 @@ COMMENT ON COLUMN public.forward_log_reason_names.parts IS 'how much each input 
 COMMENT ON COLUMN public.forward_log_reason_names.standings IS 'where it stands on each input: the share of the names the model scored below it, a tie counted half; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.in_favour IS 'the largest parts above 0 in words, the largest first, three at most; empty when none of them is large enough to name; NULL without a split';
 COMMENT ON COLUMN public.forward_log_reason_names.against IS 'the largest part below 0 in words; NULL when none is large enough to name, and without a split';
+COMMENT ON COLUMN public.forward_log_reason_names.apart IS 'two inputs that say much the same, where one raised the score and the other lowered it: each in words. in_favour and against give their sum once; NULL where they do not pull apart';
