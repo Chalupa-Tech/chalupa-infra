@@ -1469,7 +1469,7 @@ spec:
             severity: error
           annotations:
             summary: "No ranking is recorded for {{ "{{" }} $labels.period {{ "}}" }}"
-            description: "The forward log holds no model's ranking for the month, and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob."
+            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob."
 
         - alert: MonthlyRankingCheckMissing
           expr: absent(max(cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"}))

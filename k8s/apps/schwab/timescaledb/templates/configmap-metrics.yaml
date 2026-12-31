@@ -4,8 +4,9 @@
 #   replicas that are connected, not ones that answer (MarketDatabaseWritesStalled).
 # replica_slot: the replica's slot was dropped for keeping too much WAL. The stock
 #   slot metric, a distance in bytes, has no value then (MarketDatabaseReplicaSlotLost).
-# forward_log_month: the rankings recorded for New York's current month, comparator funds and the
-#   equal-weighted mix left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the grants of migrations 034 and 035.
+# forward_log_month: the rankings recorded for New York's current month, comparator funds, the
+#   equal-weighted mix and lists made of Sharadar's data left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the
+#   grants of migrations 034, 035 and 075.
 # security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
 #   (SecurityIdsNotRead). The view and its grant are migration 064's.
 apiVersion: v1

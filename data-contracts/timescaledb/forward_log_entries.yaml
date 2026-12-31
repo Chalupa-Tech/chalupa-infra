@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "One entry per period, book and model (or comparator fund), and one per book for the equal-weighted mix of the models' inputs: the month's recorded ranking, written before the period's first open, chained by hash."
   usage: "The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it."
-  limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). An entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed; since migration 075 a list made of Sharadar's data is taken with its names and places alone, no score and no number in panels, and reads as withheld in the report and on the page."
+  limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). An entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed; since migration 075 a list made of Sharadar's data is taken with its names and places alone: no score, one weight for every line, and panels of one exact shape; it reads as withheld in the report and on the page."
 servers:
   - server: timescaledb
     type: postgresql
@@ -70,7 +70,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log)", alert: "ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model ranking: MonthlyRankingNotRecorded" }
+    value: { signal: "rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log)", alert: "ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model's ranking on free data: MonthlyRankingNotRecorded" }
   - property: alerts
     value:
       - "ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml)"

@@ -9,8 +9,12 @@
 -- What the database holds it to:
 --   - every other tag that is not free, a licensed one above all, and any subscription are refused, as before;
 --   - it is a model's entry of the contribution book: never a fund, the mix, or a Roth book;
---   - no score on its lines or its ranking, and no number anywhere in what it says of itself (panels).
--- That a line's reference close is Schwab's is the rig's to keep, as entry_hash is (py-ranking-rig rig/forwardlog.py).
+--   - no score on its lines or its ranking; its places are 1, 2, 3 and on, written in that order; one weight for every
+--     line, 1 over the number of names held;
+--   - what it says of itself (model_id, code_sha, criteria_sha, panels) has one exact shape: short names, hashes, a time,
+--     that number, and the names held without a price. A figure written as text fits none of them.
+-- Left to the rig (py-ranking-rig rig/forwardlog.py), as entry_hash is: that a line's reference close is Schwab's, and
+-- that a model's name, a hash and a ticker symbol are what they say they are.
 --
 -- forward_log_tags_free is unchanged, and the report and the page's views show names by it: such an entry reads there
 -- as recorded, with its names withheld and no score, until the operator says otherwise.
@@ -27,6 +31,35 @@ AS $$
      AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:_%' AND t.tag <> 'derived:sharadar')
 $$;
 
+-- What py-ranking-rig's places_entry writes, and nothing else. False, never NULL, on any other shape.
+CREATE OR REPLACE FUNCTION public.forward_log_derived_panels(p jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  said jsonb;
+  k text;
+BEGIN
+  IF p IS NULL OR jsonb_typeof(p) <> 'array' THEN RETURN false; END IF;
+  IF jsonb_array_length(p) <> 2 OR jsonb_typeof(p -> 0) <> 'object' OR jsonb_typeof(p -> 1) <> 'object' THEN RETURN false; END IF;
+  said := p -> 0;
+  IF ARRAY(SELECT x FROM jsonb_object_keys(said) AS x ORDER BY x COLLATE "C")
+       <> ARRAY['book_names', 'derived_from', 'inputs_sha', 'mode', 'unpriced', 'version']
+     OR ARRAY(SELECT x FROM jsonb_object_keys(p -> 1) AS x) <> ARRAY['prices_as_of'] THEN RETURN false; END IF;
+  FOREACH k IN ARRAY ARRAY['book_names', 'derived_from', 'inputs_sha', 'mode', 'version'] LOOP
+    IF jsonb_typeof(said -> k) <> 'string' THEN RETURN false; END IF;
+  END LOOP;
+  IF jsonb_typeof(said -> 'unpriced') <> 'array' OR jsonb_typeof(p -> 1 -> 'prices_as_of') <> 'string' THEN RETURN false; END IF;
+  RETURN said ->> 'mode' = 'production' AND said ->> 'derived_from' = 'sharadar'
+     AND said ->> 'version' ~ '^v[1-9][0-9]{0,3}$'
+     AND said ->> 'inputs_sha' ~ '^[0-9a-f]{64}$'
+     AND said ->> 'book_names' ~ '^[1-9][0-9]{0,2}$'   -- up to 999: 1 over it has no tie at ten places
+     AND p -> 1 ->> 'prices_as_of' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?[+]00:00$'
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(said -> 'unpriced') AS u(x)
+                      WHERE jsonb_typeof(u.x) <> 'string' OR u.x #>> '{}' !~ '^[A-Z][A-Z0-9.-]{0,15}$');
+END;
+$$;
+
 -- A few hundred rows at most: the scans and the locks the lint warns of cost nothing.
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_free;
@@ -38,8 +71,9 @@ ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_ent
 -- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_derived CHECK (
   NOT public.forward_log_tags_derived(vendor_tags, subscription_ids)
-  OR (book = 'contribution' AND model IS DISTINCT FROM 'equal_weight_mix'
-      AND NOT jsonb_path_exists(panels, 'strict $.** ? (@.type() == "number")')));
+  OR COALESCE(book = 'contribution' AND model <> 'equal_weight_mix' AND price_basis = ARRAY['not_named']
+      AND model_id ~ '^sharadar-[a-z][a-z0-9_-]{0,39}$' AND code_sha ~ '^[0-9a-f]{40}$' AND criteria_sha ~ '^[0-9a-f]{64}$'
+      AND public.forward_log_derived_panels(panels), false));
 
 -- A ranking's score may now be missing; the trigger below asks for it wherever it was asked for before.
 -- squawk-ignore ban-drop-not-null
@@ -51,12 +85,25 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   derived boolean;
+  held text;
 BEGIN
-  SELECT public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids) INTO derived
+  SELECT public.forward_log_tags_derived(e.vendor_tags, e.subscription_ids), e.panels -> 0 ->> 'book_names' INTO derived, held
     FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
   IF derived AND NEW.score IS NOT NULL THEN
     RAISE EXCEPTION 'a list made of licensed data is written without scores (%, entry %)', TG_TABLE_NAME, NEW.entry_id
       USING ERRCODE = 'check_violation';
+  END IF;
+  IF derived AND TG_TABLE_NAME = 'forward_log_lines' THEN   -- held is a whole number from 1: the entry's own check
+    IF NEW.rank > held::integer OR NEW.weight <> round(1::numeric / held::integer, 10) THEN
+      RAISE EXCEPTION 'a list made of licensed data holds its first names at one weight (entry %)', NEW.entry_id
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  IF derived AND TG_TABLE_NAME = 'forward_log_rankings' THEN   -- each row sees those before it, of its own statement too
+    IF NEW.rank <> 1 + COALESCE((SELECT max(r.rank) FROM public.forward_log_rankings r WHERE r.entry_id = NEW.entry_id), 0) THEN
+      RAISE EXCEPTION 'a list made of licensed data is written by its places, 1 and on (entry %)', NEW.entry_id
+        USING ERRCODE = 'check_violation';
+    END IF;
   END IF;
   IF derived IS NOT TRUE AND NEW.score IS NULL AND TG_TABLE_NAME = 'forward_log_rankings' THEN
     RAISE EXCEPTION 'a ranking on free data is written with its scores (entry %)', NEW.entry_id
@@ -76,3 +123,6 @@ CREATE TRIGGER forward_log_rankings_score BEFORE INSERT ON public.forward_log_ra
 -- MonthlyRankingNotRecorded must still fire when only such a list was recorded: the exporter's count (034) leaves them
 -- out by their tag.
 GRANT SELECT (vendor_tags) ON public.forward_log_entries TO pg_monitor;
+
+-- A refused row's own text goes to the server's log as DETAIL, names and all: the writer's errors are logged without it.
+ALTER ROLE forward_log_writer SET log_error_verbosity = 'terse';
