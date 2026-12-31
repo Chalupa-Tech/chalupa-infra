@@ -84,12 +84,12 @@ const (
 	trustText = "# $answer\n\n$more"
 
 	// underText is the line under the first table, and tableText what it leaves out, under Details.
-	underText = "**Past, not live** is worked out afterwards, for years gone by. In most of those months the tree models gave hundreds of stocks the same top score, and the order of the ticker symbols decided which became picks. Before trading costs and tax. The first live month is January 2027.\n\n$chance"
+	underText = "**Past, not live** is worked out afterwards, for years gone by. In most of those months hundreds of stocks tied for a tree model's last places, and the order of the ticker symbols decided which became picks. Before trading costs and tax. The first live month is January 2027.\n\n$chance"
 
 	tableText = "The table asks something simpler, and has no verdict of its own: did the stocks that any of the four models picked, taken together, do better than simply holding every stock on the list, the same amount in each? " +
 		"It averages every month that has been held that long, whatever month is selected.\n\n" +
 		"**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
-		"In most of those months each tree model gave hundreds of stocks one and the same top score. The order of the ticker symbols then decided which ten were picked. So its past lines say little about how well it picks ten, and the lines of all models together count those ten too. " +
+		"In most of those months hundreds of stocks had one and the same score where a tree model's ten picks end. The order of the ticker symbols then decided which of them were picked, and that filled most of the ten places. So its past lines say little about how well it picks ten, and the lines of all models together count those stocks too. " +
 		"The two simple models had no such ties. Each model has its own lines in the table \"Each model's picks against the whole list\". " +
 		"These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\n" +
 		"Before trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +

@@ -2024,15 +2024,21 @@ for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|bumpiest|2099-09-01|-,3|1|1|CCC
   is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
 done
 # A second model in November and one in October: that second one may have picked a stock the month before, had it been there, so nothing is said to be new.
-more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);"
+more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);
+  $(line "$(e74 7)" 2 GGG 10 "$r0"); $(ranking "$(e74 7)" GGG 2); $(msg "$(e74 7)" ranked 2 GGG);"
 is74 "a month after one of fewer models" "$(sql "BEGIN; $months74 $more74 SET LOCAL ROLE monthly_report;
   SELECT string_agg(concat_ws('|', models, symbol, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "2|AAA|-,2|BBB|-,2|FFF|-,2|GGG|-"
+# And a month of more models before it, none withheld, does say what is new.
+prior74="$(entry "$(e74 8)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 8)" 1 BBB 10 "$r0"); $(ranking "$(e74 8)" BBB 1); $(msg "$(e74 8)" ranked 1 BBB);"
+is74 "a month after one of more models" "$(sql "BEGIN; $months74 $prior74 SET LOCAL ROLE monthly_report;
+  SELECT string_agg(concat_ws('|', models, symbol, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "1|AAA|false,1|FFF|false,1|GGG|true"
 page74() {  # more statements, the row of GGG on the page
   { echo "BEGIN; $months74 $1 SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-11; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
   grep -qE "$2" "$work/page074" || fail "074: what the page calls new: $(cat "$work/page074")"
 }
 page74 "" '^GGG\|\|1 of 1\|.*\|new$'   # the page's table says the same
-page74 "$more74" '^GGG\|\|1 of 2\|.*\|$'
+page74 "$prior74" '^GGG\|\|1 of 1\|.*\|new$'
+page74 "$more74" '^GGG\|\|2 of 2\|.*\|$'
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 done
