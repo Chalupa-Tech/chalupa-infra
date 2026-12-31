@@ -86,6 +86,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 | Table | Used for | Rows |
 |---|---|---:|
+| [annual_report_industry](timescaledb/annual_report_industry.yaml) | counts of how many ranked companies have an industry code of their day (data-estate phase 5d); no model reads it. | - |
 | [annual_report_wording](timescaledb/annual_report_wording.yaml) | a test of whether companies that reworded their annual report most fall behind (news-signals phase 2y); no model reads it. | - |
 | [forward_log_against_list](timescaledb/forward_log_against_list.yaml) | How a month's recorded picks did against holding every stock the model ranked: one row per month, model and number of months held, and one for all the month's models together. | - |
 | [forward_log_reason_names](timescaledb/forward_log_reason_names.yaml) | The reasons and the fifth of volatility of every name in a month's ranking. | - |
