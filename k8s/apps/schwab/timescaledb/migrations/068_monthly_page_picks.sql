@@ -17,7 +17,7 @@ SELECT m.period, m.book, m.number, m.name, e.model, e.horizon_months, k.rank, l.
             WHEN cardinality(n.in_favour) = 0 THEN 'nothing stands out'
             ELSE array_to_string(n.in_favour, '; ') END AS counted_for,
        n.against AS counted_against,   -- empty where nothing stands out (operator, 2026-12-31)
-       n.apart, n.fifth, CASE WHEN n.entry_id IS NOT NULL THEN d.later END AS reasons_later,
+       n.apart, n.fifth, CASE WHEN n.entry_id IS NOT NULL AND r.why_none IS NULL THEN d.later END AS reasons_later,
        nullif(concat_ws('; ',
          CASE WHEN k.entry_id IS NULL THEN 'not in the recorded ranking' END,
          CASE WHEN n.entry_id IS NOT NULL THEN 'reasons recorded later, on ' || to_char(d.later, 'YYYY-MM-DD') END,
@@ -75,7 +75,7 @@ COMMENT ON COLUMN public.forward_log_picks_v.counted_for IS 'what raised its sco
 COMMENT ON COLUMN public.forward_log_picks_v.counted_against IS 'what lowered its score most, in words; NULL when nothing stands out, and when the name has no reasons';
 COMMENT ON COLUMN public.forward_log_picks_v.apart IS 'the two inputs of trading, each by itself (forward_log_reason_names.apart)';
 COMMENT ON COLUMN public.forward_log_picks_v.fifth IS 'its fifth of volatility: 1 the calmest, 5 the most volatile; NULL when it has none, which note says, and when the entry has no reasons';
-COMMENT ON COLUMN public.forward_log_picks_v.reasons_later IS 'the day its reasons were recorded, when that was more than a day after the ranking or after the month''s first open; NULL otherwise';
+COMMENT ON COLUMN public.forward_log_picks_v.reasons_later IS 'the day its reasons were recorded, when that was more than a day after the ranking or after the month''s first open; NULL otherwise, and when it has none';
 COMMENT ON COLUMN public.forward_log_picks_v.note IS 'that the ranking lacks the name, the day the reasons were recorded, when that was later (reasons_later), and that a name or a model whose reasons were recorded has no fifth; NULL when there is nothing to say';
 COMMENT ON VIEW public.volatility_fifth_history_v IS
 'Used for: how the stocks of each fifth of volatility turned out, on the private monthly page: the newest result of volatility_fifth_outcomes.';

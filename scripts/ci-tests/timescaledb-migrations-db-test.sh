@@ -1667,8 +1667,8 @@ is68 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons D
 for h68 in "08:30 -" "09:30 2099-09-01"; do
   is68 "recorded at ${h68% *} on the first weekday" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; SET LOCAL session_replication_role = replica;
     UPDATE forward_log_entries SET recorded_at = TIMESTAMPTZ '2099-09-01 07:00:00-04' WHERE entry_id = '$E66'; SET LOCAL session_replication_role = origin;
-    INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', 'why', 'c0de', TIMESTAMPTZ '2099-09-01 ${h68% *}:00-04');
-    $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); SELECT coalesce(max(reasons_later)::text, '-') FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
+    INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 ${h68% *}:00-04');
+    $(name66 "$E66" AAA "$good"); SELECT coalesce(max(reasons_later)::text, '-') FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
 done
 for h68 in "23 0" "25 1"; do
   is68 "recorded ${h68% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
@@ -1794,10 +1794,11 @@ is69 "averages" "$(sql "BEGIN; $some69; SET LOCAL ROLE grafana_schwab_ddowell; $
 # How a stopped pick ended is the operator's last word on it, for a day while it was held: S1 was taken over in January and is not known of from March, S3's days are both outside.
 is69 "how the stopped picks ended" "$(sql "BEGIN; $some69; SET LOCAL ROLE grafana_schwab_ddowell; SELECT string_agg(concat_ws('|', model, months_held, picks, picks_stopped, picks_taken_over, picks_failed, listed, listed_stopped), ',' ORDER BY model, months_held)
   FROM forward_log_against_list_v WHERE months_behind > 0; ROLLBACK")" "all|1|20|1|1|0|200|7,elastic_net|1|20|3|1|1|200|10,elastic_net|12|10|3|1|1|100|9"
-# The page's own queries: these averages, and a month of two models and the mix after a month of one.
-F69=20000000-0000-0000-0000-000000000069 G69=20000000-0000-0000-0000-00000000006a H69=20000000-0000-0000-0000-00000000006b
+# The page's own queries: these averages, and a month of two models and the mix after a month of as many.
+F69=20000000-0000-0000-0000-000000000069 G69=20000000-0000-0000-0000-00000000006a H69=20000000-0000-0000-0000-00000000006b I69=20000000-0000-0000-0000-00000000006c
 { echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $some69; $(out67 1 36 "0.11, 0.05, 0, 0"); $(out67 5 36 "0.15, 0.27, 0, 0"); $three66;
-    $(entry "$F69" 2099-10 contribution "'m69'" 12 NULL "$(hx c6)" "$(hx d1)"); $(line "$F69" 1 AAA 10 "$r0"); $(line "$F69" 2 CCC 10 "$r0"); $(ranking "$F69" AAA 1); $(ranking "$F69" CCC 2);
+    $(entry "$I69" 2099-09 contribution "'m68'" 1 NULL "$(hx c6)" "$(hx c7)"); $(line "$I69" 1 BBB 10 "$r0"); $(ranking "$I69" BBB 1);
+    $(entry "$F69" 2099-10 contribution "'m69'" 12 NULL "$(hx c7)" "$(hx d1)"); $(line "$F69" 1 AAA 10 "$r0"); $(line "$F69" 2 CCC 10 "$r0"); $(ranking "$F69" AAA 1); $(ranking "$F69" CCC 2);
     $(entry "$G69" 2099-10 contribution "'m70'" 1 NULL "$(hx d1)" "$(hx d2)" "" "'lightgbm', false, ARRAY['split_special'], 2"); $(line "$G69" 1 AAA 10 "$r0"); $(ranking "$G69" AAA 1);
     $(panels="$mixdef" entry "$H69" 2099-10 contribution "$mix" NULL NULL "$(hx d2)" "$(hx d3)" "" "'equal_weight_mix', false, ARRAY['split_special'], 3"); $(line "$H69" 1 DDD 10 "$r0"); $(ranking "$H69" DDD 1);
     $(of66 "$F69" "$two" 0.1 NULL); $(name66 "$F69" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'x'"); $(name66 "$F69" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['three'], NULL");
@@ -1925,7 +1926,7 @@ log73() {  # how many months up to last month have an entry of m1
 }
 missed73="$(look73 0 false)"; for k in 1 2 3 4; do missed73+="; $(look73 "$k" false)"; done
 line73() {  # what, statements, the state, the top line, the sentence under it
-  { echo "BEGIN; $(log73 12); SET LOCAL ROLE forward_log_writer; $2; SET LOCAL ROLE grafana_schwab_ddowell; SELECT 'state ' || state || ' ' || looks FROM forward_log_final_test_v;"; page_sql 2099-01; echo "ROLLBACK;"; } \
+  { echo "BEGIN; $(log73 12); SET LOCAL ROLE forward_log_writer; $2; SET LOCAL ROLE grafana_schwab_ddowell; SELECT 'state ' || state || ' ' || looks || CASE WHEN opened <> (looks > 0) THEN ' wrong' ELSE '' END FROM forward_log_final_test_v;"; page_sql 2099-01; echo "ROLLBACK;"; } \
     | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: $1: a query fails"
   for want73 in "state $3" "$4" "$5"; do [ "$(grep -cxF -- "$want73" "$work/page073")" = 1 ] || fail "073: $1: not once: $want73: $(cat "$work/page073")"; done
 }
@@ -1992,9 +1993,11 @@ is74() { [ "$2" = "$3" ] || fail "074: $1: $2"; }
 said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(risk, '-'), coalesce(explained_later::text, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
 is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|AAA|-|1|1|a phrase|another|bumpiest|-|-"
 is74 "a month that was not recorded" "$(sql "SET ROLE monthly_report; $said74 '2098-12'")" "no row"
-is74 "whether the final test was opened" "$(sql "SET ROLE monthly_report; SELECT looks > 0 FROM forward_log_final_test_v")" f
-if out="$(sql "SET ROLE monthly_report; SELECT state FROM forward_log_final_test_v" 2>&1)"; then fail "074: the message can read how the final test went"; fi
-grep -q "permission denied" <<<"$out" || fail "074: reading the final test failed otherwise: $out"
+is74 "whether the final test was opened" "$(sql "SET ROLE monthly_report; SELECT opened FROM forward_log_final_test_v")" f
+for c in state looks opened_on last_look_on; do
+  if out="$(sql "SET ROLE monthly_report; SELECT $c FROM forward_log_final_test_v" 2>&1)"; then fail "074: the message can read $c of the final test"; fi
+  grep -q "permission denied" <<<"$out" || fail "074: reading $c of the final test failed otherwise: $out"
+done
 # September: a model with reasons; one without, which places CCC higher; one whose names were withheld; and the equal mix, which is no model.
 # October: AAA again and DDD, with a set that says why there are none, which is no explanation, and a pick with no message line, which is told nowhere; what is new is not known, since
 # September has a model withheld. November: AAA again, FFF, which October picked and did not tell, and GGG, which is new. December: nothing may be named.

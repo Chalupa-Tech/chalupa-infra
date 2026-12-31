@@ -165,8 +165,10 @@ const (
 		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
 		" GROUP BY p.number, called, lead) leads ORDER BY number, n DESC, lead"
 
-	// lastMonth has one row: the symbols picked the month before, or NULL.
-	lastMonth = "(SELECT array_agg(p.symbol) AS symbols FROM forward_log_picks_v p" +
+	// lastMonth has one row: the symbols picked the month before, or NULL when
+	// that month has no picks, or those of fewer models than this one.
+	lastMonth = "(SELECT CASE WHEN count(DISTINCT p.number) >= (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ")" +
+		" THEN array_agg(p.symbol) END AS symbols FROM forward_log_picks_v p" +
 		" WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND " + aPick + ") b"
 
 	// lateQuery says when the month's reasons were written after its ranking

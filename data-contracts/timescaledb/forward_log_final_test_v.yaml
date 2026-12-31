@@ -25,6 +25,7 @@ schema:
       - { name: looks, physicalType: int4, description: "how many of the six looks were taken" }
       - { name: opened_on, physicalType: date, description: "the day of the first; NULL before it" }
       - { name: last_look_on, physicalType: date, description: "the day of the last so far" }
+      - { name: opened, physicalType: bool, description: "whether the first look was taken, and no more" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:
@@ -39,7 +40,7 @@ customProperties:
   - property: readers
     value:
       - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
-      - go-notify RUN_MODE=monthly, as monthly_report, which may read looks alone, for whether the test was opened (internal/store/monthly.go)
+      - go-notify RUN_MODE=monthly, as monthly_report, which may read opened alone (internal/store/monthly.go)
   - property: clock
     value: { event: "period", receipt: none }
   - property: policy

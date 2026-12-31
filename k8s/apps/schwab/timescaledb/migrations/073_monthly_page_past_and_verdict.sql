@@ -170,7 +170,7 @@ SELECT CASE WHEN s.looks = 0 THEN 'not opened'
             WHEN s.won THEN 'passed'
             WHEN s.looks = 6 THEN 'no'
             ELSE 'missed' END AS state,
-       s.looks, s.opened_on, s.last_look_on
+       s.looks, s.opened_on, s.last_look_on, s.looks > 0 AS opened
   FROM (SELECT count(t.look)::integer AS looks, coalesce(bool_or(t.passed) FILTER (WHERE t.finding = 'look'), false) AS won,
                coalesce(bool_or(t.passed) FILTER (WHERE t.finding = 'live_year'), false) AS live,
                min(t.found_on) FILTER (WHERE t.look = 0) AS opened_on, max(t.found_on) FILTER (WHERE t.finding = 'look') AS last_look_on
@@ -296,3 +296,4 @@ COMMENT ON COLUMN public.forward_log_final_test_v.state IS 'not opened; missed: 
 COMMENT ON COLUMN public.forward_log_final_test_v.looks IS 'how many of the six looks were taken';
 COMMENT ON COLUMN public.forward_log_final_test_v.opened_on IS 'the day of the first; NULL before it';
 COMMENT ON COLUMN public.forward_log_final_test_v.last_look_on IS 'the day of the last so far';
+COMMENT ON COLUMN public.forward_log_final_test_v.opened IS 'whether the first look was taken, and no more: all that the monthly message may read (074)';
