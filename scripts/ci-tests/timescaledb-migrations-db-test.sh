@@ -4109,7 +4109,18 @@ for spec in "071 finra_short_interest settlement_date 30 current_short_position"
   [ "$(sql "SELECT to_regclass('migrations.${t}_before_$n') IS NULL")" = t ] || fail "$n: an empty old table was kept"
   [ "$(policy "$t")" = "$after days" ] || fail "$n: the policy is $(policy "$t")"
   [ "$(segmentby "$t")" = "" ] && [ "$(orderby "$t")" = "$d:true,symbol:true" ] || fail "$n: segmentby $(segmentby "$t"), orderby $(orderby "$t")"
-  want_rights="$(rights071 "$t")" want_view="$(rights071 "${t}_latest")" want_comments="$(comments071 "$t")"
+  # Written out, not read from the table this file made: what 013, 020, 024, 030 and 058 give it.
+  case "$t" in
+    finra_short_interest) want_rights="grafana:SELECT:false marketstore:DELETE:false marketstore:INSERT:false marketstore:SELECT:false marketstore:UPDATE:false rig_reader:SELECT:false"
+      about="Used for: short-interest inputs" ;;
+    *) want_rights="grafana:SELECT:false marketstore:INSERT:false marketstore:SELECT:false"
+      about="FINRA Reg SHO daily short-sale volume" ;;
+  esac
+  [ "$(rights071 "$t")" = "$want_rights" ] || fail "$n: rights on a new database: $(rights071 "$t")"
+  [[ "$(sql "SELECT obj_description('public.$t'::regclass, 'pg_class')")" == "$about"* ]] || fail "$n: the table's comment was lost"
+  [ "$(sql "SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.$t'::regclass AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" = 0 ] \
+    || fail "$n: a column's comment was lost"
+  want_view="$(rights071 "${t}_latest")" want_comments="$(comments071 "$t")"
   # The live shape before the file: a plain table with rows of many dates, revisions among them, its rights and comments.
   row071() { echo "INSERT INTO public.$t ($d, symbol, $amount, row_hash, received_at, source) VALUES ('$1', '$2', $3, $(hash071 "$t" "'$1$2$3'"), '$4', 's') ON CONFLICT ($d, symbol, row_hash) DO NOTHING"; }
   plain071() {
