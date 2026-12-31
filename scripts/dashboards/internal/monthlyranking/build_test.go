@@ -77,6 +77,9 @@ func TestWording(t *testing.T) {
 		"the last of the six looks is not passed",
 		"The table at the top is of all four models and decides nothing.",
 		"Past, not live",
+		// the operator's words on chance (data-estate phase 14)
+		"**How far chance alone can go:** from ", "So one good or bad year says little about skill. This is no test of our picks.",
+		"The average of 12 monthly lists strays less.", "This is no test of our picks: it shows only how far chance went in those years.",
 		"Before trading costs and tax, on both sides.",
 		"Live results leave out dividends and count a stock that stopped trading at its last price"} {
 		if !strings.Contains(string(out), want) {
@@ -109,11 +112,12 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.UID != "monthly-ranking" || len(page.Templating.List) != 3 || page.Templating.List[0].Name != "period" {
+	if page.UID != "monthly-ranking" || len(page.Templating.List) != 4 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true, "forward_log_chance_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
+	literal := regexp.MustCompile(`'[^']*'`) // the page's own words say "from our list"
 	var queries []string
 	for _, v := range page.Templating.List {
 		queries = append(queries, v.Query)
@@ -128,12 +132,12 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 16 {
+	if len(queries) != 18 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
 	for _, q := range queries {
-		found := relation.FindAllStringSubmatch(q, -1)
+		found := relation.FindAllStringSubmatch(literal.ReplaceAllString(q, "''"), -1)
 		if len(found) == 0 {
 			t.Errorf("no relation found in %s", q)
 		}
@@ -393,7 +397,7 @@ func TestTheOrderAccepted(t *testing.T) {
 			}
 		}
 	}
-	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 120 121 122 4 131 5 900] [6 112 101 151 152 201 202 301 401]"; got != want {
+	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 120 121 122 4 131 5 900] [6 112 113 101 151 152 201 202 301 401]"; got != want {
 		t.Errorf("the panels are %s, not %s", got, want)
 	}
 }
@@ -421,7 +425,7 @@ func TestTheTopLineIsTheTests(t *testing.T) {
 	for _, v := range page.Templating.List {
 		if own := v.Name != "period"; own != (v.Hide == 2) || own != v.SkipUrlSync || v.Refresh != 1 {
 			t.Errorf("%s: hidden %d, out of the address %v, refresh %d", v.Name, v.Hide, v.SkipUrlSync, v.Refresh)
-		} else if own {
+		} else if own && v.Name != "chance" {
 			for _, state := range []string{"missed", "passed", "yes", "no"} {
 				if strings.Count(v.Query, "WHEN '"+state+"' THEN") != 1 {
 					t.Errorf("%s has no words for %q", v.Name, state)

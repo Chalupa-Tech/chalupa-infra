@@ -1,8 +1,9 @@
--- Two things the monthly page says that the forward log cannot yet (data-estate phase 3zza; operator, 2026-12-31):
+-- Three things the monthly page says that the forward log cannot yet (data-estate phase 3zza; operator, 2026-12-31):
 --
 --   forward_log_past_against_list  what its first table would have shown in the past, worked out afterwards. Shown, and marked as not live,
 --                                  until a year of live results is there
 --   forward_log_final_test         what each look of the final test found. The page's top line is made of it alone
+--   forward_log_chance             how far lists of stocks picked by chance strayed from the whole list, in the past: for the line under that table
 --
 -- No figure is here. `rig record` copies the past ones from the rig's own saved results, whole and once. The run that opens the final test, and
 -- each yearly look after it, adds its own finding in the same run, so the page says it the same day. Both as forward_log_writer. Nothing is
@@ -46,6 +47,26 @@ CREATE TABLE IF NOT EXISTS public.forward_log_final_test (
   CHECK ((finding = 'look') = (look IS NOT NULL))
 );
 
+-- One row a result, so a result is whole. A share is of the lists that did better than the whole list; a tenth is how far ahead the best tenth of them were.
+CREATE TABLE IF NOT EXISTS public.forward_log_chance (
+  source           text        PRIMARY KEY CHECK (source ~ '\S'),
+  made_at          timestamptz NOT NULL,
+  stocks           smallint    NOT NULL CHECK (stocks > 0),
+  first_month      text        NOT NULL CHECK (first_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  until_month      text        NOT NULL CHECK (until_month ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  ahead_month      numeric     NOT NULL CHECK (ahead_month BETWEEN 0 AND 1),
+  tenth_month      numeric     NOT NULL CHECK (tenth_month > -1 AND tenth_month < 'Infinity'::numeric),
+  ahead_year       numeric     NOT NULL CHECK (ahead_year BETWEEN 0 AND 1),
+  tenth_year       numeric     NOT NULL CHECK (tenth_year > -1 AND tenth_year < 'Infinity'::numeric),
+  tenth_12_month   numeric     NOT NULL CHECK (tenth_12_month > -1 AND tenth_12_month < 'Infinity'::numeric),
+  tenth_12_year    numeric     NOT NULL CHECK (tenth_12_year > -1 AND tenth_12_year < 'Infinity'::numeric),
+  tenth_12_year_kept numeric   NOT NULL CHECK (tenth_12_year_kept > -1 AND tenth_12_year_kept < 'Infinity'::numeric),
+  recorded_at      timestamptz NOT NULL DEFAULT now(),
+  CHECK (first_month < until_month),
+  CHECK (made_at <= recorded_at)
+);
+
+-- Of both tables of saved results.
 CREATE OR REPLACE FUNCTION public.forward_log_past_against_list_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -136,6 +157,13 @@ SELECT 'live', NULL, NULL, v.model, v.horizon_months, v.months_held, v.picks_ret
   FROM public.forward_log_against_list_v v
  WHERE v.months_behind > 0 OR NOT EXISTS (SELECT 1 FROM newest);
 
+-- The line under that table: there with the table's first figure, and of the result made last.
+CREATE OR REPLACE VIEW public.forward_log_chance_v AS
+SELECT c.stocks, c.first_month, c.until_month, c.ahead_month, c.tenth_month, c.ahead_year, c.tenth_year, c.tenth_12_month, c.tenth_12_year, c.tenth_12_year_kept
+  FROM public.forward_log_chance c
+ WHERE EXISTS (SELECT 1 FROM public.forward_log_page_against_list_v p WHERE p.months_behind > 0)
+ ORDER BY c.made_at DESC, c.source DESC LIMIT 1;
+
 -- What the top line is made of: always one row.
 CREATE OR REPLACE VIEW public.forward_log_final_test_v AS
 SELECT CASE WHEN s.looks = 0 THEN 'not opened'
@@ -150,7 +178,7 @@ SELECT CASE WHEN s.looks = 0 THEN 'not opened'
           FROM public.forward_log_final_test t) s;
 
 -- As in 066: refuse to adopt what an application role made first, before anything is granted or bound to it.
-LOCK TABLE public.forward_log_past_against_list, public.forward_log_final_test IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.forward_log_past_against_list, public.forward_log_final_test, public.forward_log_chance IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE
   bad text;
@@ -158,7 +186,7 @@ BEGIN
   SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
     SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
      WHERE c.relnamespace = 'public'::regnamespace
-       AND c.relname IN ('forward_log_past_against_list', 'forward_log_final_test', 'forward_log_page_against_list_v', 'forward_log_final_test_v')
+       AND c.relname IN ('forward_log_past_against_list', 'forward_log_final_test', 'forward_log_page_against_list_v', 'forward_log_final_test_v', 'forward_log_chance', 'forward_log_chance_v')
     UNION ALL
     SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
      WHERE p.pronamespace = 'public'::regnamespace
@@ -173,13 +201,13 @@ DO $$
 DECLARE
   t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['forward_log_past_against_list', 'forward_log_final_test'] LOOP
+  FOREACH t IN ARRAY ARRAY['forward_log_past_against_list', 'forward_log_final_test', 'forward_log_chance'] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS no_change ON public.%I', t);
     EXECUTE format('CREATE TRIGGER no_change BEFORE UPDATE OR DELETE OR TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION public.forward_log_no_change()', t);
     EXECUTE format('DROP TRIGGER IF EXISTS a_writer ON public.%I', t);   -- the first by name, so the first to run
     EXECUTE format('CREATE TRIGGER a_writer BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.forward_log_writer_guard(%L)', t, 'forward_log_writer');
     EXECUTE format('DROP TRIGGER IF EXISTS guard ON public.%I', t);
-    EXECUTE format('CREATE TRIGGER guard BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.%I()', t, t || '_guard');
+    EXECUTE format('CREATE TRIGGER guard BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.%I()', t, CASE t WHEN 'forward_log_final_test' THEN 'forward_log_final_test_guard' ELSE 'forward_log_past_against_list_guard' END);
   END LOOP;
 END $$;
 DROP TRIGGER IF EXISTS whole ON public.forward_log_past_against_list;
@@ -187,9 +215,9 @@ CREATE CONSTRAINT TRIGGER whole AFTER INSERT ON public.forward_log_past_against_
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.forward_log_past_against_list_whole();
 
 -- 020's default privileges give each to the store and to the main Grafana's login: neither has them (052).
-REVOKE ALL ON public.forward_log_past_against_list, public.forward_log_final_test, public.forward_log_page_against_list_v, public.forward_log_final_test_v FROM marketstore, grafana;
-GRANT SELECT, INSERT ON public.forward_log_past_against_list, public.forward_log_final_test TO forward_log_writer;
-GRANT SELECT ON public.forward_log_page_against_list_v, public.forward_log_final_test_v TO grafana_schwab_ddowell;
+REVOKE ALL ON public.forward_log_past_against_list, public.forward_log_final_test, public.forward_log_chance, public.forward_log_chance_v, public.forward_log_page_against_list_v, public.forward_log_final_test_v FROM marketstore, grafana;
+GRANT SELECT, INSERT ON public.forward_log_past_against_list, public.forward_log_final_test, public.forward_log_chance TO forward_log_writer;
+GRANT SELECT ON public.forward_log_page_against_list_v, public.forward_log_final_test_v, public.forward_log_chance_v TO grafana_schwab_ddowell;
 
 COMMENT ON TABLE public.forward_log_past_against_list IS
 'Used for: what the monthly page''s first table would have shown in the past, marked there as not live. Averages over many months of whole groups of stocks, none of one stock.';
@@ -219,6 +247,33 @@ COMMENT ON COLUMN public.forward_log_final_test.model_id IS 'the one model the t
 COMMENT ON COLUMN public.forward_log_final_test.passed IS 'whether it passed';
 COMMENT ON COLUMN public.forward_log_final_test.source IS 'the run''s own record';
 COMMENT ON COLUMN public.forward_log_final_test.recorded_at IS 'when it was added';
+COMMENT ON TABLE public.forward_log_chance IS
+'Used for: the monthly page''s line on how far chance alone can go: lists of stocks picked by chance against the whole list, in the past. No figure of one stock or list.';
+COMMENT ON COLUMN public.forward_log_chance.source IS 'the rig''s saved result it was copied from: its file in py-ranking-rig''s practice folder';
+COMMENT ON COLUMN public.forward_log_chance.made_at IS 'when that run started; the page shows the result made last';
+COMMENT ON COLUMN public.forward_log_chance.stocks IS 'how many stocks a list picked by chance has';
+COMMENT ON COLUMN public.forward_log_chance.first_month IS 'the month end of the first purchase, YYYY-MM';
+COMMENT ON COLUMN public.forward_log_chance.until_month IS 'the month the last holding period ended';
+COMMENT ON COLUMN public.forward_log_chance.ahead_month IS 'of the lists held a month, those that did better than the whole list: share, 0 to 1';
+COMMENT ON COLUMN public.forward_log_chance.tenth_month IS 'how far ahead of the whole list the best tenth of them were, at least: 0.1 for 10 points';
+COMMENT ON COLUMN public.forward_log_chance.ahead_year IS 'of the lists held a year, those that did better: share, 0 to 1';
+COMMENT ON COLUMN public.forward_log_chance.tenth_year IS 'how far ahead the best tenth of them were, at least';
+COMMENT ON COLUMN public.forward_log_chance.tenth_12_month IS 'the same of the average of 12 monthly lists, each held a month';
+COMMENT ON COLUMN public.forward_log_chance.tenth_12_year IS 'the same of 12 monthly lists held a year each, every list with new names';
+COMMENT ON COLUMN public.forward_log_chance.tenth_12_year_kept IS 'the same where many names stay from one list to the next';
+COMMENT ON COLUMN public.forward_log_chance.recorded_at IS 'when it was copied here';
+COMMENT ON VIEW public.forward_log_chance_v IS
+'Used for: the line on chance under the first table of the private monthly page. One row, or none before that table has a figure.';
+COMMENT ON COLUMN public.forward_log_chance_v.stocks IS 'forward_log_chance.stocks';
+COMMENT ON COLUMN public.forward_log_chance_v.first_month IS 'forward_log_chance.first_month';
+COMMENT ON COLUMN public.forward_log_chance_v.until_month IS 'forward_log_chance.until_month';
+COMMENT ON COLUMN public.forward_log_chance_v.ahead_month IS 'forward_log_chance.ahead_month';
+COMMENT ON COLUMN public.forward_log_chance_v.tenth_month IS 'forward_log_chance.tenth_month';
+COMMENT ON COLUMN public.forward_log_chance_v.ahead_year IS 'forward_log_chance.ahead_year';
+COMMENT ON COLUMN public.forward_log_chance_v.tenth_year IS 'forward_log_chance.tenth_year';
+COMMENT ON COLUMN public.forward_log_chance_v.tenth_12_month IS 'forward_log_chance.tenth_12_month';
+COMMENT ON COLUMN public.forward_log_chance_v.tenth_12_year IS 'forward_log_chance.tenth_12_year';
+COMMENT ON COLUMN public.forward_log_chance_v.tenth_12_year_kept IS 'forward_log_chance.tenth_12_year_kept';
 COMMENT ON VIEW public.forward_log_page_against_list_v IS
 'Used for: the first table of the private monthly page, and the same for each model: the live results, and the past ones until a live result is a year old.';
 COMMENT ON COLUMN public.forward_log_page_against_list_v.part IS 'live, or past: worked out afterwards';

@@ -209,6 +209,14 @@
     },
     {
       "kind": "table",
+      "name": "public.forward_log_chance"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_chance_v"
+    },
+    {
+      "kind": "table",
       "name": "public.forward_log_entries"
     },
     {

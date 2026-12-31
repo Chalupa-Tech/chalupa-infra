@@ -59,6 +59,25 @@ const (
 		" WHEN 'no' THEN 'The last look was on ' || " + lookedOn + " || '.'" +
 		" ELSE 'The final test, on years no model has seen, has not been opened yet.' END AS more FROM forward_log_final_test_v t"
 
+	// chanceQuery is the line under the first table, and chanceMoreQuery the whole of it: the operator's words
+	// (2026-12-31, data-estate phase 14), with the figures of the database. Change neither alone.
+	chanceQuery = "SELECT coalesce((SELECT '**How far chance alone can go:** from ' || " + chanceSpan + " || ', before trading costs, ' || " +
+		"round(100 * c.ahead_year) || ' of 100 lists of ' || c.stocks || ' stocks picked by chance from our list did better than the whole list over a year, " +
+		"and the best tenth were ahead by about ' || " + chanceYear + " || ' points or more. " +
+		"So one good or bad year says little about skill. This is no test of our picks.' FROM forward_log_chance_v c), '') AS chance"
+
+	chanceMoreQuery = "SELECT t.said AS \"In full\" FROM forward_log_chance_v c, LATERAL (VALUES" +
+		" (1, 'How far chance alone can go. From ' || " + chanceSpan + " || ', before trading costs, ' || round(100 * c.ahead_month) || ' of 100 lists of ' || c.stocks || " +
+		"' stocks picked by chance from our list of each month did better than that whole list over a month. The best tenth were ahead by about ' || " +
+		"trim(to_char(100 * c.tenth_month, 'FM990.0')) || ' points or more. Over a year it was ' || round(100 * c.ahead_year) || ' of 100, and about ' || " + chanceYear + " || ' points.')," +
+		" (2, 'The average of 12 monthly lists strays less. Held a month each, the best tenth were ahead by about ' || trim(to_char(100 * c.tenth_12_month, 'FM990.0')) || " +
+		"' points or more. Held a year each, it was about ' || trim(to_char(100 * c.tenth_12_year, 'FM990.0')) || ' points when every list had new names, and about ' || " +
+		"trim(to_char(100 * c.tenth_12_year_kept, 'FM990.0')) || ' when many names stayed.')," +
+		" (3, 'This is no test of our picks: it shows only how far chance went in those years.')) AS t(place, said) ORDER BY t.place"
+
+	chanceSpan = "to_char(to_date(c.first_month, 'YYYY-MM'), 'FMMonth YYYY') || ' to ' || to_char(to_date(c.until_month, 'YYYY-MM'), 'FMMonth YYYY')"
+	chanceYear = "trim(to_char(100 * c.tenth_year, 'FM990.0'))"
+
 	openedOn = "to_char(t.opened_on, 'FMMonth FMDD, YYYY')"
 	lookedOn = "to_char(t.last_look_on, 'FMMonth FMDD, YYYY')"
 
@@ -66,7 +85,7 @@ const (
 		"The table asks something simpler, and has no verdict of its own: did the stocks all four models picked do better than simply holding every stock on the list, the same amount in each? " +
 		"It averages every month that has been held that long, whatever month is selected."
 
-	againstNote = "**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
+	againstNote = "$chance\n\n**Past, not live** is worked out afterwards: what the table would have shown had the models picked every month of those years, each learning only from the years before. " +
 		"These lines go once the first live results are a year old, in January 2028. The first live month is January 2027, and a month or two says very little.\n\n" +
 		"Before trading costs and tax, on both sides. Picking new stocks each month would cost more to trade than holding the list. " +
 		"Live results leave out dividends and count a stock that stopped trading at its last price, which is too kind when the company failed. " +
@@ -338,23 +357,24 @@ func compose() (dashboard.Dashboard, error) {
 		WithVariable(periodVar()).
 		WithVariable(said("answer", answerQuery)).
 		WithVariable(said("more", moreQuery)).
+		WithVariable(said("chance", chanceQuery)).
 		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 6)).
 		WithPanel(against(111, "Our picks against the whole list", false, 6, 9)).
-		WithPanel(words(3, "", againstNote, 15, 5)).
-		WithPanel(words(2, "The picks for $period", whyText, 20, 5)).
-		WithPanel(wide(grid(120, "", shortQuery, 25, 3), map[string]int{"In short": 1400})).
-		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, 28, 6), map[string]int{"Model": 260})).
-		WithPanel(wide(grid(122, "Each pick, $period", eachPickQuery, 34, 16).
+		WithPanel(words(3, "", againstNote, 15, 7)).
+		WithPanel(words(2, "The picks for $period", whyText, 22, 5)).
+		WithPanel(wide(grid(120, "", shortQuery, 27, 3), map[string]int{"In short": 1400})).
+		WithPanel(wide(grid(121, "What each model leaned on, $period", leanQuery, 30, 6), map[string]int{"Model": 260})).
+		WithPanel(wide(grid(122, "Each pick, $period", eachPickQuery, 36, 16).
 			Description("One row a stock, the one most models pick first. A month in which nothing was recorded is empty; Details says so.").
 			Filterable(true).
 			NoValue(""), map[string]int{"Stock": 80, "Company": 220, "Models that pick it": 130, "Why, what counted most first": 520, "Against it": 300, "Picked last month?": 130})).
-		WithPanel(words(4, "Risk note: how stocks this bumpy turned out", historyText, 50, 4)).
-		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, 54, 8).
+		WithPanel(words(4, "Risk note: how stocks this bumpy turned out", historyText, 52, 4)).
+		WithPanel(grid(131, "Held for three years, 1998 to 2019", riskQuery, 56, 8).
 			Description("The share of every stock in the group, in every month. A stock that stopped trading counts at its last price when it was taken over or was a closed fund, and with an assumed loss otherwise.").
 			Unit("percentunit").
 			Decimals(0)).
-		WithPanel(words(5, "What the models look at", looksText, 62, 5)).
-		WithRow(details(67)).
+		WithPanel(words(5, "What the models look at", looksText, 64, 5)).
+		WithRow(details(69)).
 		Build()
 }
 
@@ -366,13 +386,14 @@ func details(y int) *dashboard.RowBuilder {
 		Collapsed(true).
 		WithPanel(words(6, "", ruleText, y+1, 12)).
 		WithPanel(against(112, "Each model's picks against the whole list", true, y+13, 18)).
-		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+31, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
-		WithPanel(picks(151, "New money: which model picked what, $period", "contribution", y+40)).
-		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+56)).
-		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+72)).
-		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+88)).
-		WithPanel(record(y + 104)).
-		WithPanel(grid(401, "Forward log", headQuery, y+116, 4).
+		WithPanel(wide(grid(113, "How far chance alone can go", chanceMoreQuery, y+31, 7).NoValue(""), map[string]int{"In full": 1400})).
+		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, y+38, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
+		WithPanel(picks(151, "New money: which model picked what, $period", "contribution", y+47)).
+		WithPanel(picks(152, "Roth: the picks and why, $period", "roth_monthly", y+63)).
+		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", y+79)).
+		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", y+95)).
+		WithPanel(record(y + 111)).
+		WithPanel(grid(401, "Forward log", headQuery, y+123, 4).
 			Description("The monthly message shows the first 12 digits of the log head as it was when sent."))
 }
 

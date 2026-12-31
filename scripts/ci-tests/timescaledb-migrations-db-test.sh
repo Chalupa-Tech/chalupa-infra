@@ -1391,7 +1391,7 @@ reads() {  # role privilege
           AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
           AND has_table_privilege('$1', c.oid, '$2')"
 }
-fl="forward_log_against_list forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
+fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
 [ "$(reads forward_log_writer SELECT)" = "$fl nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
@@ -1543,7 +1543,7 @@ import json, os
 d = json.load(open(os.environ["DASH"]))
 panels = [q for p in d["panels"] for q in [p, *p.get("panels", [])]]   # those inside the closed row too
 queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in panels for t in p.get("targets", [])]
-assert len(queries) == 16, len(queries)
+assert len(queries) == 18, len(queries)
 for q in queries:
     q = q.replace("$period", os.environ["MONTH"])
     assert "$" not in q, q
@@ -1833,7 +1833,7 @@ out="$(migrate 2>&1)" || fail "069 re-run: $out"
 
 echo "== the past beside it, and where the final test stands (073): written by the log's writer, and no word of either in the migration"
 is73() { [ "$2" = "$3" ] || fail "073: $1: $2"; }
-is73 "figures in the migration" "$(sql "SELECT (SELECT count(*) FROM forward_log_past_against_list) + (SELECT count(*) FROM forward_log_final_test)")" 0
+is73 "figures in the migration" "$(sql "SELECT (SELECT count(*) FROM forward_log_past_against_list) + (SELECT count(*) FROM forward_log_final_test) + (SELECT count(*) FROM forward_log_chance)")" 0
 day73="TIMESTAMPTZ '2026-12-31 12:00:00+00'"
 set73() {  # [source] [when it was made] [the return of the picks]
   echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed, picks_taken_over_at_least)
@@ -1877,6 +1877,25 @@ for held73 in "NULL, NULL, NULL, NULL, NULL||" "0.2, 0.05, NULL, NULL, 0.95|20% 
     | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails for $held73"
   [ "$(grep '^Past' "$work/page073" | cut -d '|' -f 7-)" = "${held73#*|}" ] || fail "073: how the past picks ended, of $held73: $(cat "$work/page073")"
 done
+
+# The line on chance (made-up figures): once a result, there with the table's first figure, of the result made last.
+luck73() { echo "INSERT INTO forward_log_chance (source, made_at, stocks, first_month, until_month, ahead_month, tenth_month, ahead_year, tenth_year, tenth_12_month, tenth_12_year, tenth_12_year_kept) VALUES ('${1:-a}', ${2:-$day73}, 20, '${3:-1990-12}', '1999-12', 0.514, 0.0123, ${4:-0.505}, 0.1, 0.0045, 0.02, 0.0349)"; }
+page_luck73() { { echo "BEGIN; $1; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails beside chance"; }
+page_luck73 "$(luck73)"
+if grep -qi 'by chance' "$work/page073"; then fail "073: a line on chance under a table without a figure"; fi
+page_luck73 "$(set73); $(luck73 b "$day73 + INTERVAL '1 hour'"); $(luck73 a "" 1980-01 0.9)"
+while IFS= read -r want73; do
+  [ "$(grep -cxF -- "$want73" "$work/page073")" = 1 ] || fail "073: the page does not say once: $want73: $(cat "$work/page073")"
+done <<'ROWS'
+**How far chance alone can go:** from December 1990 to December 1999, before trading costs, 51 of 100 lists of 20 stocks picked by chance from our list did better than the whole list over a year, and the best tenth were ahead by about 10.0 points or more. So one good or bad year says little about skill. This is no test of our picks.
+How far chance alone can go. From December 1990 to December 1999, before trading costs, 51 of 100 lists of 20 stocks picked by chance from our list of each month did better than that whole list over a month. The best tenth were ahead by about 1.2 points or more. Over a year it was 51 of 100, and about 10.0 points.
+The average of 12 monthly lists strays less. Held a month each, the best tenth were ahead by about 0.5 points or more. Held a year each, it was about 2.0 points when every list had new names, and about 3.5 when many names stayed.
+This is no test of our picks: it shows only how far chance went in those years.
+ROWS
+fw_refused "BEGIN; $(luck73); $(luck73); COMMIT" "073: a result on chance twice" "duplicate key"
+fw_refused "$(luck73 a "now() + INTERVAL '1 second'")" "073: a result on chance made later" "check constraint"
+fw_refused "$(luck73 a "" 1999-12)" "073: a result on chance of no months" "check constraint"
+for bad73 in 1.1 "'NaN'" -0.1; do fw_refused "$(luck73 a "" "" "$bad73")" "073: a share of $bad73" "check constraint"; done
 
 # The final test: its looks in turn, of one model, none after one that was passed; and the top line that each makes, the same day.
 today73="(now() AT TIME ZONE 'America/New_York')::date"
@@ -1928,27 +1947,27 @@ fw_refused "$(year73 true)" "073: a live year before the test" "a test that was 
 fw_refused "BEGIN; $(look73 0 false); $(year73 true); COMMIT" "073: a live year of a test not passed" "a test that was passed"
 fw_refused "$(look73 NULL true)" "073: a look without its number" "check constraint"
 fw_refused "INSERT INTO forward_log_final_test (finding, look, found_on, model_id, passed, source, read_to) VALUES ('live_year', 0, $today73, 'm1', true, 'a run', $(to73 0))" "073: a live year with a look's number" "a test that was passed"
-for table73 in forward_log_past_against_list forward_log_final_test; do
+for table73 in forward_log_past_against_list forward_log_final_test forward_log_chance; do
   for change in "UPDATE $table73 SET source = 'x'" "DELETE FROM $table73" "TRUNCATE $table73"; do
     fw_refused "$change" "073: $change by the writer" "permission denied"
     if out="$(sql "$change" 2>&1)"; then fail "073: the owner ran $change"; fi
     grep -q "insert-only" <<<"$out" || fail "073: $change failed otherwise: $out"
   done
 done
-for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5")" "forward_log_final_test|$(look73 0 true)"; do
+for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1, 0.5")" "forward_log_final_test|$(look73 0 true)" "forward_log_chance|$(luck73)"; do
   if out="$(sql "BEGIN; GRANT SELECT, INSERT ON ${into73%%|*} TO marketstore; SET LOCAL ROLE marketstore; ${into73#*|}; ROLLBACK" 2>&1)"; then fail "073: the store wrote into ${into73%%|*}"; fi
   grep -q "is written only by forward_log_writer" <<<"$out" || fail "073: the store was refused for another reason: $out"
 done
-for t in forward_log_past_against_list forward_log_final_test forward_log_page_against_list_v forward_log_final_test_v; do
+for t in forward_log_past_against_list forward_log_final_test forward_log_chance forward_log_page_against_list_v forward_log_final_test_v forward_log_chance_v; do
   for role in marketstore grafana monthly_report rig_reader; do
     is73 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
   done
 done
-for t in forward_log_past_against_list forward_log_final_test; do is73 "the page's login on $t" "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f; done
+for t in forward_log_past_against_list forward_log_final_test forward_log_chance; do is73 "the page's login on $t" "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f; done
 is73 "the order of the ownership check" "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE CONSTRAINT TRIGGER|CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
   "$chart/migrations/073_monthly_page_past_and_verdict.sql" | uniq | paste -sd ',' -)" \
   "CREATE TABLE,CREATE OR REPLACE FUNCTION,CREATE OR REPLACE VIEW,LOCK TABLE,refusing to adopt,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT"   # as 066's
-for theirs in "TABLE forward_log_past_against_list" "TABLE forward_log_final_test" "FUNCTION forward_log_past_against_list_guard()" "FUNCTION forward_log_past_against_list_whole()" "FUNCTION forward_log_final_test_guard()" \
+for theirs in "TABLE forward_log_past_against_list" "TABLE forward_log_final_test" "TABLE forward_log_chance" "VIEW forward_log_chance_v" "FUNCTION forward_log_past_against_list_guard()" "FUNCTION forward_log_past_against_list_whole()" "FUNCTION forward_log_final_test_guard()" \
               "VIEW forward_log_page_against_list_v" "VIEW forward_log_final_test_v"; do
   if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/073_monthly_page_past_and_verdict.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "073: adopts the store's $theirs"; fi
   grep -q '073: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "073: $theirs: $out"
@@ -2796,7 +2815,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_final_test_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_page_against_list_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_chance_v:SELECT public.forward_log_final_test_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_page_against_list_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 # The Job that writes the dashboards first asks whether the login reads what they read: all of the page's views, and nothing it has no right to.
 boards028="$chart/../../../platform/observability"
