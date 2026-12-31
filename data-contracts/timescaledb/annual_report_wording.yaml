@@ -41,9 +41,9 @@ customProperties:
   - property: replaceability
     value: derived # from the SEC's public files; making it again takes about a day
   - property: replay
-    value: "none (loaded once, on 2026-12-30; to make it again, revert chalupa-infra #950, which brings back the chart, its ApplicationSet entry and an empty volume, check that the CronJob is there and the claim is bound, read the reports from the SEC again with py-ranking-rig scripts/filing_text, about a day, and only then empty the table and load it)"
+    value: "none (py-ranking-rig scripts/filing_text loads it again once the table is emptied)"
   - property: producer
-    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-7 of 2026-12-30; chalupa-infra #950 removed its chart, and the reports it read (volume pvc-35da20a6-c14c-49de-ae07-ef0d20707e39 and its backup) are deleted by hand after that merge"
+    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand"
   - property: transport
     value: "none: the Job reads www.sec.gov and writes the table in one transaction"
   - property: readers
