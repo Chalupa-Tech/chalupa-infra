@@ -1,0 +1,244 @@
+# promtool unit tests for the option-long-runs alert group, run by
+# option-run-alert-rules-test.sh, which writes rules.yaml next to this file.
+# Time starts at 1970-01-01 00:00 UTC, a Thursday in standard time, so 11:00
+# New York is 16:00 (57600 s).
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: "a whole run is quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x600'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 421x587'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 57600x587'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 24h55m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+
+  - name: "340 stocks are enough"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x600'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 340x587'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 57600x587'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 24h55m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a short run fires from 45 minutes after its time, for 9 hours"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x600'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 339x587'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 57600x587'
+    alert_rule_test:
+      - eval_time: 16h38m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 16h44m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 24h55m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 25h5m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+
+  - name: "no run fires"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x600'
+    alert_rule_test:
+      - eval_time: 16h38m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 24h55m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "a day with no run due is quiet: the gauge holds yesterday's time"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '-28800x1800'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+
+  - name: "the run off is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 16h48m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+
+  - name: "yesterday's whole run in a long-lived pod does not stand for today"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x600'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '421x1800'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '-28800x1800'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "a restart after the run is quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r"}'
+        values: '_x960 57600x30'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 421x17'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '_x973 57600x17'
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
+        values: '_x995 57600x500'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a short run in one pod is not covered by the count of another"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_long_run_due_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r"}'
+        values: '_x960 57600x600'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '421x1800'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="long"}'
+        values: '-28800x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="b", registration="r", trigger="long"}'
+        values: '_x973 100x587'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r", trigger="long"}'
+        values: '_x973 57600x587'
+    alert_rule_test:
+      - eval_time: 16h48m
+        alertname: OptionLongRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "21 chains lost to failures fire"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="rate_limited"}'
+        values: '_x960 0 9 15 21x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 17h30m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+
+  - name: "20 lost chains are quiet"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="deadline"}'
+        values: '_x960 0 9 15 20x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+
+  - name: "reasons add up"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="rate_limited"}'
+        values: '_x960 0 11x500'
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="error"}'
+        values: '_x960 0 10x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "stocks with no long-dated options are not lost"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="long", reason="empty"}'
+        values: '_x960 0 99x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
+
+  - name: "another run's failures are not the long run's"
+    interval: 1m
+    input_series:
+      - series: 'schwab_feed_option_chains_failed_total{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545", reason="rate_limited"}'
+        values: '_x960 0 50x500'
+    alert_rule_test:
+      - eval_time: 16h5m
+        alertname: OptionLongRunLostChains
+        exp_alerts: []
