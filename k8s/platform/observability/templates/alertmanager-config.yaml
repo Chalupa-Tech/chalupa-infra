@@ -52,16 +52,17 @@ stringData:
         # Jobs are left out: a failure is final, and was told. A run that did
         # not start is in it: that lasts until a run starts.
         # Alertmanager looks at the list every group_interval and sends it only
-        # within the window. The window is longer, or a look just before it and
-        # one just after would miss the day. A second look in it sends again
-        # only when a warning has been added. No alert has the label
+        # within the window. The window has room for three looks: Discord may
+        # refuse one (Alertmanager does not retry a 429 by itself), and one may
+        # fall just outside. A later look in it sends again only when the first
+        # was refused or a warning has been added. No alert has the label
         # "morning_list", so all are one group.
         - matchers:
             - severity !~ "critical|error"
             - alertname !~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
           receiver: discord-morning-list
           group_by: ['morning_list']
-          group_interval: 10m
+          group_interval: 5m
           repeat_interval: 12h
           active_time_intervals: [morning]
           continue: true

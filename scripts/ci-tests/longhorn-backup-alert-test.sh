@@ -31,7 +31,10 @@ names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMiss
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
-    assert r.pop("annotations")["summary"]
+    summary = r.pop("annotations")["summary"]
+    assert summary
+    if r["alert"] == "ArgoCDOutOfSync":  # two alerts of one app differ only by the phase
+        r["annotations"] = {"summary": summary}
 by = {r["alert"]: r["expr"] for r in rules}
 
 # The claims LonghornBackupMissing expects: its pvc=~ alternatives per

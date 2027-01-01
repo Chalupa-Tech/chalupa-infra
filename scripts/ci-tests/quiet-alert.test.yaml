@@ -19,7 +19,7 @@ tests:
       - {eval_time: 14m, alertname: ArgoCDOutOfSync, exp_alerts: []}
       - eval_time: 20m
         alertname: ArgoCDOutOfSync
-        exp_alerts: &a [{exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Succeeded}}]
+        exp_alerts: &a [{exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Succeeded}, exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Succeeded"}}]
       - {eval_time: 38m, alertname: ArgoCDOutOfSync, exp_alerts: *a}
       - {eval_time: 85m, alertname: ArgoCDOutOfSync, exp_alerts: *a}
       - {eval_time: 100m, alertname: ArgoCDOutOfSync, exp_alerts: []}
@@ -36,7 +36,9 @@ tests:
         alertname: ArgoCDOutOfSync
         exp_alerts:
           - exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Succeeded}
+            exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Succeeded"}
           - exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Failed}
+            exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Failed"}
 
   - name: a new controller pod keeps the timer
     interval: 1m

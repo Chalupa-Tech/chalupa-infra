@@ -9,7 +9,7 @@ time zone of the morning list: without it Alertmanager refuses the whole config.
 Needs helm, PyYAML and docker. ALERTMANAGER=/path runs a program instead.
 """
 
-import collections, datetime, http.server, json, os, pathlib, re, subprocess, sys, tempfile, threading, time
+import collections, copy, datetime, http.server, json, os, pathlib, re, subprocess, sys, tempfile, threading, time
 import urllib.request
 
 import yaml
@@ -30,8 +30,8 @@ def render(work, window):
     (chart / "templates/c.yaml").write_text((OBS / "templates/alertmanager-config.yaml").read_text())
     doc = yaml.safe_load(subprocess.check_output(["helm", "template", "c", str(chart)], text=True))
     config = yaml.safe_load(doc["stringData"]["alertmanager.yaml"])
-    (listed,) = [r for r in config["route"]["routes"] if r["receiver"] == "discord-morning-list"]
-    assert listed["group_interval"] == "10m", "the 15-minute window must be longer than the list's interval"
+
+    written = copy.deepcopy(config)
 
     def shorten(route):
         for k in ("group_wait", "group_interval", "repeat_interval"):
@@ -45,6 +45,8 @@ def render(work, window):
         for c in r.get("discord_configs", []):
             (work / r["name"]).write_text(f"http://127.0.0.1:{HOOK}/{r['name']}")
             c["webhook_url_file"] = str(work / r["name"])
+    (listed,) = [r for r in written["route"]["routes"] if r["receiver"] == "discord-morning-list"]
+    assert listed["group_interval"] == "5m", "the 15-minute window has room for three looks at the list"
     (times,) = config["time_intervals"][0]["time_intervals"]
     assert times == {"times": [{"start_time": "07:00", "end_time": "07:15"}], "location": "America/Denver"}, times
     times["times"] = [window]
@@ -58,19 +60,25 @@ def render(work, window):
 
 
 class Run:
-    """One Alertmanager, and what reached each receiver."""
+    """One Alertmanager, and what reached each receiver. Discord refuses the first message to each of `refuse`."""
 
-    def __init__(self, window):
-        self.window, self.got = window, collections.defaultdict(list)
+    def __init__(self, window, refuse=()):
+        self.window, self.got, self.refuse, self.refused = window, collections.defaultdict(list), set(refuse), []
 
     def __enter__(self):
-        got = self.got
+        got, refuse, refused = self.got, self.refuse, self.refused
 
         class Hook(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                got[self.path.strip("/")].append(body)
-                self.send_response(204)
+                to = self.path.strip("/")
+                if to in refuse:
+                    refuse.remove(to)
+                    refused.append(to)
+                    self.send_response(429)
+                else:
+                    got[to].append(body)
+                    self.send_response(204)
                 self.end_headers()
 
             def log_message(self, *a):
@@ -216,16 +224,23 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
         (1, 0),
     )
 
-with Run({"start_time": "00:00", "end_time": "24:00"}) as r:
-    r.post(*ALL)
+PDB = {"alertname": "APdb", "namespace": "n", "severity": "warning", "poddisruptionbudget": "b1", "service": "ksm"}
+with Run({"start_time": "00:00", "end_time": "24:00"}, refuse=["discord-morning-list"]) as r:
+    r.post(*ALL, PDB)
     time.sleep(REMINDED)
-    check("one morning list", len(r.got["discord-morning-list"]), 1)
+    check("Discord refused the first morning list", r.refused, ["discord-morning-list"])
+    check("one morning list all the same", len(r.got["discord-morning-list"]), 1)
     (embed,) = r.got["discord-morning-list"][0]["embeds"]
-    check("its title", embed["title"], ":sunrise: 3 warnings this morning")
+    check("its title", embed["title"], ":sunrise: 4 warnings this morning")
     check(
         "what it lists",
-        sorted(re.findall(r"- \*\*(\w+)\*\*, since \w+ \d+, \d+:\d\d [AP]M", embed["description"])),
-        ["AWarning", "PaperTraderFillsHeld", "SchwabRefreshTokenExpiringSoon"],
+        sorted(re.sub(r", since \w+ \d+, \d+:\d\d [AP]M$", ", since T", x) for x in embed["description"].splitlines()),
+        [
+            "- **APdb** (n/b1), since T",
+            "- **AWarning**, since T",
+            "- **PaperTraderFillsHeld**, since T",
+            "- **SchwabRefreshTokenExpiringSoon**, since T",
+        ],
     )
     check("the warning itself is told as well", r.sent("discord-warning", "AWarning"), (1, 0))
 
