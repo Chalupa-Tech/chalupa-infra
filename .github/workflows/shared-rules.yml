@@ -228,7 +228,9 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/yamllint"
           "$RUNNER_TEMP/yamllint/bin/pip" install --quiet --disable-pip-version-check "$(grep '^yamllint==' lint/requirements.txt)"
-          PATH="$RUNNER_TEMP/yamllint/bin:$PATH" "$RUNNER_TEMP/yamllint/bin/python" lint/run.py rendered "$RUNNER_TEMP/rendered"
+          echo "$RUNNER_TEMP/yamllint/bin" >> "$GITHUB_PATH"  # its python has PyYAML, which the steps below need too
+          export PATH="$RUNNER_TEMP/yamllint/bin:$PATH"
+          python3 lint/run.py rendered "$RUNNER_TEMP/rendered"
 
       # The faults of lint/kyverno/tests must fail this step's command, or a
       # green answer on the charts says nothing.

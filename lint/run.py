@@ -45,16 +45,17 @@ SKIPPED = {
     ],
     "rendered": [
         (r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$", "a one-time load, rendered only while earningsHistory.run is set"),
+        (r"^k8s/apps/schwab/go-market-store/templates/wait-for-migrations\.yaml$", "rendered only while the chart has a needs.yaml"),
     ],
     "sql": [
-        (r"^k8s/apps/(schwab/timescaledb/checks|sharadar/db/files)/restricted-grants\.sql$", "only reads: who may read what, run by the grants check"),
-        (r"^scripts/timescaledb/catalog-checks\.sql$", "only reads the catalog"),
+        (r"^k8s/apps/(schwab/timescaledb/checks|sharadar/db/files)/restricted-grants\.sql$", "written for psql, whose variables squawk cannot read; CI runs each on a real database"),
     ],
     "python": [(r"(^|/)tests/", "lint/ruff.toml leaves out folders named tests")],
 }
 
-#: The kinds whose containers the Kyverno policies check (lint/kyverno/policies).
-CHECKED_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Rollout", "Cluster"}
+#: What the Kyverno policies check (`matchConstraints` in lint/kyverno/policies).
+CHECKED = {("v1", "Pod"), ("batch/v1", "Job"), ("batch/v1", "CronJob"), ("argoproj.io/v1alpha1", "Rollout"), ("postgresql.cnpg.io/v1", "Cluster"),
+           *(("apps/v1", k) for k in ("Deployment", "StatefulSet", "DaemonSet"))}
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
@@ -164,12 +165,16 @@ def yaml() -> bool:
     return ok and r.returncode == 0
 
 
+def rendered_files(folder: str) -> list[Path]:
+    return sorted(f for f in Path(folder).iterdir() if f.suffix in (".yaml", ".yml"))
+
+
 def rendered(folder: str) -> bool:
     """Rendered charts: a key written twice, of which Kubernetes keeps one and
     drops the other, and containers in a kind the policies do not look at."""
     import yaml as pyyaml
 
-    every = sorted(f for f in Path(folder).iterdir() if f.suffix in (".yaml", ".yml"))
+    every = rendered_files(folder)
     files = [str(f) for f in every if f.stat().st_size]
     print(f"rendered: {len(every) - len(files)} of {len(every)} charts rendered nothing")
     if not files:
@@ -187,8 +192,9 @@ def rendered(folder: str) -> bool:
             ok = False
             continue
         for d in docs:
-            if d.get("kind") not in CHECKED_KINDS and has_containers(d):
-                print(f"::error::{Path(f).name}: {d.get('kind')} runs containers, and lint/kyverno/policies does not check that kind")
+            what = (d.get("apiVersion"), d.get("kind"))
+            if what not in CHECKED and has_containers(d):
+                print(f"::error::{Path(f).name}: {what[0]} {what[1]} runs containers, and lint/kyverno/policies does not check that kind")
                 ok = False
     ok = account("rendered", files, set(listed.stdout.splitlines())) and ok
     # `yaml` skips the app charts' templates because they are read here, so one
@@ -210,8 +216,24 @@ def policies(folder: str) -> bool:
     """The Kyverno policies over rendered charts. Not a pipe in a workflow
     step: GitHub's default shell has no pipefail, and `kyverno apply | tee`
     hid every failure until platform phase 203."""
-    r = run(["kyverno", "apply", str(LINT / "kyverno/policies"), "--resource", folder])
+    import yaml as pyyaml
+
+    # With them, what Argo CD applies from k8s/apps without a chart.
+    files = tracked()
+    charts = {str(PurePosixPath(f).parent) for f in files if PurePosixPath(f).name == "Chart.yaml"}
+    plain = [f for f in files if f.startswith("k8s/apps/") and re.search(r"\.ya?ml$", f)
+             and not any(str(p) in charts for p in PurePosixPath(f).parents) and re.search(r"^kind:", Path(f).read_text(), re.M)]
+    print(f"policies: the rendered charts and {len(plain)} manifests outside a chart: {' '.join(plain)}")
+    # File by file: after a folder, Kyverno ignores every other --resource and
+    # says nothing. So what it says it read is compared with what it was given.
+    given = [str(f) for f in rendered_files(folder)] + plain
+    count = sum(1 for f in given for d in pyyaml.safe_load_all(Path(f).read_text()) if isinstance(d, dict) and d.get("kind"))
+    r = run(["kyverno", "apply", str(LINT / "kyverno/policies"), *(a for f in given for a in ("--resource", f))])
     show(r)
+    read = re.search(r"to (\d+) resource\(s\)", r.stdout)
+    if not read or int(read[1]) != count:
+        print(f"::error::policies: Kyverno says it read {read[1] if read else 'no'} resources, and was given {count}")
+        return False
     said = re.search(r"pass: (\d+), fail: (\d+), warn: \d+, error: (\d+)", r.stdout)
     if not said or int(said[1]) < 1:
         print("::error::policies: no workload passed a policy, so none may have been read")

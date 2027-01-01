@@ -57,13 +57,13 @@ class Cases(unittest.TestCase):
 
     def test_a_literal_is_found_however_the_mapping_is_written(self):
         for text in ("secureJsonData: # why\n  password: hunter2\n", "secureJsonData: &a\n  password: hunter2\n", "secureJsonData: !!map &a # why\n  password: hunter2\n",
-                     "secureJsonData: {password: hunter2}\n", "x: {secureJsonData: {a: ${A}, password: hunter2}}\n"):
+                     "secureJsonData: {password: hunter2}\n", "secureJsonData: {'password': 'hunter2'}\n", "secureJsonData: &a {password: \"hunter2\"}\n", "x: {secureJsonData: {a: ${A}, password: hunter2}}\n"):
             with self.subTest(text):
                 self.assertEqual(self.keys(text), ["password"])
         self.assertEqual(self.keys("secureJsonData: *elsewhere\n"), ["(not a mapping this can read)"])
 
     def test_a_reference_passes_however_the_mapping_is_written(self):
-        for text in ("secureJsonData: # why\n  password: ${P}\n", "secureJsonData: &a\n  password: $P\n", "secureJsonData: {password: ${P}}\n",
+        for text in ("secureJsonData: # why\n  password: ${P}\n", "secureJsonData: &a\n  password: $P\n", "secureJsonData: {password: ${P}}\n", "secureJsonData: {'password': '${P}'}\n", "secureJsonData: &a {password: \"${P}\"}\n",
                      "secureJsonData: {}\n", "secureJsonData: {{ toYaml .Values.x }}\n", "secureJsonData:\n"):
             with self.subTest(text):
                 self.assertEqual(self.keys(text), [])

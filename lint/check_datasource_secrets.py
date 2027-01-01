@@ -24,7 +24,7 @@ SUFFIXES = {".yaml", ".yml", ".tpl", ".json"}
 
 HEADER = re.compile(r'^(?P<indent>\s*)(?:-\s+)?["\']?secureJsonData["\']?\s*:(?P<rest>.*)$')
 PAIR = re.compile(r'^\s*(?P<key>"[^"]+"|\'[^\']+\'|[A-Za-z0-9_.\-]+)\s*:(?P<value>.*)$')
-JSON_PAIR = re.compile(r'(?:"(?P<key>[^"]+)"|(?P<bare>[A-Za-z_][\w.\-]*)(?=\s*:\s))\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|\$(?:__\w+)?\{[^}]*\}|\{\{.*?\}\}|[^,}\s][^,}]*)')
+JSON_PAIR = re.compile(r'(?:"(?P<key>[^"]+)"|\'(?P<single>[^\']+)\'|(?P<bare>[A-Za-z_][\w.\-]*)(?=\s*:\s))\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|\'[^\']*\'|\$(?:__\w+)?\{[^}]*\}|\{\{.*?\}\}|[^,}\s][^,}]*)')
 REFERENCE = re.compile(
     r"""^(
         \$\{[A-Za-z_][A-Za-z0-9_]*\}
@@ -59,7 +59,7 @@ def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
 
-INLINE_FLOW = re.compile(r'["\']?secureJsonData["\']?\s*:\s*(?=\{)')
+INLINE_FLOW = re.compile(r'["\']?secureJsonData["\']?\s*:\s*(?:[&!]\S+\s+)*(?=\{)')
 
 
 def _flow_literals(lines, i, column):
@@ -69,7 +69,7 @@ def _flow_literals(lines, i, column):
         segment = lines[j][column:] if j == i else lines[j]
         for pair in JSON_PAIR.finditer(segment):
             if _is_literal(pair.group("value").rstrip(",")):
-                found.append((j + 1, pair.group("key") or pair.group("bare")))
+                found.append((j + 1, pair.group("key") or pair.group("single") or pair.group("bare")))
         depth += segment.count("{") - segment.count("}")
         if depth <= 0:
             break

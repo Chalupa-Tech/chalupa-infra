@@ -184,7 +184,7 @@ class Rendered(Repo):
 
     def test_containers_in_a_kind_no_policy_checks_fail(self):
         self.write("out/a.yaml", self.POD)
-        self.write("out/b.yaml", "kind: AnalysisTemplate\nspec:\n  metrics:\n    - provider:\n        job:\n          spec:\n            template:\n"
+        self.write("out/b.yaml", "apiVersion: argoproj.io/v1alpha1\nkind: AnalysisTemplate\nspec:\n  metrics:\n    - provider:\n        job:\n          spec:\n            template:\n"
                                  "              spec:\n                containers:\n                  - image: a:latest\n")
         self.fails("AnalysisTemplate runs containers", "rendered", "out")
 
@@ -204,6 +204,13 @@ class Rendered(Repo):
         self.write("out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD + "---\n# Source: chart-x/templates/off.yaml\n" + self.POD)
         self.passes("rendered", "out")
 
+    def test_a_checked_kind_under_another_api_version_fails(self):
+        job = "apiVersion: batch/v1\nkind: Job\nspec:\n  template:\n    spec:\n      containers:\n        - image: a:1\n"
+        self.write("out/a.yaml", job)
+        self.passes("rendered", "out")
+        self.write("out/b.yaml", job.replace("batch/v1", "batch/v11"))
+        self.fails("batch/v11 Job runs containers", "rendered", "out")
+
     def test_nothing_rendered_fails(self):
         self.write("out/a.yaml", "")
         self.fails("read no file", "rendered", "out")
@@ -214,13 +221,25 @@ class Policies(Repo):
     the faults of lint/kyverno/tests (shared-rules.yml, Chart Policies)."""
 
     def test_only_a_clean_answer_about_something_passes(self):
-        line = "echo 'pass: {}, fail: {}, warn: 0, error: {}, skip: 0'; exit {}\n"
+        self.write("out/a.yaml", "kind: Pod\n---\nkind: Pod\n")
+        line = "echo 'Applying 2 policy rule(s) to 2 resource(s)...'; echo 'pass: {}, fail: {}, warn: 0, error: {}, skip: 0'; exit {}\n"
         for answer, code in [((3, 0, 0, 0), 0), ((3, 1, 0, 1), 1), ((3, 1, 0, 0), 1), ((3, 0, 1, 0), 1), ((3, 0, 0, 1), 1), ((0, 0, 0, 0), 1)]:
             with self.subTest(answer):
                 self.stand_in("kyverno", line.format(*answer))
                 self.assertEqual(self.lint("policies", "out")[0], code)
+        self.stand_in("kyverno", line.format(3, 0, 0, 0).replace("to 2", "to 1"))
+        self.fails("read 1 resources, and was given 2", "policies", "out")
         self.stand_in("kyverno", "exit 0\n")
-        self.fails("none may have been read", "policies", "out")
+        self.fails("read no resources", "policies", "out")
+
+    def test_a_manifest_outside_a_chart_is_given_to_kyverno(self):
+        self.write("k8s/apps/x/Chart.yaml", "name: x\n")
+        self.write("k8s/apps/x/values.yaml", "kind: no manifest\n")
+        self.write("k8s/apps/y/job.yaml", "kind: Job\n")
+        self.write("k8s/apps/y/list.yaml", "- a\n")
+        self.write("out/a.yaml", "kind: Pod\n")
+        self.stand_in("kyverno", "echo \"$@\"; echo 'to 2 resource(s)'; echo 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0'\n")
+        self.assertRegex(self.passes("policies", "out"), r"(?m)^apply \S+ --resource out/a.yaml --resource k8s/apps/y/job.yaml$")
 
     def test_no_workflow_step_hides_a_failure_before_a_pipe(self):
         text = (LINT.parent / ".github/workflows/shared-rules.yml").read_text()
