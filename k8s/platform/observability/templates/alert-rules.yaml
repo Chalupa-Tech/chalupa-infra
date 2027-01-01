@@ -1733,6 +1733,7 @@ spec:
               "kube_statefulset_status_current_revision"
               "kube_statefulset_status_replicas_updated"
               "kube_statefulset_status_update_revision"
+              "kubelet_volume_stats_used_bytes"
               "longhorn_backup_state"
               "longhorn_cr_disk_allow_scheduling"
               "longhorn_cr_disk_available_bytes"
@@ -1740,7 +1741,10 @@ spec:
               "longhorn_cr_disk_reserved_bytes"
               "longhorn_cr_disk_scheduled_bytes"
               "longhorn_cr_node_allow_scheduling"
+              "longhorn_cr_replica_info"
               "longhorn_node_storage_capacity_bytes"
+              "longhorn_volume_actual_size_bytes"
+              "longhorn_volume_state"
               "longhorn_volume_robustness"
               "marketstore_event_last_collision_timestamp_seconds"
               "marketstore_last_event_timestamp"
@@ -2250,6 +2254,61 @@ spec:
           annotations:
             summary: "Longhorn disk on {{ "{{" }} $labels.node {{ "}}" }} is {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }}% used"
             description: "Longhorn places no new replica on a disk that would be more than 75% used. Deleted files may still hold space: see which volumes take more than their files and trim them. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
+
+        # Deleted data a trim should have given back: what Longhorn holds for a
+        # volume, less its files, at the lowest point of 26 hours, so that a
+        # daily trim clears it. On the 13 days to 2026-12-30 it caught
+        # sharadar-db-1 (28 GB) and timescaledb-1 (over 20), and after that Sunday's
+        # trim sharadar-db-1, vmsingle-vmstack and sharadar-data. 20 of 26 samples: a volume only Jobs
+        # mount cannot be trimmed, and is left out. State 2 is attached: a replaced
+        # volume keeps its claim's name, detached, beside the new one, and `volume`
+        # stays in the result so the two never share a history; both attached at once would be judged by
+        # one file count. The last part
+        # asks for it now, too: a volume detached an hour ago cannot be trimmed.
+        - alert: LonghornVolumeHoldsDeletedData
+          expr: |
+            {{- $excess := `(max by (pvc_namespace, pvc, volume) (longhorn_volume_actual_size_bytes{pvc!=""} and on (volume) longhorn_volume_state == 2) - on (pvc_namespace, pvc) group_left () max by (pvc_namespace, pvc) (label_replace(label_replace(kubelet_volume_stats_used_bytes, "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")))` }}
+            min_over_time({{ $excess }}[26h:1h]) / 1e9 > 3
+            and
+            count_over_time({{ $excess }}[26h:1h]) >= 20
+            and
+            {{ $excess }} / 1e9 > 3
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} holds {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB more than its files, most likely deleted data"
+            description: "In every hourly reading of the last 26 hours (at least 20) the volume took over 3 GB more on each of its disks than its files, local snapshots included. See whether a trim covers the volume, then the last trim-daily or trim-weekly Job in longhorn-system. A trim by hand also removes the local snapshots. docs/runbooks/disk-space.md in chalupa-infra."
+
+        # The other user of a node's disk: images, the journal, the system. Volumes
+        # and images share one disk, so LonghornDiskFilling cannot say which grew.
+        # 50 GB: dpi2 and dpi3, with 106 GB of volumes each, pass 65% disk use at
+        # 51 to 52. On 2026-12-31 dpi3 had 78, dpi2 44, tpi1 43 and dpi1 31;
+        # without the images no container has, about 31, 22, 12 and 11 (from the
+        # layer sizes on each node). The last lines keep the rule
+        # quiet when the exporter gives no replicas, and on a node with a volume
+        # whose size is missing: volumes would count as other space.
+        - alert: NodeSpaceOutsideVolumes
+          expr: |
+            (
+              sum by (node) (max by (node, disk) (longhorn_cr_disk_maximum_bytes) - max by (node, disk) (longhorn_cr_disk_available_bytes))
+              - on (node) (
+                sum by (node) (
+                  max by (node, volume, replica) (longhorn_cr_replica_info)
+                  * on (volume) group_left ()
+                  max by (volume) (longhorn_volume_actual_size_bytes)
+                )
+                or max by (node) (longhorn_cr_disk_maximum_bytes) * 0
+              )
+            ) / 1e9 > 50
+            and on () count(longhorn_cr_replica_info) > 0
+            unless on (node) (longhorn_cr_replica_info unless on (volume) longhorn_volume_actual_size_bytes)
+          for: 1d
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB on {{ "{{" }} $labels.node {{ "}}" }} belongs to no volume Longhorn knows: images, logs, the system, or data it left behind"
+            description: "Unused images leave after 8 days once k3s has restarted with the limit, but each kubelet restart starts the count again and a finished pod keeps its image. `kubectl -n longhorn-system get orphans.longhorn.io`, then `sudo k3s crictl images` on the node: docs/runbooks/disk-space.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On
