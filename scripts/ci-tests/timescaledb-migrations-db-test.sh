@@ -104,7 +104,7 @@ plan() {
   done
   for name in "${plan_last[@]}"; do plan_parts+=("$dir/$name.sh"); done
   for path in "${plan_parts[@]}"; do
-    [ -f "$path" ] || plan_fail "timescaledb-migrations/${path##*/} is gone: its checks no longer run"
+    [ -s "$path" ] || plan_fail "timescaledb-migrations/${path##*/} is gone or empty: its checks no longer run"
   done
   # One pass over the files and the migrations' names.
   said="$(printf '%s\n' "$plan_here"/../../k8s/apps/schwab/timescaledb/migrations/*.sql |
@@ -118,8 +118,9 @@ plan() {
       FILENAME == "-" { m = base($0); migration[substr(m, 1, 3)] = m; next }
       FNR == 1 { if (file) ended(); file = base(FILENAME); sections = tests = 0; named[file] = 1 }
       /^echo "== / { sections++ }
-      /^# Tests: / && /^# Tests: (none|[0-9][0-9][0-9]( [0-9][0-9][0-9])*)$/ { tests++; for (i = 3; i <= NF; i++) if ($i != "none") about[$i] = file }
-      tolower($0) ~ /^#+ *rights?([^a-z]|$)/ {
+      /^# Tests: / && /^# Tests: (none|[0-9][0-9][0-9]( [0-9][0-9][0-9])*)$/ { tests++; for (i = 3; i <= NF; i++) if ($i != "none") { about[$i] = file; says[file, $i] = 1 } }
+      # Whatever looks like one must be one, wherever it stands: loses() and gains() read the exact form alone.
+      tolower($0) ~ /^[[:blank:]]*#+[[:blank:]]*rights?([^a-z]|$)|#[[:blank:]]*rights?[[:blank:]]*:/ {
         p = "(SELECT|INSERT|UPDATE|DELETE)"
         if ($0 !~ "^# Rights: ((marketstore|grafana) loses (ALL|" p "(," p ")*) on|(rig_reader|grafana_schwab_ddowell) reads|forward_log_writer (reads|adds to))( [a-z0-9_]+)+$")
           bad(file ": a line this script does not read (timescaledb-migrations/README.md): " $0)
@@ -134,8 +135,8 @@ plan() {
           }
           if (k + 0 > 78) {
             found = 0
-            for (f in named) if (match(f, /^[0-9][0-9][0-9](-[0-9][0-9][0-9])*-/) && index("-" substr(f, 1, RLENGTH), "-" k "-")) found = 1
-            if (!found) { print migration[k] ": no file is named after " k; exit }
+            for (f in named) if (match(f, /^[0-9][0-9][0-9](-[0-9][0-9][0-9])*-/) && index("-" substr(f, 1, RLENGTH), "-" k "-") && (f, k) in says) found = 1
+            if (!found) { print migration[k] ": no file is named after " k " and says that it tests it"; exit }
           }
         }
         for (k in about) if (!(k in migration)) { print about[k] ": a file says it tests " k ", and there is no such migration"; exit }

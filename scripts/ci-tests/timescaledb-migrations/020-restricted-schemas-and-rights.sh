@@ -21,7 +21,7 @@ seqs020() { sql "SELECT coalesce(string_agg(c.relname || ':' || p, ' ' ORDER BY 
 sql "CREATE ROLE rt_ref_ra NOLOGIN IN ROLE pg_read_all_data; CREATE ROLE rt_ref_rw NOLOGIN IN ROLE pg_read_all_data, pg_write_all_data"
 g_before="$(privs020 rt_ref_ra)" m_before="$(privs020 rt_ref_rw)" gs_before="$(seqs020 rt_ref_ra)" ms_before="$(seqs020 rt_ref_rw)"
 sql "DROP ROLE rt_ref_ra; DROP ROLE rt_ref_rw"
-# Less what later migrations take away from the two logins, as each one's own file says ("# Rights:").
+# Less what later migrations take away from the two logins, as the Rights lines of their files say.
 m_before="$(without "$m_before" marketstore)"
 g_before="$(without "$g_before" grafana)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }

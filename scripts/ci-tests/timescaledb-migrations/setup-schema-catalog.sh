@@ -95,12 +95,14 @@ if [ -n "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
   catalog="$work/catalog.committed"
 fi
 if [ -n "${OUT:-}" ]; then
-  # The files of relations that are gone go too, so the folder must be the catalog's, or hold no JSON yet.
-  [ -f "$OUT/catalog.json" ] || ! compgen -G "$OUT/*.json" >/dev/null || fail "OUT=$OUT holds other JSON files and is not the catalog's folder"
-  rm -f "$OUT"/*.json
-  mkdir -p "$OUT" && cp "$work/schema-catalog"/*.json "$OUT/"
+  # Only a new folder is written, and in one move: nothing of another is deleted, and a stopped run leaves no half of it.
+  OUT="${OUT%/}"
+  [ ! -e "$OUT" ] || rmdir "$OUT" 2>/dev/null || fail "OUT=$OUT is there and holds something; remove it first, or name a new folder"
+  mkdir -p "$(dirname "$OUT")"
+  written="$(mktemp -d "$OUT.XXXXXX")"
+  cp "$work/schema-catalog"/*.json "$written/" && chmod 755 "$written" && mv "$written" "$OUT"
   echo "wrote $OUT"
 elif ! diff -ruN "$catalog" "$work/schema-catalog"; then
   if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then mkdir -p "$SCHEMA_PAGES_OUT" && cp -R "$work/schema-catalog" "$SCHEMA_PAGES_OUT/"; fi
-  fail "data-contracts/schema-catalog is stale: make the change above, or replace the folder with schema-catalog of this run's artifact schema-pages (or run this script with OUT=data-contracts/schema-catalog)"
+  fail "data-contracts/schema-catalog is stale: make the change above, or replace the folder with schema-catalog of this run's artifact schema-pages (or remove it and run this script with OUT=data-contracts/schema-catalog)"
 fi

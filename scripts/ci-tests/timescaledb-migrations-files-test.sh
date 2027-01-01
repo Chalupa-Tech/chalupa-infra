@@ -47,6 +47,10 @@ refused "a migration without a file" "901_probe.sql has no test"
 touch "$copy/$migrations/901_probe.sql" "$copy/$migrations/902_other.sql"
 section "901 902" >"$dir/901-probe.sh"
 refused "a migration named only in another's file" "no file is named after 902"
+touch "$copy/$migrations/901_probe.sql" "$copy/$migrations/902_other.sql"
+section "901 902" >"$dir/901-probe.sh"
+section none >"$dir/902-other.sh"
+refused "a migration whose own file does not test it" "no file is named after 902"
 # With its file it is taken, and runs after the others and before the two that come last.
 touch "$copy/$migrations/901_probe.sql" "$copy/$migrations/902_other.sql"
 section 902 $'# Rights: marketstore loses UPDATE,DELETE on probe\n' >"$dir/902-other.sh"
@@ -56,6 +60,10 @@ section 901 >"$dir/901-probe.sh"
 fresh
 rm "$dir/060-kalshi-books.sh"
 refused "a file that is gone" "060-kalshi-books.sh is gone"
+for name in 060-kalshi-books register-catalog-queries; do
+  : >"$dir/$name.sh"
+  refused "an empty $name.sh" "$name.sh is gone or empty"
+done
 section 901 >"$dir/901-probe.sh"
 refused "a file about no migration" "a file says it tests 901"
 section 077 >"$dir/077-more.sh"
@@ -67,7 +75,8 @@ refused "a file without a section" "has no section"
 sed -i.bak '/^# Tests: /d' "$dir/078-price-gaps.sh" && rm "$dir/078-price-gaps.sh.bak"
 refused "a file without its migrations" "has no line \"# Tests:"
 for line in "# Rights: marketstore loses UPDATE on" "# Rights: marketstore looses UPDATE on probe" "# rights: grafana loses SELECT on probe" \
-  "# Right: rig_reader reads probe" "#Rights: rig_reader reads probe" "# Rights: notify reads probe" "# Rights: grafana loses UPDATES on probe"; do
+  "# Right: rig_reader reads probe" "#Rights: rig_reader reads probe" "# Rights: notify reads probe" "# Rights: grafana loses UPDATES on probe" \
+  "  # Rights: rig_reader reads probe" $'\t# Rights: rig_reader reads probe' "true # Rights: rig_reader reads probe" $'# Rights: rig_reader reads probe\r'; do
   printf '%s\n' "$line" >>"$dir/078-price-gaps.sh"
   refused "the line \"$line\"" "a line this script does not read"
 done

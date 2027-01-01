@@ -135,6 +135,8 @@ jobs:
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-files-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations/**'
+              # The ShellCheck that reads the files joined.
+              - 'lint/requirements.txt'
               - 'scripts/ci-tests/gaps-panel-sql.py'
               # The DB test runs the register's catalog queries too.
               - 'scripts/data-register/internal/collect/**'
