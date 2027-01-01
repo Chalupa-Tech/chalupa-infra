@@ -33,11 +33,11 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job }
 customProperties:
   - property: replaceability
-    value: derived # from the headers of the SEC's public files; making it again without the kept ones takes about a day
+    value: derived # from the headers in the reports packed in the MinIO bucket report-texts, or from the SEC's public files in about a day
   - property: replay
-    value: "none (py-ranking-rig scripts/filing_text loads it again, with load-codes, once the table is emptied and while the volume filing-text holds the headers)"
+    value: "none (loaded once by `load-codes` of py-ranking-rig scripts/filing_text; docs/annual-report-texts.md says how to make it again from the packed reports)"
   - property: producer
-    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand"
+    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-17 of 2026-12-31; its chart was removed once the numbers were stored and the reports packed into the MinIO bucket report-texts"
   - property: transport
     value: "none: the Job reads the headers kept on its volume and writes the table in one transaction"
   - property: readers

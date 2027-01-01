@@ -86,17 +86,17 @@ helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 >"$work/rig-19.yaml"
 [ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 >"$work/rig-20.yaml"
-# The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
-for tag in v0.11.0 v0.9.1 0.11.9; do
-  if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
-    fail "monthly.enabled renders on rig $tag"
+# The monthly ranking is refused before v0.26.0, which has February 2027's models, suspended or not: on its own version, not image.tag.
+for tag in v0.25.9 v0.9.1; do
+  if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.version="$tag" >/dev/null 2>"$work/refused.txt"; then
+    fail "rig-monthly renders on rig $tag"
   fi
-  grep -q "needs rig v0.12.0 or later, not $tag" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
+  grep -q "monthly.version $tag has no list of models for February 2027" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
 done
-for tag in v0.12.0 v0.12.1 v1.0.0; do
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
+for tag in v0.26.0 v0.26.1 v1.0.0; do
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set monthly.version="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
   [ "$(suspended "$work/rig-on.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set image.tag="$tag" >"$work/rig-off.yaml"
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set monthly.version="$tag" >"$work/rig-off.yaml"
   [ "$(suspended "$work/rig-off.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
 done
 [ "$(suspended "$work/rig.yaml" rig-monthly)" = True ] || fail "rig-monthly is not suspended by default"
