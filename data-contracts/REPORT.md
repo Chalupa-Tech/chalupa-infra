@@ -1720,8 +1720,8 @@ Limitations: Created by migration 070_annual_report_industry.sql. The code is th
 |---|---|
 | Objects | annual_report_industry (`public.annual_report_industry`) |
 | Replaceability | derived |
-| Replay from NATS | none (py-ranking-rig scripts/filing_text loads it again, with load-codes, once the table is emptied and while the volume filing-text holds the headers) |
-| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand |
+| Replay from NATS | none (loaded once; to make it again, bring back the chart k8s/apps/schwab/filing-text and its ApplicationSet entry from git history, unpack the tars of the MinIO bucket report-texts into its empty volume as the README.md there says, and run py-ranking-rig scripts/filing_text: fetch, which counts the words of what is there again, then load-codes once the table is emptied) |
+| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-17 of 2026-12-31; its chart was removed once the numbers were stored and the reports packed into the MinIO bucket report-texts |
 | Transport | none: the Job reads the headers kept on its volume and writes the table in one transaction |
 | Readers | the counts of data-estate phase 5d (rig_reader), a Job of the namespace sharadar |
 | Clock | event: accepted_at, or the end of filed_on in New York where it is null, receipt: recorded_at |
@@ -1757,8 +1757,8 @@ Limitations: Created by migration 065_annual_report_wording.sql. Original report
 |---|---|
 | Objects | annual_report_wording (`public.annual_report_wording`) |
 | Replaceability | derived |
-| Replay from NATS | none (py-ranking-rig scripts/filing_text loads it again once the table is emptied) |
-| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand |
+| Replay from NATS | none (loaded once; to make it again, bring back the chart k8s/apps/schwab/filing-text and its ApplicationSet entry from git history, unpack the tars of the MinIO bucket report-texts into its empty volume as the README.md there says, and run py-ranking-rig scripts/filing_text: fetch, which counts the words of what is there again, then load once the table is emptied) |
+| Producer | py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-7 of 2026-12-30; its chart was removed once the numbers were stored and the reports packed into the MinIO bucket report-texts |
 | Transport | none: the Job reads www.sec.gov and writes the table in one transaction |
 | Readers | the counts of news-signals phase 2x and the test of phase 2y (rig_reader), Jobs of the namespace sharadar |
 | Clock | event: accepted_at, or the end of filed_on in New York where it is null, receipt: recorded_at |

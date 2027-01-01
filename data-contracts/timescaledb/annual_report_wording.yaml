@@ -39,11 +39,11 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job }
 customProperties:
   - property: replaceability
-    value: derived # from the SEC's public files; making it again takes about a day
+    value: derived # from the reports packed in the MinIO bucket report-texts, or from the SEC's public files in about a day
   - property: replay
-    value: "none (py-ranking-rig scripts/filing_text loads it again once the table is emptied)"
+    value: "none (loaded once; to make it again, bring back the chart k8s/apps/schwab/filing-text and its ApplicationSet entry from git history, unpack the tars of the MinIO bucket report-texts into its empty volume as the README.md there says, and run py-ranking-rig scripts/filing_text: fetch, which counts the words of what is there again, then load once the table is emptied)"
   - property: producer
-    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand"
+    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-7 of 2026-12-30; its chart was removed once the numbers were stored and the reports packed into the MinIO bucket report-texts"
   - property: transport
     value: "none: the Job reads www.sec.gov and writes the table in one transaction"
   - property: readers
