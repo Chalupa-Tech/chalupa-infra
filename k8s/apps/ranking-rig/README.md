@@ -13,6 +13,11 @@ The password is seeded once, by hand, before the timescaledb chart first syncs t
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/rig_reader password=-'
 ```
 
+`PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
+A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
+`rig record` and `rig import-preview` read the primary, and every write goes there.
+With no replica to read, set `database.host` to the same name as `database.writeHost`.
+
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
 The rig's Jobs in the namespace `sharadar` have the same login, from their own copy of the password (ExternalSecret `sharadar-rig-market-db`, policy `sharadar-rig-reader-policy`; data-estate phase 3o), which the steps below name beside the rig's own.

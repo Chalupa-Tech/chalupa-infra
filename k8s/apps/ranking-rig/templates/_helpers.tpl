@@ -87,8 +87,13 @@ template:
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
           # so the password is never part of a URL. Optional: a Job that reads
           # no database dataset still starts when the secret is missing.
+          {{- if and (ne .Values.database.host .Values.database.writeHost) (not (semverCompare ">=0.26.0" .Values.image.tag)) }}
+          {{- fail (printf "database.host is not database.writeHost: rig %s writes where PGHOST says and waits for no replica, so it needs v0.26.0 (platform phase 144a)" .Values.image.tag) }}
+          {{- end }}
           - name: PGHOST
             value: {{ .Values.database.host | quote }}
+          - name: RIG_WRITE_PGHOST
+            value: {{ .Values.database.writeHost | quote }}
           - name: PGPORT
             value: {{ .Values.database.port | quote }}
           - name: PGDATABASE

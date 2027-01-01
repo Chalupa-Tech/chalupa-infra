@@ -54,7 +54,12 @@ storage:
 # through the rig's own SecretStore; the timescaledb chart gives CloudNativePG
 # the same value for the managed role.
 database:
-  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  # Reads: the read replica's service (platform phase 144a). Each connection the
+  # rig reads with first waits until the replica has what the primary had.
+  host: "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+  # The primary's service: both writers, a purge's count and the monthly entry's
+  # reads. The same name in both sends everything to the primary.
+  writeHost: "timescaledb.schwab-ddowell.svc.cluster.local"
   port: 5432
   name: market
   user: rig_reader
