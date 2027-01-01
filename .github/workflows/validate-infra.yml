@@ -264,6 +264,7 @@ jobs:
               - 'k8s/apps/sharadar/db/**'
               - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
+              - 'scripts/ci-tests/sharadar_copy_files_test.py'
               - 'scripts/ci-tests/sharadar-backup-test.sh'
               # That test reads the backup buckets' expiry and who may write them.
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -304,6 +305,7 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           python3 scripts/ci-tests/sharadar_ops_test.py
+          python3 scripts/ci-tests/sharadar_copy_files_test.py
 
       # Same job (its name is a status check): platform phase 98b.
       - name: Back up and restore made-up files with the chart's scripts
