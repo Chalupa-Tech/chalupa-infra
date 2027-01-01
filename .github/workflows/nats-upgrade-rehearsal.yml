@@ -23,6 +23,11 @@ jobs:
     name: NATS Upgrade Rehearsal
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [upgrade, restart]
+        try: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,4 +39,4 @@ jobs:
       - name: Rehearse the upgrade and the way back
         run: |
           python3 -c 'import yaml' || pip install pyyaml
-          scripts/nats-upgrade-rehearsal/run.sh "origin/${{ github.base_ref }}"
+          scripts/nats-upgrade-rehearsal/run.sh "origin/${{ github.base_ref }}" ${{ matrix.what }}

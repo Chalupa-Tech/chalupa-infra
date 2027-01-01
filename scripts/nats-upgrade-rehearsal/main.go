@@ -508,10 +508,84 @@ func (r *rehearsal) settled(ctx context.Context) error {
 	for _, t := range r.load {
 		t.pause()
 	}
-	return wait(ctx, "three equal copies of every stream", func() error {
+	err := wait(ctx, "three equal copies of every stream", func() error {
 		_, err := r.copies()
 		return err
 	})
+	if err != nil {
+		r.dump(ctx)
+	}
+	return err
+}
+
+// dump prints each member's view of the streams under load, and whether what
+// they still hold was handled: a message handled and not removed is another
+// matter than one nobody was given.
+func (r *rehearsal) dump(ctx context.Context) {
+	for _, t := range r.load {
+		fmt.Printf("\n%s, %d sent:\n", t.stream, t.sent.Load())
+		for i := range members {
+			var z struct {
+				Accounts []struct {
+					Streams []struct {
+						Name      string
+						Cluster   json.RawMessage
+						State     copyState
+						Consumers []struct {
+							Name          string
+							Cluster       struct{ Leader string }
+							Delivered     jetstream.SequenceInfo
+							AckFloor      jetstream.SequenceInfo `json:"ack_floor"`
+							NumAckPending int                    `json:"num_ack_pending"`
+							NumPending    uint64                 `json:"num_pending"`
+							NumWaiting    int                    `json:"num_waiting"`
+						} `json:"consumer_detail"`
+					} `json:"stream_detail"`
+				} `json:"account_details"`
+			}
+			if err := get(i, "jsz?accounts=true&streams=true&consumers=true", &z); err != nil {
+				fmt.Println(" ", err)
+				continue
+			}
+			for _, a := range z.Accounts {
+				for _, s := range a.Streams {
+					if s.Name != t.stream {
+						continue
+					}
+					fmt.Printf("  nats-%d (%s): %+v %s\n", i, r.image(r.side[i]), s.State, s.Cluster)
+					for _, c := range s.Consumers {
+						if c.Name == t.consumer {
+							fmt.Printf("    %s: leader %s, delivered %d/%d, floor %d/%d, unacknowledged %d, pending %d, waiting %d\n", c.Name, c.Cluster.Leader,
+								c.Delivered.Consumer, c.Delivered.Stream, c.AckFloor.Consumer, c.AckFloor.Stream, c.NumAckPending, c.NumPending, c.NumWaiting)
+						}
+					}
+				}
+			}
+		}
+		s, err := r.js.Stream(ctx, t.stream)
+		if err != nil {
+			fmt.Println(" ", err)
+			continue
+		}
+		if s.CachedInfo().Config.Retention != jetstream.WorkQueuePolicy {
+			continue
+		}
+		handled, not := 0, 0
+		for seq := s.CachedInfo().State.FirstSeq; seq <= s.CachedInfo().State.LastSeq; seq++ {
+			m, err := s.GetMsg(ctx, seq)
+			if err != nil {
+				continue
+			}
+			t.mu.Lock()
+			if t.handled[m.Header.Get(nats.MsgIdHdr)] {
+				handled++
+			} else {
+				not++
+			}
+			t.mu.Unlock()
+		}
+		fmt.Printf("  the leader still holds %d messages that were handled and %d that were not\n", handled, not)
+	}
 }
 
 type state struct {
