@@ -138,7 +138,7 @@ func TestPurposesAndLoad(t *testing.T) {
 	if err != nil || p["public.a"] != "the labels." {
 		t.Fatalf("%v %v", p, err)
 	}
-	for _, bad := range []string{"", "# public.a\n\n## Columns\n", "# public.a\n\n## Description\n\nThe labels.\n", "# public.a\n\n## Description\n\nUsed for: \n", "# public.b\n\n## Description\n\nUsed for: x.\n"} {
+	for _, bad := range []string{"", "# public.a\n\n## Columns\n", "# public.a\n\n## Description\n\nThe labels.\n", "# public.a\n\n## Description\n\nUsed for: \n", "# public.b\n\n## Description\n\nUsed for: x.\n", "# public.a\n\n## Description\n\nUsed for: the\rlabels.\n"} {
 		write(t, root, page, bad)
 		if _, err := Purposes(root); err == nil {
 			t.Errorf("taken: %s", bad)

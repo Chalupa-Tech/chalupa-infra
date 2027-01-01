@@ -35,6 +35,10 @@ vars="ansible/inventory/group_vars/all/vars.yml"
 mkdir -p "$copy/$(dirname "$vars")" && cp "$root/$vars" "$copy/$vars"
 reg() { "$work/data-register" -root "$copy" check; }
 reg >/dev/null || fail "the unchanged copy does not pass"
+# The pages every change would edit stay out of Git: a merge that brings one back is refused.
+tracked="$(git -C "$root" ls-files -- data-contracts/REPORT.md data-contracts/INVENTORY.md docs/schema/market/README.md docs/schema/market/schema.json)" ||
+  fail "git did not list the tracked files"
+[ -z "$tracked" ] || fail "generated pages are in Git again, take them out with git rm --cached: $tracked"
 report="$copy/data-contracts/REPORT.md" inventory="$copy/data-contracts/INVENTORY.md"
 rm -f "$report" "$inventory"
 reg >/dev/null || fail "check asks for the pages that are not kept"
@@ -60,15 +64,28 @@ keep() {
   kept="$1"
 }
 restore() { cp "$work/kept" "$kept"; }
+# written PAGE TEXT: whether the PAGE that report writes now has TEXT, yes or no; anything else is an error.
+written() {
+  local rc=0
+  rm -f "$1"
+  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || {
+    echo "report failed"; return
+  }
+  [ -s "$1" ] || {
+    echo "report wrote no page"; return
+  }
+  grep -qF -- "$2" "$1" || rc=$?
+  case "$rc" in 0) echo yes ;; 1) echo no ;; *) echo "the page cannot be read" ;; esac
+}
 # reaches NAME PAGE TEXT yes|no: after the change, report writes a PAGE that has TEXT, or has it no more.
 reaches() {
-  local before=yes
+  local before=yes got
   [ "$4" = no ] || before=no
-  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "$1: report failed"
-  [ "$(grep -qF -- "$3" "$2" && echo yes || echo no)" = "$4" ] || fail "$1: $(basename "$2") does not follow"
+  got="$(written "$2" "$3")"
+  [ "$got" = "$4" ] || fail "$1: $(basename "$2") does not follow: $got"
   restore
-  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "$1: report failed after the change was undone"
-  [ "$(grep -qF -- "$3" "$2" && echo yes || echo no)" = "$before" ] || fail "$1: $(basename "$2") was the same before"
+  got="$(written "$2" "$3")"
+  [ "$got" = "$before" ] || fail "$1: $(basename "$2") was the same before: $got"
 }
 
 cat_file="$copy/data-contracts/schema-catalog.json"

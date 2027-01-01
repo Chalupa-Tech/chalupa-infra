@@ -356,7 +356,13 @@ print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$roo
 # page: a page that is gone, or left over, must differ from what this run writes.
 python3 -I -c '
 import sys, yaml
-config, read = yaml.safe_load(open(sys.argv[1])), set(sys.argv[2].split())
+class Once(yaml.SafeLoader):  # tbls refuses a key that is there twice, and never sees this file
+    def construct_mapping(self, node, deep=False):
+        keys = [k.value for k, _ in node.value]
+        assert len(keys) == len(set(keys)), f"docs/schema/tbls.yml has a key twice: {keys}"
+        return super().construct_mapping(node, deep)
+config, read = yaml.load(open(sys.argv[1]), Once), set(sys.argv[2].split())
+assert len(config["include"]) == len(set(config["include"])), "docs/schema/tbls.yml names a table twice"
 both = read & set(config["include"])
 assert not both, "rig_reader reads these, so docs/schema/tbls.yml need not name them: " + " ".join(sorted(both))
 config["include"] = sorted(read | set(config["include"]))
@@ -387,9 +393,14 @@ cp -R "$work/pages" "$work/pages-edited"
 python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); assert "closing price" in s; open(p, "w").write(s.replace("closing price", "opening price", 1))' "$work/pages-edited/public.price_daily.md"
 tbls_in "$work/pages" diff >/dev/null 2>&1 || fail "tbls diff fails on the pages it just wrote"
 if tbls_in "$work/pages-edited" diff >/dev/null 2>&1; then fail "tbls diff passes on a page edited by hand"; fi
-if kept_pages "$work/pages-edited" >/dev/null; then fail "the comparison passes on a page edited by hand"; fi
+differs() {
+  local rc=0
+  kept_pages "$1" >/dev/null || rc=$?
+  [ "$rc" = 1 ]
+} # 2 is a diff that could not run
+differs "$work/pages-edited" || fail "the comparison passes on a page edited by hand, or cannot run"
 rm "$work/pages-edited/public.price_daily.md"
-if kept_pages "$work/pages-edited" >/dev/null; then fail "the comparison passes without a page"; fi
+differs "$work/pages-edited" || fail "the comparison passes without a page, or cannot run"
 for what in "COLUMN public.price_daily.close" "TABLE public.price_daily" "COLUMN public.listing_snapshots_latest.cik"; do
   case "$what" in
     TABLE*) held="$(sql "SELECT quote_literal(obj_description('public.price_daily'::regclass))")" ;;
