@@ -123,11 +123,39 @@
   "relations": [
     {
       "kind": "table",
+      "name": "derived.pick_checks"
+    },
+    {
+      "kind": "table",
+      "name": "derived.pick_headline_answers"
+    },
+    {
+      "kind": "table",
       "name": "derived.sharadar_checks"
     },
     {
       "kind": "table",
       "name": "migrations.schema_migrations"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.events"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_entries"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_lines"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_rankings"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.security_symbols"
     },
     {
       "kind": "table",

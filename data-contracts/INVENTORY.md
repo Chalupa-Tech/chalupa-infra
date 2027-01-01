@@ -97,6 +97,8 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [monthly_plans](timescaledb/monthly_plans.yaml) | Which models record a month, and on which image: one text per plan, named by its sha256 (data-estate phase 30). | - |
 | [monthly_rehearsal_results](timescaledb/monthly_rehearsal_results.yaml) | How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30). | - |
 | [monthly_rehearsals](timescaledb/monthly_rehearsals.yaml) | That a rehearsal of a monthly plan began: one row per run (data-estate phase 30). | - |
+| [pick_checks](timescaledb/pick_checks.yaml) | What the check of each month's first 20 picks of each live model found, so that a pick resting on a wrong price, or a company already being bought, is seen beside the list (data-estate phase 33). | - |
+| [pick_headline_answers](timescaledb/pick_headline_answers.yaml) | What a reader said of a pick's headlines about a deal, a notice, a dividend or a split, so that the next check need not ask again while they are the same (data-estate phase 33). | - |
 | [price_gaps](timescaledb/price_gaps.yaml) | The listed stocks a price load asked Schwab for, twice, and did not get (market-data phase 68): one row per stock per run. | - |
 | [volatility_fifth_outcomes](timescaledb/volatility_fifth_outcomes.yaml) | How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average. | - |
 

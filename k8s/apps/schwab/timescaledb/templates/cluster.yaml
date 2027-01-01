@@ -199,6 +199,15 @@ spec:
         connectionLimit: {{ .Values.database.sharadarCompareConnectionLimit }}
         passwordSecret:
           name: timescaledb-sharadar-compare-secret
+      # The check of each month's picks (data-estate phase 33). Grants and
+      # session settings are in migration 081, which also creates the role if
+      # this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.picksCheckUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.picksCheckConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-picks-check-secret
       # The forward log's writer and the monthly message's reader (data-estate
       # phase 1z). Grants and session settings are in migration 018, which
       # also creates both roles if this reconcile has not yet; no inRoles.
