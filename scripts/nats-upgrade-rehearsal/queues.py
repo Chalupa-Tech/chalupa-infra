@@ -5,11 +5,12 @@ An acknowledged message of a work queue is deleted when one member proposes it: 
 to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
 2.12 member and the consumer by a 2.14 one nobody does, and handled messages stay.
 
-  check          (default, read-only) each queue's leaders and copies. Exits 1 when
+  check          (default, read-only) each queue's leaders and copies, and that every
+                 other stream and its consumers are on three members. Exits 1 when
                  a copy holds more than its consumer has still to handle, the
-                 copies differ, or a queue or consumer is missing (streams.json has
-                 the list), and 2, as steer does, when it could not read them. A
-                 queue in use can look uneven: then run it again.
+                 copies differ, a stream or consumer is missing (streams.json has
+                 the list) or has no leader with two current followers, or a queue
+                 is in use; and 2, as steer does, when it could not read them.
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
 
@@ -37,48 +38,71 @@ def run(args, n, command, stdin=None):
 
 
 def expected():
-    """{queue: its durables}, from the definitions the rehearsal uses."""
+    """{stream: (is it a work queue, its durables)}, from the definitions the rehearsal uses."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "streams.json")) as f:
-        return {d["config"]["name"]: {c["durable_name"] for c in d.get("consumers") or []}
-                for d in json.load(f) if d["config"]["retention"] == "workqueue"}
+        return {d["config"]["name"]: (d["config"]["retention"] == "workqueue", {c["durable_name"] for c in d.get("consumers") or []})
+                for d in json.load(f)}
 
 
 def read(args):
-    """{queue: {copies: {member: state}, leaders: who leads, by any member's view,
-    consumers: {name: {leaders, left}}}}. left is how many messages the consumer
-    has still to handle, as its leader counts them."""
-    queues = {name: {"copies": {}, "leaders": set(), "consumers": {c: {"leaders": set(), "left": None} for c in durables}}
-              for name, durables in expected().items()}
+    """{stream: {queue: is it a work queue, copies: {member: state}, led: group, consumers: {name: {led: group, left}}}}.
+    A group is {views: who leads, by each member, behind: what its leader says of
+    the other two}. left is how many messages the consumer has still to handle, as
+    its leader counts them."""
+    def empty(queue=False):
+        return {"queue": queue, "copies": {}, "led": {"views": {}, "behind": "no leader"}, "consumers": {}}
+
+    def look(group, n, cluster):
+        leader = cluster.get("leader") or "nobody"
+        group["views"][f"nats-{n}"] = leader
+        if leader == f"nats-{n}":
+            current = sum(bool(r.get("current")) and not r.get("lag") for r in cluster.get("replicas") or [])
+            group["behind"] = None if current == 2 else f"{current} of 2 followers are current"
+        return leader == f"nats-{n}"
+
+    queues = {}
+    for name, (queue, durables) in expected().items():
+        queues[name] = empty(queue)
+        for c in durables:
+            queues[name]["consumers"][c] = {"led": empty()["led"], "left": None}
     for n in range(3):
         out = json.loads(run(args, n, ["wget", "-qO-", "http://127.0.0.1:8222/jsz?accounts=true&streams=true&consumers=true&config=true"]))
         for account in out["account_details"]:
             for s in account.get("stream_detail", []):
-                if s["config"]["retention"] != "workqueue":
-                    continue
-                q = queues.setdefault(s["name"], {"copies": {}, "leaders": set(), "consumers": {}})
+                q = queues.setdefault(s["name"], empty(s["config"]["retention"] == "workqueue"))
                 q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
-                q["leaders"].add(s["cluster"].get("leader") or "nobody")
+                look(q["led"], n, s["cluster"])
                 for c in s.get("consumer_detail", []):
-                    have = q["consumers"].setdefault(c["name"], {"leaders": set(), "left": None})
-                    leader = c["cluster"].get("leader") or "nobody"
-                    have["leaders"].add(leader)
-                    if leader == f"nats-{n}":
+                    have = q["consumers"].setdefault(c["name"], {"led": empty()["led"], "left": None})
+                    if look(have["led"], n, c["cluster"]):
                         have["left"] = c["num_pending"] + c["num_ack_pending"]
     if not any(q["copies"] for q in queues.values()):
-        raise Failed("no work queue found: is this the right cluster?")
+        raise Failed("no stream found: is this the right cluster?")
     return queues
 
 
+def leader(group):
+    return " or ".join(sorted(set(group["views"].values()))) or "nobody"
+
+
+def group_problem(group):
+    if len(group["views"]) != 3:
+        return f"is on {len(group['views'])} members"
+    if len(set(group["views"].values())) != 1:
+        return "has no leader the members agree on"
+    return group["behind"]
+
+
 def problem(q):
-    if len(q["copies"]) != 3:
-        return f"{len(q['copies'])} copies"
+    if p := group_problem(q["led"]):
+        return f"the stream: {p}"
     for c, have in q["consumers"].items():
-        if have["left"] is None or len(have["leaders"]) != 1:
-            return f"consumer {c} is missing, or has no leader the members agree on"
-    if len(q["leaders"]) != 1 or "nobody" in q["leaders"]:
-        return "the members do not agree on a leader"
+        if p := group_problem(have["led"]):
+            return f"consumer {c}: {p}"
+    if not q["queue"]:
+        return None
     if len({last for _, _, last in q["copies"].values()}) != 1:
-        return "the copies end at different messages: one is behind, or the queue is busy (then run this again)"
+        return "the copies end at different messages"
     if len(q["consumers"]) > 1:
         return "several consumers: look by hand"
     if q["consumers"]:
@@ -93,18 +117,29 @@ def problem(q):
     return None
 
 
-def check(args, tries=5):
-    for left in reversed(range(tries)):  # members are read one after another, so a busy queue can look uneven
-        queues = read(args)
-        bad = {name: p for name, q in queues.items() if (p := problem(q))}
-        if not bad or not left:
+def check(args, tries=6):
+    # Counts are read one after another, so they mean something only when two
+    # readings in a row are the same.
+    queues = read(args)
+    for _ in range(tries):
+        before, queues = queues, (time.sleep(1), read(args))[1]
+        bad = {}
+        for name, q in queues.items():
+            if q["queue"] and q != before.get(name):
+                bad[name] = "in use: its counts change, run this again when it is quiet"
+            elif p := problem(q):
+                bad[name] = p
+        if not bad:
             break
-        time.sleep(2)
+    others = [q for name, q in queues.items() if not q["queue"] and name not in bad]
+    print(f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each has a leader and two current followers")
     for name, q in sorted(queues.items()):
+        if not q["queue"] and name not in bad:
+            continue
         copies = ", ".join(f"{m} {c[0]}" for m, c in sorted(q["copies"].items()))
-        consumers = ", ".join(f"{c} led by {' or '.join(sorted(have['leaders']))}, {have['left']} to handle"
+        consumers = ", ".join(f"{c} led by {leader(have['led'])}, {have['left']} to handle"
                               for c, have in sorted(q["consumers"].items()))
-        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {' or '.join(sorted(q['leaders'])) or 'nobody'}; {consumers or 'no consumer'}; messages: {copies}"
+        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {leader(q['led'])}; {consumers or 'no consumer'}; messages: {copies}"
               + (f"; {bad[name]}" if name in bad else ""))
     return queues, bad
 
@@ -128,7 +163,7 @@ def steer(args):
     if tuple(int(x) for x in version.split(".")[:2]) < (2, 14):
         raise Failed(f"{want} runs {version}: a stream led by it is what leaves messages behind")
     for left in reversed(range(11)):
-        todo = [name for name, q in read(args).items() if q["leaders"] != {want}]
+        todo = [name for name, q in read(args).items() if q["queue"] and (leader(q["led"]) != want or group_problem(q["led"]))]
         if not todo:
             print(f"{want} ({version}) leads every work queue")
             return

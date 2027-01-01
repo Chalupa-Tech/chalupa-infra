@@ -2,7 +2,7 @@
 """Writes what a NATS member mounts, from a copy of k8s/platform/nats, for the
 upgrade rehearsal (run.sh). Needs helm and PyYAML, and downloads the chart.
 
-Usage: render.py <chart dir> <out dir>
+Usage: render.py <chart dir> <out dir> [<the server's image tag, when not the chart's>]
 Writes: image, env, memory, config/nats.conf, auth/auth.conf, auth/cluster.conf
 """
 import importlib.util
@@ -18,9 +18,9 @@ spec.loader.exec_module(nats)
 
 
 def main():
-    chart, out = sys.argv[1:]
+    chart, out, *tag = sys.argv[1:]
     subprocess.run(["helm", "dependency", "update", chart], check=True, stdout=subprocess.DEVNULL)
-    docs = nats.render(chart)
+    docs = nats.render(chart, *(f"--set=nats.container.image.tag={t}" for t in tag))
     pod = nats.one(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]
     server = next(c for c in pod["containers"] if c["name"] == "nats")
     files = {
