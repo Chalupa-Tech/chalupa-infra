@@ -205,6 +205,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rendered"
           find k8s/apps -name Chart.yaml -printf '%h\n' | sort | while read -r d; do
             n=$(echo "${d#k8s/apps/}" | tr / _)
+            if [ -e "$RUNNER_TEMP/rendered/$n.yaml" ]; then echo "::error::two charts are both written to $n.yaml"; exit 1; fi
             if ! helm template m "$d" > "$RUNNER_TEMP/rendered/$n.yaml"; then
               echo "::error::helm template $d failed"
               exit 1

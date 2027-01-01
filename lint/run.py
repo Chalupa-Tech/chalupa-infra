@@ -7,7 +7,9 @@
 A linter that is pointed at nothing passes: from 2026-03-28 to 2026-12-31
 `ansible-lint --profile production .` read one file, and said "passed". So the
 list of files comes from git, each linter is asked which of them it reads, and
-a file it leaves out fails the run unless SKIPPED gives the reason.
+a file it leaves out fails the run unless SKIPPED gives the reason. A file
+whose name a tool could take for an option, a pattern or two lines of its
+output is refused (NAME), so that a path in an answer is that file.
 
 Exit 0: every file was read and nothing was found. 1: a finding, a file left
 out without a reason, or nothing to read. The tools: lint/requirements.txt.
@@ -26,11 +28,17 @@ LINT = Path(__file__).resolve().parent
 
 MIGRATIONS = ("k8s/apps/schwab/timescaledb/migrations", "k8s/apps/sharadar/db/migrations")
 
+#: A path every tool reads as that path: it cannot start with a dash.
+NAME = re.compile(r"[\w.@+=~,][\w.@+=~,/-]*", re.ASCII)
+
+#: A template is skipped only inside a chart: a folder with a Chart.yaml.
+HELM = "a chart's templates/"
+
 #: Files a linter leaves out on purpose: a pattern of the path, and why.
 SKIPPED = {
     "yaml": [
-        (r"^k8s/.*/templates/", "Helm templates are not YAML until they are rendered; `rendered` reads the output of the app charts, and nothing that of the platform charts"),
-        (r"\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
+        (HELM, "Helm templates are not YAML until they are rendered; `rendered` reads the output of the app charts, and nothing that of the platform charts"),
+        (r"^ansible/.*\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
     ],
     "ansible": [
         (r"^ansible/playbooks/demote-server\.yml$", "its hosts come from -e at run time (ansible/.ansible-lint)"),
@@ -48,35 +56,68 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 def tracked() -> list[str]:
-    """What git tracks and the checkout has, from the repository's root."""
-    r = run(["git", "ls-files", "-z"])
+    """What git tracks, from the repository's root."""
+    r = subprocess.run(["git", "ls-files", "-z"], capture_output=True)
     if r.returncode != 0:
-        sys.exit(f"git ls-files: {r.stderr.strip()}")
-    return [f for f in r.stdout.split("\0") if f and os.path.isfile(f)]
+        sys.exit(f"git ls-files: {os.fsdecode(r.stderr).strip()}")
+    return [os.fsdecode(f) for f in r.stdout.split(b"\0") if f]
 
 
 def with_shebang(files: list[str], word: str) -> list[str]:
-    """Files with no extension whose first line names an interpreter like `word`."""
+    """Files, whatever their name, whose first line names an interpreter like `word`."""
     found = []
     for f in files:
-        if PurePosixPath(f).suffix:
+        if os.path.islink(f) or os.path.isdir(f):  # its target is tracked itself; a submodule
             continue
-        with open(f, "rb") as h:
-            first = h.readline(200)
+        try:
+            with open(f, "rb") as h:
+                first = h.readline(200)
+        except OSError:
+            found.append(f)  # what it is cannot be told: `fit` refuses it
+            continue
         if re.match(rb"#!.*\b" + word.encode() + rb"[0-9.]*\b", first):
             found.append(f)
     return found
 
 
+def unfit(f: str) -> str:
+    """Why no linter's answer about this file could be trusted, or ""."""
+    if not NAME.fullmatch(f):
+        return "its name could be taken for an option, a pattern or more than one path: rename it"
+    try:
+        with open(f, "rb") as h:
+            h.read(1)
+    except OSError as e:
+        return f"it is tracked and cannot be read ({e.strerror})"
+    return ""
+
+
+def fit(name: str, want: list[str]) -> bool:
+    bad = [(f, why) for f in want if (why := unfit(f))]
+    for f, why in bad:
+        print(f"::error::{name}: {f!r}: {why}")
+    return not bad
+
+
+def reason(name: str, f: str) -> str | None:
+    for pattern, why in SKIPPED.get(name, []):
+        if pattern == HELM:
+            chart, templates, _ = f.partition("/templates/")
+            if templates and os.path.isfile(f"{chart}/Chart.yaml"):
+                return why
+        elif re.search(pattern, f):
+            return why
+    return None
+
+
 def account(name: str, want: list[str], read: set[str]) -> bool:
     """Print what was read and what was not. False when that is not enough."""
-    reasons = SKIPPED.get(name, [])
     left: dict[str, int] = {}
     unexplained = []
     for f in want:
         if f in read:
             continue
-        why = next((w for pattern, w in reasons if re.search(pattern, f)), None)
+        why = reason(name, f)
         if why is None:
             unexplained.append(f)
         else:
@@ -102,6 +143,8 @@ def yaml() -> bool:
     files = tracked()
     want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.yamllint$", f)]
     asked = [f for f in want if not f.endswith(".j2")]
+    if not fit("yaml", want):
+        return False
     if not asked:
         return account("yaml", want, set())
     listed = run(["yamllint", "--list-files", *asked])
@@ -109,7 +152,7 @@ def yaml() -> bool:
         show(listed)
         return False
     ok = account("yaml", want, {f.removeprefix("./") for f in listed.stdout.splitlines()})
-    r = run(["yamllint", *asked])
+    r = run(["yamllint", "-f", "parsable", *asked])
     show(r)
     return ok and r.returncode == 0
 
@@ -119,10 +162,14 @@ def rendered(folder: str) -> bool:
     drops the other, and containers in a kind the policies do not look at."""
     import yaml as pyyaml
 
-    files = sorted(str(f) for f in Path(folder).glob("*.yaml") if f.stat().st_size)
+    every = sorted(Path(folder).glob("*.yaml"))
+    files = [str(f) for f in every if f.stat().st_size]
+    print(f"rendered: {len(every) - len(files)} of {len(every)} charts rendered nothing")
     if not files:
         return account("rendered", [], set())
-    r = run(["yamllint", "-c", str(LINT / "yamllint-rendered.yml"), *files])
+    conf = ["-c", str(LINT / "yamllint-rendered.yml")]
+    listed = set(run(["yamllint", *conf, "--list-files", *files]).stdout.splitlines())
+    r = run(["yamllint", *conf, "-f", "parsable", *files])
     show(r)
     ok = r.returncode == 0
     for f in files:
@@ -136,7 +183,7 @@ def rendered(folder: str) -> bool:
             if d.get("kind") not in CHECKED_KINDS and has_containers(d):
                 print(f"::error::{Path(f).name}: {d.get('kind')} runs containers, and lint/kyverno/policies does not check that kind")
                 ok = False
-    return account("rendered", files, set(files)) and ok
+    return account("rendered", files, listed) and ok
 
 
 def has_containers(node: object) -> bool:
@@ -151,6 +198,8 @@ def has_containers(node: object) -> bool:
 def shell() -> bool:
     files = tracked()
     want = sorted({f for f in files if f.endswith((".sh", ".bash"))} | set(with_shebang(files, "(?:ba|da|k)?sh")))
+    if not fit("shell", want):
+        return False
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda f: run(["shellcheck", "--severity=error", "--format=gcc", f]), want))
     read = set()
@@ -163,12 +212,14 @@ def shell() -> bool:
 
 def ansible() -> bool:
     want = [f for f in tracked() if f.startswith("ansible/") and re.search(r"\.ya?ml$", f)]
+    if not fit("ansible", want):
+        return False
     # No path: with one, ansible-lint looks at that path alone and not for
     # playbooks and roles. The syntax check opens the vault, so the password
     # script is given a stand-in, never the real one.
     env = {**os.environ, "ANSIBLE_VAULT_PASSWORD": "not-the-password"}
     offline = ["--offline"] if os.environ.get("LINT_OFFLINE") else []
-    r = run(["ansible-lint", "-vv", "--nocolor", "--profile", "production", *offline], cwd="ansible", env=env)
+    r = run(["ansible-lint", "-vv", "--nocolor", "--format=pep8", "--profile", "production", *offline], cwd="ansible", env=env)
     lines = (r.stdout + "\n" + r.stderr).splitlines()
     read = {f"ansible/{m[1]}" for ln in lines if (m := re.search(r"\bExamining (\S+) of type ", ln))}
     print("\n".join(ln for ln in lines if ln.strip() and not ln.startswith(("DEBUG", "INFO"))))
@@ -179,9 +230,12 @@ def ansible() -> bool:
 def python() -> bool:
     files = tracked()
     want = sorted({f for f in files if f.endswith(".py")} | set(with_shebang(files, "python")))
+    if not fit("python", want):
+        return False
     if not want:
         return account("python", want, set())
-    args = ["ruff", "check", "--no-cache", "--force-exclude", "--config", str(LINT / "ruff.toml"), "--target-version", "py312"]
+    # E902: a file ruff cannot read is a finding, not a warning.
+    args = ["ruff", "check", "--no-cache", "--force-exclude", "--extend-select", "E902", "--config", str(LINT / "ruff.toml"), "--target-version", "py312"]
     listed = run([*args, "--show-files", *want])
     if listed.returncode != 0:
         show(listed)
@@ -194,6 +248,8 @@ def python() -> bool:
 
 def sql() -> bool:
     want = [f for f in tracked() if f.endswith(".sql") and str(PurePosixPath(f).parent) in MIGRATIONS]
+    if not fit("sql", want):
+        return False
     if not want:
         return account("sql", want, set())
     r = run(["squawk", "--config", str(LINT / "squawk.toml"), *want])

@@ -77,6 +77,7 @@ jobs:
           filters: |
             ansible:
               - 'ansible/**'
+              - '.github/workflows/validate-infra.yml'
               - 'lint/run.py'
               - 'lint/requirements.txt'
             release:

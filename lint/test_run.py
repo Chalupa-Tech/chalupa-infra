@@ -5,6 +5,7 @@ each kind of file it is trusted for fails, and so does having nothing to read.
 Nothing is skipped when a tool is missing: that is an error.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,32 +30,42 @@ class Repo(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    def lint(self, *args):
-        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+    def lint(self, *args, add=True):
+        if add:
+            subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
         r = subprocess.run([sys.executable, str(LINT / "run.py"), *args], cwd=self.root, capture_output=True, text=True,
                            env={**os.environ, "LINT_OFFLINE": "1"})
-        return r.returncode, r.stdout + r.stderr
+        return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)  # squawk colours its output
 
     def passes(self, *args):
         code, out = self.lint(*args)
         self.assertEqual(code, 0, out)
         return out
 
-    def fails(self, says, *args):
-        code, out = self.lint(*args)
+    def fails(self, says, *args, add=True):
+        code, out = self.lint(*args, add=add)
         self.assertEqual(code, 1, out)
         self.assertIn(says, out)
         return out
 
+    def left_out(self, path, *args):
+        """`path` is the only file the linter did not read and had no reason for."""
+        out = self.fails("gives no reason", *args)
+        self.assertEqual(re.findall(r"::error file=(\S+)::.*did not read", out), [path], out)
+        return out
+
     def each_fails(self, check, clean, bad, paths, says):
-        """Every path clean passes; then each one alone with the fault fails."""
+        """Every path clean passes; then each one alone with the fault fails,
+        with the linter's own word (`says`) on a line that names the path."""
         for p in paths:
             self.write(p, clean)
         self.passes(check)
         for p in paths:
             with self.subTest(p):
                 self.write(p, bad)
-                self.assertIn(p, self.fails(says, check))
+                out = self.fails(says, check)
+                self.assertRegex(out, rf"(?m)^(.*[ /])?{re.escape(p)}:\d+.*" + ("" if check == "sql" else re.escape(says)))  # squawk names the rule on the line above
+                self.assertNotIn("did not read", out)
                 self.write(p, clean)
 
 
@@ -66,24 +77,52 @@ class Yaml(Repo):
 
     def test_what_is_not_read_is_counted(self):
         self.write("x.yaml", "a: 1\n")
+        self.write("k8s/apps/x/Chart.yaml", "name: x\n")
         self.write("k8s/apps/x/templates/t.yaml", "a: {{ .Values.a }}\n")
         out = self.passes("yaml")
-        self.assertIn("read 2 of 3 files", out)  # .yamllint is one
+        self.assertIn("read 3 of 4 files", out)  # .yamllint is one
         self.assertIn("skipped 1: Helm templates", out)
 
     def test_a_folder_ignored_without_a_reason_fails(self):
         self.write("x.yaml", "a: 1\n")
         self.write("docs/y.yaml", "a: 1\na: 2\n")
-        with open(self.root / ".yamllint", "a") as f:
-            f.write("\n")
         text = (self.root / ".yamllint").read_text().replace("  k8s/**/templates/\n", "  k8s/**/templates/\n  docs/\n")
         self.write(".yamllint", text)
-        self.assertIn("docs/y.yaml", self.fails("gives no reason", "yaml"))
+        self.assertIn("read 2 of 3 files", self.left_out("docs/y.yaml", "yaml"))
+
+    def test_a_folder_named_templates_outside_a_chart_is_no_excuse(self):
+        self.write("x.yaml", "a: 1\n")
+        self.write("k8s/fixtures/templates/y.yaml", "a: 1\na: 2\n")
+        self.left_out("k8s/fixtures/templates/y.yaml", "yaml")
 
     def test_templates_alone_are_nothing_to_read(self):
-        self.write(".git/info/exclude", ".yamllint\n")  # in force, and not a file to read
+        # .yamllint and Chart.yaml are there, and git does not list them.
         self.write("k8s/apps/x/templates/t.yaml", "a: 1\na: 2\n")
+        self.write("k8s/apps/x/Chart.yaml", "name: x\n")
+        self.write(".git/info/exclude", ".yamllint\nChart.yaml\n")
         self.fails("read no file", "yaml")
+
+
+class Names(Repo):
+    """A file no answer could be trusted about is refused, for every linter."""
+
+    def test_a_name_a_tool_could_misread_fails(self):
+        for check, name in [("shell", "--version"), ("shell", "a b.sh"), ("yaml", "x\ry.yaml"), ("python", "-x.py"),
+                            ("sql", "k8s/apps/sharadar/db/migrations/99[1].sql"), ("ansible", "ansible/Examining victim.yml of type example.yml")]:
+            with self.subTest(name):
+                self.write(name, "#!/bin/bash\n" if check == "shell" else "")
+                self.fails("rename it", check)
+                (self.root / name).unlink()
+
+    def test_a_tracked_file_that_is_gone_or_closed_fails(self):
+        for check, name in [("shell", "a.sh"), ("yaml", "a.yaml"), ("python", "a.py"), ("sql", "k8s/apps/sharadar/db/migrations/1.sql"), ("ansible", "ansible/a.yml")]:
+            with self.subTest(name):
+                self.write(name, "")
+                subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+                (self.root / name).chmod(0)
+                self.fails("cannot be read", check, add=False)
+                (self.root / name).unlink()
+                self.fails("cannot be read", check, add=False)
 
 
 class Rendered(Repo):
@@ -108,7 +147,7 @@ class Rendered(Repo):
 
 class Shell(Repo):
     def test_a_fault_fails_in_each_kind_of_file(self):
-        self.each_fails("shell", "#!/bin/bash\necho a\n", "#!/bin/bash\nif [ 1 ]; then\n", ["a.sh", "k8s/files/b.sh", "roles/files/no-extension"], "error")
+        self.each_fails("shell", "#!/bin/bash\necho a\n", "#!/bin/bash\nif [ 1 ]; then\n", ["a.sh", "k8s/files/b.sh", "roles/files/no-extension", "deploy.prod"], "[SC")
 
     def test_nothing_to_read_fails(self):
         self.write("a.txt", "x\n")
@@ -120,7 +159,7 @@ class Python(Repo):
 
     def test_a_bare_except_fails_in_each_kind_of_file(self):
         self.each_fails("python", "#!/usr/bin/env python3\na = 1\n", "#!/usr/bin/env python3\n" + self.BAD,
-                        ["a.py", "scripts/ci-tests/b_test.py", "scripts/no-extension", "build/c.py"], "E722")
+                        ["a.py", "scripts/ci-tests/b_test.py", "scripts/no-extension", "build/c.py", "deploy.prod"], "E722")
 
     def test_folders_named_tests_are_counted_as_skipped(self):
         self.write("a.py", "a = 1\n")
@@ -156,15 +195,17 @@ class Ansible(Repo):
         for p, text in self.CLEAN.items():
             self.write(p, text.replace("  changed_when: false\n", "") if "changed_when" in text else text + "b:   [1,2]\n")
         out = self.fails("no-changed-when", "ansible")
-        for p in self.CLEAN:
+        self.assertIn(f"read {len(self.CLEAN)} of {len(self.CLEAN)} files", out)
+        for p, text in self.CLEAN.items():
             with self.subTest(p):
-                self.assertRegex(out, rf"(?m)^{p.removeprefix('ansible/')}:\d+")
+                rule = "no-changed-when" if "changed_when" in text else r"yaml\[commas\]"
+                self.assertRegex(out, rf"(?m)^{re.escape(p.removeprefix('ansible/'))}:\d+.*{rule}")
 
     def test_a_file_ansible_lint_leaves_out_fails(self):
         self.write("ansible/look.yml", PLAY)
         self.write("ansible/playbooks/look.yml", PLAY.replace("      changed_when: false\n", ""))
         self.write("ansible/.ansible-lint", "---\nexclude_paths:\n  - playbooks/\n")
-        self.assertIn("ansible/playbooks/look.yml", self.fails("gives no reason", "ansible"))
+        self.assertIn("read 1 of 2 files", self.left_out("ansible/playbooks/look.yml", "ansible"))
 
     def test_nothing_to_read_fails(self):
         self.write("ansible/README.md", "x\n")
