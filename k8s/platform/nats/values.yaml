@@ -9,7 +9,7 @@ nats:
   # NEVER add a named account (an `accounts` block) here or in those files while
   # the streams are in the default account, $G. A reload still looks fine, and
   # the next restart starts $G without JetStream: every stream is out of service
-  # until the block is removed (tested on 2.12.15 in go-platform,
+  # until the block is removed (tested on 2.12.15 and 2.14.11 in go-platform,
   # natsconn/serverauth_test.go). Logins go in the top-level `authorization`
   # block, which keeps them in $G. scripts/ci-tests/nats-config-test.py refuses
   # an accounts block.
@@ -43,8 +43,9 @@ nats:
       enabled: true
       # 2.12.5 writes its cluster metadata snapshot in the background, and one
       # taken after a stream update leaves out that stream's consumers, which are
-      # then lost on restart (nats-server#7939, fixed in 2.12.6). A blocking
-      # snapshot keeps them. Keep this while a revert to 2.12.5 is possible.
+      # then lost on restart (nats-server#7939, fixed in 2.12.6). 2.14.11 fixed
+      # another loss in the same background snapshot (nats-server#8974). A
+      # blocking snapshot keeps them. Keep this while a revert to 2.12 is possible.
       merge:
         meta_compact_sync: true
       fileStore:
@@ -84,13 +85,12 @@ nats:
             # change each, once the member before is Ready with every stream
             # current. Raising it never moves a member back. To go back, restore
             # the old template with partition 3 and walk down again.
-            partition: 0
+            partition: 2
 
   container:
-    # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last
-    # 2.12 patch. Drop this when a chart that carries it (or a newer one) is used.
-    image:
-      tag: 2.12.15-alpine
+    # The server's version is the chart's (Chart.yaml). Changing it runs the
+    # upgrade and the way back in CI (scripts/nats-upgrade-rehearsal).
+    #
     # The server's own memory fills the limit under a data load: at 256Mi two
     # servers were OOMKilled in two days (2026-12-17 and 2026-12-19, peaks 227
     # to 243 MiB). GOMEMLIMIT tells the Go runtime to collect harder before the
@@ -150,6 +150,13 @@ nats:
   # the nats-consumers alert group in the observability chart.
   promExporter:
     enabled: true
+    # nats_healthz_status_value, read by the alert NatsServerUnhealthy. From 2.14
+    # a stream that meets a disk error stops until the server restarts, and only
+    # the full /healthz says so: the pod's probes ask about the server alone.
+    patch:
+      - op: add
+        path: /args/0
+        value: -healthz
     merge:
       resources:
         requests:
