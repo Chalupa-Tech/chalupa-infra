@@ -199,6 +199,9 @@ def cut(repo, named):
         raise Bad(f"{commit!r} is not a full commit id (40 characters).")
     done = releases()
     previous = last(done)
+    top, _ = changelog.newest(changelog.read_changelog(MAIN))
+    if top != previous:
+        raise Bad(f"v{top} is the newest version on main and v{previous} the newest tag: that release goes out first.")
     may_release(commit, main_line, previous, done)
     version, changes = next_version(previous, done[previous], commit)
     entries = changelog.read_entries(commit)
@@ -336,10 +339,14 @@ def publish(repo, checks, notes_path):
             "No release",
             f"v{version}, the newest in {changelog.CHANGELOG}, has its GitHub release. The next one is made when it is "
             "asked for: start the Release workflow by hand, on main.",
-            f"If the image or the deploy of v{version} is missing, run {maker or 'the one that made it'} is the one to run again.",
+            f"If the image or the deploy of v{version} is missing, run the failed jobs of run {maker or 'that made it'} again.",
         )
         return output(skip="true")
     sha = brought(version, MAIN)
+    # A run of an earlier push, repeated, has the release.yml of then.
+    if sha not in line_of("HEAD"):
+        say("No release", f"v{version} was merged after this run's commit. The run of that merge, or a later one, does it.")
+        return output(skip="true")
 
     pulls = [
         p for p in api(f"repos/{repo}/commits/{sha}/pulls?per_page=100")

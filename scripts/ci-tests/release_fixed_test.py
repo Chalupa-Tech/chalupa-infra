@@ -378,6 +378,24 @@ class Refused(Case):
         self.cut(ok=False, attempt="2")
         self.assertIn("start a new one", self.log)
 
+    def test_a_run_from_before_the_merge_repeated(self):
+        before = self.change("one")
+        pr = self.cut()
+        self.passed(pr)
+        self.merge(pr)
+        self.assertEqual(self.publish(at=before, attempt="2"), {"skip": "true"})
+        self.assertIn("was merged after this run", self.log)
+        self.assertEqual(self.publish()["skip"], "false")
+
+    def test_no_other_release_while_a_merged_one_is_not_out(self):
+        commit = self.change("one")
+        self.merge(self.cut())
+        before = self.load()
+        for asked in (commit, self.change("two")):
+            self.cut(asked, ok=False)
+            self.assertIn("that release goes out first", self.log)
+        self.assertEqual(self.load(), before)
+
     def test_a_release_moved_onto_another_commit(self):
         pr = self.waiting()
         self.change("two", entry=False)

@@ -39,8 +39,8 @@ Nothing is tagged when:
 - the version is tagged on another commit, or was tagged by hand.
 
 The run fails and says which. Once it is put right, run it again, or wait for the next push to `main`, which tries again while the newest version in `CHANGELOG.md` is not released.
-When the version has its GitHub release but its image or deploy is missing, run that run again: the next push names it, and does not do it.
-Once its deploy ended well, a repeated run builds nothing.
+When the version has its GitHub release but its image or deploy is missing, run the failed jobs of that run again: the next push names the run, and does not do its work.
+Do not choose all its jobs: until the deploy has ended well, that builds the image a second time under the same version.
 
 ## When something changes while it waits
 
