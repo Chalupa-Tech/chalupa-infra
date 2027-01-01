@@ -11,7 +11,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/universe-quotes-rules.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 
@@ -37,7 +39,7 @@ PY
 # the login the feed reads its list of stocks with.
 feed="$root/k8s/apps/schwab/go-schwab-feed"
 helm template feed "$feed" --set feed.universeQuotesInterval=5m >"$work/feed.yaml"
-grep -A1 'name: UNIVERSE_QUOTES_INTERVAL' "$work/feed.yaml" | grep -q '"5m"' || fail "the interval is not set"
+grep -A1 'name: UNIVERSE_QUOTES_INTERVAL' "$work/feed.yaml" | grep '"5m"' >/dev/null || fail "the interval is not set"
 for bad in feed.universeQuotesInterval=30m feed.universeQuotesInterval=5m,prices.enabled=false; do
   if out="$(helm template feed "$feed" --set "$bad" 2>&1)"; then fail "rendered with $bad"; fi
   grep -q 'feed.universeQuotesInterval' <<<"$out" || fail "$bad refused for another reason: $out"

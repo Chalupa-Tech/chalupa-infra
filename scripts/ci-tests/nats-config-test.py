@@ -15,6 +15,7 @@ upstream chart (nats-io.github.io).
   - The chart's list of logins, Ansible's (which creates and grants them) and
     the names Vector may use as a tag are the same.
 """
+
 import json
 import os
 import re
@@ -35,8 +36,9 @@ ACCOUNTS = re.compile(r"""(?mi)(?:^|[\s{,;])["']?accounts["']?\s*[:={]""")
 
 
 def render(chart, *extra):
-    out = subprocess.run(["helm", "template", "nats", chart, "-n", "nats", *extra],
-                         check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["helm", "template", "nats", chart, "-n", "nats", *extra], check=True, capture_output=True, text=True
+    ).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 
 
@@ -79,8 +81,10 @@ def secret_problems(tmp, docs):
     must change nothing in a file, or be refused."""
     out = []
     spec = one(docs, "ExternalSecret", "nats-auth")["spec"]
-    values = {d["secretKey"]: GOOD if d["remoteRef"]["property"] == "password" else d["remoteRef"]["key"].split("/")[-1]
-              for d in spec["data"]}
+    values = {
+        d["secretKey"]: GOOD if d["remoteRef"]["property"] == "password" else d["remoteRef"]["key"].split("/")[-1]
+        for d in spec["data"]
+    }
     for name, template in spec["target"]["template"]["data"].items():
         base = secret(tmp, template, values)
         if base is None:
@@ -99,19 +103,27 @@ def secret_problems(tmp, docs):
                 out.append(f"{name} takes a login it does not name, with {what} in it")
     for d in spec["data"]:
         if d["remoteRef"]["key"].endswith("/cluster-route") and d["remoteRef"].get("version") != "1":
-            out.append(f"{d['secretKey']} is not pinned to version 1: a new one would reach the members by reload, which logs the old password")
+            out.append(
+                f"{d['secretKey']} is not pinned to version 1: a new one would reach the members by reload, which logs the old password"
+            )
     return out
 
 
 def role_problems(docs):
     """The OpenBao role Ansible writes is the one the SecretStore logs in with."""
     with open(ANSIBLE) as f:
-        role = [t["ansible.builtin.uri"] for t in yaml.safe_load(f) if t["name"] == "Write nats-auth-reader K8s auth role"][0]
+        role = [
+            t["ansible.builtin.uri"] for t in yaml.safe_load(f) if t["name"] == "Write nats-auth-reader K8s auth role"
+        ][0]
     auth = one(docs, "SecretStore", "nats-auth")
     kube = auth["spec"]["provider"]["vault"]["auth"]["kubernetes"]
     account = one(docs, "ServiceAccount", kube["serviceAccountRef"]["name"])["metadata"]
     want = (kube["role"], [account["name"]], [account["namespace"]])
-    have = (role["url"].split("/")[-1], role["body"]["bound_service_account_names"], role["body"]["bound_service_account_namespaces"])
+    have = (
+        role["url"].split("/")[-1],
+        role["body"]["bound_service_account_names"],
+        role["body"]["bound_service_account_namespaces"],
+    )
     return [] if want == have else [f"the SecretStore logs in as {want}, and Ansible's role is {have}"]
 
 
@@ -126,7 +138,9 @@ def problems(docs):
         out.append(f"config files are {sorted(files)}")
     for name, text in files.items():
         if ACCOUNTS.search(uncommented(text)):
-            out.append(f"{name} has an accounts block: the next restart would take JetStream from $G, which holds every stream")
+            out.append(
+                f"{name} has an accounts block: the next restart would take JetStream from $G, which holds every stream"
+            )
     main = files["nats.conf"]
     for inc in ("auth.conf", "cluster.conf"):
         if main.count(f"include ../nats-auth/{inc};") != 1:
@@ -144,8 +158,10 @@ def problems(docs):
         out.append("nats-config has an accounts block")
     if any("nats-auth" in d["data"]["nats.conf"] for d in before):
         out.append("nats-config includes the login files, which pods that use it do not mount")
-    if not before and one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"]["rollingUpdate"]["partition"] > 0:
-        out.append("nats-config is gone while a member may still use it (partition above 0)")
+    if not before:
+        out.append("nats-config is gone: when all three members run a template without it, take this line out too")
+    if one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"] != {"type": "OnDelete"}:
+        out.append("a merge would restart members by itself: the strategy is not OnDelete alone")
     containers = {c["name"]: c for c in pod["containers"]}
     for name in ("nats", "reloader"):
         mounts = [m for m in containers[name]["volumeMounts"] if m["name"] == "nats-auth"]
@@ -154,6 +170,14 @@ def problems(docs):
     for inc in ("auth.conf", "cluster.conf"):
         if f"/etc/nats-auth/{inc}" not in containers["reloader"]["args"]:
             out.append(f"the reloader does not watch {inc}")
+    # A new server may word its refusals differently: take the lines in
+    # nats-refusal-lines-test.sh again from go-platform's natsconn tests.
+    image = containers["nats"]["image"]
+    if not re.search(r":(2\.12\.15|2\.14\.11)(-|$)", image):
+        out.append(f"the server is {image}: nats-refusal-lines-test.sh holds the lines of 2.12.15 and 2.14.11")
+    # Without it NatsServerUnhealthy has no series.
+    if "-healthz" not in containers["prom-exporter"]["args"]:
+        out.append("the exporter does not read /healthz")
     return out
 
 
@@ -174,19 +198,43 @@ def main():
 
         # The check itself: each of these must be refused.
         for what, flag in {
-            "an accounts block in the values": ["--set-json", 'nats.config.merge.accounts={"OTHER":{"jetstream":"enabled"}}'],
+            "an accounts block in the values": [
+                "--set-json",
+                'nats.config.merge.accounts={"OTHER":{"jetstream":"enabled"}}',
+            ],
             "the chart's own route list": ["--set-json", "nats.config.cluster.patch=[]"],
+            "another server": ["--set-json", 'nats.container.image={"tag":"2.15.0-alpine"}'],
+            "a merge that restarts members": [
+                "--set-json",
+                'nats.statefulSet.merge.spec.updateStrategy={"type":"RollingUpdate"}',
+            ],
+            "an exporter without -healthz": ["--set-json", "nats.promExporter.patch=[]"],
         }.items():
             if problems(render(chart, *flag)):
                 print("ok   refuses", what)
             else:
                 failed.append(what)
                 print("FAIL accepts", what)
+        # docs/runbooks/nats-version-moves.md, "The way back": it is merged in a hurry.
+        with open(os.path.join(ROOT, "docs/runbooks/nats-version-moves.md")) as f:
+            block = re.search(r"(?s)```yaml\n(.*?)```", f.read()).group(1)
+        with open(os.path.join(tmp, "back.yaml"), "w") as f:
+            f.write(block)
+        tags = {part["image"]["tag"] for part in yaml.safe_load(block)["nats"].values() if "image" in part}
+        docs = render(chart, "-f", os.path.join(tmp, "back.yaml"))
+        wrong = problems(docs)
+        images = [c["image"] for c in one(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"]]
+        if {i.split(":")[1] for i in images} != tags:
+            wrong.append(f"it does not set every image: {images}")
+        failed += wrong
+        print("FAIL the runbook's way back:" if wrong else "ok   accepts the runbook's way back", *wrong)
         # What the Secret check itself must see, put into the rendered template.
         guard = re.compile(r"{{- if not \(regexMatch.*?{{ end }}")
         for what, edit in {
             "a password that is not checked": lambda t: dict(t, **{"cluster.conf": guard.sub("", t["cluster.conf"])}),
-            "a username from OpenBao": lambda t: dict(t, **{"auth.conf": t["auth.conf"] + "# {{- .go_notify_username | upper }}"}),
+            "a username from OpenBao": lambda t: dict(
+                t, **{"auth.conf": t["auth.conf"] + "# {{- .go_notify_username | upper }}"}
+            ),
         }.items():
             docs = render(chart)
             template = one(docs, "ExternalSecret", "nats-auth")["spec"]["target"]["template"]

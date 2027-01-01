@@ -1923,6 +1923,80 @@ tests:
         alertname: SecurityIdsNotRead
         exp_alerts: []
 
+  - name: 'PriceGapsOpened and PriceGapsStillOpen: one alert for the stocks of a load, through a gap in the metric and a new primary, gone after the view drops them'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_price_gaps_gaps{namespace="schwab-ddowell", pod="timescaledb-1", stage="opened", symbols=""}'
+        values: '0x11 _x36 0x24'
+      - series: 'cnpg_price_gaps_gaps{namespace="schwab-ddowell", pod="timescaledb-1", stage="opened", symbols="KBR.V, TZIC.V"}'
+        values: '_x12 2x11 _x50'  # 1h to 1h55m, then the primary changes
+      - series: 'cnpg_price_gaps_gaps{namespace="schwab-ddowell", pod="timescaledb-2", stage="opened", symbols="KBR.V, TZIC.V"}'
+        values: '_x28 2x19 _x25'  # 2h20m to 3h55m
+      - series: 'cnpg_price_gaps_gaps{namespace="schwab-ddowell", pod="timescaledb-1", stage="week", symbols=""}'
+        values: '0x59 _x12'
+      - series: 'cnpg_price_gaps_gaps{namespace="schwab-ddowell", pod="timescaledb-1", stage="week", symbols="KBR.V"}'
+        values: '_x60 1x12'  # from 5h
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PriceGapsOpened
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: PriceGapsOpened
+        exp_alerts: &opened
+          - exp_labels:
+              namespace: schwab-ddowell
+              symbols: KBR.V, TZIC.V
+              severity: warning
+      - eval_time: 2h15m
+        alertname: PriceGapsOpened
+        exp_alerts: *opened
+      - eval_time: 3h30m
+        alertname: PriceGapsOpened
+        exp_alerts: *opened
+      - eval_time: 4h30m
+        alertname: PriceGapsOpened
+        exp_alerts: []
+      - eval_time: 4h30m
+        alertname: PriceGapsStillOpen
+        exp_alerts: []
+      - eval_time: 5h10m
+        alertname: PriceGapsStillOpen
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              symbols: KBR.V
+              severity: warning
+      - eval_time: 5h10m
+        alertname: PriceGapsOpened
+        exp_alerts: []
+
+  - name: 'EarningsForecastsStopped: an age over seven days, through a gap in the metric, and quiet once another primary gives a low one'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '597600+300x48 _x36'  # from 6 days 22 hours; gone after 4h
+      - series: 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell", pod="timescaledb-2"}'
+        values: '_x72 0x12'  # the primary from 6h on
+    alert_rule_test:
+      - eval_time: 2h55m
+        alertname: EarningsForecastsStopped
+        exp_alerts: []
+      - eval_time: 3h20m
+        alertname: EarningsForecastsStopped
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 5h50m
+        alertname: EarningsForecastsStopped
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 6h30m
+        alertname: EarningsForecastsStopped
+        exp_alerts: []
+
   - name: 'MonthlyRankingNotRecorded: from 7:05 AM on the 1st, with no ranking, until a day after the first open'
     interval: 5m
     input_series:

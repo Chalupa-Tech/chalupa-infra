@@ -32,8 +32,8 @@ const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors
            refuses if any dataset has errors or there are warnings, unless -allow-errors
   checks   run the model's data checks on the market database (read-only) and write data-contracts/checks.json
   report   write data-contracts/REPORT.md from the contracts and measured.json, and data-contracts/INVENTORY.md
-           from them, the table comments (docs/schema/market/schema.json) and checks.json
-  check    fail on a missing or invalid contract, or a stale REPORT.md or INVENTORY.md`
+           from them, the table comments (the pages in docs/schema/market) and checks.json; Git keeps neither
+  check    fail on a missing or invalid contract; what CI runs`
 
 func main() {
 	// Helm logs a warning for each value a chart overrides with another shape;
@@ -398,9 +398,11 @@ func build(root string) (*state, error) {
 		catKind[r.Name] = r.Kind
 	}
 	liveKind := map[string]string{}
+	liveEntries := map[string]int{}
 	for _, r := range s.measured.Relations {
 		if r.Name.State == value.Measured && r.Kind.Known() {
 			liveKind[r.Name.Text] = r.Kind.Text
+			liveEntries[r.Name.Text]++
 		}
 	}
 	ids := map[string]string{}
@@ -418,6 +420,19 @@ func build(root string) (*state, error) {
 				s.problems = append(s.problems, r+": replay rests on "+p)
 			}
 		}
+		// A relation the same change turns into another kind: the last collection
+		// saw the old one, so neither its kind nor its measurement can match yet.
+		// Once a collection sees the new kind the word has to go.
+		changing := ms.ChangingFrom != "" && liveKind[ms.Target] == ms.ChangingFrom && liveEntries[ms.Target] == 1
+		if ms.ChangingFrom != "" && !changing {
+			live := liveKind[ms.Target]
+			if live == "" {
+				live = "relation it does not name"
+			} else if liveEntries[ms.Target] > 1 {
+				live = "relation it names more than once,"
+			}
+			s.problems = append(s.problems, fmt.Sprintf("%s: measure changingFrom %s, but the live database has %s a %s: remove changingFrom", r, ms.ChangingFrom, ms.Target, live))
+		}
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
@@ -430,7 +445,7 @@ func build(root string) (*state, error) {
 			}
 		} else if !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
-		} else if d.Selector != ms.Selector() {
+		} else if d.Selector != ms.Selector() && !(changing && wasSelector(d.Selector, ms)) {
 			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, ms.Selector()))
 		}
 		if prev, ok := ids[c.ID]; ok {
@@ -446,7 +461,7 @@ func build(root string) (*state, error) {
 			// Acceptance case 6: the measure kind is the kind the catalog
 			// and the live database give the target.
 			for from, kinds := range map[string]map[string]string{inventory.CatalogFile: catKind, "the live database": liveKind} {
-				if k, ok := kinds[ms.Target]; ok && k != ms.Kind {
+				if k, ok := kinds[ms.Target]; ok && k != ms.Kind && !(changing && from == "the live database") {
 					s.problems = append(s.problems, fmt.Sprintf("%s: measure kind %s, but %s has %s a %s", r, ms.Kind, from, ms.Target, k))
 				}
 			}
@@ -606,8 +621,9 @@ func writeReport(root string) error {
 	return nil
 }
 
+// check judges the contracts and what they describe. The two pages report
+// writes are not kept in Git, so there is no copy to compare with them.
 func check(root string) error {
-	_, _, rpath := paths(root)
 	s, err := build(root)
 	if err != nil {
 		return err
@@ -616,21 +632,10 @@ func check(root string) error {
 	for _, u := range s.uncovered {
 		probs = append(probs, "no contract: "+u)
 	}
-	got, err := os.ReadFile(rpath)
-	if err != nil {
-		probs = append(probs, "REPORT.md: "+err.Error())
-	} else if string(got) != s.render() {
-		probs = append(probs, "data-contracts/REPORT.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
-	}
-	if got, err := os.ReadFile(filepath.Join(root, checks.InventoryPath)); err != nil {
-		probs = append(probs, "INVENTORY.md: "+err.Error())
-	} else if string(got) != s.inventory() {
-		probs = append(probs, "data-contracts/INVENTORY.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
-	}
 	if len(probs) > 0 {
 		return fmt.Errorf("data-register check: %d problems\n  %s", len(probs), strings.Join(probs, "\n  "))
 	}
-	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered, report current\n", len(s.contracts), len(s.wanted))
+	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered\n", len(s.contracts), len(s.wanted))
 	return nil
 }
 
@@ -700,4 +705,16 @@ func replayUnproven(c *contract.Contract, m *snapshot.Snapshot) []string {
 		return out
 	}
 	return append(out, "a stream the collection's stream list does not hold")
+}
+
+// wasSelector says whether a measurement is the changing relation's own, taken
+// while it still had its old kind: the same target, with no time column (a
+// plain table needs none) or the one the contract names.
+func wasSelector(measured string, m contract.Measure) bool {
+	was := contract.Measure{Kind: m.ChangingFrom, Target: m.Target}
+	if measured == was.Selector() {
+		return true
+	}
+	was.TimeColumn = m.TimeColumn
+	return measured == was.Selector()
 }

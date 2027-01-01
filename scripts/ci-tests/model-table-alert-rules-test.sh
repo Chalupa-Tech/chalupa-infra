@@ -20,7 +20,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/model-table-rules.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 
@@ -80,21 +82,52 @@ for switch in enabled suspend; do
   grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
 done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
-# The weekly price check is left out beside a rig that does not know the command.
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 >"$work/rig-19.yaml"
-[ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 >"$work/rig-20.yaml"
-# The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
-for tag in v0.11.0 v0.9.1 0.11.9; do
-  if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
-    fail "monthly.enabled renders on rig $tag"
+# Reads go to the replica only from v0.27.0, which waits for it and writes to the primary. An earlier rig writes
+# where PGHOST says, so it renders with both names on the primary and not otherwise.
+primary=timescaledb.schwab-ddowell.svc.cluster.local
+if helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 >/dev/null 2>"$work/refused.txt"; then
+  fail "rig v0.26.0 renders with its reads on the replica"
+fi
+grep -q "rig v0.26.0 writes where PGHOST says and waits for no replica" "$work/refused.txt" || fail "rig v0.26.0 refused for another reason: $(cat "$work/refused.txt")"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 --set database.host="$primary" >/dev/null || fail "rig v0.26.0 refused with its reads on the primary"
+for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local timescaledb-r.schwab-ddowell.svc.cluster.local; do
+  if helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost="$wrong" >/dev/null 2>"$work/refused.txt"; then
+    fail "the rig renders with database.writeHost '$wrong'"
   fi
-  grep -q "needs rig v0.12.0 or later, not $tag" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
+  grep -q "database.writeHost is the primary's service" "$work/refused.txt" || fail "writeHost '$wrong' refused for another reason: $(cat "$work/refused.txt")"
 done
-for tag in v0.12.0 v0.12.1 v1.0.0; do
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
+helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost=timescaledb-rw.schwab-ddowell.svc.cluster.local >/dev/null || fail "the -rw service refused as writeHost"
+# rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 >"$work/rig-replica.yaml"
+python3 -I - "$work/rig-replica.yaml" <<'PY' || fail "which server each rig job names"
+import sys, yaml
+primary = "timescaledb.schwab-ddowell.svc.cluster.local"
+replica = "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+seen = {}
+for doc in yaml.safe_load_all(open(sys.argv[1])):
+    if doc and doc["kind"] == "CronJob":
+        for c in doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
+            env = {e["name"]: e.get("value") for e in c.get("env", [])}
+            if "PGHOST" in env:
+                seen[doc["metadata"]["name"]] = (env["PGHOST"], env["RIG_WRITE_PGHOST"])
+assert seen.pop("rig-monthly") == (primary, primary), "rig-monthly"
+assert seen and set(seen.values()) == {(replica, primary)}, seen
+PY
+# The weekly price check is left out beside a rig that does not know the command.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 --set database.host="$primary" >"$work/rig-19.yaml"
+[ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 --set database.host="$primary" >"$work/rig-20.yaml"
+# The monthly ranking is refused before v0.26.0, which has February 2027's models, suspended or not: on its own version, not image.tag.
+for tag in v0.25.9 v0.9.1; do
+  if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.version="$tag" >/dev/null 2>"$work/refused.txt"; then
+    fail "rig-monthly renders on rig $tag"
+  fi
+  grep -q "monthly.version $tag has no list of models for February 2027" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
+done
+for tag in v0.26.0 v0.26.1 v1.0.0; do
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set monthly.version="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
   [ "$(suspended "$work/rig-on.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set image.tag="$tag" >"$work/rig-off.yaml"
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set monthly.version="$tag" >"$work/rig-off.yaml"
   [ "$(suspended "$work/rig-off.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
 done
 [ "$(suspended "$work/rig.yaml" rig-monthly)" = True ] || fail "rig-monthly is not suspended by default"
@@ -108,11 +141,13 @@ assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
 assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "AssetTypesStale", "PriceFetchFailed", "PriceRowsSkipped",
+                 "PriceGapsOpened", "PriceGapsStillOpen",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
-                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "SecurityIdsNotRead"], names
+                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "SecurityIdsNotRead",
+                 "EarningsForecastsStopped"], names
 
 # A fixture must exist for every rule, firing and quiet.
 tests = yaml.safe_load(open(os.path.join(root, "scripts/ci-tests/model-table-alert-rules.test.yaml")))["tests"]
@@ -191,6 +226,16 @@ read = {m for r in rules for m in re.findall(r"cnpg_forward_log_month_\w+", r["e
 cluster = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "Cluster"][0]
 assert month["target_databases"] == [cluster["spec"]["bootstrap"]["initdb"]["database"]], "the log is in the application database"
 assert month["primary"] is True and read == own, (read, own)
+forecast = yaml.safe_load(metrics["data"]["queries"])["earnings_forecast"]
+assert forecast["target_databases"] == month["target_databases"] and forecast["primary"] is True, forecast
+assert [(k, v["usage"]) for m in forecast["metrics"] for k, v in m.items()] == [("age_seconds", "GAUGE")], forecast["metrics"]
+age = 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}'
+assert " ".join([r["expr"] for r in rules if r["alert"] == "EarningsForecastsStopped"][0].split()) == \
+    f"( max by (namespace) ({age}) or max by (namespace) (last_over_time({age}[4d])) ) > 7 * 86400"
+
+gaps = yaml.safe_load(metrics["data"]["queries"])["price_gaps"]
+assert gaps["target_databases"] == month["target_databases"] and gaps["primary"] is True, gaps
+assert [(k, v["usage"]) for m in gaps["metrics"] for k, v in m.items()] == [("stage", "LABEL"), ("symbols", "LABEL"), ("gaps", "GAUGE")], gaps["metrics"]
 
 # ListingDayMissing rests on the poll's hour.
 values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-event-feed/values.yaml")))

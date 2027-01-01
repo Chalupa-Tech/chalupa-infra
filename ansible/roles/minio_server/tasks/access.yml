@@ -40,16 +40,13 @@
   changed_when: "'created successfully' in minio_server_mb.stdout"
 
 - name: Write lifecycle rules
-  ansible.builtin.copy:
+  ansible.builtin.template:
+    src: lifecycle.json.j2
     dest: "/etc/minio/policies/{{ item.name }}-lifecycle.json"
-    content: >-
-      {{ {'Rules': [{'ID': 'expire-' ~ item.expire_days ~ 'd', 'Status': 'Enabled',
-           'Filter': {'Prefix': ''},
-           'Expiration': {'Days': item.expire_days}}]} | to_nice_json }}
     owner: root
     group: root
     mode: "0600"
-  loop: "{{ minio_server_buckets | selectattr('expire_days', '>', 0) | list }}"
+  loop: "{{ minio_server_expiring_buckets }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -58,7 +55,7 @@
     {{ minio_server_mc_bin }} -C {{ minio_server_mc_config_dir }}
     ilm import local/{{ item.name }}
     < /etc/minio/policies/{{ item.name }}-lifecycle.json
-  loop: "{{ minio_server_buckets | selectattr('expire_days', '>', 0) | list }}"
+  loop: "{{ minio_server_expiring_buckets }}"
   loop_control:
     label: "{{ item.name }}"
   changed_when: false

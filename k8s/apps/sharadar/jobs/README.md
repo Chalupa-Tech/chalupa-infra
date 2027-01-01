@@ -1,10 +1,10 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup`, `db-backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
-`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified and rejected pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
+`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes each verified pull once a newer one of its kind is verified, so one nightly and one weekly stay (and the nightly one a weekly one that stays was mapped by). Of the rejected pulls only the newest can stay. `p1`, `x1`, `p2` and every diff stay for good.
 
 It fails when a download or a load fails, a held weekly pull apart (`weekly-held`, below). After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
 A table that would retire more than 1% of its rows stops the pull: nothing of it is loaded, and the log says which tables, with counts.
@@ -44,6 +44,7 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+`SharadarUpdateMissing30Days` fires 30 days and an hour after the last `update` that succeeded, and says what to start if the data has ended (data-estate phases 7 and 39). A pull loaded by hand does not count.
 
 ## weekly-held: a weekly pull that waits
 
@@ -129,6 +130,45 @@ kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 
 3. Swap it in as that runbook's part on `sharadar/sharadar-data` says.
 
+## db-backup: the encrypted dump of the database
+
+`db-backup` (`files/db-backup.sh`, data-estate phase 15) dumps the database, all but the kept monthly figures, at 12:45 UTC, after the latest `update` can end, to the bucket `sharadar-db-backup` on the same MinIO.
+`pg_dump` runs through rclone's encryption inside the pod, so nothing readable leaves it and nothing is written to a disk of the cluster.
+The keys are `backup`'s (`secret/sharadar/backup`). The bucket is not in the off-site copy.
+
+- **Kept:** every dump for 35 days (`daily/`), and the first good one of each month for 370 (`monthly/`). MinIO deletes by age (`ansible/roles/minio_server`, `expire_prefixes`); the Job's login cannot delete.
+- **The record.** In the same snapshot as the dump, the Job counts and hashes every table, and hashes the columns, indexes, constraints, triggers, functions, views, policies, grants and chunks (of a sequence, only that its next number is new). It reads the dump back from MinIO, compares it with what was sent, and only then writes the record beside it. A dump cut short has no record, and no restore takes it. Nor has one during which a table was compressed or a definition changed: the Job fails and is tried once more.
+- **Not in it:** the logins and their passwords, which the database's chart makes; and the rows of `sharadar_figures`, the monthly figures kept for practice runs (phase 3zq), which can be made again and would outlive a purge in a copy. Their tables are in it, empty, and a restore that holds a row of them does not match. After a real recovery the first practice runs make them again.
+- `SharadarDatabaseBackupMissing` fires 50 hours after the last success.
+- It is a second way back beside `backup`, which keeps the first pulls and every diff.
+- It reads the whole database twice (the hashes, then the dump), so a heavy read started at that hour runs slower beside it.
+
+**Last proven: January 1, 2027.** That morning's dump (3.8 GB, 41 tables) restored in 28 minutes, the comparison included, and every line matched its record. Five tables read as they were known on December 28, with the rig's login and its way of reading, gave the same counts and hashes from both databases. The dump itself takes about 23 minutes.
+
+**Prove a restore.** It needs the scratch database, and TimescaleDB of the dump's own version:
+
+```
+python3 scripts/sharadar/ops.py scratch-up
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/db-restore-check db-restore-check-1
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar logs -f job/db-restore-check-1      # ends restore: OK
+python3 scripts/sharadar/ops.py delete scratch
+```
+
+It restores the newest daily dump into a new database, `sharadar_restored`, and compares every line of the record; one that differs is named, and the Job fails.
+A dump kept as `rejected` (an identity column would hand out a taken number) is restored only when it is named.
+For another dump, add its folder to the container's command, after `restore`: `monthly/<time>`.
+A database it could not fill is dropped again. One that is filled and differs stays for a look, closed to every login but the superuser's.
+It refuses when `sharadar_restored` exists: after a difference, or a pod killed halfway, start again with `delete scratch`.
+
+**Put the database back** after losing its volume: not yet done for real, so read it through first.
+
+1. Merge a change that sets `suspend: true` for `update`, `recurring`, `daily`, `reconcile` and `dbBackup` in `values.yaml`, so that nothing reads or writes. ArgoCD undoes a suspension made with `kubectl`. (`db-backup` refuses a database with no verified pull.)
+2. Let the chart make a new, empty `sharadar-db` with its logins and migrations.
+3. Run `db-restore-check` as above with `PGHOST` set to `sharadar-db-rw` and the password from `sharadar-db-superuser`. Before a second try, drop `sharadar_restored` there by hand (`DROP DATABASE sharadar_restored WITH (FORCE)`), and never `sharadar`.
+4. As the superuser, with nobody connected, rename the empty database `sharadar` to `sharadar_empty`, then `sharadar_restored` to `sharadar`.
+5. Sync the `sharadar-db` application in ArgoCD, and see its migration Job succeed: it applies to the restored database what was merged after the dump.
+6. Merge the change back. The next `update` loads the pulls newer than the dump that are still on the files volume.
+
 ## rig-task: a ranking-rig trial on the licensed rows
 
 The suspended CronJob `rig-task` is what py-ranking-rig's `rig_job.py` copies into each Job, as it does in the namespace `ranking-rig` (data-estate phase 3v).
@@ -150,7 +190,8 @@ The rig reads one table with it, FINRA's short interest (py-ranking-rig `rig/sho
 The login itself may read all that the rig reads in the namespace `ranking-rig` (prices, listings, security ids, statement values); it was granted SELECT alone, and holds besides what every login of that database does (`k8s/apps/ranking-rig/README.md`, "Known limits"). A leaked password is rotated for both namespaces, by the steps there.
 After a change here, `kubectl -n sharadar get externalsecret sharadar-rig-market-db` must say `SecretSynced`: until then a Job that reads short interest stops with the name of the missing setting, and every other Job runs as before. `check-login` does not try this login, and a synced Secret does not prove it: before a trial reads short interest, and after a rotation, count it (`RIG_NAMESPACE=sharadar python3 scripts/sharadar_counts/run.py --main --questions short_interest`, from py-ranking-rig), which reads the table through these settings and prints counts alone.
 A trial on free prices still runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway, and refuses one that joins them with Sharadar's. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
-What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
+What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here. Since 2026-12-22 `cache` is open for the full record of a run, and `export` for summary figures: a trial runs, its ledger line is a stub (ids, hashes and its status), its full record stays on the volume, and no row is kept.
+Move `rig.tag` when `main` has criteria files the image does not know: every file of the family goes with a trial, and an older image refuses them all.
 
 The password is seeded once, by hand, **before** the merge that adds the login, for the reason under `reconcile` above:
 
@@ -166,11 +207,15 @@ The volume `sharadar-rig` holds the ledger, the cache and the withheld records, 
 Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
 
 1. Check that `ranking-rig` runs the release this checkout is at, v0.16.0 or later: an earlier one refuses `uncounted`, and its documents are refused by a later checkout.
-2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other before step 5.
+2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other than step 3's before step 5, and set a `database` hold until step 4 is done, so that `rig_job.py trial` starts none for another session.
 3. Publish its ledger a last time, and merge that to py-ranking-rig's `main`. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
+   Then look at every line of that copy: `python3 -c 'import json; print([r["kind"] for r in map(json.loads, open("ledger/trials.jsonl")) if r["kind"] in ("seal", "opening") or r["kind"] == "run" and r.get("counted") is not False])'` must print `[]`.
+   Anything else is a look that was spent: such a chain can never be closed, so stop here, with its ledger still in use.
 4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
-5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
-6. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
+   Then list its Jobs again: one with the old setting and the volume that ended after step 3's publish began may have left a line that Git lacks. If there is one, revert this change and go back to step 2, which is allowed until step 6.
+5. Run `init-ledger` in `ranking-rig`, and one trial on made-up data: free trials can go on there, uncounted, and the trial shows that this release takes all of `main`'s criteria files before step 6 rests on it.
+6. Check that the live `rig-task` here shows `counted` and the release of your checkout (the two charts sync apart), and run `init-ledger` here. In the checkout that will take the copy, move the old chain's `identity.json` and `trials.jsonl` to `ledger/closed/<its id>/` first, and only then publish into it: with the old chain still in `ledger/`, a publish asks for the lines after its last and fails.
+   One pull request brings both, since py-ranking-rig refuses the new chain without the closed one (its README, "A closed chain"). Merge it before the first counted trial.
 
 ## record-list: the month's list into the permanent record
 
@@ -188,3 +233,21 @@ sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar c
 
 The writer's password is asked for once `recordList.suspend` is false.
 Run the OpenBao playbook first, which gives `sharadar-role` its policy (`sharadar-log-writer-policy`); then `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.
+
+## write-list-names: one past list's names for the private page
+
+December 2026's list of three ideas was made after the forward log had closed for January, so its names go to a table of their own, `simple_list_names`, by a program of its own (py-ranking-rig `scripts/published/threenames.py`, data-estate phase 11).
+It makes the list again and writes it only where its fingerprint is the one on record; it prints counts and never a name.
+Later months' lists are `record-list`'s, and this touches none of them.
+
+- `rehearse-names` does everything but write, and is given no login that could. Like `rehearse-list` it is always suspended and started by hand:
+
+```bash
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-names rehearse-names-1
+```
+
+- `write-list-names-<listNames.run>` is the one Job that writes. It is in the chart only while `listNames.run` is set: one merge sets it and ArgoCD runs it once, and the next merge clears it once the result was read.
+  Clear it before `recordList.tag` changes, since a Job's template cannot be changed.
+  `record-list` stays suspended by it: the writer's password is there for this Job too.
+
+Before the run, each with the operator's yes: the table's migration, the release that holds the program and its line in `rig/gates.yaml` (`recordList.tag`), and the OpenBao playbook as above.

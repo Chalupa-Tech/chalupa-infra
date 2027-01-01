@@ -9,7 +9,7 @@
 # which no member requires yet. Both change by editing the template here; the
 # reloader then reloads each server, with no restart.
 #
-# Reload traps (each tested on 2.12.15, go-platform natsconn/serverauth*_test.go):
+# Reload traps (each tested on 2.12.15 and 2.14.11, go-platform natsconn/serverauth*_test.go):
 #   - going back to an auth.conf with no rules drops every client that sent a
 #     login once; it reconnects at once;
 #   - a changed or removed route URL makes the server log the old one whole, password

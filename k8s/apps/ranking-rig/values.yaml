@@ -7,10 +7,18 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.25.0
+  tag: v0.28.0
+
+# The role of the ledger the rig writes here. `uncounted` since data-estate phase
+# 3zf: the one chain of counted trials is on the volume `sharadar-rig` in the
+# namespace `sharadar`, beside the licensed rows (k8s/apps/sharadar/jobs), and the
+# rig refuses a counted run, a seal and an opening here. Two ledgers that count
+# would each miss the other's looks, so CI (scripts/ci-tests/rig-ledger-test.py)
+# requires sharadar's chart, and no other, to render `counted`.
+ledger: uncounted
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
-# the counted ledger and the exports (eval), the cache, the state (revocations,
+# the uncounted ledger and the exports (eval), the cache, the state (revocations,
 # job records, withheld ledger records, kept models) and the file backend.
 # Size: the cache is the largest user. The free run reads daily bars for about
 # 500 symbols over 20 years, about 2.5 million rows, a few hundred MB as Parquet
@@ -20,32 +28,38 @@ image:
 # nightly backup to MinIO on fw1, 14 kept (platform phase 98b), in the group the
 # weekly trim leaves out: it fails on a detached volume. Those backups are
 # not encrypted, which is allowed because this volume holds synthetic and free
-# data only: no Sharadar login here, and every Sharadar gate of the rig is
-# closed. Licensed rows on this volume would have to leave the group first.
+# data only: there is no Sharadar login in this namespace. Licensed rows on this volume would have to leave the group first.
 # `rig_job.py publish` still writes the ledger's Git copy into py-ranking-rig.
 storage:
   size: 5Gi
   storageClassName: longhorn
   backupGroup: backup-14d-detached
   mountPath: /rig
-  # Which counted chain the rig writes: its four roots are <mountPath>/eval<suffix>,
+  # Which chain the rig writes: its four roots are <mountPath>/eval<suffix>,
   # cache<suffix>, state<suffix> and files<suffix>. The first chain (no suffix;
   # holdout boundary 2016-12-31) judged nothing and is closed: its directories stay
   # on the volume as they were, and no Job reads or sweeps them. They hold
-  # synthetic and free data only. The second (-2) has the boundary 2019-12-31
-  # (news-signals phase 2t). Before a new suffix, let every Job end, publish the chain in
+  # synthetic and free data only. The second (-2), the counted chain with the
+  # boundary 2019-12-31 (news-signals phase 2t), judged nothing either and is
+  # closed too. The third (-3) is the first uncounted one (data-estate phase 3zf),
+  # with the same boundary. Before a new suffix, let every Job end, publish the chain in
   # use, commit and push: no Job reads its directories afterwards. A new suffix needs `rig_job.py init-ledger
   # --holdout-boundary <date>` once, which records the boundary as the chain's first
-  # line, and every counted Job is refused until then; a chain that judged anything
-  # is never replaced. An empty suffix is refused: it names the closed chain.
-  chainSuffix: "-2"
+  # line, and every Job that uses the ledger is refused until then; a chain that judged anything
+  # is never replaced. An empty suffix and -2 are refused: they name the closed chains.
+  chainSuffix: "-3"
 
 # The market database, read as rig_reader (chalupa-infra migration 016: SELECT
 # on the price and listing tables only). The password comes from OpenBao
 # through the rig's own SecretStore; the timescaledb chart gives CloudNativePG
 # the same value for the managed role.
 database:
-  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  # Reads: the read replica's service (platform phase 144a). Each connection the
+  # rig reads with first waits until the replica has what the primary had.
+  host: "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+  # The primary's service: both writers, a purge's count and the monthly entry's
+  # reads. The same name in both sends everything to the primary.
+  writeHost: "timescaledb.schwab-ddowell.svc.cluster.local"
   port: 5432
   name: market
   user: rig_reader
@@ -65,6 +79,12 @@ database:
   # policy ranking-rig-practice-policy.
   practiceWriter:
     secretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
+  # The monthly plan's rehearsals (data-estate phase 30): INSERT and SELECT on
+  # the plans and rehearsals, SELECT on the forward log. Seeded as above;
+  # policy ranking-rig-rehearsal-policy.
+  rehearsalWriter:
+    user: monthly_rehearsal_writer
+    secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb
@@ -111,10 +131,14 @@ job:
 # and again from 04:15, which takes about 3 hours if every quote failed;
 # alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
 # Suspended until data-estate phase 1u freezes the first production model
-# (rig/production.yaml). Needs rig v0.12.0 or later: an earlier one exits with
-# an error on a run after the first open (py-ranking-rig #50), and migration 035
-# refuses its model entries.
+# (rig/production.yaml).
 monthly:
+  # The release that records the month, and the one imageFetch fetches. A release of the rig moves
+  # image.tag above and leaves this alone (platform phase 208). Move it by a pull request of its own,
+  # once a rehearsal of the new version has passed, and always before a month whose models change:
+  # README.md, "The version that records the month". The chart refuses one before v0.26.0. Not named
+  # `tag`: the release's deploy step refuses a file with two such lines.
+  version: v0.26.0
   enabled: false
   schedule: "30 1,6,8 1-3 * *"
   # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is
@@ -123,6 +147,18 @@ monthly:
   activeDeadlineSeconds: 6000
   timeZone: America/New_York
   args: ["record"]
+
+# Fetches the image of `monthly.version` on every node the monthly ranking may land on, the
+# day before it is needed (platform phase 199): an unused image leaves a node
+# after 8 days, and the ranking cannot be recorded late. Cron has no "last day of the
+# month", so it runs at noon on each day from the 28th; the last one is the day before
+# the 1st. It asks the registry each time, also when the node has the image.
+# nodes: the nodes `nodeSelector` above matches; each has its own CronJob.
+imageFetch:
+  schedule: "0 12 28-31 * *"
+  timeZone: America/New_York
+  nodes: [dpi1, dpi2, dpi3]
+  activeDeadlineSeconds: 1800
 
 # The daily check of the forward log (data-estate phase 3n): `rig verify-log`
 # recomputes the hash chain from the stored rows in a read-only transaction;

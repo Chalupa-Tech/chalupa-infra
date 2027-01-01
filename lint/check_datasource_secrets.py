@@ -15,6 +15,7 @@ holds the passing and failing fixtures.
 
 Not covered: a `{{ .Values.x }}` whose value is a literal in a values file.
 """
+
 import pathlib
 import re
 import sys
@@ -24,7 +25,9 @@ SUFFIXES = {".yaml", ".yml", ".tpl", ".json"}
 
 HEADER = re.compile(r'^(?P<indent>\s*)(?:-\s+)?["\']?secureJsonData["\']?\s*:(?P<rest>.*)$')
 PAIR = re.compile(r'^\s*(?P<key>"[^"]+"|\'[^\']+\'|[A-Za-z0-9_.\-]+)\s*:(?P<value>.*)$')
-JSON_PAIR = re.compile(r'"(?P<key>[^"]+)"\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|[^,}\s][^,}]*)')
+JSON_PAIR = re.compile(
+    r'(?:"(?P<key>[^"]+)"|\'(?P<single>[^\']+)\'|(?P<bare>[A-Za-z_][\w.\-]*)(?=\s*:\s))\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|\'[^\']*\'|\$(?:__\w+)?\{[^}]*\}|\{\{.*?\}\}|[^,}\s][^,}]*)'
+)
 REFERENCE = re.compile(
     r"""^(
         \$\{[A-Za-z_][A-Za-z0-9_]*\}
@@ -59,7 +62,7 @@ def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
 
-INLINE_FLOW = re.compile(r'["\']?secureJsonData["\']?\s*:\s*(?=\{)')
+INLINE_FLOW = re.compile(r'["\']?secureJsonData["\']?\s*:\s*(?:[&!]\S+\s+)*(?=\{)')
 
 
 def _flow_literals(lines, i, column):
@@ -69,7 +72,7 @@ def _flow_literals(lines, i, column):
         segment = lines[j][column:] if j == i else lines[j]
         for pair in JSON_PAIR.finditer(segment):
             if _is_literal(pair.group("value").rstrip(",")):
-                found.append((j + 1, pair.group("key")))
+                found.append((j + 1, pair.group("key") or pair.group("single") or pair.group("bare")))
         depth += segment.count("{") - segment.count("}")
         if depth <= 0:
             break
@@ -95,7 +98,16 @@ def find_literals(text):
             i = last + 1
             continue
         m = HEADER.match(line)
-        if not m or m.group("rest").strip():
+        if not m:
+            i += 1
+            continue
+        # A comment, an anchor or a tag after the colon, and the block below it.
+        rest = re.sub(r"(^|\s)#.*$", "", m.group("rest"))
+        rest = re.sub(r"^(\s*[&!]\S+)+", "", rest).strip()
+        if rest:
+            # An alias, a template's output: nothing here says what it holds.
+            if _is_literal(rest):
+                found.append((i + 1, "(not a mapping this can read)"))
             i += 1
             continue
         base = len(m.group("indent")) + (2 if line.lstrip().startswith("- ") else 0)
@@ -113,12 +125,15 @@ def find_literals(text):
     return found
 
 
+def scanned(root):
+    """The files this reads."""
+    return [p for p in sorted((pathlib.Path(root) / SCAN_ROOT).rglob("*")) if p.suffix in SUFFIXES and p.is_file()]
+
+
 def problems(root):
     root = pathlib.Path(root)
     found = []
-    for path in sorted((root / SCAN_ROOT).rglob("*")):
-        if path.suffix not in SUFFIXES or not path.is_file():
-            continue
+    for path in scanned(root):
         text = path.read_text(errors="replace")
         if "secureJsonData" not in text:
             continue
@@ -128,12 +143,19 @@ def problems(root):
 
 
 def main():
+    count = len(scanned("."))
+    print(f"datasource secrets: read {count} files")
+    if not count:
+        print("::error::datasource secrets: no file was read")
+        return 1
     found = problems(".")
     for path, number, key in found:
         # The value is never printed: the report itself must not leak it.
-        print(f"::error file={path},line={number}::secureJsonData.{key} is a literal; "
-              "read it from a Secret through an environment variable "
-              "(docs/runbooks/grafana-database-password.md)")
+        print(
+            f"::error file={path},line={number}::secureJsonData.{key} is a literal; "
+            "read it from a Secret through an environment variable "
+            "(docs/runbooks/grafana-database-password.md)"
+        )
     return 1 if found else 0
 
 

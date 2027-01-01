@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Unit tests for LonghornRoomLow and LonghornDiskFilling (platform phase-155):
-# renders alert-rules.yaml, takes the two rules out, checks that every
+# Unit tests for LonghornRoomLow and LonghornDiskFilling (platform phase-155),
+# LonghornVolumeHoldsDeletedData and NodeSpaceOutsideVolumes (phase 199):
+# renders alert-rules.yaml, takes the rules out, checks that every
 # longhorn_cr_* series they read is one the rendered longhorn-state-metrics
 # makes, may read and is scraped for, and runs the rules against
 # longhorn-space-alert.test.yaml.
@@ -12,7 +13,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/longhorn-space.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 
@@ -32,7 +35,7 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, re, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ["LonghornDiskFilling", "LonghornRoomLow"]
+names = ["LonghornDiskFilling", "LonghornRoomLow", "LonghornVolumeHoldsDeletedData", "NodeSpaceOutsideVolumes"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == names, [r["alert"] for r in rules]
 # The rules as deployed, for `check rules`, which parses the annotations'
@@ -52,7 +55,7 @@ for kind in ("Role", "ClusterRole"):
     assert b["roleRef"]["kind"] == kind and b["roleRef"]["name"] == kinds[kind]["metadata"]["name"] == name
     assert b["subjects"] == [{"kind": "ServiceAccount", "name": kinds["ServiceAccount"]["metadata"]["name"], "namespace": "longhorn-system"}]
 assert kinds["Role"]["metadata"]["namespace"] == "longhorn-system"
-assert kinds["Role"]["rules"] == [{"apiGroups": ["longhorn.io"], "resources": ["nodes"], "verbs": ["list", "watch"]}]
+assert kinds["Role"]["rules"] == [{"apiGroups": ["longhorn.io"], "resources": ["nodes", "replicas"], "verbs": ["list", "watch"]}]
 assert kinds["ClusterRole"]["rules"] == [{"apiGroups": ["apiextensions.k8s.io"], "resources": ["customresourcedefinitions"], "verbs": ["list", "watch"]}]
 assert kinds["Deployment"]["spec"]["strategy"] == {"type": "Recreate"} and kinds["Deployment"]["spec"]["replicas"] == 1
 pod = kinds["Deployment"]["spec"]["template"]
@@ -71,13 +74,19 @@ assert kinds["VMServiceScrape"]["spec"]["selector"]["matchLabels"].items() <= ki
 assert kinds["Service"]["spec"]["selector"].items() <= pod["metadata"]["labels"].items()
 
 crs = yaml.safe_load(kinds["ConfigMap"]["data"]["config.yaml"])
-(res,) = crs["spec"]["resources"]
+res, rep = crs["spec"]["resources"]
 assert res["groupVersionKind"] == {"group": "longhorn.io", "version": "v1beta2", "kind": "Node"}
 assert res["labelsFromPath"] == {"node": ["metadata", "name"]}
 made = {}
 for m in res["metrics"]:
     g = m["each"]["gauge"]
     made[f'{res["metricNamePrefix"]}_{m["name"]}'] = (g["path"], g.get("labelFromKey"), g.get("valueFrom"))
+assert rep == {
+    "groupVersionKind": {"group": "longhorn.io", "version": "v1beta2", "kind": "Replica"},
+    "metricNamePrefix": "longhorn_cr",
+    "labelsFromPath": {"replica": ["metadata", "name"], "node": ["spec", "nodeID"]},
+    "metrics": [{"name": "replica_info", "help": rep["metrics"][0]["help"], "each": {"type": "Info", "info": {"labelsFromPath": {"volume": ["spec", "volumeName"]}}}}],
+}, rep  # kube-state-metrics makes no series for an info with no label of its own
 # Where each number is in a Longhorn v1beta2 Node, read off the live objects.
 want = {
     "longhorn_cr_node_allow_scheduling": (["spec", "allowScheduling"], None, None),
@@ -88,11 +97,12 @@ want = {
     "longhorn_cr_disk_scheduled_bytes": (["status", "diskStatus"], "disk", ["storageScheduled"]),
 }
 assert made == want, made
-assert read == set(want), ("series read vs made", sorted(read ^ set(want)))
+read_want = set(want) | {"longhorn_cr_replica_info"}
+assert read == read_want, ("series read vs made", sorted(read ^ read_want))
 yaml.safe_dump({"groups": [{"name": "longhorn-space", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
 cp "$root/scripts/ci-tests/longhorn-space-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/deployed.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: LonghornRoomLow, LonghornDiskFilling, and the exporter behind them"
+echo "PASS: LonghornRoomLow, LonghornDiskFilling, LonghornVolumeHoldsDeletedData, NodeSpaceOutsideVolumes, and the exporter behind them"

@@ -2,6 +2,7 @@
 """scripts/sharadar/ops.py against a fake cluster: what it refuses, what it
 changes, that nothing else is deleted, and that a run stopped at any call is
 finished by running it again. kubectl is never called."""
+
 import contextlib
 import copy
 import importlib.util
@@ -24,20 +25,40 @@ SHORT = {"configmap": "configmaps", "job": "jobs", "cluster": ops.CNPG, "externa
 class Cluster:
     def __init__(self):
         self.s: dict = {}
-        self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
+        self.add(
+            "backuptargets.longhorn.io",
+            "default",
+            LH,
+            status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"},
+        )
         self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
         self.calls, self.fail_at, self.after, self.late = 0, None, False, []
 
     def add(self, kind, name, ns="", **body):
-        self.s[kind, ns, name] = {"metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
-                                  "spec": {"template": {"metadata": {}}} if kind == "jobs" else {}, "status": {}, **body}
+        self.s[kind, ns, name] = {
+            "metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
+            "spec": {"template": {"metadata": {}}} if kind == "jobs" else {},
+            "status": {},
+            **body,
+        }
 
     def volume(self, name, ns, claim, **pv):
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
-        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Retain", "capacity": {"storage": "40Gi"}, "csi": {
-            "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
+        self.add(
+            "pv",
+            name,
+            spec={
+                "persistentVolumeReclaimPolicy": "Retain",
+                "capacity": {"storage": "40Gi"},
+                "csi": {"driver": "driver.longhorn.io", "volumeHandle": name},
+                "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"},
+                **pv,
+            },
+        )
         self.add("replicas.longhorn.io", name + "-r", LH, spec={"volumeName": name, "nodeID": "n1"})
-        self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
+        self.add(
+            ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}}
+        )
 
     def kc(self, *args, stdin=None):
         self.calls += 1
@@ -46,14 +67,14 @@ class Cluster:
             raise subprocess.CalledProcessError(1, "kubectl")
         out = self.run(list(args), stdin)
         if dies:
-            raise subprocess.CalledProcessError(1, "kubectl")       # done, but the answer was lost
+            raise subprocess.CalledProcessError(1, "kubectl")  # done, but the answer was lost
         return out
 
     def run(self, a, stdin):
         ns = a[a.index("-n") + 1] if "-n" in a else ""
         if "-n" in a:
             i = a.index("-n")
-            del a[i:i + 2]
+            del a[i : i + 2]
         verb = a[0]
         if verb == "get":
             named = len(a) > 2 and not a[2].startswith("-")
@@ -63,7 +84,11 @@ class Cluster:
             return json.dumps({"items": [v for k, v in self.s.items() if k[0] == a[1] and (not ns or k[1] == ns)]})
         if a[:2] == ["delete", "--raw"]:
             *_, where, kind, name = a[2].split("/")
-            key = {"persistentvolumeclaims": ("pvc", where, name), "volumes": (ops.LHV, where, name), "persistentvolumes": ("pv", "", name)}[kind]
+            key = {
+                "persistentvolumeclaims": ("pvc", where, name),
+                "volumes": (ops.LHV, where, name),
+                "persistentvolumes": ("pv", "", name),
+            }[kind]
             for k, v in json.loads(stdin)["preconditions"].items():
                 assert v == self.s[key]["metadata"][k]
             return self.drop(key)
@@ -71,7 +96,11 @@ class Cluster:
             return self.drop((a[1], ns, a[2]))
         if verb == "patch":
             pv, ops_ = self.s["pv", "", a[2]], json.loads(a[a.index("-p") + 1])
-            assert ops_[0] == {"op": "test", "path": "/metadata/resourceVersion", "value": pv["metadata"]["resourceVersion"]}
+            assert ops_[0] == {
+                "op": "test",
+                "path": "/metadata/resourceVersion",
+                "value": pv["metadata"]["resourceVersion"],
+            }
             ref = pv["spec"]["claimRef"] = ops_[1]["value"]
             claim = self.s["pvc", ref["namespace"], ref["name"]]
             if claim["spec"]["volumeName"] == a[2]:
@@ -79,6 +108,7 @@ class Cluster:
             return ""
         if verb in ("apply", "create"):
             import yaml
+
             for d in yaml.safe_load_all(stdin):
                 kind = d["kind"].lower()
                 kind = SHORT.get(kind, kind)
@@ -94,7 +124,7 @@ class Cluster:
     def drop(self, key):
         if self.s.pop(key, None) and key[0] == "pvc" and self.late:
             late = self.late.pop()
-            self.volume(*late)                      # provisioned just as its claim went: the volume stays
+            self.volume(*late)  # provisioned just as its claim went: the volume stays
             self.s.pop(("pvc", late[1], late[2]))
         return ""
 
@@ -107,7 +137,12 @@ def before_the_move():
     c.volume(PV, OLD, "sharadar-data")
     c.volume("other", OLD, "keep")
     c.add("secrets", "schwab-app", OLD)
-    for kind, name in (("secrets", "sharadar-api"), ("cronjobs", "sharadar-day4"), (ops.EXTERNAL, "sharadar-api"), ("serviceaccounts", "sharadar")):
+    for kind, name in (
+        ("secrets", "sharadar-api"),
+        ("cronjobs", "sharadar-day4"),
+        (ops.EXTERNAL, "sharadar-api"),
+        ("serviceaccounts", "sharadar"),
+    ):
         c.add(kind, name, OLD)
     c.add("pvc", "sharadar-data", NS, spec={"volumeName": PV}, status={"phase": "Pending"})
     return c
@@ -120,7 +155,14 @@ def after_the_move():
     for cluster in ("sharadar-db", "sharadar-scratch", "sharadar-scratch-copy"):
         c.volume("v-" + cluster, NS, cluster + "-1")
         c.add(ops.CNPG, cluster, NS)
-        for kind, name in (("secrets", "loader"), (ops.EXTERNAL, "loader"), ("secrets", "rig"), (ops.EXTERNAL, "rig"), ("configmaps", "migrations"), ("jobs", "migrate")):
+        for kind, name in (
+            ("secrets", "loader"),
+            (ops.EXTERNAL, "loader"),
+            ("secrets", "rig"),
+            (ops.EXTERNAL, "rig"),
+            ("configmaps", "migrations"),
+            ("jobs", "migrate"),
+        ):
             c.add(kind, f"{cluster}-{name}", NS)
     c.add("cronjobs", "day4", NS)
     return c
@@ -129,8 +171,13 @@ def after_the_move():
 class Ops(unittest.TestCase):
     def go(self, c, *argv, answer="DELETE SHARADAR"):
         self.out = io.StringIO()
-        with mock.patch.object(ops, "kc", c.kc), mock.patch.object(ops.time, "sleep"), mock.patch("builtins.input", lambda _: answer), \
-                contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
+        with (
+            mock.patch.object(ops, "kc", c.kc),
+            mock.patch.object(ops.time, "sleep"),
+            mock.patch("builtins.input", lambda _: answer),
+            contextlib.redirect_stdout(self.out),
+            contextlib.redirect_stderr(self.out),
+        ):
             return ops.main(list(argv))
 
     def refuses(self, why, c, *argv, **kw):
@@ -155,9 +202,20 @@ class Ops(unittest.TestCase):
 
     def test_move(self):
         c = self.every_interruption(before_the_move, "move")
-        self.assertEqual(c.names("pv", ops.LHV, "pvc", "secrets", "cronjobs", ops.EXTERNAL, "serviceaccounts"), sorted([
-            ("pv", "", PV), ("pv", "", "other"), (ops.LHV, LH, PV), (ops.LHV, LH, "other"), ("pvc", NS, "sharadar-data"),
-            ("pvc", OLD, "keep"), ("secrets", OLD, "schwab-app")]))
+        self.assertEqual(
+            c.names("pv", ops.LHV, "pvc", "secrets", "cronjobs", ops.EXTERNAL, "serviceaccounts"),
+            sorted(
+                [
+                    ("pv", "", PV),
+                    ("pv", "", "other"),
+                    (ops.LHV, LH, PV),
+                    (ops.LHV, LH, "other"),
+                    ("pvc", NS, "sharadar-data"),
+                    ("pvc", OLD, "keep"),
+                    ("secrets", OLD, "schwab-app"),
+                ]
+            ),
+        )
         self.assertEqual(c.s["pvc", NS, "sharadar-data"]["status"]["phase"], "Bound")
 
     def test_move_refusals(self):
@@ -165,27 +223,47 @@ class Ops(unittest.TestCase):
             c = before_the_move()
             change(c)
             return c
+
         pv = lambda c: c.s["pv", "", PV]["spec"]
         for why, change in (
-                ("not Retain", lambda c: pv(c).update(persistentVolumeReclaimPolicy="Delete")),
-                ("asks 40Gi", lambda c: pv(c).update(capacity={"storage": "20Gi"})),
-                ("ArgoCD still has", lambda c: c.add("applications.argoproj.io", OLD + "-sharadar", "argocd")),
-                ("does not name", lambda c: c.s["pvc", NS, "sharadar-data"]["spec"].update(volumeName="x")),
-                ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["spec"].update(volumeName="restored")),
-                ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["metadata"].update(uid="new")),
-                ("is being deleted", lambda c: c.s["pv", "", PV]["metadata"].update(deletionTimestamp="now")),
-                ("is being deleted", lambda c: c.s["pvc", NS, "sharadar-data"]["metadata"].update(deletionTimestamp="now")),
-                ("another volume was", lambda c: c.add("pv", "restored", spec={"claimRef": {"namespace": OLD, "name": "sharadar-data"}})),
-                ("belongs to", lambda c: pv(c).update(claimRef={"namespace": "x", "name": "y"})),
-                ("pods still use the claim: p", lambda c: c.add("pods", "p", OLD, status={"phase": "Running"}, spec={
-                    "volumes": [{"persistentVolumeClaim": {"claimName": "sharadar-data"}}]}))):
+            ("not Retain", lambda c: pv(c).update(persistentVolumeReclaimPolicy="Delete")),
+            ("asks 40Gi", lambda c: pv(c).update(capacity={"storage": "20Gi"})),
+            ("ArgoCD still has", lambda c: c.add("applications.argoproj.io", OLD + "-sharadar", "argocd")),
+            ("does not name", lambda c: c.s["pvc", NS, "sharadar-data"]["spec"].update(volumeName="x")),
+            ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["spec"].update(volumeName="restored")),
+            ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["metadata"].update(uid="new")),
+            ("is being deleted", lambda c: c.s["pv", "", PV]["metadata"].update(deletionTimestamp="now")),
+            ("is being deleted", lambda c: c.s["pvc", NS, "sharadar-data"]["metadata"].update(deletionTimestamp="now")),
+            (
+                "another volume was",
+                lambda c: c.add("pv", "restored", spec={"claimRef": {"namespace": OLD, "name": "sharadar-data"}}),
+            ),
+            ("belongs to", lambda c: pv(c).update(claimRef={"namespace": "x", "name": "y"})),
+            (
+                "pods still use the claim: p",
+                lambda c: c.add(
+                    "pods",
+                    "p",
+                    OLD,
+                    status={"phase": "Running"},
+                    spec={"volumes": [{"persistentVolumeClaim": {"claimName": "sharadar-data"}}]},
+                ),
+            ),
+        ):
             with self.subTest(why):
                 self.refuses(why, broken(change), "move")
 
     def test_delete_scratch(self):
         c = self.every_interruption(after_the_move, "delete", "scratch")
-        want = {k for k in after_the_move().s if not (k[2] == "v-sharadar-scratch" or k[2] == "sharadar-scratch" or (
-            k[2].startswith("sharadar-scratch-") and not k[2].startswith("sharadar-scratch-copy")))}
+        want = {
+            k
+            for k in after_the_move().s
+            if not (
+                k[2] == "v-sharadar-scratch"
+                or k[2] == "sharadar-scratch"
+                or (k[2].startswith("sharadar-scratch-") and not k[2].startswith("sharadar-scratch-copy"))
+            )
+        }
         self.assertEqual(set(c.s), want)
 
     def test_delete_all(self):
@@ -195,7 +273,11 @@ class Ops(unittest.TestCase):
             self.assertEqual(c.names("pvc"), [("pvc", OLD, "keep")])
 
     def test_delete_all_refusals(self):
-        for kind, app in (("applicationsets", "sharadar"), ("applications", "sharadar-db"), ("applications", OLD + "-sharadar")):
+        for kind, app in (
+            ("applicationsets", "sharadar"),
+            ("applications", "sharadar-db"),
+            ("applications", OLD + "-sharadar"),
+        ):
             c = after_the_move()
             c.add(kind + ".argoproj.io", app, "argocd")
             self.refuses("ArgoCD still has", c, "delete", "all")
@@ -216,11 +298,11 @@ class Ops(unittest.TestCase):
         self.assertEqual(c.names(ops.LHV), [(ops.LHV, LH, "other")])
 
     def test_a_volume_that_is_someone_elses_now_is_not_touched(self):
-        c = after_the_move()                                        # once ours, and bound to another claim since
+        c = after_the_move()  # once ours, and bound to another claim since
         c.s[ops.LHV, LH, "other"]["status"]["kubernetesStatus"] = {"namespace": NS, "pvcName": "x"}
         self.assertEqual(self.go(c, "delete", "all"), 0)
         self.assertIn((ops.LHV, LH, "other"), c.s)
-        c = after_the_move()                                        # made again under the old name between two runs
+        c = after_the_move()  # made again under the old name between two runs
         c.add("orphans.longhorn.io", "o", LH, spec={"parameters": {"DataName": PV + "-ab12"}})
         self.assertEqual(self.go(c, "delete", "all"), 1)
         self.assertIn("AN ORPHANED REPLICA EXISTS", self.out.getvalue())
@@ -230,7 +312,10 @@ class Ops(unittest.TestCase):
         self.assertIn((ops.LHV, LH, PV), c.s)
 
     def test_an_unread_backup_store_is_not_an_empty_one(self):
-        for status in ({"available": False, "lastSyncedAt": "2999-01-01T00:00:00Z"}, {"available": True, "lastSyncedAt": "2026-01-01T00:00:00Z"}):
+        for status in (
+            {"available": False, "lastSyncedAt": "2999-01-01T00:00:00Z"},
+            {"available": True, "lastSyncedAt": "2026-01-01T00:00:00Z"},
+        ):
             c = after_the_move()
             c.s["backuptargets.longhorn.io", LH, "default"]["status"] = status
             self.assertEqual(self.go(c, "delete", "scratch"), 1)
@@ -239,7 +324,12 @@ class Ops(unittest.TestCase):
 
     def test_a_backup_only_longhorn_remembers(self):
         c = after_the_move()
-        c.add("backupvolumes.longhorn.io", "b", LH, status={"labels": {"KubernetesStatus": json.dumps({"namespace": OLD, "pvcName": "sharadar-data"})}})
+        c.add(
+            "backupvolumes.longhorn.io",
+            "b",
+            LH,
+            status={"labels": {"KubernetesStatus": json.dumps({"namespace": OLD, "pvcName": "sharadar-data"})}},
+        )
         self.assertEqual(self.go(c, "delete", "all"), 1)
         self.assertIn("A LONGHORN BACKUP EXISTS", self.out.getvalue())
 
@@ -252,6 +342,34 @@ class Ops(unittest.TestCase):
         c.add("backupvolumes.longhorn.io", "b", LH)
         self.assertEqual(self.go(c, "delete", "scratch"), 1)
         self.assertIn("does not say whose it is", self.out.getvalue())
+
+    def test_a_second_copy_that_was_never_placed_held_nothing(self):
+        # The scratch volume of 2027-01-01: Longhorn had no room for its second copy.
+        for healthy, code in (("", 0), ("2027-01-01T13:54:00Z", 1)):
+            c = after_the_move()
+            volume = next(
+                k[2]
+                for k, v in c.s.items()
+                if k[0] == ops.LHV and "scratch" in v["status"]["kubernetesStatus"]["pvcName"]
+            )
+            spec = {"volumeName": volume, "nodeID": "", "healthyAt": healthy}
+            c.add("replicas.longhorn.io", volume + "-r2", LH, spec=spec)
+            self.assertEqual(self.go(c, "delete", "scratch"), code, self.out.getvalue())
+            self.assertEqual("NODE unknown held a replica" in self.out.getvalue(), code == 1)
+            self.assertEqual(("configmaps", NS, "sharadar-deletion-scratch") in c.s, code == 1)
+
+    def test_a_copy_placed_after_the_list_was_made_is_listed_too(self):
+        c = after_the_move()
+        volume = next(
+            k[2] for k, v in c.s.items() if k[0] == ops.LHV and "scratch" in v["status"]["kubernetesStatus"]["pvcName"]
+        )
+        c.add("replicas.longhorn.io", volume + "-r2", LH, spec={"volumeName": volume, "nodeID": ""})
+        with mock.patch.object(ops, "kc", c.kc):
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1"])
+            c.s["replicas.longhorn.io", LH, volume + "-r2"]["spec"]["nodeID"] = "n2"
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1", "n2"])
+            del c.s["replicas.longhorn.io", LH, volume + "-r2"]
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1", "n2"])
 
     def test_an_orphan_of_pulls_already_gone(self):
         c = after_the_move()
@@ -271,7 +389,12 @@ class Ops(unittest.TestCase):
 
     def test_scratch_up(self):
         chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/jobs"
-        text = subprocess.run(["helm", "template", "j", str(chart), "--set", "database.scratchVolumeGb=23"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        text = subprocess.run(
+            ["helm", "template", "j", str(chart), "--set", "database.scratchVolumeGb=23"],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=True,
+        ).stdout
         crons = {d["metadata"]["name"]: d for d in yaml.safe_load_all(text) if d and d["kind"] == "CronJob"}
 
         def empty(cron=crons["rebuild"]):
@@ -280,9 +403,13 @@ class Ops(unittest.TestCase):
             if cron:
                 c.add("cronjobs", "rebuild", NS, spec=cron["spec"])
             return c
+
         # The real database's loads keep its own size.
         for cron, gb in (("rebuild", "23"), ("load-first", "40"), ("load-p2", "40")):
-            env = {e["name"]: e.get("value") for e in crons[cron]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+            env = {
+                e["name"]: e.get("value")
+                for e in crons[cron]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]
+            }
             self.assertEqual(env["SHARADAR_DB_VOLUME_GB"], gb, cron)
         unsized = copy.deepcopy(crons["rebuild"])
         unsized["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"] = []
@@ -292,18 +419,38 @@ class Ops(unittest.TestCase):
             self.assertNotIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
         c = self.every_interruption(empty, "scratch-up")
         self.assertEqual(c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"], "23Gi")
-        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s), c.names())
+        self.assertTrue(
+            all(
+                k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s
+            ),
+            c.names(),
+        )
         # Another size than the rebuild's loader counts on is refused, and changes nothing.
         c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"] = "40Gi"
         before = copy.deepcopy(c.s)
         self.assertEqual(self.go(c, "scratch-up"), 1)
         self.assertEqual(c.s, before)
         # Everything it made is what `delete scratch` names, with the rebuild's Jobs and no other template's.
-        for job, cron in (("r-1", "rebuild"), ("load-first-1", "load-first")):
+        for job, cron in (("r-1", "rebuild"), ("c-1", "db-restore-check"), ("load-first-1", "load-first")):
             c.add("jobs", job, NS, spec=crons[cron]["spec"]["jobTemplate"]["spec"])
+        # A restore into the real server is left alone.
+        live = copy.deepcopy(crons["db-restore-check"]["spec"]["jobTemplate"]["spec"])
+        for e in live["template"]["spec"]["containers"][0]["env"]:
+            if e["name"] == "PGHOST":
+                e["value"] = "sharadar-db-rw"
+        c.add("jobs", "put-back", NS, spec=live)
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
-        self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"),
-                                     ("cronjobs", NS, "rebuild"), ("jobs", NS, "load-first-1"), ("nodes.longhorn.io", LH, "n1")])
+        self.assertEqual(
+            c.names(),
+            [
+                ("backuptargets.longhorn.io", LH, "default"),
+                (ops.CNPG, NS, "sharadar-db"),
+                ("cronjobs", NS, "rebuild"),
+                ("jobs", NS, "load-first-1"),
+                ("jobs", NS, "put-back"),
+                ("nodes.longhorn.io", LH, "n1"),
+            ],
+        )
 
 
 if __name__ == "__main__":

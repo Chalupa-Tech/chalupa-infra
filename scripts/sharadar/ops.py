@@ -11,6 +11,7 @@ can write in the namespace. Any step can stop: run the same command again and it
 goes on. A read that fails stops the script; only a confirmed "not found" counts
 as absent. Design: chalupa-brain 2026-12-sharadar-storage-design.md, section 11.
 """
+
 import json
 import re
 import subprocess
@@ -55,14 +56,33 @@ def items(kind: str, ns: str | None = None) -> list[dict]:
 
 
 def delete(kind: str, name: str, ns: str | None = None) -> None:
-    kc("delete", kind, name, *(("-n", ns) if ns else ()), "--ignore-not-found", "--wait", "--cascade=foreground", "--timeout=300s")
+    kc(
+        "delete",
+        kind,
+        name,
+        *(("-n", ns) if ns else ()),
+        "--ignore-not-found",
+        "--wait",
+        "--cascade=foreground",
+        "--timeout=300s",
+    )
 
 
 def delete_seen(path: str, obj: dict, *, unchanged: bool = False) -> None:
     """Delete the very object that was looked at: one made since under its name is refused by the server,
     and with `unchanged` so is one that was edited since."""
-    pre = {"uid": obj["metadata"]["uid"], **({"resourceVersion": obj["metadata"]["resourceVersion"]} if unchanged else {})}
-    kc("delete", "--raw", path, "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": pre}))
+    pre = {
+        "uid": obj["metadata"]["uid"],
+        **({"resourceVersion": obj["metadata"]["resourceVersion"]} if unchanged else {}),
+    }
+    kc(
+        "delete",
+        "--raw",
+        path,
+        "-f",
+        "-",
+        stdin=json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": pre}),
+    )
 
 
 def staying(obj: dict) -> bool:
@@ -87,8 +107,12 @@ def claim_of(pv: dict) -> tuple[str, str]:
 
 
 def pods_using(ns: str, claim: str) -> list[str]:
-    return [name(p) for p in items("pods", ns) if p["status"].get("phase") not in ("Succeeded", "Failed")
-            and any((v.get("persistentVolumeClaim") or {}).get("claimName") == claim for v in p["spec"].get("volumes", []))]
+    return [
+        name(p)
+        for p in items("pods", ns)
+        if p["status"].get("phase") not in ("Succeeded", "Failed")
+        and any((v.get("persistentVolumeClaim") or {}).get("claimName") == claim for v in p["spec"].get("volumes", []))
+    ]
 
 
 # ---------------------------------------------------------------- move
@@ -98,13 +122,18 @@ def move() -> None:
     """No byte is copied and no volume is deleted: the claim in OLD goes, and its volume is bound to
     the claim in NS. Needs the old claim grown to SIZE, and the PR merged that takes the old chart
     out and adds the new claim, which is then Pending on this volume."""
-    need(get("applications.argoproj.io", f"{OLD}-sharadar", "argocd") is None, f"ArgoCD still has {OLD}-sharadar: it would make the old claim again")
+    need(
+        get("applications.argoproj.io", f"{OLD}-sharadar", "argocd") is None,
+        f"ArgoCD still has {OLD}-sharadar: it would make the old claim again",
+    )
     new = get("pvc", CLAIM, NS)
     need(new and new["spec"].get("volumeName") == PV, f"{NS}/{CLAIM} does not name {PV}")
     need(staying(new), f"{NS}/{CLAIM} is being deleted")
     if new["status"].get("phase") != "Bound":
         rebind()
-        wait_for(f"{NS}/{CLAIM} to bind", lambda: ((get("pvc", CLAIM, NS) or {}).get("status") or {}).get("phase") == "Bound")
+        wait_for(
+            f"{NS}/{CLAIM} to bind", lambda: ((get("pvc", CLAIM, NS) or {}).get("status") or {}).get("phase") == "Bound"
+        )
     need(claim_of(get("pv", PV) or {"spec": {}}) == (NS, CLAIM), f"{PV} is not bound to {NS}/{CLAIM}")
     for cron in ("sharadar-receive", "sharadar-digest-baselines", "sharadar-day4"):
         delete("cronjobs", cron, OLD)
@@ -112,17 +141,28 @@ def move() -> None:
     delete("secrets", "sharadar-api", OLD)
     delete("serviceaccounts", "sharadar", OLD)
     print(f"moved: {NS}/{CLAIM} holds the pulls, and nothing is left in {OLD}")
-    print("Still to do by hand: delete the old copy of the paid key, secret/schwab-ddowell/sharadar in OpenBao, once day4's Secret has synced")
+    print(
+        "Still to do by hand: delete the old copy of the paid key, secret/schwab-ddowell/sharadar in OpenBao, once day4's Secret has synced"
+    )
 
 
 def movable() -> dict:
     pv = get("pv", PV)
     need(pv, f"{PV} does not exist")
     need(staying(pv), f"{PV} is being deleted: releasing it would lose the binding")
-    need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain", f"{PV} is not Retain: deleting its claim would delete the pulls")
-    need(pv["spec"]["capacity"]["storage"] == SIZE, f"{PV} is {pv['spec']['capacity']['storage']}, the new claim asks {SIZE}")
+    need(
+        pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain",
+        f"{PV} is not Retain: deleting its claim would delete the pulls",
+    )
+    need(
+        pv["spec"]["capacity"]["storage"] == SIZE,
+        f"{PV} is {pv['spec']['capacity']['storage']}, the new claim asks {SIZE}",
+    )
     rivals = [name(p) for p in items("pv") if claim_of(p) == (OLD, CLAIM) and name(p) != PV]
-    need(not rivals, f"another volume was {OLD}/{CLAIM} too (a restore?): {', '.join(rivals)}; find out which holds the latest pulls")
+    need(
+        not rivals,
+        f"another volume was {OLD}/{CLAIM} too (a restore?): {', '.join(rivals)}; find out which holds the latest pulls",
+    )
     need(claim_of(pv) in ((OLD, CLAIM), (NS, CLAIM)), f"{PV} belongs to {'/'.join(claim_of(pv))}")
     return pv
 
@@ -131,18 +171,34 @@ def rebind() -> None:
     pv, old = movable(), get("pvc", CLAIM, OLD)
     if old:
         # The claim that goes is this volume's, both ways: after a restore it may be bound to another.
-        need(old["spec"].get("volumeName") == PV and pv["spec"]["claimRef"].get("uid") == old["metadata"]["uid"],
-             f"{OLD}/{CLAIM} is not bound to {PV}: the live pulls are on another volume")
+        need(
+            old["spec"].get("volumeName") == PV and pv["spec"]["claimRef"].get("uid") == old["metadata"]["uid"],
+            f"{OLD}/{CLAIM} is not bound to {PV}: the live pulls are on another volume",
+        )
         users = pods_using(OLD, CLAIM)
         need(not users, f"pods still use the claim: {', '.join(users)}")
-        need(movable()["metadata"]["resourceVersion"] == pv["metadata"]["resourceVersion"], f"{PV} changed while it was checked; run this again")
+        need(
+            movable()["metadata"]["resourceVersion"] == pv["metadata"]["resourceVersion"],
+            f"{PV} changed while it was checked; run this again",
+        )
         delete_seen(f"/api/v1/namespaces/{OLD}/persistentvolumeclaims/{CLAIM}", old)
         wait_for(f"{OLD}/{CLAIM} to go", lambda: get("pvc", CLAIM, OLD) is None)
         pv = movable()
     if claim_of(pv) != (NS, CLAIM) or pv["spec"]["claimRef"].get("uid"):
-        kc("patch", "pv", PV, "--type", "json", "-p", json.dumps([
-            {"op": "test", "path": "/metadata/resourceVersion", "value": pv["metadata"]["resourceVersion"]},
-            {"op": "replace", "path": "/spec/claimRef", "value": {"namespace": NS, "name": CLAIM}}]))
+        kc(
+            "patch",
+            "pv",
+            PV,
+            "--type",
+            "json",
+            "-p",
+            json.dumps(
+                [
+                    {"op": "test", "path": "/metadata/resourceVersion", "value": pv["metadata"]["resourceVersion"]},
+                    {"op": "replace", "path": "/spec/claimRef", "value": {"namespace": NS, "name": CLAIM}},
+                ]
+            ),
+        )
 
 
 # ---------------------------------------------------------------- scratch database
@@ -160,24 +216,39 @@ def scratch_size() -> str:
 
 def scratch_up() -> None:
     import yaml
+
     size = scratch_size()
     there = get(CNPG, SCRATCH, NS)
-    need(not there or there["spec"]["storage"]["size"] == size,
-         f"{SCRATCH} exists with another volume size than the rebuild Job counts on ({size}): run `delete scratch` first")
+    need(
+        not there or there["spec"]["storage"]["size"] == size,
+        f"{SCRATCH} exists with another volume size than the rebuild Job counts on ({size}): run `delete scratch` first",
+    )
     chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/db"
-    text = subprocess.run(["helm", "template", SCRATCH, str(chart), "--namespace", NS, "--set", f"name={SCRATCH},storage.size={size}"],
-                          stdout=subprocess.PIPE, text=True, check=True).stdout
+    text = subprocess.run(
+        ["helm", "template", SCRATCH, str(chart), "--namespace", NS, "--set", f"name={SCRATCH},storage.size={size}"],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout
     # The service account and the secret store are the real database's.
     docs = [d for d in yaml.safe_load_all(text) if d and d["kind"] not in ("ServiceAccount", "SecretStore")]
     for d in docs:
-        need(name(d).startswith(f"{SCRATCH}-") or (d["kind"] == "Cluster" and name(d) == SCRATCH), f"the chart renders {d['kind']} {name(d)}, not the scratch database's")
-    need(get("configmaps", ledger("scratch"), NS) is None, "a deletion of the scratch database is not finished: run `delete scratch`")
-    job, = (d for d in docs if d["kind"] == "Job")
+        need(
+            name(d).startswith(f"{SCRATCH}-") or (d["kind"] == "Cluster" and name(d) == SCRATCH),
+            f"the chart renders {d['kind']} {name(d)}, not the scratch database's",
+        )
+    need(
+        get("configmaps", ledger("scratch"), NS) is None,
+        "a deletion of the scratch database is not finished: run `delete scratch`",
+    )
+    (job,) = (d for d in docs if d["kind"] == "Job")
     kc("apply", "-n", NS, "-f", "-", stdin=yaml.safe_dump_all([d for d in docs if d is not job]))
     print(f"waiting for the database, on a {size} volume (a few minutes)")
     kc("wait", "-n", NS, "--for=condition=Ready", f"{CNPG}/{SCRATCH}", "--timeout=900s")
     made = get("jobs", name(job), NS)
-    if made and any(c["type"] == "Failed" and c["status"] == "True" for c in made.get("status", {}).get("conditions", [])):
+    if made and any(
+        c["type"] == "Failed" and c["status"] == "True" for c in made.get("status", {}).get("conditions", [])
+    ):
         delete("jobs", name(job), NS)
         made = None
     if not made:
@@ -219,6 +290,11 @@ def remembers(mode: str, status: str | dict | None) -> bool:
     return in_scope(mode, note.get("namespace", ""), note.get("pvcName", ""))
 
 
+def never_placed(replica: dict) -> bool:
+    """A second copy Longhorn found no room for: no node, and never healthy, so it held nothing."""
+    return not any(replica["spec"].get(k) for k in ("nodeID", "healthyAt", "lastHealthyAt"))
+
+
 def remember(mode: str) -> dict[str, dict]:
     """Every Longhorn volume this deletion is for, {handle: uid, bytes}, kept in a ConfigMap so that a run
     that stops still knows them. Written before anything on the list is deleted."""
@@ -229,16 +305,41 @@ def remember(mode: str) -> dict[str, dict]:
     replicas = items("replicas.longhorn.io", LH)
     new = {}
     for vol in items(LHV, LH):
-        mine = name(vol) in handles or (name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus")))
-        if mine and name(vol) not in known:
-            new[name(vol)] = {"uid": vol["metadata"]["uid"], "bytes": int(vol["status"].get("actualSize") or 0),
-                              "nodes": sorted({r["spec"].get("nodeID") or "unknown" for r in replicas if r["spec"]["volumeName"] == name(vol)})}
-    for handle in handles - known.keys() - new.keys():      # a PV whose volume is gone: its backup may not be
+        mine = name(vol) in handles or (
+            name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus"))
+        )
+        if not mine:
+            continue
+        nodes = {
+            r["spec"].get("nodeID") or "unknown"
+            for r in replicas
+            if r["spec"]["volumeName"] == name(vol) and not never_placed(r)
+        }
+        if name(vol) not in known:
+            new[name(vol)] = {
+                "uid": vol["metadata"]["uid"],
+                "bytes": int(vol["status"].get("actualSize") or 0),
+                "nodes": sorted(nodes),
+            }
+        elif nodes - set(known[name(vol)].get("nodes", [])):  # a copy placed or moved since it was listed
+            new[name(vol)] = known[name(vol)] | {"nodes": sorted(nodes | set(known[name(vol)].get("nodes", [])))}
+    for handle in handles - known.keys() - new.keys():  # a PV whose volume is gone: its backup may not be
         new[handle] = {"uid": "", "bytes": 0}
     known |= new
     if new or not held:
-        kc("apply", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": ledger(mode), "namespace": NS},
-                                                 "data": {"volumes": json.dumps(known)}}))
+        kc(
+            "apply",
+            "-f",
+            "-",
+            stdin=json.dumps(
+                {
+                    "apiVersion": "v1",
+                    "kind": "ConfigMap",
+                    "metadata": {"name": ledger(mode), "namespace": NS},
+                    "data": {"volumes": json.dumps(known)},
+                }
+            ),
+        )
     return known
 
 
@@ -265,17 +366,31 @@ def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
 
     def read_again() -> bool:
         targets = [t["status"] for t in items("backuptargets.longhorn.io", LH)]
-        return bool(targets) and all(t.get("available") and datetime.fromisoformat(t["lastSyncedAt"]) > asked for t in targets)
+        return bool(targets) and all(
+            t.get("available") and datetime.fromisoformat(t["lastSyncedAt"]) > asked for t in targets
+        )
+
     wait_for("Longhorn to read its backup store", read_again, 600)
     bad = []
     for b in items("backupvolumes.longhorn.io", LH):
-        if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(mode, (b["status"].get("labels") or {}).get("KubernetesStatus")):
-            bad.append(f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again")
+        if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(
+            mode, (b["status"].get("labels") or {}).get("KubernetesStatus")
+        ):
+            bad.append(
+                f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again"
+            )
         elif not (b["status"].get("labels") or {}).get("KubernetesStatus"):
             bad.append(f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again")
-    ready = {name(n) for n in items("nodes.longhorn.io", LH) for c in n["status"]["conditions"] if (c["type"], c["status"]) == ("Ready", "True")}
+    ready = {
+        name(n)
+        for n in items("nodes.longhorn.io", LH)
+        for c in n["status"]["conditions"]
+        if (c["type"], c["status"]) == ("Ready", "True")
+    }
     for node in sorted({n for v in known.values() for n in v.get("nodes", [])} - ready):
-        bad.append(f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk")
+        bad.append(
+            f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk"
+        )
     for o in items("orphans.longhorn.io", LH):
         if any(h in json.dumps(o) for h in known):
             bad.append(f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again")
@@ -283,14 +398,28 @@ def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
 
 
 def claims(mode: str) -> list[tuple[str, str]]:
-    return [(ns, name(c)) for ns in ((NS,) if mode == "scratch" else (NS, OLD)) for c in items("pvc", ns) if in_scope(mode, ns, name(c))]
+    return [
+        (ns, name(c))
+        for ns in ((NS,) if mode == "scratch" else (NS, OLD))
+        for c in items("pvc", ns)
+        if in_scope(mode, ns, name(c))
+    ]
 
 
 def stop_writers(mode: str) -> None:
     """What makes or uses a volume goes first, so none appears behind the inventory."""
     if mode == "scratch":
-        for job in items("jobs", NS):       # a rebuild still running would start on the next scratch database
-            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") == "rebuild":
+        for job in items("jobs", NS):  # one still running would start on the next scratch database
+            pod = job["spec"]["template"]
+            made_by = pod["metadata"].get("labels", {}).get("sharadar/template")
+            # A restore check pointed at the real server is putting the database back.
+            hosts = [
+                e.get("value")
+                for c in pod.get("spec", {}).get("containers", [])
+                for e in c.get("env", [])
+                if e["name"] == "PGHOST"
+            ]
+            if made_by == "rebuild" or (made_by == "db-restore-check" and hosts == [f"{SCRATCH}-rw"]):
                 delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)
@@ -310,17 +439,28 @@ def stop_writers(mode: str) -> None:
 def delete_data(mode: str) -> int:
     start = time.monotonic()
     if mode == "all":
-        need(get("applicationsets.argoproj.io", "sharadar", "argocd") is None,
-             "ArgoCD still has ApplicationSet sharadar: merge a PR removing k8s/bootstrap/sharadar-appset.yaml first")
+        need(
+            get("applicationsets.argoproj.io", "sharadar", "argocd") is None,
+            "ArgoCD still has ApplicationSet sharadar: merge a PR removing k8s/bootstrap/sharadar-appset.yaml first",
+        )
         for app in ("sharadar", "sharadar-db", "sharadar-jobs", f"{OLD}-sharadar"):
-            need(get("applications.argoproj.io", app, "argocd") is None, f"ArgoCD still has Application {app}: take it out of git first")
-        print("The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
-              "publish it (rig_job.py publish), commit and push first.")
-        need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
+            need(
+                get("applications.argoproj.io", app, "argocd") is None,
+                f"ArgoCD still has Application {app}: take it out of git first",
+            )
+        print(
+            "The rig's counted ledger is on one of these volumes: when no rig Job is left and none will be started, "
+            "publish it (rig_job.py publish), commit and push first."
+        )
+        need(
+            input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ")
+            == "DELETE SHARADAR",
+            "not confirmed",
+        )
     remember(mode)
     stop_writers(mode)
     quiet = 0
-    while quiet < 2:        # a claim deleted while its volume was being made can still get one, moments later
+    while quiet < 2:  # a claim deleted while its volume was being made can still get one, moments later
         remember(mode)
         left = claims(mode)
         for ns, claim in left:
@@ -335,24 +475,38 @@ def delete_data(mode: str) -> int:
         quiet = 0 if left or present else quiet + 1
     known = remember(mode)
     bad = delete_volumes(mode, known)
-    print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
+    print(
+        f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds"
+    )
     bad += other_copies(mode, known)
-    need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
+    need(
+        not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known,
+        "a volume or claim came back; run this again",
+    )
     if bad:
         print("\n".join(bad))
         return 1
     delete("configmaps", ledger(mode), NS)
     for handle, vol in known.items():
-        print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
+        print(
+            f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)"
+        )
     if mode == "all":
-        print("Still to do by hand: the encrypted backup on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`;\n"
-              "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
-              "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")
+        print(
+            "Still to do by hand: the encrypted backups on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`\n"
+            "and the same for local/sharadar-db-backup;\n"
+            "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
+            "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`."
+        )
     return 0
 
 
-COMMANDS = {("move",): move, ("scratch-up",): scratch_up,
-            ("delete", "scratch"): lambda: delete_data("scratch"), ("delete", "all"): lambda: delete_data("all")}
+COMMANDS = {
+    ("move",): move,
+    ("scratch-up",): scratch_up,
+    ("delete", "scratch"): lambda: delete_data("scratch"),
+    ("delete", "all"): lambda: delete_data("all"),
+}
 
 
 def main(argv: list[str]) -> int:

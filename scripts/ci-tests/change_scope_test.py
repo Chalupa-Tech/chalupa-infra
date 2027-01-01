@@ -7,6 +7,7 @@ test merge commit (HEAD) whose first parent is the base and whose second is
 the pull request's head, and an `origin` holding refs/pull/<n>/head. GitHub is
 a fake behind the script's own GitHub.get, so its paging runs too.
 """
+
 import contextlib
 import io
 import os
@@ -21,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ci"))
 sys.dont_write_bytecode = True  # no __pycache__ beside the script
-import change_scope as cs  # noqa: E402
+import change_scope as cs
 
 CONFIG = "a" * 64
 OTHER_CONFIG = "b" * 64
@@ -133,8 +134,18 @@ class FakeGitHub(cs.GitHub):
         self.total = {}  # sha -> total_count to report, if not the true one
         self.listings = {}  # sha -> times its check runs were listed
 
-    def add(self, sha, name, conclusion, record=None, status="completed", run_id="4000", app="github-actions",
-            completed_at=None, extra_notes=0):
+    def add(
+        self,
+        sha,
+        name,
+        conclusion,
+        record=None,
+        status="completed",
+        run_id="4000",
+        app="github-actions",
+        completed_at=None,
+        extra_notes=0,
+    ):
         """A check run, created after every earlier one and, unless
         completed_at says otherwise, completed after them too; `record` =
         (job, tree, config) adds the record annotation after `extra_notes`
@@ -148,15 +159,23 @@ class FakeGitHub(cs.GitHub):
             notes.append({"title": cs.RECORD_TITLE, "message": f"{job} tree={tree} config={config}"})
         self.notes[cid] = notes
         done = status == "completed"
-        self.runs.setdefault(sha, []).append({
-            "id": cid, "name": name, "status": status,
-            "conclusion": conclusion if done else None,
-            "completed_at": (completed_at or (datetime(2026, 12, 13, 10) + timedelta(seconds=self.clock))
-                             .strftime("%Y-%m-%dT%H:%M:%SZ")) if done else None,
-            "app": {"slug": app},
-            "details_url": f"https://github.com/o/r/actions/runs/{run_id}/job/{cid}",
-            "output": {"annotations_count": len(notes)},
-        })
+        self.runs.setdefault(sha, []).append(
+            {
+                "id": cid,
+                "name": name,
+                "status": status,
+                "conclusion": conclusion if done else None,
+                "completed_at": (
+                    completed_at
+                    or (datetime(2026, 12, 13, 10) + timedelta(seconds=self.clock)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                )
+                if done
+                else None,
+                "app": {"slug": app},
+                "details_url": f"https://github.com/o/r/actions/runs/{run_id}/job/{cid}",
+                "output": {"annotations_count": len(notes)},
+            }
+        )
         return cid
 
     def filler(self, sha, n):
@@ -177,10 +196,10 @@ class FakeGitHub(cs.GitHub):
             for c in items:  # as GitHub reports it, unless a test says otherwise
                 if c["id"] in self.notes and "fixed_count" not in c:
                     c["output"] = {"annotations_count": len(self.notes[c["id"]])}
-            return {"total_count": self.total.get(m[1], len(items)), "check_runs": items[(page - 1) * per: page * per]}
+            return {"total_count": self.total.get(m[1], len(items)), "check_runs": items[(page - 1) * per : page * per]}
         m = re.match(r"check-runs/(\d+)/annotations\?", path)
         if m:
-            return self.notes.get(int(m[1]), [])[(page - 1) * per: page * per]
+            return self.notes.get(int(m[1]), [])[(page - 1) * per : page * per]
         raise AssertionError(f"unexpected API path {path}")
 
 
@@ -207,12 +226,19 @@ class Case(unittest.TestCase):
         return cs.classify(self.base, "HEAD")[0]
 
     def decide(self, gh, **env):
-        e = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ATTEMPT": "1",
-             "GITHUB_RUN_ID": RUN_ID, "PR_HEAD_SHA": self.head}
+        e = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_RUN_ID": RUN_ID,
+            "PR_HEAD_SHA": self.head,
+        }
         e.update(env)
         # This job's own check run: the one the test made, else a new one.
-        mine = [c["id"] for c in gh.runs.get(self.head, [])
-                if cs.own_run(c, e["GITHUB_RUN_ID"]) and c["name"].endswith(cs.SCOPE_NAME)]
+        mine = [
+            c["id"]
+            for c in gh.runs.get(self.head, [])
+            if cs.own_run(c, e["GITHUB_RUN_ID"]) and c["name"].endswith(cs.SCOPE_NAME)
+        ]
         if not mine:
             mine = [gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=e["GITHUB_RUN_ID"])]
         if "SCOPE_CHECK_RUN_ID" not in e and len(mine) == 1:
@@ -231,8 +257,10 @@ class Classes(Case):
         it but for `change`."""
         entries = {"changes/a.md": "### Added\n\n- a\n", "changes/b.md": "### Fixed\n\n- b\n"}
         promoted = cs.changelog.join(CHANGELOG, entries, "0.2.0", "2026-12-13")
-        self.build({"CHANGELOG.md": promoted, **dict.fromkeys(entries), **change},
-                   base_files={"main.go": "package main\n", "CHANGELOG.md": CHANGELOG, **entries})
+        self.build(
+            {"CHANGELOG.md": promoted, **dict.fromkeys(entries), **change},
+            base_files={"main.go": "package main\n", "CHANGELOG.md": CHANGELOG, **entries},
+        )
         return promoted
 
     def test_a_promotion_of_entry_files(self):
@@ -241,8 +269,12 @@ class Classes(Case):
 
     def test_a_promotion_that_does_anything_else_is_code(self):
         promoted = self.promotion()
-        for change in ({"CHANGELOG.md": promoted.replace("- b", "- c")}, {"changes/b.md": "### Fixed\n\n- b2\n"}, CODE,
-                       {"CHANGELOG.md": promoted + "\n"}):
+        for change in (
+            {"CHANGELOG.md": promoted.replace("- b", "- c")},
+            {"changes/b.md": "### Fixed\n\n- b2\n"},
+            CODE,
+            {"CHANGELOG.md": promoted + "\n"},
+        ):
             with self.subTest(change=change):
                 self.tearDown()
                 self.setUp()
@@ -254,7 +286,9 @@ class Classes(Case):
         self.assertEqual(self.klass(), "code")
 
     def test_version_heading_inserted_under_unreleased(self):
-        self.build({"CHANGELOG.md": CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-13\n")})
+        self.build(
+            {"CHANGELOG.md": CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-13\n")}
+        )
         self.assertEqual(self.klass(), "version-only")
 
     def test_unreleased_renamed_to_the_version(self):
@@ -262,14 +296,18 @@ class Classes(Case):
         self.assertEqual(self.klass(), "version-only")
 
     def test_link_references_for_the_headings(self):
-        self.build({"CHANGELOG.md": VERSION["CHANGELOG.md"] + "\n[0.2.0]: https://github.com/o/r/compare/v0.1.0...v0.2.0\n"})
+        self.build(
+            {"CHANGELOG.md": VERSION["CHANGELOG.md"] + "\n[0.2.0]: https://github.com/o/r/compare/v0.1.0...v0.2.0\n"}
+        )
         self.assertEqual(self.klass(), "version-only")
 
     def test_a_removed_line_that_looks_like_a_patch_header_is_code(self):
         # A diff shows its removal as "---..."; the files are compared instead.
         base = CHANGELOG.replace("### Fixed\n", "### Fixed\n-- rule --\n")
-        self.build({"CHANGELOG.md": base.replace("-- rule --\n", "").replace("## [Unreleased]", "## [0.2.0] - 2026-12-13")},
-                   base_files={"main.go": "package main\n", "CHANGELOG.md": base})
+        self.build(
+            {"CHANGELOG.md": base.replace("-- rule --\n", "").replace("## [Unreleased]", "## [0.2.0] - 2026-12-13")},
+            base_files={"main.go": "package main\n", "CHANGELOG.md": base},
+        )
         self.assertEqual(self.klass(), "code")
 
     def test_a_unicode_line_separator_does_not_split_a_line(self):
@@ -291,8 +329,10 @@ class Classes(Case):
 
     def test_a_submodule_marked_ignore_still_counts(self):
         modules = '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'
-        self.build({"sub": ("gitlink", "1" * 40), **VERSION},
-                   base_files={"main.go": "package main\n", ".gitmodules": modules, "sub": ("gitlink", "2" * 40)})
+        self.build(
+            {"sub": ("gitlink", "1" * 40), **VERSION},
+            base_files={"main.go": "package main\n", ".gitmodules": modules, "sub": ("gitlink", "2" * 40)},
+        )
         self.assertEqual(self.klass(), "code")
 
     def test_changelog_entry_text_is_code(self):
@@ -314,8 +354,10 @@ class Classes(Case):
     def test_changelog_made_a_symlink_to_a_version_heading(self):
         # A link's blob is its target's path: here a line that reads as a
         # version heading, so only the mode tells it from one.
-        self.build({"CHANGELOG.md": ("symlink", "## [0.2.0]")},
-                   base_files={"main.go": "package main\n", "CHANGELOG.md": "## [Unreleased]"})
+        self.build(
+            {"CHANGELOG.md": ("symlink", "## [0.2.0]")},
+            base_files={"main.go": "package main\n", "CHANGELOG.md": "## [Unreleased]"},
+        )
         self.assertEqual(self.klass(), "code")
 
     def test_changelog_made_executable_is_code(self):
@@ -386,22 +428,34 @@ class Decisions(Case):
         # Created first, completed after the later run's pass.
         self.build(CODE)
         gh = FakeGitHub()
-        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T10:30:00Z")
+        gh.add(
+            self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T10:30:00Z"
+        )
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
     def test_a_failure_completed_in_the_same_second_is_not_hidden(self):
         self.build(CODE)
         gh = FakeGitHub()
-        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        gh.add(
+            self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
     def test_runs_tied_on_completion_that_all_passed_skip(self):
         self.build(CODE)
         gh = FakeGitHub()
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
         self.assertEqual(self.decide(gh)[0]["build"], "skip")
 
     def test_a_finished_run_without_a_completion_time_runs(self):
@@ -433,17 +487,28 @@ class Decisions(Case):
     def test_a_failure_created_last_runs_though_an_older_pass_finished_later(self):
         self.build(CODE)
         gh = FakeGitHub()
-        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T12:00:00Z")
-        gh.runs[self.head][0]["id"], gh.runs[self.head][1]["id"] = gh.runs[self.head][1]["id"], gh.runs[self.head][0]["id"]
+        gh.add(
+            self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T12:00:00Z"
+        )
+        gh.runs[self.head][0]["id"], gh.runs[self.head][1]["id"] = (
+            gh.runs[self.head][1]["id"],
+            gh.runs[self.head][0]["id"],
+        )
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
     def test_a_tied_pass_of_another_tree_runs(self):
         # Every run tied for the latest completion needs the record, not only the newest.
         self.build(CODE)
         gh = FakeGitHub()
-        gh.add(self.head, "ci / Build & Test", "success", ("build", "0" * 40, CONFIG), completed_at="2026-12-13T11:00:00Z")
-        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", "0" * 40, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
+        gh.add(
+            self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z"
+        )
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
     def test_two_identical_records_record_nothing(self):
@@ -782,15 +847,26 @@ class Main(Case):
         (rules / "wf.yml").write_text("x\n")
         out = Path(self.tmp.name) / "github_output"
         out.write_text("")
-        env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": RUN_ID,
-               "GITHUB_REPOSITORY": "o/r", "GH_TOKEN": "x", "PR_HEAD_SHA": self.head,
-               "GITHUB_OUTPUT": str(out), "GITHUB_API_URL": "file:///nonexistent-api", **self.ENV}
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_RUN_ID": RUN_ID,
+            "GITHUB_REPOSITORY": "o/r",
+            "GH_TOKEN": "x",
+            "PR_HEAD_SHA": self.head,
+            "GITHUB_OUTPUT": str(out),
+            "GITHUB_API_URL": "file:///nonexistent-api",
+            **self.ENV,
+        }
         if summary:
             env["GITHUB_STEP_SUMMARY"] = summary
         env.update(extra_env)
         env = {k: v for k, v in env.items() if v is not None}
-        args = ["--rules-dir", str(rules)] + sum((["--rules-path", p] for p in rules_paths), []) \
+        args = (
+            ["--rules-dir", str(rules)]
+            + sum((["--rules-path", p] for p in rules_paths), [])
             + ["--job", "build=Build & Test", "--job", "lint=Lint"]
+        )
         old = os.environ.copy()
         os.environ.clear()
         os.environ.update(env)
@@ -836,8 +912,11 @@ class Main(Case):
             rc, out, log = self.run_main({"SCOPE_CHECK_RUN_ID": str(mine)})
         finally:
             cs.GitHub = real
-        self.assertEqual((rc, out["class"], out["build"], out["lint"], out["config"]),
-                         (0, "code", "skip", "run", first["config"]), log)
+        self.assertEqual(
+            (rc, out["class"], out["build"], out["lint"], out["config"]),
+            (0, "code", "skip", "run", first["config"]),
+            log,
+        )
 
     def test_no_pull_request_head_runs_everything(self):
         self.build(CODE)
@@ -859,8 +938,11 @@ class Main(Case):
         one = cs.config_id(d, ["wf.yml", "lint"], self.ENV)
         self.assertEqual(one, cs.config_id(d, ["lint", "wf.yml"], self.ENV))
         self.assertRegex(one, r"^[0-9a-f]{64}$")
-        for key, value in (("SCOPE_INPUTS", '{"race": false}'), ("SCOPE_RUNNER", "ubuntu-latest"),
-                           ("SCOPE_HAS_TOKEN", "false")):
+        for key, value in (
+            ("SCOPE_INPUTS", '{"race": false}'),
+            ("SCOPE_RUNNER", "ubuntu-latest"),
+            ("SCOPE_HAS_TOKEN", "false"),
+        ):
             self.assertNotEqual(one, cs.config_id(d, ["wf.yml", "lint"], {**self.ENV, key: value}), key)
         (d / "lint" / "x.yml").chmod(0o755)
         self.assertNotEqual(one, cs.config_id(d, ["wf.yml", "lint"], self.ENV), "executable bit")
@@ -899,7 +981,8 @@ class Main(Case):
     def test_config_has_no_ambiguous_boundaries(self):
         # One file holding what two files would serialise to, without lengths.
         one, two = Path(self.tmp.name) / "one", Path(self.tmp.name) / "two"
-        one.mkdir(); two.mkdir()
+        one.mkdir()
+        two.mkdir()
         # Without lengths, a and b would serialise as "file\0a\0-\0x\0file\0b\0-\0y\0".
         (one / "a").write_bytes(b"x\0file\0b\0-\0y")
         (two / "a").write_bytes(b"x")

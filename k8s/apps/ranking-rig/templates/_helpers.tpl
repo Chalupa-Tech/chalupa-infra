@@ -9,13 +9,46 @@ app.kubernetes.io/name: ranking-rig
 app.kubernetes.io/part-of: ranking-rig
 {{- end }}
 
-{{/* The chain in use. Empty is the first chain's directories, which are closed (values.yaml). */}}
+{{/* The chain in use. Empty and -2 are the closed counted chains' directories (values.yaml). */}}
 {{- define "ranking-rig.chainSuffix" -}}
 {{- $suffix := .Values.storage.chainSuffix | toString }}
-{{- if not (regexMatch "^-([2-9]|[1-9][0-9]+)$" $suffix) }}
-{{- fail (printf "storage.chainSuffix is -2, -3, ..., not %q: nothing else names a chain in use, and no suffix is the first one, which is closed" $suffix) }}
+{{- if not (regexMatch "^-([3-9]|[1-9][0-9]+)$" $suffix) }}
+{{- fail (printf "storage.chainSuffix is -3, -4, ..., not %q: nothing else names a chain in use; no suffix and -2 are the closed counted chains" $suffix) }}
 {{- end }}
 {{- $suffix -}}
+{{- end }}
+
+{{/* The ledger's role. Another word would reach the rig, which refuses it in every Job. */}}
+{{- define "ranking-rig.ledger" -}}
+{{- $ledger := .Values.ledger | toString }}
+{{- if not (has $ledger (list "counted" "uncounted")) }}
+{{- fail (printf "ledger is counted or uncounted, not %q" $ledger) }}
+{{- end }}
+{{- $ledger -}}
+{{- end }}
+
+{{/* The rig's version that records the month (values.yaml, monthly.version). Left out, a release would
+move the live ranking again without a word, so it is asked for. */}}
+{{- define "ranking-rig.monthlyVersion" -}}
+{{- $version := .Values.monthly.version | toString }}
+{{- if not (regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
+{{- fail (printf "monthly.version is the release that records the month, vX.Y.Z, not %q" $version) }}
+{{- end }}
+{{- /* Raise it with each release that changes a coming month's models (books_from in the rig's production.yaml).
+Asked for while rig-monthly is suspended too: a person starts the month's Job from it. */}}
+{{- if semverCompare "<0.26.0-0" $version }}
+{{- fail (printf "monthly.version %s has no list of models for February 2027 and would record the month with the old one: v0.26.0 or later" $version) }}
+{{- end }}
+{{- $version -}}
+{{- end }}
+
+{{/* The values with monthly.version as the image's tag: what jobSpec asks of a version, it asks of that one.
+PGHOST stays on the primary (platform phase 144a): the month's record reads it, and so asks nothing of that
+version for the replica. */}}
+{{- define "ranking-rig.monthlyContext" -}}
+{{- $image := set (deepCopy .Values.image) "tag" (include "ranking-rig.monthlyVersion" .) }}
+{{- $database := set (deepCopy .Values.database) "host" .Values.database.writeHost }}
+{{- dict "Values" (set (set (deepCopy .Values) "image" $image) "database" $database) | toYaml }}
 {{- end }}
 
 {{- define "ranking-rig.jobSpec" -}}
@@ -64,7 +97,7 @@ template:
         imagePullPolicy: IfNotPresent
         env:
           - name: CHALUPA_RIG_LEDGER
-            value: counted
+            value: {{ include "ranking-rig.ledger" . }}
           - name: CHALUPA_RIG_EVAL_DIR
             value: "{{ .Values.storage.mountPath }}/eval{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_CACHE
@@ -78,8 +111,16 @@ template:
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
           # so the password is never part of a URL. Optional: a Job that reads
           # no database dataset still starts when the secret is missing.
+          {{- if not (regexMatch (printf "^%s(-rw)?\\." .Values.database.cluster) (toString .Values.database.writeHost)) }}
+          {{- fail (printf "database.writeHost is the primary's service (the cluster's name or its -rw), not %q" (toString .Values.database.writeHost)) }}
+          {{- end }}
+          {{- if and (ne .Values.database.host .Values.database.writeHost) (not (semverCompare ">=0.27.0" .Values.image.tag)) }}
+          {{- fail (printf "database.host is not database.writeHost: rig %s writes where PGHOST says and waits for no replica, so it needs v0.27.0 (platform phase 144a)" .Values.image.tag) }}
+          {{- end }}
           - name: PGHOST
             value: {{ .Values.database.host | quote }}
+          - name: RIG_WRITE_PGHOST
+            value: {{ .Values.database.writeHost | quote }}
           - name: PGPORT
             value: {{ .Values.database.port | quote }}
           - name: PGDATABASE

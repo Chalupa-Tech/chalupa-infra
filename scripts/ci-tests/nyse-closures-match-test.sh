@@ -7,7 +7,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 check="$root/scripts/ci-tests/nyse-closures-match.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/nyse-closures-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 mkdir "$work/bin" "$work/migrations" "$work/none"
 cat >"$work/bin/psql" <<'STUB'
@@ -30,7 +32,7 @@ chmod +x "$work/bin/psql" "$work/bin/gh"
 export PATH="$work/bin:$PATH" STUB_TABLE="$work/table" STUB_FETCHED="$work/fetched" MIGRATIONS_DIR="$work/migrations"
 
 echo "CREATE TABLE public.nyse_closures (closed_on date);" >"$work/migrations/040_nyse_closures.sql"
-echo "SELECT 1;" >"$work/none/001_other.sql"
+echo "SELECT 1 FROM public.nyse_closures;" >"$work/none/001_other.sql" # one that only reads the table does not make it
 printf '# a comment\n\n2030-01-01\r\n  2030-12-25  \n' >"$work/feed"
 printf '2030-12-25\n2030-01-01\n' >"$work/same"
 printf '2030-01-01\n2030-12-25\n' >"$work/fetched"
@@ -65,7 +67,7 @@ run fail "1 lines that are not dates" "a list that is not dates" compare "$work/
 STUB_ROLE=1 run fail "roles were not created" "a role that fails" compare
 STUB_APPLY=3 run fail "040_nyse_closures.sql did not apply" "a migration that fails" compare
 STUB_SELECT=1 run fail "was not read" "a read that fails" compare
-MIGRATIONS_DIR="$work/none" run fail "no migration names" "no migration" compare
+MIGRATIONS_DIR="$work/none" run fail "no migration makes" "no migration that makes it" compare
 
 export GH_TOKEN=stub
 run pass "" "a fetch" bash "$check" fetch "$work/out"

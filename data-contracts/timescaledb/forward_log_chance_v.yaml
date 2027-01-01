@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_chance_v
+name: forward_log_chance_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How far chance alone can go: the figures of the newest saved result, once the page's first table has a figure."
+  usage: "The line on chance under the first table of the private monthly page, and in full under Details."
+  limitations: "The words are the page's own (scripts/dashboards/internal/monthlyranking)."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_chance_v
+    physicalName: public.forward_log_chance_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: stocks, physicalType: int2, description: "forward_log_chance.stocks: how many stocks a list picked by chance has" }
+      - { name: first_month, physicalType: text, description: "forward_log_chance.first_month: the month end of the first purchase, YYYY-MM" }
+      - { name: until_month, physicalType: text, description: "forward_log_chance.until_month: the month the last holding period ended" }
+      - { name: ahead_month, physicalType: numeric, description: "forward_log_chance.ahead_month: of the lists held a month, those that did better than the whole list: share, 0 to 1" }
+      - { name: tenth_month, physicalType: numeric, description: "forward_log_chance.tenth_month: how far ahead of the whole list the best tenth of them were, at least: 0.1 for 10 points" }
+      - { name: ahead_year, physicalType: numeric, description: "forward_log_chance.ahead_year: of the lists held a year, those that did better: share, 0 to 1" }
+      - { name: tenth_year, physicalType: numeric, description: "forward_log_chance.tenth_year: how far ahead the best tenth of them were, at least" }
+      - { name: tenth_12_month, physicalType: numeric, description: "forward_log_chance.tenth_12_month: the same of the average of 12 monthly lists, each held a month" }
+      - { name: tenth_12_year, physicalType: numeric, description: "forward_log_chance.tenth_12_year: the same of 12 monthly lists held a year each, every list with new names" }
+      - { name: tenth_12_year_kept, physicalType: numeric, description: "forward_log_chance.tenth_12_year_kept: the same where many names stay from one list to the next" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from forward_log_chance
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/073_monthly_page_past_and_verdict.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "first_month to until_month", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "one row, or none before there is a figure to stand under", timeliness: none, uniqueness: "one row", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_chance_v }

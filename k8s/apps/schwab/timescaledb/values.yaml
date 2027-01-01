@@ -48,6 +48,10 @@ database:
   # Practice rankings (`rig preview`): INSERT and SELECT on practice_ranking_* only, granted in migration 046.
   practiceRankingWriterUser: practice_ranking_writer
   practiceRankingWriterConnectionLimit: 2
+  # The monthly plan's rehearsals (`rig rehearse`): INSERT and SELECT on monthly_plans and monthly_rehearsal*, SELECT on the
+  # forward log, granted in migration 080.
+  monthlyRehearsalWriterUser: monthly_rehearsal_writer
+  monthlyRehearsalWriterConnectionLimit: 4
   # go-notify's monthly message: SELECT on monthly_report_v (migration 018) and nyse_closures (040).
   monthlyReportUser: monthly_report
   monthlyReportConnectionLimit: 2
@@ -62,6 +66,10 @@ database:
   # listing_snapshots_latest and option_snapshots, INSERT on derived.sharadar_checks, granted in migration 038.
   sharadarCompareUser: sharadar_compare
   sharadarCompareConnectionLimit: 2
+  # The check of each month's picks (namespace sharadar, CronJob picks-check): reads the recorded ranking, prices, headlines and
+  # quotes, INSERT on derived.pick_checks, granted in migration 081. Three connections a run.
+  picksCheckUser: picks_check
+  picksCheckConnectionLimit: 4
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -103,6 +111,7 @@ vault:
   forwardLogWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
   # Read by this chart and by the ranking-rig chart's SecretStore (policy ranking-rig-practice-policy).
   practiceRankingWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
+  monthlyRehearsalWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer"
   # Read by this chart and by go-notify's monthly CronJob (both through this namespace's vault-backend).
   monthlyReportSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
   # Read by this chart (the managed role) and by go-event-feed's chart for the headline tagger's Deployment.
@@ -113,13 +122,16 @@ vault:
   # Read by this chart and by the sharadar-jobs chart, through namespace sharadar's SecretStore, whose OpenBao role
   # reads this one path of this namespace's.
   sharadarCompareSecretPath: "secret/data/schwab-ddowell/timescaledb/sharadar_compare"
+  # Read by the same two charts, in the same way.
+  picksCheckSecretPath: "secret/data/schwab-ddowell/timescaledb/picks_check"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:
   # Role and Secret CloudNativePG creates when enableSuperuserAccess is on.
   role: postgres
   secretName: timescaledb-superuser
-  activeDeadlineSeconds: 300
+  # Long enough for a file that copies a table of several million rows (071, 072).
+  activeDeadlineSeconds: 1200
 
 # Database backups: CloudNativePG base backups + continuous WAL archiving to
 # MinIO on fw1, in its own bucket.

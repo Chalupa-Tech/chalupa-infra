@@ -1,0 +1,4 @@
+# For `helm template` output (lint/run.py rendered): what changes its meaning,
+# not how it is laid out.
+rules:
+  key-duplicates: enable

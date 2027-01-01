@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: telemetry-mesh
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
   labels:
     app: telemetry-mesh
 spec:

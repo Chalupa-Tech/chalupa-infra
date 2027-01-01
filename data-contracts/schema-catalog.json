@@ -57,6 +57,20 @@
       "table": "public.events"
     },
     {
+      "interval": "30 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_interest"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_volume"
+    },
+    {
       "interval": "3 days",
       "policy": "compression",
       "scheduled": true,
@@ -109,11 +123,39 @@
   "relations": [
     {
       "kind": "table",
+      "name": "derived.pick_checks"
+    },
+    {
+      "kind": "table",
+      "name": "derived.pick_headline_answers"
+    },
+    {
+      "kind": "table",
       "name": "derived.sharadar_checks"
     },
     {
       "kind": "table",
       "name": "migrations.schema_migrations"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.events"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_entries"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_lines"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_rankings"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.security_symbols"
     },
     {
       "kind": "table",
@@ -176,6 +218,10 @@
       "name": "public.corporate_actions"
     },
     {
+      "kind": "view",
+      "name": "public.earnings_forecast_age"
+    },
+    {
       "kind": "hypertable",
       "name": "public.events"
     },
@@ -184,7 +230,7 @@
       "name": "public.events_current"
     },
     {
-      "kind": "table",
+      "kind": "hypertable",
       "name": "public.finra_short_interest"
     },
     {
@@ -192,7 +238,7 @@
       "name": "public.finra_short_interest_latest"
     },
     {
-      "kind": "table",
+      "kind": "hypertable",
       "name": "public.finra_short_volume"
     },
     {
@@ -201,11 +247,35 @@
     },
     {
       "kind": "table",
+      "name": "public.forward_log_against_list"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_against_list_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_chance"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_chance_v"
+    },
+    {
+      "kind": "table",
       "name": "public.forward_log_entries"
     },
     {
       "kind": "table",
       "name": "public.forward_log_events"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_final_test"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_final_test_v"
     },
     {
       "kind": "view",
@@ -225,11 +295,31 @@
     },
     {
       "kind": "view",
+      "name": "public.forward_log_page_against_list_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_past_against_list"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_picks_v"
+    },
+    {
+      "kind": "view",
       "name": "public.forward_log_ranking_v"
     },
     {
       "kind": "table",
       "name": "public.forward_log_rankings"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_reason_names"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_reasons"
     },
     {
       "kind": "view",
@@ -282,6 +372,26 @@
     {
       "kind": "view",
       "name": "public.listing_snapshots_latest"
+    },
+    {
+      "kind": "view",
+      "name": "public.monthly_message_v"
+    },
+    {
+      "kind": "view",
+      "name": "public.monthly_plan_state"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_plans"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_rehearsal_results"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_rehearsals"
     },
     {
       "kind": "view",
@@ -350,6 +460,22 @@
     {
       "kind": "view",
       "name": "public.price_fetches_complete"
+    },
+    {
+      "kind": "table",
+      "name": "public.price_gaps"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_gaps_open"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_gaps_told"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_series_stopped"
     },
     {
       "kind": "table",
@@ -458,6 +584,14 @@
     {
       "kind": "hypertable",
       "name": "public.universe_quotes"
+    },
+    {
+      "kind": "view",
+      "name": "public.volatility_fifth_history_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.volatility_fifth_outcomes"
     }
   ],
   "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",

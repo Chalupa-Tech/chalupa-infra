@@ -10,7 +10,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/nats-rules.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 
@@ -29,7 +31,7 @@ rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 groups = [g for g in rule["spec"]["groups"] if g["name"] == "nats-consumers"]
 assert len(groups) == 1, "nats-consumers group missing"
 names = [r["alert"] for r in groups[0]["rules"]]
-assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog", "NatsConsumerTerminatedMessage", "NatsMarketStoreSkippedMessage", "NatsJetStreamReservedHigh", "NatsStreamAtByteCap", "NatsRefused"], names
+assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog", "NatsConsumerTerminatedMessage", "NatsMarketStoreSkippedMessage", "NatsJetStreamReservedHigh", "NatsStreamAtByteCap", "NatsServerUnhealthy", "NatsRefused"], names
 for r in groups[0]["rules"]:
     assert r.pop("annotations")["summary"], r["alert"]
     # promtool cannot show this: VictoriaMetrics, unlike Prometheus, counts

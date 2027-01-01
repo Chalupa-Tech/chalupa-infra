@@ -30,7 +30,7 @@ git worktree add -q --detach "$WORK/tree" "$MAIN"
 
 # --no-commit still wants an identity on some git versions.
 if ! OUT="$(git -C "$WORK/tree" -c user.name=deploy-needs -c user.email=deploy-needs@localhost \
-    merge --no-ff --no-commit "$COMMIT" 2>&1)"; then
+  merge --no-ff --no-commit "$COMMIT" 2>&1)"; then
   echo "$OUT"
   if [[ -n "$(git -C "$WORK/tree" ls-files --unmerged)" ]]; then
     exit 20

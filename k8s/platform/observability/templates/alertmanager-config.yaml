@@ -5,12 +5,26 @@ metadata:
 type: Opaque
 stringData:
   alertmanager.yaml: |
+    # A warning is told once, at once (alert-triage phase-32): in the two weeks
+    # to 2027-01-01, 148 of 248 messages were reminders or said that
+    # something had ended. While it stands it is in the morning list instead.
+    # Once a warning has ended, its next firing is told again, but for two cases
+    # that only the morning list tells: another of its group stood in between,
+    # or it ended while it was silenced or inhibited (its node was down, say),
+    # which Alertmanager does not record as an end.
+    # So is one that returns within its rule's keep_firing_for or its group's
+    # group_interval: for Alertmanager it never ended.
+    # A critical or error alert, but for a failed Job's, and a login that runs
+    # out keep their reminders and their "ended": a route for one sets
+    # repeat_interval: 4h.
+    # repeat_interval must not exceed vmalertmanager's retention
+    # (values.yaml), or the message is sent again when that runs out.
     route:
       receiver: discord-warning
       group_by: ['alertname', 'namespace']
       group_wait: 1m
       group_interval: 5m
-      repeat_interval: 4h
+      repeat_interval: 8760h
       routes:
         - matchers:
             - alertname = Watchdog
@@ -27,6 +41,37 @@ stringData:
         - matchers:
             - severity = info
           receiver: "null"
+        # Never sent, and still a warning in `bin/brain health`, which hides info
+        # (alert-triage phase-32). In two weeks the first two fired 6 times for
+        # 20 minutes at most and nobody had to act; the third says itself that there is
+        # nothing to do, and WireGuardTunnelDown follows when there is.
+        - matchers:
+            - alertname =~ "NodeSystemSaturation|NodeDiskIOSaturation|WireGuardTunnelRepaired"
+          receiver: "null"
+        # The morning list: one message with every warning that stands, none
+        # when none does. Each is told at once as well, by the routes below. Failed
+        # Jobs are left out: a failure is final, and was told. A run that did
+        # not start is in it: that lasts until a run starts.
+        # Alertmanager looks at the list every group_interval and sends it only
+        # within the window: five or six looks, since Discord may refuse one
+        # (Alertmanager does not retry a 429 by itself), and enough of them for
+        # DiscordNotificationsFailing if it refuses all. A later look in it sends again only when the first
+        # was refused or a warning has been added. No alert has the label
+        # "morning_list", so all are one group.
+        - matchers:
+            - severity !~ "critical|error"
+            - alertname !~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
+          receiver: discord-morning-list
+          group_by: ['morning_list']
+          group_interval: 5m
+          repeat_interval: 12h
+          active_time_intervals: [morning]
+          continue: true
+        # Only the operator can log in again, and the feed stops without it.
+        - matchers:
+            - alertname = SchwabRefreshTokenExpiringSoon
+          receiver: discord-warning-repeated
+          repeat_interval: 4h
         # The paper-trader reconcile alerts are grouped per book and
         # kind with a short wait, so a second book's first firing alert
         # opens its own group and is sent within a minute, rather than
@@ -42,6 +87,7 @@ stringData:
             - matchers:
                 - severity = critical
               receiver: discord-critical
+              repeat_interval: 4h
         # A failed Job is told once (alert-triage phase-27): the failure is
         # final, so a reminder says nothing new for as long as the Job
         # exists. One group per Job, so a second failure is its own message.
@@ -50,17 +96,14 @@ stringData:
         # failed Job still alerting is sent again after Alertmanager
         # restarts (its record is an emptyDir), after its alert has resolved
         # because vmalert or the metrics store was away, and after a year.
-        # repeat_interval must not exceed vmalertmanager's retention
-        # (values.yaml), or the message is sent again when that runs out.
         # A run that did not start (CronJobNotStarted) is told once too, one
         # group per CronJob and first skipped slot; no Job exists, so it has
         # "cronjob" and "due" where the others have "job_name" and
         # "created_day".
         - matchers:
             - alertname =~ "CronJobFailed|CronJobNotStarted|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
-          receiver: discord-job-warning
+          receiver: discord-warning
           group_by: ['alertname', 'namespace', 'job_name', 'created_day', 'cronjob', 'due']
-          repeat_interval: 8760h
           routes:
             - matchers:
                 - severity = error
@@ -72,19 +115,41 @@ stringData:
             - alertname = AlertRuleHasNoSeries
           receiver: discord-warning
           group_by: ['alertname', 'metric']
-          repeat_interval: 24h
+        # A version that was rolled back stays so until git is changed: one
+        # message per service (platform phase 118), and the morning list.
+        - matchers:
+            - alertname = VersionRolledBack
+          receiver: discord-warning
+          group_by: ['alertname', 'namespace', 'name']
+          group_interval: 1m
         # This alert says sends are failing, perhaps the critical webhook's
         # own, so the warning channel is told as well.
         - matchers:
             - alertname = DiscordNotificationsFailing
-          receiver: discord-warning
+          receiver: discord-warning-repeated
+          repeat_interval: 4h
           continue: true
         - matchers:
             - severity = critical
           receiver: discord-critical
+          repeat_interval: 4h
         - matchers:
             - severity = error
           receiver: discord-error
+          repeat_interval: 4h
+        # Every other warning. Without this last route it would reach the
+        # morning list only: the receiver at the top is for an alert that no
+        # route matched, and the list's route did.
+        - receiver: discord-warning
+
+    # Before the New York market opens, 7:30 AM here.
+    time_intervals:
+      - name: morning
+        time_intervals:
+          - times:
+              - start_time: '07:00'
+                end_time: '07:30'
+            location: America/Denver
 
     inhibit_rules:
       # Site-wide outage suppresses per-node NodeDown/NodeNotReady alerts —
@@ -143,14 +208,22 @@ stringData:
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
             message: '{{`{{ template "discord.chalupa.message" . }}`}}'
-            send_resolved: true
-      - name: discord-job-warning
+            send_resolved: false
+      - name: discord-warning-repeated
         discord_configs:
           - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/warning
             username: K3s Alertmanager
             content: '{{`{{ template "discord.chalupa.content" . }}`}}'
             title: '{{`{{ template "discord.chalupa.title" . }}`}}'
             message: '{{`{{ template "discord.chalupa.message" . }}`}}'
+            send_resolved: true
+      - name: discord-morning-list
+        discord_configs:
+          - webhook_url_file: /etc/vm/secrets/alertmanager-discord-config/warning
+            username: K3s Alertmanager
+            content: '{{`{{ template "discord.chalupa.morning.content" . }}`}}'
+            title: '{{`{{ template "discord.chalupa.morning.title" . }}`}}'
+            message: '{{`{{ template "discord.chalupa.morning.message" . }}`}}'
             send_resolved: false
       - name: discord-job-error
         discord_configs:

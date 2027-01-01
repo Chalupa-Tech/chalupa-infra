@@ -13,6 +13,14 @@ The password is seeded once, by hand, before the timescaledb chart first syncs t
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/rig_reader password=-'
 ```
 
+`PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
+A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
+Every write goes to the primary, and so do these reads: `rig record`, `reasons` and `import-preview`; what runs on a writer's login (`verify-log`, so the daily `rig-verify-log`, `event`, `action`, `kalshi` and `previews`); and a purge's count.
+The weekly `rig-verify-prices` checks the replica's copy, so damage to the primary's disk alone does not show in it.
+`rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
+With no replica to read, set `database.host` to the same name as `database.writeHost`.
+A checkout of py-ranking-rig from before v0.27.0 leaves `RIG_WRITE_PGHOST` out of a preview's Job, which then refuses to store: update the checkout.
+
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
 The rig's Jobs in the namespace `sharadar` have the same login, from their own copy of the password (ExternalSecret `sharadar-rig-market-db`, policy `sharadar-rig-reader-policy`; data-estate phase 3o), which the steps below name beside the rig's own.
@@ -47,9 +55,41 @@ Rotation and removal follow the reader's steps above, with the writer's names (`
 
 The monthly CronJob runs `rig record` at 1:30, 6:30 and 8:30 AM New York on days 1 to 3, before the month's first open (a run skips what is recorded, and one after the open does nothing), and stays suspended (`monthly.enabled: false`) until data-estate phase 1u freezes the first production model in the rig's `rig/production.yaml`.
 
+### The version that records the month
+
+`monthly.version` in `values.yaml` is the release `rig-monthly` runs, and the one `rig-image-fetch-*` fetches the day before (platform phase 208).
+A release of the rig moves `image.tag`, which every other Job here runs, and leaves `monthly.version` alone, so no release has to wait for a month's ranking.
+Until data-estate phase 30 rehearses each night, the rehearsal is a rule for people: CI checks that the version exists, not that anybody rehearsed it.
+
+To move it, after a release:
+
+1. Rehearse the new version. `rig_job.py preview`, with the files under py-ranking-rig's `criteria/monthly/` that have the names `rig/production.yaml` lists, runs on `rig-task`, so on `image.tag`, and writes no entry to the forward log.
+   It ranks as `rig record` does, but does not read the list in `production.yaml` and does not write the log.
+2. Check that the image each preview names is the version you are about to set: a release in between moves `image.tag`.
+3. Open a pull request that changes `monthly.version` alone to that version, with the rehearsal's result in it.
+
+**It has to move before a month whose models change.** The list of each month's models is in the image (`books_from` in `rig/production.yaml`), an entry cannot be taken back, and an older version would record the month with the old list.
+v0.25.0 has none for February 2027, so the chart refuses a version before v0.26.0 (`templates/_helpers.tpl`).
+The pull request that deploys a later change of the models raises that floor: nothing else notices.
+A fix reaches the month's recording only when `monthly.version` names a release that has it.
+
+The rest of the chart is shared, and `preview` rehearses `image.tag` alone.
+So after a change to a setting, to the database or to a login, move `monthly.version` to the release that was rehearsed with it.
+`preview` does not have the forward log's login. After a change to that one, start a Job from `rig-verify-log`, which reads the log with it; that it may still write shows only when a month is recorded.
+
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.
+
+## The ledger here does not count (data-estate phase 3zf)
+
+`ledger: uncounted` in `values.yaml` sets `CHALUPA_RIG_LEDGER` in every rig Job here: trials on free data run, and the rig refuses a counted run, a seal and an opening.
+The one ledger that counts is in the namespace `sharadar` (`k8s/apps/sharadar/jobs/README.md`, "rig-task").
+`scripts/ci-tests/rig-ledger-test.py` fails a pull request after which any chart but `sharadar`'s renders `counted`, or `sharadar`'s does not.
+It reads the charts, not the cluster: a Job keeps the setting it was made with, so let every Job end before the setting changes.
+A ledger is marked with one role for good, so a change of `ledger` needs a new `storage.chainSuffix` and `rig_job.py init-ledger` with it.
+**Do not revert the change that made it `uncounted`** once the ledger in `sharadar` is initialized: a revert brings back `counted`, the `-2` directories and no test, and the old chain's own mark still says `counted`, so both ledgers would count.
+To undo something else in that change, change it forward and keep `uncounted` and `-3`.
 
 ## The weekly price check (data-estate phase 3zn)
 
@@ -82,6 +122,20 @@ Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
 In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
 The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
 
+## The monthly rehearsals' writer (data-estate phase 30)
+
+`rig plan` and `rig rehearse` store monthly plans and their rehearsals (migration 080) as `monthly_rehearsal_writer`: INSERT and SELECT on `monthly_plans`, `monthly_rehearsals` and `monthly_rehearsal_results`, and SELECT on the forward log.
+It cannot write the forward log, and each rehearsal asks the database whether that is still so.
+The SecretStore reads it through the policy `ranking-rig-rehearsal-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer`; the timescaledb chart gives CloudNativePG the same value.
+The deploy workflow writes the policy and adds it to `ranking-rig-role` when the change merges; until it has, `monthly-rehearsal-writer-db` does not sync.
+The password is made before the merge, since the timescaledb chart needs it at its first sync of the role:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/monthly_rehearsal_writer password --generate
+```
+
+Rotation and removal follow the practice writer's section above, with this writer's names.
+
 ## Known limits
 
 - `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text), in a transaction it sets read-write create large objects, and execute TimescaleDB's SECURITY DEFINER routines that PUBLIC may execute, among them one that writes continuous-aggregate watermarks (where the candle views switch from materialized to live rows); its default read-only transaction is not a privilege. Every other login role (notify, pricereader, grafana, the services) has the same. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.
@@ -92,5 +146,5 @@ Carried from the 2rb reviews (stopped at round 6 by the operator), for a later p
 - The rig pods' affinity prefers the node of other rig pods, finished ones included, rather than the node the volume is attached to; a Job placed elsewhere waits for the attach within its deadline.
 - `image-check-reusable.yml`'s secret scan reads gzip layers and refuses plain zstd ones, but does not walk the OCI index by media type, so a zstd layer that opens with a skippable frame would be left unread.
 - The NetworkPolicy is not enforced: the K3s servers run with `disable-network-policy` (`ansible/roles/k3s_config/templates/config.yaml.j2`, since #168), and in the 2rb live check a rig pod resolved DNS and connected out. Phase 2s gave the rig its first credential (`rig_reader`, read-only, free price and listing data) before enforcement, by the operator's choice (2026-12-09); the egress rule is written for when policies are enforced, a cluster-wide change for its own prompt, needed before licensed data reaches the cluster.
-- The volume is in Longhorn's nightly `backup-14d-detached` group (platform phase 98b), which is not encrypted: it may hold no licensed row. The counted ledger's other copy is in the rig's Git repository.
-- The first counted chain's four directories (`eval`, `cache`, `state`, `files`) stay on the volume beside the second's (`storage.chainSuffix`), and `rig delete-subscription` sweeps only the chain in use. They hold synthetic panels and free Schwab prices, and nothing writes to them any more.
+- The volume is in Longhorn's nightly `backup-14d-detached` group (platform phase 98b), which is not encrypted: it may hold no licensed row. The ledger's other copy is in the rig's Git repository, under `uncounted/`.
+- The two closed counted chains' directories (`eval`, `cache`, `state`, `files`, and the same with `-2`) stay on the volume beside the uncounted chain's (`-3`, `storage.chainSuffix`), and `rig delete-subscription` sweeps only the chain in use. They hold synthetic panels and free Schwab prices, and nothing writes to them any more.

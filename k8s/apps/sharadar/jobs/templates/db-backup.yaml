@@ -1,0 +1,131 @@
+{{- /*
+The encrypted backup of the database itself (data-estate phase 15; files/db-backup.sh): `db-backup`
+every morning after the update, and `db-restore-check`, a suspended template the operator starts,
+which restores the newest dump beside the empty scratch database and compares every table.
+README: "db-backup".
+*/}}
+{{- $v := .Values }}
+{{- $d := .Values.dbBackup }}
+{{- range $mode := list "backup" "restore" }}
+{{- $restore := eq $mode "restore" }}
+{{- $superuser := printf "%s-superuser" (ternary $d.scratchCluster $d.cluster $restore) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ ternary "db-restore-check" "db-backup" $restore }}
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ or $restore $d.suspend }}
+  schedule: {{ ternary "0 0 1 1 *" $d.schedule $restore | quote }}
+  {{- if not $restore }}
+  timeZone: Etc/UTC
+  startingDeadlineSeconds: {{ $d.startingDeadline }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      # A stream cannot be tried again halfway: one more whole try, inside the same deadline. A restore
+      # refuses the database an earlier try left.
+      backoffLimit: {{ ternary 0 1 $restore }}
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ ternary $d.restoreDeadline $d.deadline $restore }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: {{ ternary "db-restore-check" "db-backup" $restore }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # pg_dump and rclone in one container, so one pipeline carries the dump and nothing of it
+            # is written to a disk of the cluster.
+            - name: rclone
+              image: {{ $v.backup.rcloneImage | quote }}
+              command: ["cp", "/usr/local/bin/rclone", "/tools/rclone"]
+              {{- include "sharadar.dbBackupConfined" $d | nindent 14 }}
+              volumeMounts:
+                - {name: tools, mountPath: /tools}
+          containers:
+            - name: {{ $mode }}
+              image: {{ $d.image }}
+              command: ["bash", "/scripts/db-backup.sh", {{ $mode | quote }}]
+              env:
+                - name: PATH
+                  value: /tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                - name: BACKUP_STORE
+                  value: "minio:{{ $d.bucket }}"
+                - name: RCLONE_CONFIG_MINIO_ENDPOINT
+                  value: {{ $v.backup.minioEndpoint | quote }}
+                - name: RCLONE_CONFIG
+                  value: /tmp/rclone.conf
+                - name: RCLONE_CACHE_DIR
+                  value: /tmp/rclone-cache
+                - name: HOME
+                  value: /tmp
+                - name: PGHOST
+                  value: {{ ternary $v.database.scratchHost $v.database.host $restore }}
+                - name: PGDATABASE
+                  value: {{ $v.database.name }}
+                - name: PGSSLMODE
+                  value: require
+                # A dump reads every table and TimescaleDB's catalogs, as the migration Job's login does.
+                # The backup's sessions are read-only (db-backup.sh).
+                - name: PGUSER
+                  value: postgres
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $superuser }}
+                      key: password
+              {{- include "sharadar.dbBackupConfined" $d | nindent 14 }}
+              volumeMounts:
+                - {name: tools, mountPath: /tools, readOnly: true}
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: creds, mountPath: /creds, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tools
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: scripts
+              configMap:
+                name: sharadar-backup
+            - name: creds
+              secret:
+                secretName: sharadar-backup
+                defaultMode: 0440
+            # In memory: the record in the clear, a few KB, is the only thing written here.
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 64Mi
+{{- end }}
+
+{{- define "sharadar.dbBackupConfined" }}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+resources:
+  {{- toYaml .resources | nindent 2 }}
+{{- end }}

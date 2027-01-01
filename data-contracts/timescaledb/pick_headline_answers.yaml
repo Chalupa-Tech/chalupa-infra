@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.derived.pick_headline_answers
+name: pick_headline_answers
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What a reader said of a pick's headlines about a deal, a notice, a dividend or a split, so that the next check need not ask again while they are the same (data-estate phase 33)."
+  usage: "One row per answer. It counts for a stock only while its first headlines are the ones in headlines: how many, and a mark of their text, as the check gives it."
+  limitations: "Created by migration 081_pick_checks.sql. No login but the owner's can add a row yet."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: derived
+schema:
+  - name: pick_headline_answers
+    physicalName: derived.pick_headline_answers
+    physicalType: table
+    properties:
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "the stock" }
+      - { name: headlines, physicalType: text, required: true, primaryKey: true, description: "which headlines were read: how many, and a mark of their text" }
+      - { name: kind, physicalType: text, required: true, description: "buyout, notice, dividend, renamed, talk or nothing" }
+      - { name: words, physicalType: text, required: true, description: "what the reader found, in plain words" }
+      - { name: answered_by, physicalType: text, required: true, description: "who read them" }
+      - { name: answered_at, physicalType: timestamptz, required: true, primaryKey: true, description: "the database's clock" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "none yet: how the headlines get read is open (data-estate phase 33)"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - CronJob picks-check in namespace sharadar, as picks_check
+  - property: clock
+    value: { event: "answered_at", receipt: "answered_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/081_pick_checks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a stock without an answer shows as open in derived.pick_checks", timeliness: "none promised", uniqueness: "primary key (symbol, headlines, answered_at)", validity: "a kind from a fixed list, and a mark of the headlines read" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none: a lost answer shows as an open stock in the next check", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: derived.pick_headline_answers }

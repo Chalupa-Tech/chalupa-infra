@@ -1,0 +1,35 @@
+# `kyverno test lint/kyverno/tests`: which workloads say how a new version of
+# them is checked (../../policies/require-version-check.yaml).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: version-check
+policies:
+  - ../../policies/require-version-check.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: require-version-check
+    kind: Rollout
+    resources: [checked]
+    result: pass
+  - policy: require-version-check
+    kind: Rollout
+    resources: [dry-run, only-up, no-metric, own-template, beside-the-steps, no-steps, only-annotated]
+    result: fail
+  - policy: require-version-check
+    kind: Deployment
+    resources: [named-alert, with-reason]
+    result: pass
+  - policy: require-version-check
+    kind: Deployment
+    resources: [undeclared, empty-reason, blank-reason, tabs-reason, other-alert]
+    result: fail
+  - policy: require-version-check
+    kind: DaemonSet
+    resources: [daemon-undeclared]
+    result: fail
+  - policy: require-version-check
+    kind: StatefulSet
+    resources: [stateful-undeclared]
+    result: fail

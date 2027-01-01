@@ -236,13 +236,32 @@
     validate_certs: false
   no_log: true
 
+# The monthly plan's rehearsals (data-estate phase 30): `rig rehearse` stores as
+# monthly_rehearsal_writer, seeded the same way.
+- name: Write ranking-rig-rehearsal policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/ranking-rig-rehearsal-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # monthly_rehearsal_writer's database password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
 - name: Write ranking-rig K8s auth role
   ansible.builtin.shell: |
     kubectl exec -n openbao openbao-0 -- sh -c "
       BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/ranking-rig-role \
         bound_service_account_names=ranking-rig \
         bound_service_account_namespaces=ranking-rig \
-        policies=ranking-rig-reader-policy,ranking-rig-writer-policy,ranking-rig-practice-policy \
+        policies=ranking-rig-reader-policy,ranking-rig-writer-policy,ranking-rig-practice-policy,ranking-rig-rehearsal-policy \
         ttl=1h
     "
   environment:
@@ -364,8 +383,8 @@
   no_log: true
 
 # The weekly comparison with Sharadar (data-estate phase 3m) runs in namespace
-# sharadar and logs in to the market database as sharadar_compare. This,
-# rig_reader's and forward_log_writer's below are the paths outside secret/data/sharadar/* that the namespace reads: the password
+# sharadar and logs in to the market database as sharadar_compare. This, rig_reader's,
+# picks_check's and forward_log_writer's below are the paths outside secret/data/sharadar/* that the namespace reads: the password
 # the timescaledb chart also gives CloudNativePG's managed role. The operator
 # seeds it before that chart syncs.
 - name: Write sharadar-compare-reader policy
@@ -379,6 +398,25 @@
       policy: |
         # sharadar_compare's database password, and nothing else.
         path "secret/data/schwab-ddowell/timescaledb/sharadar_compare" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+# The check of each month's picks (data-estate phase 33) runs in namespace sharadar
+# and logs in to the market database as picks_check, in the same way.
+- name: Write sharadar-picks-check-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/sharadar-picks-check-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # picks_check's database password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/picks_check" {
           capabilities = ["read"]
         }
     status_code: [200, 204]
@@ -430,7 +468,7 @@
       BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/sharadar-role \
         bound_service_account_names=sharadar \
         bound_service_account_namespaces=sharadar \
-        policies=sharadar-reader-policy,sharadar-compare-reader-policy,sharadar-rig-reader-policy,sharadar-log-writer-policy \
+        policies=sharadar-reader-policy,sharadar-compare-reader-policy,sharadar-rig-reader-policy,sharadar-picks-check-reader-policy,sharadar-log-writer-policy \
         ttl=1h
     "
   environment:

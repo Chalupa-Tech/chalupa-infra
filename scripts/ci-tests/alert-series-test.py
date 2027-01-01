@@ -13,6 +13,7 @@ that has other series.
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
 """
+
 import os
 import pathlib
 import re
@@ -32,60 +33,50 @@ TESTED = ["CertificateExpiringSoon", "CertificateExpiring30d", "ExternalSecretSy
 # may have no series while nothing is wrong.
 EXCUSED = {
     # Appear only after an event, so a pod restart removes them until the next one.
-    "eventfeed_finra_dates_incomplete_total":
-        "a counter that appears with its first bad row",
-    "eventfeed_finra_rows_skipped_total":
-        "a counter that appears with its first bad row",
-    "eventfeed_listing_rows_skipped_total":
-        "a counter that appears with its first bad row",
-    "marketstore_finra_messages_skipped_total":
-        "a counter that appears with its first bad row",
-    "marketstore_listing_messages_skipped_total":
-        "a counter that appears with its first bad row",
-    "marketstore_price_messages_skipped_total":
-        "a counter that appears with its first bad row",
-    "marketstore_price_fetches_total":
-        "appears with the first price load applied, which a holiday weekend can put over 3 days away",
-    "paper_adapter_events_dropped_total":
-        "a counter that appears with its first dropped event",
-    "paper_fills_total":
-        "appears with a book's first fill",
-    "paper_market_closed_rejects_total":
-        "appears with the first order refused because the market is closed",
-    "schwab_feed_option_fixed_run_published_chains":
-        "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
-    "schwab_feed_option_fixed_run_slot_timestamp_seconds":
-        "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
-    "schwab_feed_option_slot_not_due_timestamp_seconds":
-        "set only on a day with no option run (weekend, holiday, early close)",
-    "schwab_feed_universe_quote_passes_total":
-        "only while the feed keeps the quotes of every listed stock (feed.universeQuotesInterval)",
-    "schwab_feed_universe_quote_pass_due_timestamp_seconds":
-        "appears with the process's first pass, which a holiday weekend can put over 3 days away",
-    "schwab_feed_universe_quote_pass_whole_timestamp_seconds":
-        "appears with the process's first whole pass; UniverseQuotesStopped fires when that is missing",
-    "vector_longhorn_csi_format_failures_total":
-        "appears with the first log line it counts",
-    "vector_nats_refusals_total":
-        "appears with the first log line it counts",
+    "eventfeed_finra_dates_incomplete_total": "a counter that appears with its first bad row",
+    "eventfeed_finra_rows_skipped_total": "a counter that appears with its first bad row",
+    "eventfeed_listing_rows_skipped_total": "a counter that appears with its first bad row",
+    "marketstore_finra_messages_skipped_total": "a counter that appears with its first bad row",
+    "marketstore_listing_messages_skipped_total": "a counter that appears with its first bad row",
+    "marketstore_price_messages_skipped_total": "a counter that appears with its first bad row",
+    "marketstore_price_fetches_total": "appears with the first price load applied, which a holiday weekend can put over 3 days away",
+    "paper_adapter_events_dropped_total": "a counter that appears with its first dropped event",
+    "paper_fills_total": "appears with a book's first fill",
+    "paper_market_closed_rejects_total": "appears with the first order refused because the market is closed",
+    "schwab_feed_option_fixed_run_published_chains": "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
+    "schwab_feed_option_fixed_run_slot_timestamp_seconds": "appears with the process's first fixed-time option run; OptionRunMissingOrShort fires when that is missing",
+    "schwab_feed_option_slot_not_due_timestamp_seconds": "set only on a day with no option run (weekend, holiday, early close)",
+    "schwab_feed_universe_quote_passes_total": "only while the feed keeps the quotes of every listed stock (feed.universeQuotesInterval)",
+    "schwab_feed_universe_quote_pass_due_timestamp_seconds": "appears with the process's first pass, which a holiday weekend can put over 3 days away",
+    "schwab_feed_universe_quote_pass_whole_timestamp_seconds": "appears with the process's first whole pass; UniverseQuotesStopped fires when that is missing",
+    "vector_longhorn_csi_format_failures_total": "appears with the first log line it counts",
+    "vector_nats_refusals_total": "appears with the first log line it counts",
     # kube-state-metrics exports these only while the state holds.
-    "kube_job_failed":
-        "only while a failed Job exists",
-    "kube_pod_container_status_waiting_reason":
-        "only while a container waits",
-    "kube_pod_container_status_last_terminated_reason":
-        "only for a container that has been restarted",
-    "kube_pod_container_status_last_terminated_timestamp":
-        "only for a container that has been restarted",
+    "kube_job_failed": "only while a failed Job exists",
+    "kube_pod_container_status_waiting_reason": "only while a container waits",
+    "kube_pod_container_status_last_terminated_reason": "only for a container that has been restarted",
+    "kube_pod_container_status_last_terminated_timestamp": "only for a container that has been restarted",
     # Known to have no series: their rules cannot fire.
-    "schwab_auth_refresh_total":
-        "the refresh runs in a CronJob nobody scrapes; alert-triage phase-25 owns both rules",
-    "schwab_auth_last_successful_refresh_timestamp_seconds":
-        "the refresh runs in a CronJob nobody scrapes; alert-triage phase-25 owns both rules",
+    "schwab_auth_refresh_total": "the refresh runs in a CronJob nobody scrapes; alert-triage phase-25 owns both rules",
+    "schwab_auth_last_successful_refresh_timestamp_seconds": "the refresh runs in a CronJob nobody scrapes; alert-triage phase-25 owns both rules",
 }
 
-KEYWORDS = {"and", "or", "unless", "on", "ignoring", "group_left", "group_right", "by", "without", "offset", "bool",
-            "atan2", "inf", "nan"}
+KEYWORDS = {
+    "and",
+    "or",
+    "unless",
+    "on",
+    "ignoring",
+    "group_left",
+    "group_right",
+    "by",
+    "without",
+    "offset",
+    "bool",
+    "atan2",
+    "inf",
+    "nan",
+}
 
 
 def fail(message):
@@ -99,8 +90,10 @@ def metrics(expr):
     e = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', expr)
     e = re.sub(r"#.*", "", e)
     for brace in re.finditer(r"\{", e):
-        word = re.search(r"[a-zA-Z0-9_:]*$", e[:brace.start()].rstrip()).group()
-        assert word and word.lower() not in KEYWORDS, "a selector with no metric name before it cannot be read here: %s" % expr
+        word = re.search(r"[a-zA-Z0-9_:]*$", e[: brace.start()].rstrip()).group()
+        assert word and word.lower() not in KEYWORDS, (
+            "a selector with no metric name before it cannot be read here: %s" % expr
+        )
     e = re.sub(r"\{[^{}]*\}", "", e)
     e = re.sub(r"\[[^\]]*\]", "", e)
     e = re.sub(r"\b(by|without|on|ignoring|group_left|group_right)\s*\([^()]*\)", " ", e)
@@ -113,7 +106,9 @@ def metrics(expr):
     return found
 
 
-assert metrics('sum by (a, b) (rate(x_total{job="y(z)"}[5m] offset 1h)) > 0.5 and on (a) label_replace(up, "c", "$1", "d", "(.+)") == bool 1e3') == {"x_total", "up"}
+assert metrics(
+    'sum by (a, b) (rate(x_total{job="y(z)"}[5m] offset 1h)) > 0.5 and on (a) label_replace(up, "c", "$1", "d", "(.+)") == bool 1e3'
+) == {"x_total", "up"}
 for unreadable in ('{"quoted_metric"} > 0', 'up and {job="x"}', 'sum({job="x"})'):
     try:
         metrics(unreadable)
@@ -133,10 +128,17 @@ def main():
         for name in ["alert-rules.yaml", "alertmanager-config.yaml", "controller-scrapes.yaml"]:
             shutil.copy(TEMPLATES / name, work / "chart/templates" / name)
         # stderr is left alone, so that a template error is shown.
-        render = subprocess.run(["helm", "template", "rules", str(work / "chart")], stdout=subprocess.PIPE, text=True, check=True).stdout
+        render = subprocess.run(
+            ["helm", "template", "rules", str(work / "chart")], stdout=subprocess.PIPE, text=True, check=True
+        ).stdout
         docs = [d for d in yaml.safe_load_all(render) if d]
-        rules = {r.get("alert") or r.get("record"): r
-                 for d in docs if d["kind"] == "VMRule" for g in d["spec"]["groups"] for r in g["rules"]}
+        rules = {
+            r.get("alert") or r.get("record"): r
+            for d in docs
+            if d["kind"] == "VMRule"
+            for g in d["spec"]["groups"]
+            for r in g["rules"]
+        }
 
         read = {}
         for name, rule in rules.items():
@@ -154,34 +156,48 @@ def main():
             fail("a metric is listed twice in %s" % GUARD)
         unwatched = {m: sorted(read[m]) for m in set(read) - set(watched) - set(EXCUSED)}
         if unwatched:
-            fail("a rule reads a metric nothing watches: %s. Add each to the list in %s (alert-rules.yaml), or to "
-                 "EXCUSED here with why it may have no series." % (unwatched, GUARD))
+            fail(
+                "a rule reads a metric nothing watches: %s. Add each to the list in %s (alert-rules.yaml), or to "
+                "EXCUSED here with why it may have no series." % (unwatched, GUARD)
+            )
         unread = sorted(set(watched) - set(read))
         if unread:
             fail("%s watches metrics no rule reads: %s" % (GUARD, unread))
-        print("%d metrics read by %d rules: %d watched, %d excused" % (len(read), len(rules) - 1, len(watched), len(EXCUSED)))
+        print(
+            "%d metrics read by %d rules: %d watched, %d excused"
+            % (len(read), len(rules) - 1, len(watched), len(EXCUSED))
+        )
 
         # Each controller's scrape keeps what its alerts read, under the object's own namespace.
         kept = {}
         for d in docs:
             if d["kind"] == "VMPodScrape":
                 for endpoint in d["spec"]["podMetricsEndpoints"]:
-                    assert endpoint["honorLabels"] is True, "%s: namespace would be the controller's" % d["metadata"]["name"]
+                    assert endpoint["honorLabels"] is True, (
+                        "%s: namespace would be the controller's" % d["metadata"]["name"]
+                    )
                     (keep,) = [c for c in endpoint["metricRelabelConfigs"] if c["action"] == "keep"]
                     kept[d["metadata"]["name"]] = keep["regex"]
-        for alert, scrape in [("CertificateExpiringSoon", "cert-manager"), ("CertificateExpiring30d", "cert-manager"),
-                              ("ExternalSecretSyncFailure", "external-secrets")]:
+        for alert, scrape in [
+            ("CertificateExpiringSoon", "cert-manager"),
+            ("CertificateExpiring30d", "cert-manager"),
+            ("ExternalSecretSyncFailure", "external-secrets"),
+        ]:
             for metric in metrics(rules[alert]["expr"]):
                 assert re.fullmatch(kept[scrape], metric), "%s drops %s, which %s reads" % (scrape, metric, alert)
 
         # With no current samples every metric looks absent.
         config = yaml.safe_load(next(d for d in docs if d["kind"] == "Secret")["stringData"]["alertmanager.yaml"])
-        muted = [m for i in config["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"]
-                 for m in i["target_matchers"]]
+        muted = [
+            m
+            for i in config["inhibit_rules"]
+            if "alertname = MetricsPipelineStale" in i["source_matchers"]
+            for m in i["target_matchers"]
+        ]
         assert any(re.search(r"\b%s\b" % GUARD, m) for m in muted), "%s is not muted by MetricsPipelineStale" % GUARD
 
         # One message per metric, or Discord cuts an exporter-wide loss short.
-        (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r["matchers"]]
+        (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r.get("matchers", [])]
         assert "metric" in route["group_by"], "%s is not grouped by metric" % GUARD
 
         picked = []
@@ -189,22 +205,35 @@ def main():
             rule = dict(rules[name])
             assert rule.pop("annotations")["summary"]
             picked.append(rule)
-        (work / "rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "series", "rules": picked}]}, width=100000))
+        (work / "rules.yaml").write_text(
+            yaml.safe_dump({"groups": [{"name": "series", "rules": picked}]}, width=100000)
+        )
         shutil.copy(ROOT / "scripts/ci-tests/alert-series.test.yaml", work / "test.yaml")
 
         # AlertRuleHasNoSeries: two metrics that have no series are told after 3 days, the rest are not.
         gone = sorted(watched)[:2]
         samples = 4 * 24 * 12
-        guard_test = {"rule_files": ["rules.yaml"], "evaluation_interval": "1h", "tests": [{
-            "name": "a metric with no series for 3 days",
-            "interval": "5m",
-            "input_series": [{"series": m + '{job="x"}', "values": "1x%d" % samples} for m in watched if m not in gone],
-            "alert_rule_test": [
-                {"eval_time": "70h", "alertname": GUARD, "exp_alerts": []},
-                {"eval_time": "74h", "alertname": GUARD,
-                 "exp_alerts": [{"exp_labels": {"severity": "warning", "metric": m}} for m in gone]},
+        guard_test = {
+            "rule_files": ["rules.yaml"],
+            "evaluation_interval": "1h",
+            "tests": [
+                {
+                    "name": "a metric with no series for 3 days",
+                    "interval": "5m",
+                    "input_series": [
+                        {"series": m + '{job="x"}', "values": "1x%d" % samples} for m in watched if m not in gone
+                    ],
+                    "alert_rule_test": [
+                        {"eval_time": "70h", "alertname": GUARD, "exp_alerts": []},
+                        {
+                            "eval_time": "74h",
+                            "alertname": GUARD,
+                            "exp_alerts": [{"exp_labels": {"severity": "warning", "metric": m}} for m in gone],
+                        },
+                    ],
+                }
             ],
-        }]}
+        }
         (work / "guard.yaml").write_text(yaml.safe_dump(guard_test))
 
         for args in (["check", "rules", "rules.yaml"], ["test", "rules", "test.yaml", "guard.yaml"]):

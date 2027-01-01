@@ -3,6 +3,8 @@ extends: default
 
 ignore: |
   k8s/**/templates/
+  # No chart: plain YAML in a folder of that name.
+  !k8s/platform/tailscale-operator/templates/
 
 rules:
   line-length:

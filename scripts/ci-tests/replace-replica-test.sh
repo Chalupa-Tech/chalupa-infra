@@ -22,12 +22,18 @@ K
 chmod +x "$work/kubectl"
 # t <name> <exit> <what was done> <mode> <state> <in recovery> <lost slots>
 t() {
-  : >"$work/log"; rm -f "$work/log.read"; local rc=0 did
+  : >"$work/log"
+  rm -f "$work/log.read"
+  local rc=0 did
   LOG="$work/log" STATE="$5" RECOVERY="$6" LOST="$7" KUBECTL="$work/kubectl" NS=ns CLUSTER=db TICK=0 \
     bash "$root/scripts/timescaledb/replace-replica.sh" "$4" >"$work/out" 2>&1 || rc=$?
   did="$(paste -sd, - <"$work/log")"
-  [[ "$rc/$did" == "$2/$3" ]] || { echo "FAIL: $1: exit $rc, did '$did'; want $2, '$3'" >&2; cat "$work/out" >&2; exit 1; }
-  echo "ok: $1"; }
+  [[ "$rc/$did" == "$2/$3" ]] || {
+    echo "FAIL: $1: exit $rc, did '$did'; want $2, '$3'" >&2
+    cat "$work/out" >&2; exit 1
+  }
+  echo "ok: $1"
+}
 t "restart deletes the replica's pod only" 0 "delete pod db-2" restart "db-1 db-1 db-1 db-2" f 0
 t "after a failover it is the other instance" 0 "delete pod db-1" restart "db-2 db-2 db-1 db-2" f 0
 t "rebuild deletes the volume, then the pod" 0 "release pv,delete pvc db-2,delete pod db-2" rebuild "db-1 db-1 db-1 db-2" f 0

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The old-login check (k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml)
 against a pretend Schwab, OpenBao and clock. Nothing is called."""
+
 import base64
 import contextlib
 import io
@@ -16,18 +17,44 @@ import yaml
 JOB = Path(__file__).resolve().parents[2] / "k8s/apps/schwab/go-schwab-auth/jobs/old-login-check.yaml"
 POD = yaml.safe_load(JOB.read_text())["spec"]["template"]["spec"]["containers"][0]
 ENV = {e["name"]: e["value"] for e in POD["env"]}
-SECRETS = ["OLD-REFRESH", "NEW-REFRESH", "ACCESS-", "APP-KEY", "APP-SECRET", "VAULT-TOKEN", "POD-JWT", "HASH-1",
-           "FIRST-REFRESH", "THIRD-REFRESH", "secretword"]
+SECRETS = [
+    "OLD-REFRESH",
+    "NEW-REFRESH",
+    "ACCESS-",
+    "APP-KEY",
+    "APP-SECRET",
+    "VAULT-TOKEN",
+    "POD-JWT",
+    "HASH-1",
+    "FIRST-REFRESH",
+    "THIRD-REFRESH",
+    "secretword",
+]
 
 
 class World:
     """The login is replaced at login_at; old_dies and old_access_dies are
     seconds after it (None: never)."""
 
-    def __init__(self, login_at=700, old_dies=None, old_access_dies=None, new_dies=None,
-                 new_refresh="NEW-REFRESH", outage=(), refresh_status=400, store_down=(),
-                 versions=None, unreadable=(), new_no_verdict=(), dead=(), refusal=None,
-                 old_end="2027-01-01T00:00:00Z", third_at=None, accounts_down=()):
+    def __init__(
+        self,
+        login_at=700,
+        old_dies=None,
+        old_access_dies=None,
+        new_dies=None,
+        new_refresh="NEW-REFRESH",
+        outage=(),
+        refresh_status=400,
+        store_down=(),
+        versions=None,
+        unreadable=(),
+        new_no_verdict=(),
+        dead=(),
+        refusal=None,
+        old_end="2027-01-01T00:00:00Z",
+        third_at=None,
+        accounts_down=(),
+    ):
         self.now, self.start = 1_000_000.0, 1_000_000.0
         self.login_at, self.old_dies, self.old_access_dies = login_at, old_dies, old_access_dies
         self.new_dies, self.new_refresh, self.outage = new_dies, new_refresh, outage
@@ -68,7 +95,8 @@ class World:
                     return 503, b""
             if token in self.dead_tokens or self.dead(self.old_dies if token == "OLD-REFRESH" else self.new_dies):
                 return self.refresh_status, json.dumps(
-                    {"error": self.refusal or "invalid_grant", "error_description": token}).encode()
+                    {"error": self.refusal or "invalid_grant", "error_description": token}
+                ).encode()
             access = f"ACCESS-{len(self.access)}"
             self.access[access] = (token, self.now + 1800)
             return 200, json.dumps({"access_token": access, "refresh_token": token, "expires_in": 1800}).encode()
@@ -104,12 +132,15 @@ class World:
         else:
             assert url.endswith(ENV["TOKEN_PATH"])
             done = self.since_login() >= 0
-            fields = {"refresh_token": self.new_refresh if done else "OLD-REFRESH",
-                      "expires_at": self.old_end if not done or self.new_refresh == "OLD-REFRESH" else "2027-01-04T16:20:01Z"}
+            fields = {
+                "refresh_token": self.new_refresh if done else "OLD-REFRESH",
+                "expires_at": self.old_end if not done or self.new_refresh == "OLD-REFRESH" else "2027-01-04T16:20:01Z",
+            }
             if self.third_at is not None and self.since_login() >= self.third_at:
                 fields["refresh_token"] = "THIRD-REFRESH"
-        return 200, json.dumps({"data": {"data": fields, "metadata": {
-            "version": version, "created_time": created}}}).encode()
+        return 200, json.dumps(
+            {"data": {"data": fields, "metadata": {"version": version, "created_time": created}}}
+        ).encode()
 
 
 def run(world, mode="watch"):
@@ -122,8 +153,12 @@ def run(world, mode="watch"):
         world.now += seconds
 
     out = io.StringIO()
-    with mock.patch.dict(os.environ, {**ENV, "MODE": mode}), contextlib.redirect_stdout(out), \
-            mock.patch("time.time", lambda: world.now), mock.patch("time.sleep", sleep):
+    with (
+        mock.patch.dict(os.environ, {**ENV, "MODE": mode}),
+        contextlib.redirect_stdout(out),
+        mock.patch("time.time", lambda: world.now),
+        mock.patch("time.sleep", sleep),
+    ):
         code = check["main"]()
     text = out.getvalue()
     for secret in SECRETS:
@@ -282,38 +317,67 @@ class OldLoginCheck(unittest.TestCase):
         code, text = self.after_login(old_dies=0)
         self.assertEqual(code, 0)
         self.assertEqual(text.count("version 6 REFUSED (400 invalid_grant)"), 3)
-        self.assertIn("VERDICT: ALL DEAD but the current login, first stored at 1970-01-12T13:00:00Z", text.splitlines()[-1])
+        self.assertIn(
+            "VERDICT: ALL DEAD but the current login, first stored at 1970-01-12T13:00:00Z", text.splitlines()[-1]
+        )
         self.assertIn("RESULT: version 6 is dead", text)
 
     def test_previous_finds_a_stolen_login_that_outlives_two_new_ones(self):
-        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.LATER),
-                                       7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
+        code, text = self.after_login(
+            {
+                4: self.LONG_AGO,
+                5: ("OLD-REFRESH", self.LATER),
+                6: ("FIRST-REFRESH", self.LATER),
+                7: ("NEW-REFRESH", self.LATER),
+            },
+            dead=("FIRST-REFRESH",),
+        )
         self.assertEqual(code, 1)
         self.assertNotIn("ALL DEAD", text)
         self.assertIn("RESULT: version 6 is dead", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
     def test_previous_finds_a_living_login_below_one_that_ran_out(self):
-        _, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER), 6: ("FIRST-REFRESH", self.GONE),
-                                    7: ("NEW-REFRESH", self.LATER)}, dead=("FIRST-REFRESH",))
+        _, text = self.after_login(
+            {
+                4: self.LONG_AGO,
+                5: ("OLD-REFRESH", self.LATER),
+                6: ("FIRST-REFRESH", self.GONE),
+                7: ("NEW-REFRESH", self.LATER),
+            },
+            dead=("FIRST-REFRESH",),
+        )
         self.assertIn("RESULT: version 6 is dead (it ran out by itself)", text)
         self.assertIn("RESULT: version 5 is STILL ALIVE", text)
 
     def test_previous_dates_the_current_login_by_its_first_copy(self):
         """Stored again, by a renewal or because step 3 gave the same login: the
         verdict names the first time, so an old login never looks new."""
-        code, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.LATER, "1970-01-06T00:00:00Z"),
-                                       6: ("NEW-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
-                                       7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
+        code, text = self.after_login(
+            {
+                4: self.LONG_AGO,
+                5: ("OLD-REFRESH", self.LATER, "1970-01-06T00:00:00Z"),
+                6: ("NEW-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
+                7: ("NEW-REFRESH", self.LATER),
+            },
+            old_dies=0,
+        )
         self.assertEqual(code, 0)
         self.assertIn("RESULT: version 5 is dead", text)
         self.assertNotIn("version 6", text)
         self.assertIn("ALL DEAD but the current login, first stored at 1970-01-07T01:02:03Z", text.splitlines()[-1])
 
     def test_previous_reads_back_eight_days_and_no_further(self):
-        world = World(login_at=0, old_dies=0, versions={
-            4: self.LONG_AGO, 5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER, "1970-01-05T00:00:00Z"),
-            7: ("NEW-REFRESH", self.LATER)})
+        world = World(
+            login_at=0,
+            old_dies=0,
+            versions={
+                4: self.LONG_AGO,
+                5: self.LONG_AGO,
+                6: ("OLD-REFRESH", self.LATER, "1970-01-05T00:00:00Z"),
+                7: ("NEW-REFRESH", self.LATER),
+            },
+        )
         code, text = run(world, "previous")
         self.assertEqual(code, 0)
         self.assertIn("RESULT: version 6 is dead", text)
@@ -335,8 +399,11 @@ class OldLoginCheck(unittest.TestCase):
             self.assertIn("VERDICT: NOT CLEAR", text)
 
     def test_previous_wants_every_version_read_before_all_dead(self):
-        code, text = self.after_login({5: ("FIRST-REFRESH", self.LATER), 6: ("OLD-REFRESH", self.LATER),
-                                       7: ("NEW-REFRESH", self.LATER)}, old_dies=0, unreadable=(5,))
+        code, text = self.after_login(
+            {5: ("FIRST-REFRESH", self.LATER), 6: ("OLD-REFRESH", self.LATER), 7: ("NEW-REFRESH", self.LATER)},
+            old_dies=0,
+            unreadable=(5,),
+        )
         self.assertEqual(code, 1)
         self.assertIn("RESULT: version 6 is dead", text)
         self.assertNotIn("ALL DEAD", text)
@@ -347,14 +414,26 @@ class OldLoginCheck(unittest.TestCase):
         self.assertIn("RESULT: version 6 has no answer", text)
 
     def test_previous_says_when_each_login_was_stored(self):
-        _, text = self.after_login({5: self.LONG_AGO, 6: ("OLD-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
-                                    7: ("NEW-REFRESH", self.LATER, "1970-01-12T04:05:06.7Z")})
+        _, text = self.after_login(
+            {
+                5: self.LONG_AGO,
+                6: ("OLD-REFRESH", self.LATER, "1970-01-07T01:02:03.4Z"),
+                7: ("NEW-REFRESH", self.LATER, "1970-01-12T04:05:06.7Z"),
+            }
+        )
         self.assertIn("the current login was first stored at 1970-01-12T04:05:06Z", text)
         self.assertIn("version 6 was stored at 1970-01-07T01:02:03Z", text)
 
     def test_previous_goes_by_the_first_copy_of_a_login_stored_twice(self):
-        _, text = self.after_login({4: self.LONG_AGO, 5: ("OLD-REFRESH", self.GONE), 6: ("OLD-REFRESH", self.LATER),
-                                    7: ("NEW-REFRESH", self.LATER)}, old_dies=0)
+        _, text = self.after_login(
+            {
+                4: self.LONG_AGO,
+                5: ("OLD-REFRESH", self.GONE),
+                6: ("OLD-REFRESH", self.LATER),
+                7: ("NEW-REFRESH", self.LATER),
+            },
+            old_dies=0,
+        )
         self.assertIn("RESULT: version 5 is dead (it ran out by itself)", text)
         self.assertNotIn("version 6", text)
 

@@ -82,11 +82,13 @@ victoria-metrics-k8s-stack:
           requests:
             storage: 20Gi
       # Longhorn recurring-job group (platform phase-98): daily snapshot and
-      # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs).
+      # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs),
+      # and a daily trim: merges of its files leave about 3 GB of old blocks a day.
       storageMetadata:
         labels:
           recurring-job.longhorn.io/source: enabled
           recurring-job-group.longhorn.io/backup-7d: enabled
+          recurring-job-group.longhorn.io/trim-daily: enabled
 
   ## VMOperator — converts ServiceMonitor CRDs to VM scrape configs
   victoria-metrics-operator:
@@ -272,6 +274,11 @@ victoria-metrics-k8s-stack:
     # over-provisioning across the cluster.
     imageRenderer:
       enabled: true
+      # The chart's default is `latest`, pulled again at every start: dpi3 held
+      # nine versions of it, 5.2 GB compressed, on 2026-12-30.
+      image:
+        tag: v5.12.15
+        pullPolicy: IfNotPresent
       resources:
         requests:
           cpu: 50m
@@ -385,7 +392,7 @@ victoria-metrics-k8s-stack:
                     operator: In
                     values: [site-dpi]
       # A sent notification is remembered this long at most (default 120h),
-      # so it must not be shorter than the failed-Job route's repeat_interval.
+      # so it must not be shorter than the repeat_interval of a warning.
       retention: 8784h
       resources:
         requests:
@@ -436,6 +443,24 @@ victoria-metrics-k8s-stack:
         **{{ or .Annotations.summary .Labels.alertname }}**
         {{ end -}}
         ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.content" -}}
+        Still standing. `bin/brain health` shows the present state.
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.title" -}}
+        :sunrise: {{ len .Alerts.Firing }} {{ if eq (len .Alerts.Firing) 1 }}warning{{ else }}warnings{{ end }} this morning
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.message" -}}
+        {{ range .Alerts.Firing -}}
+        {{ $s := or .Annotations.summary .Labels.alertname -}}
+        {{ $l := .Labels -}}
+        {{- /* The object before pod and service, which may be those of the exporter that reports it. */ -}}
+        {{ $of := or $l.poddisruptionbudget $l.horizontalpodautoscaler $l.cronjob $l.job_name $l.persistentvolumeclaim $l.deployment $l.statefulset $l.daemonset $l.name $l.node (and (eq $l.job "node-exporter") $l.instance) $l.pod $l.service $l.job $l.instance -}}
+        - **{{ $s }}**{{ if and $of (not (match (print "\\b" (reReplaceAll "[^A-Za-z0-9]" "." $of) "\\b") $s)) }} ({{ with $l.namespace }}{{ . }}/{{ end }}{{ $of }}){{ end }}{{ with $l.mountpoint }} {{ . }}{{ end }}, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
         {{ end -}}
         {{- end }}
 
@@ -520,6 +545,12 @@ victoria-metrics-k8s-stack:
       kubeScheduler: false         # K3s-embedded — custom VMNodeScrape handles monitoring
       kubeControllerManager: false # K3s-embedded — custom VMNodeScrape handles monitoring
 
+      # A target that comes and goes is one alert: on 2026-12-29 one page too
+      # large to read made 9 (alert-triage phase-32).
+      TargetDown:
+        spec:
+          keep_firing_for: 15m
+
       # Tune vmagent alerts — defaults fire on >0 errors which is too sensitive
       # during canary rollouts / pod churn. Thresholds set to tolerate a single
       # bad canary's scrape failures through the 10min progressDeadlineSeconds.
@@ -582,9 +613,42 @@ victoria-metrics-k8s-stack:
   ## Kube State Metrics
   kube-state-metrics:
     enabled: true
+    # The chart's list without `configmaps` and `secrets`. At each start it loads every
+    # object of every kind named here, whole. Research Jobs carry their scripts in
+    # ConfigMaps of about half a megabyte and are kept for a week: 44 MB on 2027-01-01,
+    # when a restart ran out of memory and every alert on a Job, Pod or CronJob went
+    # blind. No rule reads kube_configmap_* or kube_secret_*; two of the chart's own
+    # dashboards (Kubernetes / Views) count them, and those counts are blank now.
+    collectors:
+      - certificatesigningrequests
+      - cronjobs
+      - daemonsets
+      - deployments
+      - endpointslices
+      - horizontalpodautoscalers
+      - ingresses
+      - jobs
+      - leases
+      - limitranges
+      - mutatingwebhookconfigurations
+      - namespaces
+      - networkpolicies
+      - nodes
+      - persistentvolumeclaims
+      - persistentvolumes
+      - poddisruptionbudgets
+      - pods
+      - replicasets
+      - replicationcontrollers
+      - resourcequotas
+      - services
+      - statefulsets
+      - storageclasses
+      - validatingwebhookconfigurations
+      - volumeattachments
     resources:
       requests:
         cpu: 10m
         memory: 32Mi
       limits:
-        memory: 128Mi
+        memory: 256Mi   # it runs at about 45Mi; the rest is for a start

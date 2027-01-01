@@ -11,10 +11,10 @@ CRD_BOOTSTRAP_SCRIPT="${CRD_BOOTSTRAP_SCRIPT:-scripts/raspberrypi-k3s/local/obse
 
 # Ensure CRDs are bootstrapped first
 if [ -f "$CRD_BOOTSTRAP_SCRIPT" ]; then
-    echo "Running CRD bootstrap script..."
-    bash "$CRD_BOOTSTRAP_SCRIPT"
+  echo "Running CRD bootstrap script..."
+  bash "$CRD_BOOTSTRAP_SCRIPT"
 else
-    echo "Warning: CRD bootstrap script not found at $CRD_BOOTSTRAP_SCRIPT"
+  echo "Warning: CRD bootstrap script not found at $CRD_BOOTSTRAP_SCRIPT"
 fi
 
 echo "Deploying appset-manager (manages all ApplicationSets)..."
