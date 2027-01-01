@@ -5532,6 +5532,9 @@ mp="monthly_plans monthly_rehearsal_results monthly_rehearsals"
   fail "080: the rehearsal's login can write a column of the log"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'monthly_rehearsal_writer'")" = 0 ] || fail "080: the rehearsal's login is a member of a role"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('monthly_rehearsal_writer', oid, 'CREATE')")" = 0 ] || fail "080: the rehearsal's login can create in a schema"
+[ "$(sql "SELECT string_agg(s, ' ' ORDER BY s) FROM pg_roles, unnest(rolconfig) s WHERE rolname = 'monthly_rehearsal_writer'")" = "idle_in_transaction_session_timeout=60s log_min_messages=panic statement_timeout=120s" ] ||
+  fail "080: the rehearsal's login has other settings, or what it has refused would be logged"
+if out="$(sql "SET SESSION AUTHORIZATION monthly_rehearsal_writer; SET log_min_messages = 'warning'" 2>&1)"; then fail "080: the rehearsal's login can turn its logging back on"; fi
 # A right on one column counts too, and so do the server's own roles, the exporter's pg_monitor among them.
 who080="$(sql "SELECT string_agg(r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r WHERE NOT r.rolsuper AND r.rolname NOT IN ('pg_read_all_data', 'pg_write_all_data')
   AND EXISTS (SELECT FROM unnest(ARRAY['monthly_plans', 'monthly_rehearsals', 'monthly_rehearsal_results']) t WHERE has_any_column_privilege(r.oid, t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r.oid, t, 'DELETE, TRUNCATE'))")"

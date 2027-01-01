@@ -131,6 +131,8 @@ GRANT SELECT, INSERT ON public.monthly_plans, public.monthly_rehearsals, public.
 GRANT SELECT ON public.forward_log_entries, public.forward_log_lines, public.forward_log_rankings, public.forward_log_message_lines, public.forward_log_events TO monthly_rehearsal_writer;
 GRANT SELECT ON public.monthly_plans, public.monthly_rehearsals, public.monthly_rehearsal_results TO forward_log_writer;
 GRANT SELECT ON public.monthly_plan_state TO pg_monitor;   -- CloudNativePG's exporter
+-- A refused row is quoted in the server's log, which the sessions read, and a plan's text is private.
+ALTER ROLE monthly_rehearsal_writer SET log_min_messages = 'panic';
 ALTER ROLE monthly_rehearsal_writer SET statement_timeout = '120s';
 ALTER ROLE monthly_rehearsal_writer SET idle_in_transaction_session_timeout = '60s';
 
