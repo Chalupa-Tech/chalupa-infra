@@ -39,7 +39,7 @@ customProperties:
   - property: transport
     value: direct
   - property: readers
-    value: 
+    value:
       - CronJob picks-check in namespace sharadar, as picks_check
   - property: clock
     value: { event: "answered_at", receipt: "answered_at" }

@@ -61,7 +61,7 @@ customProperties:
   - property: lossSignal
     value: { signal: "a failed picks-check Job", alert: "CronJobFailed" }
   - property: alerts
-    value: 
+    value:
       - "CronJobFailed: a failed scheduled run (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # a symbol and words about it; the operator let the two words leave Sharadar's database on 2027-01-01
