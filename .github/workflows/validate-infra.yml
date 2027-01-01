@@ -932,6 +932,10 @@ jobs:
           sudo apt-get install -y -qq wireguard-tools conntrack
           sudo ansible/roles/wireguard_tunnel/tests/test_tunnel_netns.sh
 
+      # The home router's two internet lines: what a switch does to each tunnel.
+      - name: Test a switch of the home internet line
+        run: sudo ansible/roles/wireguard_tunnel/tests/test_line_switch_netns.sh
+
   ansible-syntax:
     name: Ansible Syntax Check
     needs: changes
