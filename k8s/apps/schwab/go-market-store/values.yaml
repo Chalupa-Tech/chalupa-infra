@@ -1,9 +1,9 @@
 ---
+# The tag: not below v0.34.0 once timescaledb's migration 079 has run. An older version names a key listing_snapshots no longer has.
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-market-store
-  # Not below v0.34.0 once timescaledb's migration 079 has run: an older version names a key listing_snapshots no longer has.
-  tag: v0.35.0
+  tag: v0.36.0
 
 metrics:
   port: 9090
