@@ -23,6 +23,8 @@ schema:
     properties:
       - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "the rehearsal" }
       - { name: outcome, physicalType: text, required: true, description: "passed; night: a fault a later night can mend; plan: a fault of the plan or of an unknown kind" }
+      - { name: session, physicalType: date, description: "the session at whose close it ranked; NULL when it ranked nothing" }
+      - { name: as_of, physicalType: timestamptz, description: "the moment its prices were read as of" }
       - { name: document, physicalType: jsonb, required: true, description: "faults, notes, seconds, memory, and each entry it would have written; the scores themselves, but where an earlier pass or the forward log holds every one of them" }
       - { name: ended_at, physicalType: timestamptz, required: true, description: "when it ended" }
 slaProperties:
