@@ -19,6 +19,7 @@ Every write goes to the primary, and so do these reads: `rig record`, `reasons` 
 The weekly `rig-verify-prices` checks the replica's copy, so damage to the primary's disk alone does not show in it.
 `rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
 With no replica to read, set `database.host` to the same name as `database.writeHost`.
+A checkout of py-ranking-rig from before v0.27.0 leaves `RIG_WRITE_PGHOST` out of a preview's Job, which then refuses to store: update the checkout.
 
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
