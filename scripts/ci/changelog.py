@@ -38,6 +38,8 @@ CHANGELOG = "CHANGELOG.md"
 FOLDER = "changes"
 WITHDRAWN = "changelog-entry-withdrawn"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+# A version's heading as join() writes it.
+CUT_RE = re.compile(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\S+)$", re.M)
 # Headings, as the release workflow finds them: any blanks after the ##.
 UNRELEASED_RE = re.compile(r"^##[ \t]+\[Unreleased\][^\n]*$", re.M)
 SECTION_RE = re.compile(r"^##[ \t]+\[", re.M)
@@ -165,15 +167,6 @@ def newest(changelog):
     return m[1], changelog[m.end() : end.start() if end else len(changelog)].partition("\n")[2]
 
 
-def notes_of(changelog, version):
-    """The text under a version's heading, or ""."""
-    for m in VERSION_RE.finditer(changelog):
-        if m[1] == version:
-            end = SECTION_RE.search(changelog, m.end())
-            return changelog[m.end() : end.start() if end else len(changelog)]
-    return ""
-
-
 def released(path, text, rev):
     """The versions whose release took this entry, with this text, up to `rev`.
     From the commits that deleted it, not from a search of CHANGELOG.md: another
@@ -181,15 +174,22 @@ def released(path, text, rev):
     log = ("log", "--full-history", "--format=%H", "--no-renames", "--diff-filter=D", rev, "--", path)
     out = set()
     for commit in git(*log).decode().split():
-        version, _ = newest(after := read_changelog(commit))
-        if version and text_at(f"{commit}^", path) == text and block(text) in notes_of(after, version) + "\n":
-            out.add(version)
+        if text_at(f"{commit}^", path) == text:
+            before, after = read_changelog(f"{commit}^"), read_changelog(commit)
+            version, notes = newest(after)
+            # Its release cut a version, or a PR moved it under the one that waits.
+            if version and version != newest(before)[0] or text.strip("\n") in notes:
+                out.add(version)
     return out
 
 
-def block(text):
-    """An entry as whole lines, as they stand among a version's notes."""
-    return "\n" + text.strip("\n") + "\n"
+def is_promotion(before, entries, now):
+    """Whether `now` is, to the letter, what the release makes of these."""
+    cut = CUT_RE.search(now)
+    try:
+        return bool(cut) and now == join(before, entries, *cut.groups())
+    except Bad:
+        return False
 
 
 # --- the pull request's check ----------------------------------------------
@@ -295,10 +295,12 @@ def check(base, files, release_gate, labels, branch):
     # Each needs a place of its own there, the longest first: one can say all of another.
     # With the label none is read: it is also how a file that is no text leaves main.
     gone = [] if WITHDRAWN in labels else [p for p in changed if p in before_there - now_there]
-    lost, notes = [], f"\n{notes}\n"
+    if gone and files and is_promotion(before, read_entries(base), now):
+        gone = []
+    lost = []
     for p in sorted(gone, key=lambda p: -len(text_at(base, p))):
-        if (text := block(text_at(base, p))) in notes:
-            notes = notes.replace(text, "\n\n", 1)
+        if (text := text_at(base, p).strip("\n")) in notes:
+            notes = notes.replace(text, "", 1)
         else:
             lost.append(p)
     if lost:

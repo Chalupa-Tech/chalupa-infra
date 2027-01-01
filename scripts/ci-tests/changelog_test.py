@@ -238,6 +238,16 @@ class Check(Case):
             branch="ci/promote-v0.2.0",
         )
 
+    def test_a_promotion_of_entries_that_overlap(self):
+        # The third says what the end of the first and the second say together.
+        a, b = "### Added\n\n- a\n", "### Fixed\n\n- " + "b" * 200 + "\n"
+        entries = {"changes/a.md": "### Changed\n\n- x\n\n" + a, "changes/b.md": b, "changes/c.md": a + "\n" + b}
+        self.passes(
+            {"CHANGELOG.md": cl.join(BASE, entries, "0.2.0", "2026-02-01"), **dict.fromkeys(entries)},
+            base=entries,
+            branch="ci/promote-v0.2.0",
+        )
+
     def test_a_version_cut_by_hand(self):
         self.passes({"CHANGELOG.md": CUT})
         self.fails("Every PR needs", {**CODE, "CHANGELOG.md": CUT})
@@ -480,6 +490,18 @@ class Flow(Case):
         # Put back while the version stays, it would be named twice.
         self.branch("back", {"changes/s.md": "### Added\n\n- one\n"})
         self.assertIn("which main has or had", self.verdict("back"))
+
+    def test_a_version_cut_by_hand_with_a_number_added_and_undone(self):
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        cut = BASE.replace("ased]\n", "ased]\n\n## [0.2.0] - 2026-02-01\n\n### Added\n\n- one (#1)\n")
+        self.branch("cut", {"CHANGELOG.md": cut, "changes/s.md": None})
+        self.assertEqual(self.verdict("cut"), "Changelog: CHANGELOG.md.")
+        self.squash("cut")
+        self.git("switch", "-qc", "revert-1")
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("switch", "-q", "main")
+        self.assertEqual(self.verdict("revert-1"), "Changelog: CHANGELOG.md.")
 
     def test_a_branch_cut_from_another_open_pull_request(self):
         self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
