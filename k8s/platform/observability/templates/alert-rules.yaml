@@ -204,7 +204,7 @@ spec:
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
         # The next four read what wg-tunnel-check writes on each gateway every
-        # 30 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
+        # 10 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
         # report it, and vmagent, vmalert and Alertmanager all run at the
         # Dustin site (values.yaml), so a tunnel's failure is
         # seen, judged and sent without that tunnel.

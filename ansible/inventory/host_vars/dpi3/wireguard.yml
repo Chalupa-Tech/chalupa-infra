@@ -15,6 +15,7 @@ wg_peers:
   # tpi1 initiates outbound through tayven NAT, to UDP 51823 on this site's
   # router, which forwards it here.
   - name: tpi1
+    relay: oracle1
     public_key: "s+W6JBIswstz+cFErN4DbvgtSjUhXvwjh7vcjOrfwFY="
     allowed_ips:
       - "10.100.0.2/32"

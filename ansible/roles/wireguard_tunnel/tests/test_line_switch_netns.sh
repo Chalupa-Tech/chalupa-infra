@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 if [ $# = 0 ]; then
   logs=$(mktemp -d)
   trap 'rm -rf "$logs"' EXIT
-  parts=(today stuck relay)
+  parts=(today stuck relay itself oneway late reboot again)
   for part in "${parts[@]}"; do
     { if bash "$0" "$part" >"$logs/$part" 2>&1; then touch "$logs/$part.ok"; fi; } &
   done
@@ -162,10 +162,10 @@ reach() {
   echo no
 }
 line() { case $(endpoint "$1" "$2") in "$home":*) echo cable ;; 198.18.0.10:*) echo cell ;; *) endpoint "$1" "$2" ;; esac; }
-run_check() { # gateway, seconds without a handshake that count as dead
+run_check() { # gateway, seconds without a handshake that count as dead; here it never goes round
   mkdir -p "$work/state-$1" "$work/metrics-$1"
   in_ns "$1" env WG_CHECK_CONF="$work/$1.conf" WG_CHECK_STATE="$work/state-$1" WG_CHECK_METRICS="$work/metrics-$1" \
-    WG_CHECK_APPLIED=/nonexistent WG_CHECK_DEAD_AFTER="$2" bash "$here/../files/wg-tunnel-check" wg0
+    WG_CHECK_APPLIED=/nonexistent WG_CHECK_RELAYS=/nonexistent WG_CHECK_DEAD_AFTER="$2" bash "$here/../files/wg-tunnel-check" wg0
 }
 all_up() {
   local pair
@@ -267,7 +267,144 @@ check "far has only its own prefix on away again" \
   "$(in_ns away wg show wg0 allowed-ips | awk -v k="$(<"$work/far.pub")" '$1 == k { $1 = ""; print }' | tr -d ' ')" 10.100.0.3/32
 }
 
+# From here on wg-tunnel-check runs by itself, as its timer does, in a tenth of
+# the time: every second; round after 5 s, back after 15 s steady, or after 3 s
+# without an answer. The 180 s of a dead handshake are WireGuard's own.
+declare -A watcher=()
+watch_over() { # gateway...
+  local n
+  for n in "$@"; do
+    mkdir -p "$work/state-$n" "$work/metrics-$n" "$work/run-$n"
+    case $n in away) printf 'one far\ntwo far\n' ;; *) echo "away far" ;; esac >"$work/$n.relay"
+    while :; do
+      in_ns "$n" env WG_CHECK_CONF="$work/$n.conf" WG_CHECK_STATE="$work/state-$n" WG_CHECK_METRICS="$work/metrics-$n" \
+        WG_CHECK_APPLIED=/nonexistent WG_CHECK_RELAYS="$work/$n.relay" WG_CHECK_RUN="$work/run-$n" WG_CHECK_LOST_AFTER=5 \
+        WG_CHECK_SPLIT_AFTER=3 WG_CHECK_STEADY_FOR=15 bash "$here/../files/wg-tunnel-check" wg0 >>"$work/log-$n" 2>&1 || true
+      sleep 1
+    done &
+    watcher[$n]=$!
+  done
+}
+unwatch() { kill "${watcher[$1]}"; wait "${watcher[$1]}" 2>/dev/null || true; }
+goes() { # gateway, peer: round or direct, as the kernel has it
+  if [ "$(in_ns "$1" wg show wg0 allowed-ips | awk -v k="$(<"$work/$2.pub")" '$1 == k { print $2 }')" = "(none)" ]; then
+    echo round
+  else
+    echo direct
+  fi
+}
+ways() { echo "$(goes away one) $(goes one away) $(goes away two) $(goes two away)"; }
+becomes() { # what ways must print, within how many seconds; prints what it was last
+  local began=$SECONDS now
+  while :; do
+    now=$(ways)
+    if [ "$now" = "$1" ]; then echo "     '$1' after $((SECONDS - began)) s" >&2; break; fi
+    [ $((SECONDS - began)) -lt "$2" ] || break
+    sleep 0.3
+  done
+  echo "$now"
+}
+told() { local n; for n in one two away; do [ ! -f "$work/log-$n" ] || sed "s/^/     $n: /" "$work/log-$n"; done; }
+direct4="direct direct direct direct" round4="round round round round"
+
+itself_part() {
+echo "== 4. both ends go round by themselves, and back"
+watch_over away one two
+all_up "on cable"
+sleep 8
+check "on cable: nobody goes round" "$(ways)" "$direct4"
+cable_fails
+check "cable down: all four go round" "$(becomes "$round4" 30)" "$round4"
+check "away reaches one" "$(reach away one)" yes
+check "away reaches two" "$(reach away two)" yes
+check "the metric says so" "$(grep -c '^wireguard_peer_relayed{.*} 1$' "$work/metrics-away/wireguard.prom")" 2
+in_ns away ping -i 0.2 -W 1 10.100.0.1 >"$work/ping" & local ping=$!
+sleep 5
+cable_returns
+check "cable back: all four return" "$(becomes "$direct4" 75)" "$direct4"
+sleep 4
+kill -INT "$ping"
+wait "$ping" || true
+echo "     $(grep received "$work/ping"), from cable down to back on it"
+check "the return cost at most 5 s" \
+  "$(awk '/received/ { print ($1 - $4 <= 25) ? "yes" : "no" }' "$work/ping")" yes
+all_up "direct again"
+sleep 8
+check "and they stay" "$(ways)" "$direct4"
+}
+
+oneway_part() {
+echo "== 5. only one direction is lost"
+watch_over away one two
+all_up "on cable"
+in_ns net iptables -I FORWARD -i nat -o cable -j DROP
+check "home hears nothing from away: all four go round" "$(becomes "$round4" 30)" "$round4"
+check "away reaches one" "$(reach away one)" yes
+sleep 30
+check "30 s later still round" "$(ways)" "$round4"
+in_ns net iptables -D FORWARD -i nat -o cable -j DROP
+check "mended: all four return" "$(becomes "$direct4" 75)" "$direct4"
+all_up "direct again"
+}
+
+late_part() {
+echo "== 6. one end without the check, as tpi1 is until it is set up by hand"
+watch_over one two
+all_up "on cable"
+cable_fails
+check "cable down: only home goes round" "$(becomes "direct round direct round" 30)" "direct round direct round"
+check "far reaches one all the same" "$(reach far one 40)" yes
+cable_returns
+check "cable back: home returns" "$(becomes "$direct4" 60)" "$direct4"
+all_up "direct again"
+}
+
+reboot_part() {
+echo "== 7. one end is off for a while"
+watch_over away one two
+all_up "on cable"
+unwatch one
+ipn one link set wg0 down
+check "one is off: away goes round for it alone" "$(becomes "round direct direct direct" 30)" "round direct direct direct"
+sleep 10
+rm -rf "$work/run-one"
+ipn one link set wg0 up
+ipn one route add 10.100.0.0/24 dev wg0
+ipn one route add 192.168.1.0/24 dev wg0
+watch_over one
+check "one is on again: away reaches it" "$(reach away one 40)" yes
+check "on the direct tunnels" "$(becomes "$direct4" 20)" "$direct4"
+}
+
+again_part() {
+echo "== 8. the line comes back, and fails again"
+watch_over away one two
+all_up "on cable"
+cable_fails
+check "cable down: all four go round" "$(becomes "$round4" 30)" "$round4"
+cable_returns
+check "cable back: away receives from one again" "$(sleep 20; grows away one)" yes
+cable_fails
+sleep 3
+check "cable down again: away reaches one" "$(reach away one 60)" yes
+check "all four end up round" "$(becomes "$round4" 40)" "$round4"
+cable_returns
+check "cable back for good: all four return" "$(becomes "$direct4" 75)" "$direct4"
+all_up "direct again"
+}
+
 case $part in
+  itself | oneway | late | reboot | again)
+    case $part in
+      itself) itself_part ;;
+      oneway) oneway_part ;;
+      late) late_part ;;
+      reboot) reboot_part ;;
+      again) again_part ;;
+    esac
+    told
+    for n in "${!watcher[@]}"; do unwatch "$n"; done
+    ;;
   today) today_part ;;
   stuck) stuck_part ;;
   relay) relay_part ;;

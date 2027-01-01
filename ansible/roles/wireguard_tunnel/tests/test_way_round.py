@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Check offline when two gateways go round a dead tunnel, and when they return.
+
+Runs files/wg-tunnel-check for dpi2 and tpi1 in turn, every 10 seconds of a
+made-up clock, against a model of the lines between them. The model answers the
+script's `wg`, `ping` and `date`; what the script sets goes back into it. A
+packet arrives only if both ends send and accept it on the same way, as in
+WireGuard. test_line_switch_netns.sh does the same with real tunnels, on Linux.
+
+What takes both ends runs twice: with them in step, and with one 5 seconds later.
+
+Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_way_round.py
+Needs jinja2 and PyYAML. Exits 1 on any mismatch.
+"""
+
+import concurrent.futures
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import jinja2
+import yaml
+
+ROLE = pathlib.Path(__file__).resolve().parent.parent
+HOST_VARS = ROLE.parent.parent / "inventory/host_vars"
+GATEWAYS = {h: yaml.safe_load((HOST_VARS / h / "wireguard.yml").read_text()) for h in ("dpi2", "dpi3", "oracle1", "tpi1")}
+HOME, AWAY, VIA = "dpi2", "tpi1", "oracle1"
+STEADY = 100  # shorter than on the nodes, to keep the test short
+START = 2_000_000_000
+# Functions, read through BASH_ENV: a program for each would take most of the time.
+STUBS = """say() { local text; text=$(<"$D/$1"); printf '%s\\n' "$text"; }
+wg() {
+  case "$1 $3" in
+    "show listen-port") ;;
+    "show dump") say dump ;;
+    "set peer") echo "$4 $6" >>"$D/sets" ;;
+    *) echo "stub wg: $*" >&2; return 2 ;;
+  esac
+}
+ping() { [ -f "$D/answers-${!#}" ]; }
+date() { say clock; }
+hostname() { say name; }
+systemctl() { say started; }
+stat() { case "$3" in */wg0.conf) say written ;; *) return 1 ;; esac; }
+"""
+
+
+def render(template, host):
+    env = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True)
+    text = (ROLE / "templates" / template).read_text()
+    return env.from_string(text).render(**{**GATEWAYS[host], "wg_private_key": "x", "wg_interface": "wg0"})
+
+
+class End:
+    def __init__(self, folder, name):
+        self.dir, self.name = folder / name, name
+        self.peers = {p["name"]: p for p in GATEWAYS[name]["wg_peers"]}
+        for d in ("run", "state", "metrics"):
+            (self.dir / d).mkdir(parents=True)
+        for file, text in (("wg0.conf", render("wg0.conf.j2", name)), ("wg0.relay", render("wg0.relay.j2", name)),
+                           ("stubs", STUBS), ("name", name), ("started", "@100"), ("written", "50")):  # fmt: skip
+            (self.dir / file).write_text(text)
+        self.log = ""
+        self.received = 1000
+        self.on = True
+        self.restart()
+
+    def restart(self):
+        """wg0 takes its config again."""
+        self.holds = {n: list(p["allowed_ips"]) for n, p in self.peers.items()}
+
+    def round(self, other):
+        moved = set(self.peers[other]["allowed_ips"])
+        assert not moved & set(self.holds[other]) or not moved & set(self.holds[VIA]), self.holds
+        return moved <= set(self.holds[VIA])
+
+    def run(self, now, other, handshakes, answers):
+        key = {n: p["public_key"] for n, p in self.peers.items()}
+        rows = []
+        for n in self.peers:
+            received = self.received if n == other else now
+            rows.append([key[n], "(none)", self.peers[n].get("endpoint") or "71.211.153.88:51821",
+                         ",".join(self.holds[n]) or "(none)", handshakes.get(n, now - 40), received, 1, 25])  # fmt: skip
+        (self.dir / "dump").write_text("SECRET\tpublic\t51821\toff\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows))
+        (self.dir / "clock").write_text(str(now))
+        (self.dir / "sets").write_text("")
+        for n in self.peers:
+            file = self.dir / f"answers-{GATEWAYS[n]['wg_tunnel_ip'].split('/')[0]}"
+            file.touch() if answers.get(n, True) else file.unlink(missing_ok=True)
+        env = {**os.environ, "BASH_ENV": f"{self.dir}/stubs", "D": str(self.dir),
+               "WG_CHECK_CONF": f"{self.dir}/wg0.conf", "WG_CHECK_RELAYS": f"{self.dir}/wg0.relay",
+               "WG_CHECK_STATE": f"{self.dir}/state", "WG_CHECK_METRICS": f"{self.dir}/metrics",
+               "WG_CHECK_RUN": f"{self.dir}/run", "WG_CHECK_STEADY_FOR": str(STEADY)}  # fmt: skip
+        done = subprocess.run(["bash", ROLE / "files/wg-tunnel-check", "wg0"], capture_output=True, text=True, env=env, check=False)
+        self.rc = done.returncode
+        self.log += "".join(f"{now - START:5} {self.name} {line}\n" for line in (done.stdout + done.stderr).splitlines())
+        names = {k: n for n, k in key.items()}
+        for line in (self.dir / "sets").read_text().splitlines():
+            peer, value = line.split()
+            if "/" not in value:
+                continue  # an endpoint
+            for holder in self.holds.values():  # WireGuard takes a prefix from whoever had it
+                holder[:] = [ip for ip in holder if ip not in value.split(",")]
+            self.holds[names[peer]] = value.split(",")
+        # The metric is there for a peer with a way round, and says what the kernel holds.
+        found = [r for r in (self.dir / "metrics/wireguard.prom").read_text().splitlines() if r.startswith("wireguard_peer_relayed{")]
+        want = f'wireguard_peer_relayed{{gateway="{self.name}",peer="{other}"}} {int(self.round(other))}'
+        self.reported = (want in found) if f"\n{other} " in (self.dir / "wg0.relay").read_text() else not found
+
+
+class World:
+    """The direct tunnel, each direction apart, and the way through oracle1."""
+
+    def __init__(self, folder, late):
+        self.ends = {HOME: End(folder, HOME), AWAY: End(folder, AWAY)}
+        self.late = late
+        self.now = START
+        self.to = {HOME: True, AWAY: True}  # the direct tunnel carries packets to this end
+        self.via = {HOME: True, AWAY: True}  # this end reaches oracle1
+        self.shaken = START - 40
+        self.via_shaken = {HOME: START - 40, AWAY: START - 40}
+        self.reached = []  # [seconds since the start, yes or no]
+
+    def works(self):
+        home, away = self.ends[HOME], self.ends[AWAY]
+        if not (home.on and away.on) or home.round(AWAY) != away.round(HOME):
+            return False
+        return all(self.via.values()) if home.round(AWAY) else all(self.to.values())
+
+    def turn(self, name):
+        other = AWAY if name == HOME else HOME
+        end = self.ends[name]
+        if end.on:
+            end.run(self.now, other, {other: self.shaken, VIA: self.via_shaken[name]}, {other: self.works()})
+
+    def go(self, seconds):
+        for _ in range(seconds // 10):
+            self.now += 10
+            both = all(e.on for e in self.ends.values())
+            if both and all(self.to.values()) and self.now - self.shaken >= 120:
+                self.shaken = self.now - 1
+            for name, end in self.ends.items():
+                if both and self.to[name]:  # a keepalive, or the other end's attempts to shake hands
+                    end.received += 148
+                if self.via[name] and self.now - self.via_shaken[name] >= 120:
+                    self.via_shaken[name] = self.now - 1
+            self.turn(HOME)
+            if self.late:
+                self.now += 5
+            self.turn(AWAY)
+            if self.late:
+                self.now -= 5
+            self.reached.append((self.now - START, self.works()))
+
+    def line(self, up, ends=(HOME, AWAY)):
+        for name in ends:
+            self.to[name] = up
+        if not up and len(ends) == 2:
+            return
+        if all(self.to.values()):
+            self.shaken = self.now + 1  # both have been trying
+
+    def way(self):
+        return "".join("round " if e.round(o) else "direct " for e, o in
+                       ((self.ends[HOME], AWAY), (self.ends[AWAY], HOME))).strip()  # fmt: skip
+
+    def lost(self, since):
+        """How many of the looks after that second found no way."""
+        return sum(not ok for at, ok in self.reached if at > since)
+
+
+def outage(w, check):
+    w.go(60)
+    check("a working tunnel is left alone", w.way() == "direct direct" and not w.lost(0))
+    w.line(False)
+    w.go(30)
+    check("30 s without an answer change nothing", w.way() == "direct direct")
+    w.go(30)
+    check("within a minute both go round", w.way() == "round round" and w.works())
+    at = w.now - START
+    w.go(200)
+    check("and stay there while the tunnel is dead", w.way() == "round round" and not w.lost(at))
+    w.line(True)
+    w.go(STEADY - 20)
+    check("not back before it has been steady", w.way() == "round round")
+    w.go(50)
+    check("then both are back", w.way() == "direct direct" and w.works())
+    check("and the return cost one look at most", w.lost(at) <= 1)
+    at = w.now - START
+    w.go(60)
+    check("and they stay", w.way() == "direct direct" and not w.lost(at))
+
+
+def short(w, check):
+    for _ in range(2):
+        w.line(False)
+        w.go(30)
+        w.line(True)
+        w.go(60)
+    check("two breaks of 30 s move nothing", w.way() == "direct direct" and "going through" not in w.ends[HOME].log + w.ends[AWAY].log)
+
+
+def one_way(w, check):
+    for deaf in (HOME, AWAY):
+        w.line(False, (deaf,))
+        w.go(70)
+        check(f"only {deaf} hears nothing: both go round", w.way() == "round round" and w.works())
+        at = w.now - START
+        w.go(200)
+        check("and stay, though the other end still receives", w.way() == "round round" and not w.lost(at))
+        w.line(True, (deaf,))
+        w.go(STEADY + 40)
+        check("and return", w.way() == "direct direct" and w.works())
+
+
+def second_break(w, check):
+    w.line(False)
+    w.go(60)
+    at = w.now - START
+    for _ in range(2):
+        w.line(True)
+        w.go(STEADY - 30)
+        w.line(False)
+        w.go(100)
+    check("a tunnel that comes and goes is not used", w.way() == "round round" and not w.lost(at))
+    w.line(True)
+    w.go(STEADY - 20)
+    check("and the time starts again", w.way() == "round round")
+    w.go(50)
+    check("until it holds", w.way() == "direct direct" and w.works())
+
+
+def reboot(w, check):
+    for name in (HOME, AWAY):
+        end = w.ends[name]
+        end.on = False
+        w.go(80)
+        end.restart()
+        shutil.rmtree(end.dir / "run")
+        (end.dir / "run").mkdir()
+        end.on = True
+        w.shaken = w.now + 1
+        w.go(20)
+        check(f"{name} was off: the other end is back at once, not after the steady time", w.way() == "direct direct" and w.works())
+
+
+def reload_midway(w, check):
+    w.line(False)
+    w.go(60)
+    w.ends[AWAY].restart()
+    w.go(60)
+    check("wg0 taken again while round: round again within a minute", w.way() == "round round" and w.works())
+
+
+def far_end_without(w, check):
+    (w.ends[AWAY].dir / "wg0.relay").write_text("")
+    w.line(False)
+    w.go(120)
+    check("the far end cannot go round: this one tries", w.way() == "round direct" and not w.works())
+    w.line(True)
+    w.go(20)
+    check("and is back at once when the tunnel is", w.way() == "direct direct" and w.works())
+
+
+def oracle_dies(w, check):
+    w.line(False)
+    w.go(60)
+    w.via = {HOME: False, AWAY: False}
+    w.go(60)
+    w.line(True)
+    w.go(20)
+    check("oracle1 is gone and the tunnel works: back at once", w.way() == "direct direct" and w.works())
+    w.go(180)
+    w.line(False)
+    w.go(70)
+    check("with oracle1 gone nobody goes round", w.way() == "direct direct")
+
+
+def switched_off(w, check):
+    w.line(False)
+    w.go(60)
+    for end in w.ends.values():
+        (end.dir / "wg0.relay").write_text("")
+    w.go(10)
+    check("the line taken out of the file: back on the next run", w.way() == "direct direct")
+    w.go(60)
+    check("and not round again", w.way() == "direct direct")
+
+
+def no_memory(w, check):
+    w.line(False)
+    w.go(60)
+    shutil.rmtree(w.ends[AWAY].dir / "run")
+    w.go(10)
+    check("nowhere to keep the time: back on its own tunnel, and it says so", not w.ends[AWAY].round(HOME) and w.ends[AWAY].rc != 0)
+    w.go(60)
+    check("and it does not go round", not w.ends[AWAY].round(HOME))
+    w.line(True)
+    w.go(20)
+    check("and both are direct once the tunnel works", w.way() == "direct direct" and w.works())
+
+
+def config_waits(w, check):
+    (w.ends[AWAY].dir / "written").write_text("200")
+    w.line(False)
+    w.go(60)
+    check("a config not in force yet: this end does not go round", not w.ends[AWAY].round(HOME))
+
+
+TOGETHER = [outage, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
+ALONE = [short, switched_off, no_memory, config_waits]
+
+
+def run_case(case, late):
+    lines = []
+    with tempfile.TemporaryDirectory() as tmp:
+        world = World(pathlib.Path(tmp), late)
+
+        def check(name, ok):
+            for end in world.ends.values():
+                ok = ok and end.reported and "SECRET" not in end.log
+            lines.append((ok, f"{case.__name__}{' (5 s apart)' if late else ''}: {name}"))
+            if not ok:
+                lines.append((ok, f"    at {world.now - START}: {world.way()}\n" + world.ends[HOME].log + world.ends[AWAY].log))
+
+        case(world, check)
+    return lines
+
+
+def main():
+    for host, peers in ((HOME, [AWAY]), ("dpi3", [AWAY]), (AWAY, [HOME, "dpi3"]), (VIA, [])):
+        rows = [r.split() for r in render("wg0.relay.j2", host).splitlines() if not r.startswith("#")]
+        assert rows == [[p, VIA] for p in peers], (host, rows)
+    jobs = [(case, False) for case in TOGETHER + ALONE] + [(case, True) for case in TOGETHER]
+    bad = 0
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for lines in pool.map(lambda job: run_case(*job), jobs):
+            for ok, text in lines:
+                bad += not ok
+                print(f"{'ok  ' if ok else 'FAIL'} {text}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

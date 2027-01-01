@@ -9,6 +9,7 @@ wg_peers:
   # dpi2 learns tpi1's address from the incoming handshake.
   # PersistentKeepalive on tpi1 keeps the NAT mapping alive.
   - name: tpi1
+    relay: oracle1
     public_key: "s+W6JBIswstz+cFErN4DbvgtSjUhXvwjh7vcjOrfwFY="
     allowed_ips:
       - "10.100.0.2/32"

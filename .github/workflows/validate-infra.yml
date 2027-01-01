@@ -931,6 +931,9 @@ jobs:
       - name: Test when the tunnel check moves a peer
         run: python3 ansible/roles/wireguard_tunnel/tests/test_tunnel_check.py
 
+      - name: Test when two gateways go round a dead tunnel
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_way_round.py
+
       # Real tunnels between network namespaces, through a router like the
       # Dustin site's: why they drifted, and that the check repairs one.
       - name: Test the tunnels behind one router
