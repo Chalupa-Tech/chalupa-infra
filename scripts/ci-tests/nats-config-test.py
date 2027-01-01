@@ -193,16 +193,23 @@ def main():
                 failed.append(what)
                 print("FAIL accepts", what)
         # docs/runbooks/nats-version-moves.md: both must pass this check in a hurry.
-        old = ["--set-json", 'nats.container.image={"tag":"2.12.15-alpine"}']
+        with open(os.path.join(ROOT, "docs/runbooks/nats-version-moves.md")) as f:
+            recovery = re.search(r"(?s)```yaml\n(.*?)```", f.read()).group(1)
+        with open(os.path.join(tmp, "recovery.yaml"), "w") as f:
+            f.write(recovery)
+        tags = {part["image"]["tag"] for part in yaml.safe_load(recovery)["nats"].values() if "image" in part}
         for what, flags, strategy in [
-            ("the way back", [], "RollingUpdate"),
-            ("the way back for one failed member", ["--set-json", 'nats.statefulSet.merge.spec.updateStrategy={"type":"OnDelete","rollingUpdate":null}'], "OnDelete"),
+            ("the way back", ["--set-json", 'nats.container.image={"tag":"2.12.15-alpine"}'], "RollingUpdate"),
+            ("the runbook's recovery of one member", ["-f", os.path.join(tmp, "recovery.yaml")], "OnDelete"),
         ]:
-            changed = render(chart, *old, *flags)
+            changed = render(chart, *flags)
             have = one(changed, "StatefulSet", "nats")["spec"]["updateStrategy"]
             wrong = problems(changed)
             if have.get("type", "RollingUpdate") != strategy or bool(have.get("rollingUpdate")) != (strategy == "RollingUpdate"):
                 wrong.append(f"the strategy is {have}")
+            pod = one(changed, "StatefulSet", "nats")["spec"]["template"]["spec"]
+            if strategy == "OnDelete" and {c["image"].split(":")[1] for c in pod["containers"]} != tags:
+                wrong.append(f"it does not set every image: {[c['image'] for c in pod['containers']]}")
             failed += wrong
             print(f"FAIL {what}:" if wrong else f"ok   accepts {what}", *wrong)
         # What the Secret check itself must see, put into the rendered template.

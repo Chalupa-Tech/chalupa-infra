@@ -20,7 +20,7 @@ Some can stay on one member's copy after all three run 2.14.
 
 | Command | What it does |
 |---|---|
-| `queues.py check` | read-only: each queue's leaders and copies, and that every stream and consumer has a leader and two current followers; exits 1 when something is wrong, such as handled messages that are left, and 2 when it could not read them |
+| `queues.py check` | read-only: each queue's leaders and copies, and that every stream, every consumer and the metadata have a leader and two current followers, and each `/healthz` is ok; exits 1 when something is wrong, such as handled messages that are left, and 2 when it could not read them |
 | `queues.py steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
 
 ## The steps
@@ -51,12 +51,22 @@ Do not touch `partition`, and do not change the version alone: with one member d
 With the strategy `OnDelete` no pod restarts by itself, and a pod that is deleted comes back from the newest template.
 This works for any member, at any point of the move:
 
-1. Merge one change of `k8s/platform/nats/values.yaml`: `container.image.tag` is the old version, and under `updateStrategy` stands `type: OnDelete` in place of the whole `rollingUpdate` block. No pod restarts.
-2. Wait until the cluster has it: `kubectl -n nats get statefulset nats -o jsonpath='{.spec.updateStrategy.type} {.spec.template.spec.containers[?(@.name=="nats")].image}'` shows `OnDelete` and the old version. Sooner, the next step would make the same pod again.
-3. Delete the pod that failed, and never its volume claim. It comes back on the old version, on its own data.
-4. `queues.py check` names nothing but handled messages.
+1. `queues.py check --without nats-N`, with the member that failed, names nothing but handled messages: the other two carry every stream, consumer and the metadata between them. If it names more, stop: a restart could take NATS down.
+2. Merge one change of `k8s/platform/nats/values.yaml` that sets these, and takes the `rollingUpdate` block out. All three images are the ones from before the move, since it may be a sidecar that fails. CI renders this block. No pod restarts.
+
+   ```yaml
+   nats:
+     container: {image: {tag: 2.12.15-alpine}}
+     reloader: {image: {tag: 0.23.0}}
+     promExporter: {image: {tag: 0.20.1}}
+     statefulSet: {merge: {spec: {updateStrategy: {type: OnDelete, rollingUpdate: null}}}}
+   ```
+
+3. Wait until the cluster acts on it: `kubectl -n nats get statefulset nats -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.spec.updateStrategy.type} {.status.updateRevision}'` shows the same number twice, `OnDelete`, and a revision that is new. Note the revision. Sooner, the next step would make the same pod again.
+4. Delete the pod that failed, and never its volume claim. It comes back with the old images, on its own data.
+5. `kubectl -n nats get pods -l app.kubernetes.io/component=nats -L controller-revision-hash` shows it with every container ready and the revision of step 3, and `queues.py check` names nothing but handled messages.
 
 Then find out why.
-To take the other members back as well, `steer` as above and delete their pods one at a time, each after the check of step 4.
-To try the new version again, take the image tag out first and delete one pod at a time the same way.
-Put `rollingUpdate` back only when all three run the version in the values.
+To take the other members back as well, `steer` as above and delete their pods one at a time, each after step 5.
+To try the new version again, take the three tags out first, and go through steps 3 to 5 for one pod at a time.
+Put `rollingUpdate` back in a change of its own, and only when all three pods are ready and show the StatefulSet's `updateRevision`: one that does not would restart by itself.

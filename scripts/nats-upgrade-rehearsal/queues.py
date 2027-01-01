@@ -10,7 +10,10 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
                  a copy holds more than its consumer has still to handle, the
                  copies differ, a stream or consumer is missing (streams.json has
                  the list) or has no leader with two current followers, or a queue
-                 is in use; and 2, as steer does, when it could not read them.
+                 is in use, or the metadata group or a member's /healthz is not
+                 well; and 2, as steer does, when it could not read them.
+                 --without nats-N leaves out a member that is down: whether the
+                 other two carry everything between them, so that it may restart.
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
 
@@ -26,6 +29,10 @@ import sys
 import time
 
 KUBECTL = "kubectl -n nats exec -i nats-{n} -c nats --"
+
+
+METADATA = "JetStream metadata"
+members = [0, 1, 2]  # those that are read; --without leaves one out
 
 
 class Failed(Exception):
@@ -50,27 +57,43 @@ def read(args):
     the other two}. left is how many messages the consumer has still to handle, as
     its leader counts them."""
     def empty(queue=False):
-        return {"queue": queue, "copies": {}, "led": {"views": {}, "behind": "no leader"}, "consumers": {}}
+        return {"queue": queue, "copies": {}, "led": {"views": {}, "behind": "has no leader that answers"}, "consumers": {}}
 
     def look(group, n, cluster):
         leader = cluster.get("leader") or "nobody"
-        group["views"][f"nats-{n}"] = leader
+        if n in members:
+            group["views"][f"nats-{n}"] = leader
         if leader == f"nats-{n}":
-            current = sum(bool(r.get("current")) and not r.get("lag") for r in cluster.get("replicas") or [])
-            group["behind"] = None if current == 2 else f"{current} of 2 followers are current"
+            current = sum(bool(r.get("current")) and not r.get("lag") for r in cluster.get("replicas") or []
+                          if r["name"] in [f"nats-{m}" for m in members])
+            need = len([m for m in members if m != n])
+            group["behind"] = None if current == need else f"has {current} of {need} followers current"
         return leader == f"nats-{n}"
 
-    queues = {}
+    queues = {METADATA: empty()}
+    queues[METADATA]["unhealthy"] = []
     for name, (queue, durables) in expected().items():
         queues[name] = empty(queue)
         for c in durables:
             queues[name]["consumers"][c] = {"led": empty()["led"], "left": None}
     for n in range(3):
-        out = json.loads(run(args, n, ["wget", "-qO-", "http://127.0.0.1:8222/jsz?accounts=true&streams=true&consumers=true&config=true"]))
+        url = "http://127.0.0.1:8222"
+        both = f"wget -qO- '{url}/jsz?accounts=true&streams=true&consumers=true&config=true' && (wget -qO- {url}/healthz || true)"
+        try:
+            text = run(args, n, ["sh", "-c", both])
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if n in members:
+                raise
+            continue  # it is down; were it up, what it leads would count
+        out, end = json.JSONDecoder().raw_decode(text)
+        look(queues[METADATA]["led"], n, out.get("meta_cluster") or {})
+        if n in members and '"ok"' not in text[end:]:
+            queues[METADATA]["unhealthy"].append(f"nats-{n}")
         for account in out["account_details"]:
             for s in account.get("stream_detail", []):
                 q = queues.setdefault(s["name"], empty(s["config"]["retention"] == "workqueue"))
-                q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
+                if n in members:
+                    q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
                 look(q["led"], n, s["cluster"])
                 for c in s.get("consumer_detail", []):
                     have = q["consumers"].setdefault(c["name"], {"led": empty()["led"], "left": None})
@@ -86,7 +109,7 @@ def leader(group):
 
 
 def group_problem(group):
-    if len(group["views"]) != 3:
+    if len(group["views"]) != len(members):
         return f"is on {len(group['views'])} members"
     if len(set(group["views"].values())) != 1:
         return "has no leader the members agree on"
@@ -99,11 +122,13 @@ def empty_everywhere(q):
 
 
 def problem(q):
+    if q.get("unhealthy"):
+        return f"/healthz fails on {', '.join(q['unhealthy'])}: its log says why"
     if p := group_problem(q["led"]):
-        return f"the stream: {p}"
+        return f"its group {p}"
     for c, have in q["consumers"].items():
         if p := group_problem(have["led"]):
-            return f"consumer {c}: {p}"
+            return f"consumer {c} {p}"
     if not q["queue"] or empty_everywhere(q):
         return None
     if len({last for _, _, last in q["copies"].values()}) != 1:
@@ -136,8 +161,10 @@ def check(args, tries=6):
                 bad[name] = p
         if not bad:
             break
-    others = [q for name, q in queues.items() if not q["queue"] and name not in bad]
-    print(f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each has a leader and two current followers")
+    others = [q for name, q in queues.items() if not q["queue"] and name not in bad and name != METADATA]
+    print(f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each is current on {len(members)} members")
+    if METADATA not in bad:
+        print(f"ok   {METADATA}: led by {leader(queues[METADATA]['led'])}; /healthz is ok on all {len(members)}")
     for name, q in sorted(queues.items()):
         if not q["queue"] and name not in bad:
             continue
@@ -186,10 +213,15 @@ def main():
     p.add_argument("what", nargs="?", default="check", choices=["check", "steer"])
     p.add_argument("member", nargs="?", choices=["nats-0", "nats-1", "nats-2"])
     p.add_argument("--exec", default=KUBECTL)
+    p.add_argument("--without", choices=["nats-0", "nats-1", "nats-2"])
     args = p.parse_args()
     args.via = None
     if (args.what == "steer") != bool(args.member):
         p.error("steer takes a member, and check takes none")
+    if args.without:
+        if args.what == "steer":
+            p.error("--without is for check")
+        members.remove(int(args.without.removeprefix("nats-")))
     if args.what == "steer":
         steer(args)
         return
