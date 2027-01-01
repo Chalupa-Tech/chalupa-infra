@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.picks_check.security_symbols
+name: picks_check_security_symbols
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The exchanges' own symbols and their company ids, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."
+  usage: "As public.security_symbols, whose contract says what the columns mean: rows of source listing and vendor free. The login's search path finds this view before the table."
+  limitations: "Created by migration 081_pick_checks.sql. A view: it holds nothing of its own."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: picks_check
+schema:
+  - name: security_symbols
+    physicalName: picks_check.security_symbols
+    physicalType: view
+    properties:
+      - { name: security_id, physicalType: "int8", required: false, description: "as public.security_symbols" }
+      - { name: source, physicalType: "text", required: false, description: "as public.security_symbols" }
+      - { name: symbol, physicalType: "text", required: false, description: "as public.security_symbols" }
+      - { name: valid_from, physicalType: "date", required: false, description: "as public.security_symbols" }
+      - { name: valid_to, physicalType: "date", required: false, description: "as public.security_symbols" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
+customProperties:
+  - property: replaceability
+    value: derived
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "the same as public.security_symbols: this is a view of it"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - CronJob picks-check in namespace sharadar, as picks_check
+  - property: clock
+    value: { event: "as public.security_symbols", receipt: "as public.security_symbols" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/081_pick_checks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "rows of source listing and vendor free, of public.security_symbols", timeliness: "as public.security_symbols", uniqueness: "as public.security_symbols", validity: "rows of source listing and vendor free" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none of its own: as public.security_symbols", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: picks_check.security_symbols }

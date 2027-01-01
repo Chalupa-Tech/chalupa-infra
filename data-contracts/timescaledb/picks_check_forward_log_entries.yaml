@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.picks_check.forward_log_entries
+name: picks_check_forward_log_entries
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The recorded rankings on free data alone, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."
+  usage: "As public.forward_log_entries, whose contract says what the columns mean: entries whose tags are all free; the names of a list made of licensed data are not in it. The login's search path finds this view before the table."
+  limitations: "Created by migration 081_pick_checks.sql. A view: it holds nothing of its own."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: picks_check
+schema:
+  - name: forward_log_entries
+    physicalName: picks_check.forward_log_entries
+    physicalType: view
+    properties:
+      - { name: entry_id, physicalType: "uuid", required: false, description: "as public.forward_log_entries" }
+      - { name: period, physicalType: "text", required: false, description: "as public.forward_log_entries" }
+      - { name: book, physicalType: "text", required: false, description: "as public.forward_log_entries" }
+      - { name: model, physicalType: "text", required: false, description: "as public.forward_log_entries" }
+      - { name: horizon_months, physicalType: "int4", required: false, description: "as public.forward_log_entries" }
+      - { name: panels, physicalType: "jsonb", required: false, description: "as public.forward_log_entries" }
+      - { name: vendor_tags, physicalType: "text[]", required: false, description: "as public.forward_log_entries" }
+      - { name: subscription_ids, physicalType: "text[]", required: false, description: "as public.forward_log_entries" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
+customProperties:
+  - property: replaceability
+    value: derived
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "the same as public.forward_log_entries: this is a view of it"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - CronJob picks-check in namespace sharadar, as picks_check
+  - property: clock
+    value: { event: "as public.forward_log_entries", receipt: "as public.forward_log_entries" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/081_pick_checks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "entries whose tags are all free; the names of a list made of licensed data are not in it, of public.forward_log_entries", timeliness: "as public.forward_log_entries", uniqueness: "as public.forward_log_entries", validity: "entries whose tags are all free; the names of a list made of licensed data are not in it" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none of its own: as public.forward_log_entries", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: picks_check.forward_log_entries }

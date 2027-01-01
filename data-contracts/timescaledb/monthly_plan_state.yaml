@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_plan_state
+name: monthly_plan_state
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The plan of the newest live rehearsal: when it last passed, whether it is stopped, and the month it records next."
+  usage: "The exporter reads it as pg_monitor."
+  limitations: "No row before the first live rehearsal. Repeats the rule of the rig's may_record in SQL; the rig's tests hold the two together."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_plan_state
+    physicalName: public.monthly_plan_state
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/080_monthly_plans.sql)
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - "CloudNativePG's exporter: cnpg_monthly_plan_* (templates/configmap-metrics.yaml)"
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "one row", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: internal
+  - property: measure
+    value: { kind: view, target: public.monthly_plan_state }

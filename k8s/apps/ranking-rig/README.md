@@ -13,6 +13,14 @@ The password is seeded once, by hand, before the timescaledb chart first syncs t
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/rig_reader password=-'
 ```
 
+`PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
+A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
+Every write goes to the primary, and so do these reads: `rig record`, `reasons` and `import-preview`; what runs on a writer's login (`verify-log`, so the daily `rig-verify-log`, `event`, `action`, `kalshi` and `previews`); and a purge's count.
+The weekly `rig-verify-prices` checks the replica's copy, so damage to the primary's disk alone does not show in it.
+`rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
+With no replica to read, set `database.host` to the same name as `database.writeHost`.
+A checkout of py-ranking-rig from before v0.27.0 leaves `RIG_WRITE_PGHOST` out of a preview's Job, which then refuses to store: update the checkout.
+
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
 The rig's Jobs in the namespace `sharadar` have the same login, from their own copy of the password (ExternalSecret `sharadar-rig-market-db`, policy `sharadar-rig-reader-policy`; data-estate phase 3o), which the steps below name beside the rig's own.
@@ -113,6 +121,20 @@ Rotation follows the reader's steps above, with this writer's names (`timescaled
 Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
 In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
 The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
+
+## The monthly rehearsals' writer (data-estate phase 30)
+
+`rig plan` and `rig rehearse` store monthly plans and their rehearsals (migration 080) as `monthly_rehearsal_writer`: INSERT and SELECT on `monthly_plans`, `monthly_rehearsals` and `monthly_rehearsal_results`, and SELECT on the forward log.
+It cannot write the forward log, and each rehearsal asks the database whether that is still so.
+The SecretStore reads it through the policy `ranking-rig-rehearsal-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer`; the timescaledb chart gives CloudNativePG the same value.
+The deploy workflow writes the policy and adds it to `ranking-rig-role` when the change merges; until it has, `monthly-rehearsal-writer-db` does not sync.
+The password is made before the merge, since the timescaledb chart needs it at its first sync of the role:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/monthly_rehearsal_writer password --generate
+```
+
+Rotation and removal follow the practice writer's section above, with this writer's names.
 
 ## Known limits
 

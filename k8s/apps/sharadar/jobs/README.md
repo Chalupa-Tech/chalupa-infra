@@ -44,6 +44,7 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+`SharadarUpdateMissing30Days` fires 30 days and an hour after the last `update` that succeeded, and says what to start if the data has ended (data-estate phases 7 and 39). A pull loaded by hand does not count.
 
 ## weekly-held: a weekly pull that waits
 

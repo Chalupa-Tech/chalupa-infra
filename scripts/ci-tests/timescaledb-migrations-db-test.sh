@@ -327,6 +327,7 @@ fi
 echo "== every table and column the model reads has a comment, and docs/schema/market is what the migrations give (030)"
 # tbls reads this database (docs/schema/tbls.yml). SCHEMA_PAGES_OUT=<dir>: the pages as they should be are
 # written there when they differ, which is how they are made (CI uploads that directory from a failed run).
+# tbls also writes an index, README.md, and schema.json: every table is in both, so Git keeps neither.
 command -v tbls >/dev/null || fail "tbls is not installed: the schema pages are not checked (CI installs it; brew install k1LoW/tap/tbls)"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over this database and that directory
@@ -334,9 +335,9 @@ tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over t
   docs="$1"; shift
   python3 -I -c 'import sys, urllib.parse as u; print("postgres://%s:%s@%s:%s/%s?sslmode=disable" % (*(u.quote(x, safe="") for x in sys.argv[1:5]), sys.argv[5]))' \
     "${PGUSER:-postgres}" "${PGPASSWORD:-}" "${PGHOST:-localhost}" "${PGPORT:-5432}" "$db" >"$work/dsn"
-  TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c docs/schema/tbls.yml
+  TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c "$work/tbls.yml"
 )
-# Everything rig_reader may read is in the configuration: a relation it gains later is documented too.
+# Everything rig_reader may read has a page: a relation it gains later is documented too.
 # Read through any privilege on it, one column's included.
 rig_reads() {
   sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
@@ -347,31 +348,70 @@ rig_reads() {
 }
 undocumented() {
   python3 -I -c '
-import sys, yaml
-have, read = set(yaml.safe_load(open(sys.argv[1]))["include"]), set(sys.argv[2].split())
-print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/tbls.yml" "$(rig_reads)"
+import pathlib, sys
+have, read = {p.stem for p in pathlib.Path(sys.argv[1]).glob("*.md")} - {"README"}, set(sys.argv[2].split())
+print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/market" "$(rig_reads)"
 }
-[ -z "$(undocumented)" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $(undocumented)"
+# The tables tbls is asked for: those its configuration names, and all that rig_reader reads. Not those with a
+# page: a page that is gone, or left over, must differ from what this run writes.
+# They are added to the file's own text, so tbls still judges every line of it: a key that is there twice, say.
+awk -v read="$(rig_reads)" '{ print } $0 == "include:" { lists++; n = split(read, t, " "); for (i = 1; i <= n; i++) print "  - " t[i] }
+  END { exit !(lists == 1 && n > 0) }' "$root/docs/schema/tbls.yml" >"$work/tbls.yml" ||
+  fail "docs/schema/tbls.yml has no line 'include:', or more than one, or no grants were read"
+tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
+# The pages Git keeps, and what this run says they are.
+kept_pages() { diff -rq -x README.md -x schema.json "$1" "$root/docs/schema/market"; }
+stale_pages() { # what is wrong
+  if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then
+    mkdir -p "$SCHEMA_PAGES_OUT" && cp "$work"/pages/*.md "$SCHEMA_PAGES_OUT/" && rm -f "$SCHEMA_PAGES_OUT/README.md"
+  fi
+  fail "$1: replace docs/schema/market with the pages of this run (artifact schema-pages): $(kept_pages "$work/pages" | head -c 2000)"
+}
+[ -z "$(undocumented)" ] || stale_pages "rig_reader reads relations without a page in docs/schema/market: $(undocumented)"
 sql "GRANT SELECT (symbol) ON public.movers TO rig_reader"
 [ "$(undocumented)" = public.movers ] || fail "a relation rig_reader reads without a page is not seen: '$(undocumented)'"
 sql "REVOKE SELECT (symbol) ON public.movers FROM rig_reader"
 out="$(tbls_in docs/schema/market lint 2>&1)" || fail "tbls lint: $out"
-tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # schema.json names the server's exact build, which a rebuilt image changes: left out, so only a schema change is drift.
 python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.pop("driver"); open(p, "w").write(json.dumps(d, indent=1) + "\n")' "$work/pages/schema.json"
 # One page a relation: a hypertable gets one, its chunks and the extension's own tables none, a view gets one.
-want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$root/docs/schema/tbls.yml")"
+want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$work/tbls.yml")"
 have_pages="$(cd "$work/pages" && find . -name '*.md' ! -name README.md | sed 's|^\./||' | LC_ALL=C sort)"
-[ "$have_pages" = "$want_pages" ] || fail "tbls wrote other pages than the configuration lists: $(tr '\n' ' ' <<<"$have_pages")"
-if ! out="$(tbls_in docs/schema/market diff 2>&1)" || ! diff -rq "$work/pages" "$root/docs/schema/market" >/dev/null 2>&1; then
-  if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then mkdir -p "$SCHEMA_PAGES_OUT" && cp -R "$work/pages/." "$SCHEMA_PAGES_OUT/"; fi
-  fail "docs/schema/market is stale: replace it with the pages of this run (artifact schema-pages): $(head -c 2000 <<<"$out")"
-fi
+[ "$have_pages" = "$want_pages" ] || fail "tbls wrote other pages than the configuration lists (a table is listed once, and one that rig_reader reads not at all): $(tr '\n' ' ' <<<"$have_pages")"
+kept_pages "$work/pages" >/dev/null || stale_pages "docs/schema/market is stale"
+# The register takes what a table is for from its page: the page must say it as the comment does.
+said_as_written() { # <pages dir>
+  python3 -I -c '
+import json, pathlib, sys
+pages = pathlib.Path(sys.argv[1])
+tables = json.load(open(pages / "schema.json"))["tables"]
+assert tables, "no tables"
+for t in tables:
+    page = (pages / (t["name"] + ".md")).read_bytes().decode()
+    got = page.split("\n\n## Description\n\n", 1)[1].split("\n", 1)[0].strip()
+    if got != t["comment"].split("\n", 1)[0].strip():
+        sys.exit("the page of %s says %r, its comment %r" % (t["name"], got, t["comment"]))' "$1"
+}
+said_as_written "$work/pages" || fail "a page does not say what its table is for as the comment does"
+held="$(sql "SELECT quote_literal(obj_description('public.price_daily'::regclass))")"
+sql "COMMENT ON TABLE public.price_daily IS E'Used for: one\\rtwo.'"
+tbls_in "$work/pages-cut" doc >/dev/null || fail "tbls doc failed on a comment with a carriage return"
+if out="$(said_as_written "$work/pages-cut" 2>&1)"; then fail "a comment the page cuts short passes"; fi
+grep -q 'the page of public.price_daily says' <<<"$out" || fail "a comment the page cuts short: refused for another reason: $out"
+sql "COMMENT ON TABLE public.price_daily IS $held"
 # Each check fires: a page edited by hand, a column and a table that lose their comment.
 cp -R "$work/pages" "$work/pages-edited"
 python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); assert "closing price" in s; open(p, "w").write(s.replace("closing price", "opening price", 1))' "$work/pages-edited/public.price_daily.md"
 tbls_in "$work/pages" diff >/dev/null 2>&1 || fail "tbls diff fails on the pages it just wrote"
 if tbls_in "$work/pages-edited" diff >/dev/null 2>&1; then fail "tbls diff passes on a page edited by hand"; fi
+differs() {
+  local rc=0
+  kept_pages "$1" >/dev/null || rc=$?
+  [ "$rc" = 1 ]
+} # 2 is a diff that could not run
+differs "$work/pages-edited" || fail "the comparison passes on a page edited by hand, or cannot run"
+rm "$work/pages-edited/public.price_daily.md"
+differs "$work/pages-edited" || fail "the comparison passes without a page, or cannot run"
 for what in "COLUMN public.price_daily.close" "TABLE public.price_daily" "COLUMN public.listing_snapshots_latest.cik"; do
   case "$what" in
     TABLE*) held="$(sql "SELECT quote_literal(obj_description('public.price_daily'::regclass))")" ;;
@@ -384,7 +424,7 @@ for what in "COLUMN public.price_daily.close" "TABLE public.price_daily" "COLUMN
   if tbls_in docs/schema/market lint >/dev/null 2>&1; then fail "tbls lint passes without the comment on $what"; fi
   sql "COMMENT ON $what IS $held"
 done
-tbls_in docs/schema/market diff >/dev/null 2>&1 || fail "the comments were not put back"
+tbls_in "$work/pages" diff >/dev/null 2>&1 || fail "the comments were not put back"
 
 echo "== fresh cluster: no retention job on quotes, movers, orders or transactions (017)"
 kept="'quotes', 'movers', 'orders', 'transactions'"
@@ -1468,7 +1508,7 @@ reads() { # role privilege
 }
 fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
-[ "$(reads forward_log_writer SELECT)" = "$fl nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+[ "$(reads forward_log_writer SELECT)" = "$fl monthly_plans monthly_rehearsal_results monthly_rehearsals nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
 [ "$(reads monthly_report SELECT)" = "monthly_message_v monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
@@ -2569,6 +2609,9 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_industry:(UP
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^((events|option_snapshots|quotes|movers|finra_short_interest|listing_snapshots|listing_snapshot_runs|account_snapshots|position_snapshots|order_status_history|account_message_rejects):(UPDATE|DELETE)|(events_current|finra_short_interest_latest|listing_snapshot_complete_runs|earnings_forecast_age):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 078 takes UPDATE and DELETE on the price gaps, and every write on their views, away from the store; price_writer, which it is a member of, adds them.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_gaps:(UPDATE|DELETE)|(price_gaps_open|price_gaps_told|price_series_stopped):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
+# 080 takes the monthly plans and their rehearsals away from the store, reading included, and the three tables from grafana.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^monthly_(plans|plan_state|rehearsals|rehearsal_results):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^monthly_(plans|rehearsals|rehearsal_results):' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -5757,6 +5800,243 @@ sql "DELETE FROM $t WHERE source IN ('nasdaqlisted', 'otherlisted'); DELETE FROM
 [ "$(sum071 "$t") and $(sum071 "migrations.${t}_before_079")" = "$kept" ] || fail "079: a purge left rows, or took others"
 sql "SET session_replication_role = replica; DELETE FROM listing_snapshot_runs; DELETE FROM $t; DROP TABLE migrations.${t}_before_079"
 [ "$(sql "SELECT _timescaledb_functions.start_background_workers()")" = t ] || fail "079: the job scheduler did not start again"
+
+echo "== a monthly plan is named by its hash, its rehearsals are kept as they ended, and nothing of either is changed (080)"
+mp="monthly_plans monthly_rehearsal_results monthly_rehearsals"
+[ "$(reads monthly_rehearsal_writer INSERT)" = "$mp" ] || fail "080: the rehearsal's login inserts into $(reads monthly_rehearsal_writer INSERT)"
+[ "$(reads monthly_rehearsal_writer SELECT)" = "forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings $mp" ] ||
+  fail "080: the rehearsal's login reads $(reads monthly_rehearsal_writer SELECT)"
+[ "$(reads monthly_rehearsal_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "080: the rehearsal's login can change something"
+[ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND relname ~ '^(forward_log|operator_pick)' AND has_any_column_privilege('monthly_rehearsal_writer', oid, 'INSERT, UPDATE')")" = 0 ] ||
+  fail "080: the rehearsal's login can write a column of the log"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'monthly_rehearsal_writer'")" = 0 ] || fail "080: the rehearsal's login is a member of a role"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('monthly_rehearsal_writer', oid, 'CREATE')")" = 0 ] || fail "080: the rehearsal's login can create in a schema"
+[ "$(sql "SELECT string_agg(s, ' ' ORDER BY s) FROM pg_roles, unnest(rolconfig) s WHERE rolname = 'monthly_rehearsal_writer'")" = "idle_in_transaction_session_timeout=60s log_min_messages=panic statement_timeout=120s" ] ||
+  fail "080: the rehearsal's login has other settings, or what it has refused would be logged"
+if out="$(sql "SET SESSION AUTHORIZATION monthly_rehearsal_writer; SET log_min_messages = 'warning'" 2>&1)"; then fail "080: the rehearsal's login can turn its logging back on"; fi
+# A right on one column counts too, and so do the server's own roles, the exporter's pg_monitor among them.
+who080="$(sql "SELECT string_agg(r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r WHERE NOT r.rolsuper AND r.rolname NOT IN ('pg_read_all_data', 'pg_write_all_data')
+  AND EXISTS (SELECT FROM unnest(ARRAY['monthly_plans', 'monthly_rehearsals', 'monthly_rehearsal_results']) t WHERE has_any_column_privilege(r.oid, t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r.oid, t, 'DELETE, TRUNCATE'))")"
+[ "$who080" = "forward_log_writer monthly_rehearsal_writer" ] || fail "080: the plans and rehearsals are reached by $who080"
+image080="rig@sha256:$(printf 'a%.0s' {1..64})"
+# plan080 MARK: a plan's text; store080 TEXT [NAME] [FROM] [IMAGE]
+plan080() { echo "{\"from\": \"2027-02\", \"image\": \"$image080\", \"kind\": \"monthly_plan\", \"mark\": \"$1\"}"; }
+store080() {
+  echo "INSERT INTO monthly_plans (plan_sha256, from_period, image, document)
+    VALUES (coalesce(nullif('${2:-}', ''), encode(sha256(convert_to('$1', 'UTF8')), 'hex')), '${3:-2027-02}', '${4:-$image080}', '$1')"
+}
+as080() { sql "SET ROLE monthly_rehearsal_writer; $1"; }
+bad080() { # what, error, statement
+  local out
+  if out="$(as080 "$3" 2>&1)"; then fail "080: took $1"; fi
+  grep -q -e "$2" <<<"$out" || fail "080: $1 failed for another reason: $out"
+}
+as080 "$(store080 "$(plan080 one)")" >/dev/null || fail "080: the login cannot store a plan"
+bad080 "a plan under another hash" monthly_plans_named_by_hash "$(store080 "$(plan080 two)" "$(printf '0%.0s' {1..64})")"
+bad080 "a plan whose month is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' 2027-03)"
+bad080 "a plan whose image is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' '' "rig@sha256:$(printf 'b%.0s' {1..64})")"
+bad080 "a text that is no plan" monthly_plans_as_written "$(store080 '{"from": "2027-02"}')"
+bad080 "a text of another kind" monthly_plans_as_written "$(
+  other="$(plan080 two)"
+  store080 "${other/monthly_plan/weekly_plan}"
+)"
+bad080 "an image by its tag" monthly_plans_image_check "$(
+  tagged="$(plan080 two)"
+  store080 "${tagged/"$image080"/rig:v0.27.0}" '' '' rig:v0.27.0
+)"
+bad080 "a plan stored at another time" "its transaction's own time" "INSERT INTO monthly_plans (plan_sha256, from_period, image, document, stored_at)
+  SELECT encode(sha256(convert_to(d, 'UTF8')), 'hex'), '2027-02', '$image080', d, now() - interval '1 day' FROM (VALUES ('$(plan080 two)')) v(d)"
+one080="$(sql "SELECT plan_sha256 FROM monthly_plans")"
+bad080 "a rehearsal on another image than the plan's" monthly_rehearsals_of_plan "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role)
+  VALUES (gen_random_uuid(), '$one080', 'rig@sha256:$(printf 'b%.0s' {1..64})', 'live')"
+[ "$(sql "SELECT count(*) FROM monthly_plan_state")" = 0 ] || fail "080: a state before any live rehearsal"
+entry080='{"entries": [{"book": "contribution", "id": "m"}]}'
+# ran080 N BEGAN-AGO ROLE [OUTCOME]: a rehearsal that began then and, with an outcome, ended 30 minutes later. replica: the guard of the times is off.
+ran080() {
+  echo "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role, began_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$one080', '$image080', '$3', now() - interval '$2')"
+  [ -z "${4:-}" ] || echo "; INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at)
+    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '$entry080', now() - interval '$2' + interval '30 minutes')"
+}
+# What the exporter runs, as the login it runs as.
+query080="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["monthly_plan"]["query"])')"
+state080() { # rows: "passed-hours-ago stopped", rolled back
+  sql "BEGIN; SET LOCAL session_replication_role = replica; $1; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
+    SELECT 'got ' || CASE passed_at WHEN 0 THEN 'never' ELSE round(((extract(epoch FROM now()) - passed_at) / 3600)::numeric, 1)::text END || ' ' || stopped::boolean FROM ($query080) q; ROLLBACK" | sed -n 's/^got //p'
+}
+is080() {
+  local got
+  got="$(state080 "$3")"
+  [ "$got" = "$1" ] || fail "080: $2: $got"
+}
+is080 "" "a candidate's rehearsal is not the live plan's" "$(ran080 1 '5 hours' candidate passed)"
+is080 "never false" "a bad night alone" "$(ran080 1 '5 hours' live night)"
+is080 "4.5 false" "a pass" "$(ran080 1 '5 hours' live passed)"
+is080 "28.5 false" "a bad night after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live night)"
+is080 "28.5 true" "a fault of the plan after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live plan); $(ran080 3 '3 hours' live night)"
+is080 "2.5 false" "a pass after it" "$(ran080 1 '5 hours' live plan); $(ran080 2 '3 hours' live passed)"
+# ended080 N AGO OUTCOME: run N, which ran080 began without an end, ended then.
+ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '$entry080', now() - interval '$2')"; }
+is080 "3.0 false" "a pass that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live plan); $(ended080 1 '3 hours' passed)"
+is080 "4.5 true" "a fault that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live passed); $(ended080 1 '3 hours' plan)"
+is080 "4.0 true" "a fault and a pass that ended at the same moment" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live); $(ended080 1 '4 hours' plan); $(ended080 2 '4 hours' passed)"
+is080 "28.5 false" "a run that may still be running" "$(ran080 1 '29 hours' live passed); $(ran080 2 '1 hour' live)"
+is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $(ran080 2 '3 hours' live)"
+[ "$(sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || (first_open = forward_log_first_open(coming_period)) || ' ' || (first_open = (SELECT min(o) FROM generate_series(0, 2) k,
+  forward_log_first_open(to_char(now() AT TIME ZONE 'America/New_York' + make_interval(months => k), 'YYYY-MM')) o WHERE o > now())) FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true" ] ||
+  fail "080: the coming month's first open"
+# The plan that the newest live run is of: another plan, rehearsed later, takes the first one's place, its own state with it.
+later080="$(plan080 other)"
+as080 "$(store080 "${later080/2027-02/2027-03}" '' 2027-03)" >/dev/null
+other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$one080'")"
+second080="$(ran080 2 '3 hours' live)"
+is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
+got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
+  SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || (q.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
+[ "$got" = "${other080:0:12} 2027-03 true true" ] || fail "080: the exporter's row of the second plan: $got"
+for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}' '{"entries": {"book": "contribution", "id": "m"}}' '{"entries": [[{"book": "contribution", "id": "m"}]]}'; do
+  bad080 "a pass that names no entry, $entries" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '$entries')"
+done
+for lacks in "NULL, now()" "'2026-12-31', NULL"; do
+  bad080 "a pass without its session or its moment" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', $lacks, '$entry080')"
+done
+# The coming month on both sides of a first open: the view's own text, with a time in place of now().
+view080="$(sql "SELECT pg_get_viewdef('public.monthly_plan_state'::regclass)")"
+grep -q 'now()' <<<"$view080" || fail "080: the view does not read the time"
+coming080() { # the time, SQL
+  local at="($1)"
+  sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || coming_period FROM (${view080//now()/$at}) v; ROLLBACK" | sed -n 's/^got //p'
+}
+view080="${view080%;}"
+[ "$(coming080 "forward_log_first_open('2027-01') - interval '1 minute'") $(coming080 "forward_log_first_open('2027-01')") $(coming080 "timestamptz '2027-01-31 23:30 America/New_York'")" = "2027-01 2027-02 2027-02" ] ||
+  fail "080: the coming month around a first open and a month's last evening"
+for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM monthly_rehearsals" "TRUNCATE monthly_rehearsal_results"; do
+  bad080 "$change" 'permission denied for' "$change"
+  if out="$(sql "$change" 2>&1)"; then fail "080: the owner ran $change"; fi
+  grep -q 'append-only\|insert-only\|never' <<<"$out" || fail "080: the owner's $change was refused for another reason: $out"
+done
+[ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid IN ('public.monthly_plans'::regclass, 'public.monthly_rehearsals'::regclass, 'public.monthly_rehearsal_results'::regclass)
+  AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] || fail "080: a column has no comment"
+# A second run of the file changes nothing it holds, and no right.
+as080 "$(ran080 1 '0 hours' live passed | sed "s/ + interval '30 minutes'//")" >/dev/null || fail "080: the login cannot store a rehearsal"
+held080() {
+  sql "SELECT md5(concat((SELECT string_agg(p::text, '|' ORDER BY plan_sha256) FROM monthly_plans p), (SELECT string_agg(r::text, '|' ORDER BY run_id) FROM monthly_rehearsals r),
+    (SELECT string_agg(x::text, '|' ORDER BY run_id) FROM monthly_rehearsal_results x), (SELECT string_agg(c.relacl::text, '|' ORDER BY c.relname) FROM pg_class c WHERE c.relname ~ '^monthly_(plans|plan_state|rehearsals|rehearsal_results)$')))"
+}
+before080="$(held080)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '080_monthly_plans.sql'"
+out="$(migrate 2>&1)" || fail "080 re-run: $out"
+[ "$(held080)" = "$before080" ] || fail "080 re-run changed the rows or the rights"
+[ "$(sql "SELECT (SELECT count(*) FROM monthly_plans) || ' ' || (SELECT count(*) FROM monthly_rehearsal_results)")" = "2 1" ] || fail "080: the rows are not there"
+
+echo "== the check of a month's picks: reads what it needs, adds checks and changes nothing, and two words of the second source (081)"
+reads081="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
+    AND has_any_column_privilege('picks_check', c.oid, 'SELECT')")"
+[ "$reads081" = "derived.pick_checks derived.pick_headline_answers picks_check.events picks_check.forward_log_entries picks_check.forward_log_lines picks_check.forward_log_rankings picks_check.security_symbols public.corporate_actions public.listing_snapshots public.price_daily public.price_fetches public.universe_quotes" ] ||
+  fail "081: picks_check reads $reads081"
+[ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname !~ '^_?timescaledb' AND has_any_column_privilege('picks_check', c.oid, p)")" = "derived.pick_checks:INSERT" ] || fail "081: picks_check writes elsewhere"
+[ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname !~ '^_?timescaledb' AND (has_table_privilege('picks_check', c.oid, 'DELETE') OR has_table_privilege('picks_check', c.oid, 'TRUNCATE'))")" = 0 ] || fail "081: picks_check can delete"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('picks_check', oid, 'CREATE')")" = 0 ] || fail "081: picks_check can create in a schema"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'picks_check'")" = 0 ] || fail "081: picks_check is a member of a role"
+row081() { # symbol second_source still_open [period]
+  echo "SET ROLE picks_check; INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version)
+    VALUES ('00000000-0000-0000-0000-000000000081', '${4:-2027-02}', '2027-01-29', '2027-01-30 02:00+00', '$1', $2, false, '{}', '$3', 0, 0, 'unknown')"
+}
+bad081() { # what, constraint or message, statement
+  if out="$(sql "$3" 2>&1)"; then fail "081: took $1"; fi
+  grep -q "$2" <<<"$out" || fail "081: $1 refused for another reason: $out"
+}
+sql "$(row081 AAA "'agrees'" '{}')"
+sql "$(row081 BBB NULL '{Last price not compared with a second source}')"
+[ "$(sql "SELECT count(*) || ' ' || bool_and(checked_at > now() - INTERVAL '1 minute') FROM derived.pick_checks")" = "2 true" ] || fail "081: the rows as stored"
+bad081 "another word of the second source" "pick_checks_second" "$(row081 CCC "'20.50'" '{}')"
+bad081 "a stock without a word as checked" "pick_checks_no_word" "$(row081 CCC NULL '{}')"
+bad081 "a stock twice in one check" "pick_checks_pkey" "$(row081 AAA "'differs'" '{}')"
+bad081 "no month" "pick_checks_period" "$(row081 CCC "'agrees'" '{}' 2027-13)"
+bad081 "a time of its own" "permission denied" "SET ROLE picks_check; INSERT INTO derived.pick_checks (run_id, checked_at) VALUES (gen_random_uuid(), now())"
+bad081 "a change of a check" "permission denied" "SET ROLE picks_check; UPDATE derived.pick_checks SET being_bought = true"
+bad081 "a deletion of a check" "permission denied" "SET ROLE picks_check; DELETE FROM derived.pick_checks"
+bad081 "a change of the ranking" "permission denied" "SET ROLE picks_check; UPDATE public.forward_log_rankings SET rank = 1"
+bad081 "a row in the ranking" "permission denied" "SET ROLE picks_check; INSERT INTO public.forward_log_rankings DEFAULT VALUES"
+bad081 "an answer of its own" "permission denied" "SET ROLE picks_check; INSERT INTO derived.pick_headline_answers (symbol, headlines, kind, words, answered_by) VALUES ('AAA', '1-00000000', 'nothing', 'x', 'x')"
+bad081 "a read of an account table" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.orders"
+bad081 "a read of every entry" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.forward_log_entries"
+bad081 "a read of every symbol" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.security_symbols"
+[ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'picks_check' AND c.reloptions @> ARRAY['security_barrier=true']")" = 5 ] ||
+  fail "081: a view of picks_check is no barrier"
+# A list made of licensed data is there, and the login finds nothing of it; the other entries are all there.
+[ "$(sql "BEGIN; SET ROLE forward_log_writer; $(dentry); $dline; $drank; SET CONSTRAINTS ALL IMMEDIATE; RESET ROLE;
+      SELECT (SELECT count(*) FROM public.forward_log_entries) - (SELECT count(*) FROM picks_check.forward_log_entries),
+        (SELECT count(*) FROM public.forward_log_lines WHERE entry_id = '$E5'), (SELECT count(*) FROM public.forward_log_rankings WHERE entry_id = '$E5');
+      SET ROLE picks_check;
+      SELECT (SELECT count(*) FROM picks_check.forward_log_entries WHERE entry_id = '$E5'), (SELECT count(*) FROM picks_check.forward_log_lines WHERE entry_id = '$E5'),
+        (SELECT count(*) FROM picks_check.forward_log_rankings WHERE entry_id = '$E5');
+      ROLLBACK" | paste -sd ' ' -)" = "1|1|2 0|0|0" ] || fail "081: an entry that is not free is shown, or a free one is not"
+[ "$(sql "BEGIN; SET ROLE forward_log_writer; $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
+      SET ROLE picks_check;
+      SELECT (SELECT count(*) FROM picks_check.forward_log_entries WHERE entry_id = '$E5'), (SELECT count(*) FROM picks_check.forward_log_lines WHERE entry_id = '$E5'),
+        (SELECT string_agg(symbol || rank, ' ') FROM picks_check.forward_log_rankings WHERE entry_id = '$E5');
+      ROLLBACK")" = "1|1|AAA1" ] || fail "081: a free entry is not shown whole"
+[ "$(sql "BEGIN; WITH i AS (INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for)
+        VALUES ('PICKS', 'common', '2090-01-01', gen_random_uuid(), 'new_symbol') RETURNING security_id)
+      INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT i.security_id, x, 'PICKS', '2090-01-01' FROM i, unnest(ARRAY['listing', 'schwab', 'sec']) x;
+      SET ROLE picks_check; SELECT string_agg(source, ' ') FROM picks_check.security_symbols WHERE symbol = 'PICKS'; ROLLBACK")" = "listing" ] || fail "081: a symbol that is not an exchange's own is shown"
+[ "$(sql "SELECT string_agg(t || ':' || p || ':' || cols, ' ' ORDER BY t, p) FROM (SELECT table_name AS t, privilege_type AS p, string_agg(column_name, ',' ORDER BY column_name) AS cols
+      FROM information_schema.column_privileges WHERE grantee = 'picks_check' AND table_schema = 'derived' GROUP BY 1, 2) x")" = "pick_checks:INSERT:answers_known,being_bought,code_version,found,headlines_unread,period,ranked_on,ranking_read_at,run_id,second_source,still_open,symbol pick_checks:SELECT:answers_known,checked_at,period,ranking_read_at pick_headline_answers:SELECT:answered_at,headlines,kind,symbol,words" ] ||
+  fail "081: the columns picks_check reads and writes"
+bad081 "a read of every event" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.events"
+# As the login itself, since SET ROLE takes no role settings: an unqualified `events` is headlines alone, and what check.py asks for can be read.
+sql "INSERT INTO public.events (received_at, symbol, event_type, source, source_event_id, published_at, known_at, payload, content_hash)
+  SELECT now(), 'PICKA', t, 'test081', t, now(), now(), '{\"headline\": \"PICKA to merge\"}', '\\x00' FROM unnest(ARRAY['headline', 'filing']) t"
+sql "ALTER ROLE picks_check LOGIN PASSWORD 'picks-test'"
+as081() { PGPASSWORD=picks-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U picks_check -d "$db" -c "$1"; }
+[ "$(as081 "SELECT string_agg(event_type, ' ') FROM events WHERE symbol = 'PICKA'")" = "headline" ] || fail "081: what picks_check finds under events"
+as081 "SELECT count(*) FROM price_series('PICKA', now())" >/dev/null || fail "081: the price series"
+as081 "SELECT count(*) FROM forward_log_entries e WHERE forward_log_tags_free(e.vendor_tags, e.subscription_ids)" >/dev/null || fail "081: the ranking"
+as081 "SELECT string_agg(DISTINCT security_id::text, ' ') FROM security_symbols WHERE source = 'listing' AND valid_from <= now() AND coalesce(valid_to, now()) >= now()" >/dev/null || fail "081: the company ids"
+[ "$(as081 "SELECT count(*) FROM derived.pick_checks WHERE period = '2027-02' AND checked_at IS NOT NULL")" = 2 ] || fail "081: whether a month is checked"
+[ "$(as081 "BEGIN; SELECT pg_try_advisory_lock(hashtext('picks-check')) AND pg_current_wal_insert_lsn() IS NOT NULL; SELECT answers_known FROM derived.pick_checks WHERE period = '2027-02' ORDER BY checked_at DESC LIMIT 1; SELECT count(*) FROM derived.pick_headline_answers; COMMIT" | tr -d '\n')" = t00 ] || fail "081: what a check knew of the answers, under its lock"
+[ "$(as081 "SHOW log_min_messages")" = "panic" ] || fail "081: what picks_check has refused would be logged"
+sql "ALTER ROLE picks_check NOLOGIN PASSWORD NULL; DELETE FROM public.events WHERE source = 'test081'"
+# A lost ledger runs 081 again over its own rows; another role's table is refused.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '081'"
+out="$(migrate 2>&1)" || fail "081 re-run: $out"
+[ "$(sql "SELECT count(*) FROM derived.pick_checks")" = 2 ] || fail "081 re-run changed the rows"
+if out="$( (
+  echo "BEGIN; ALTER TABLE derived.pick_checks OWNER TO pg_monitor;"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took over another role's table"; fi
+grep -q 'derived.pick_checks belongs to another role' <<<"$out" || fail "081: with another role's table: $out"
+sql "DELETE FROM derived.pick_checks"
+# Rules that have only the names are set right again.
+out="$( (
+  echo "BEGIN; ALTER TABLE derived.pick_checks DROP CONSTRAINT pick_checks_second, DROP CONSTRAINT pick_checks_no_word,
+    ADD CONSTRAINT pick_checks_second CHECK (second_source <> ''), ADD CONSTRAINT pick_checks_no_word CHECK (true);"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "SELECT 'def ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conname IN ('pick_checks_second', 'pick_checks_no_word') ORDER BY conname; ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" 2>&1)" || fail "081: over rules of the same names: $out"
+[[ "$(grep '^def ' <<<"$out" | paste -sd ' ' -)" = *cardinality*agrees*differs* ]] || fail "081: rules that have only the names were kept: $out"
+if out="$( (
+  echo "BEGIN; DROP TABLE derived.pick_checks; GRANT SELECT ON public.orders TO picks_check;"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role that could read already"; fi
+grep -q 'rights that are not this file' <<<"$out" || fail "081: with a role that could read already: $out"
+if out="$( (
+  echo "BEGIN; GRANT pg_monitor TO picks_check;"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role with rights of its own"; fi
+grep -q 'rights that are not this file' <<<"$out" || fail "081: with a role that has rights of its own: $out"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

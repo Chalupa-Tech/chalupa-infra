@@ -87,7 +87,9 @@ $f$;
 -- the snapshot). One that keeps its snapshot between statements is waited for, and any one open for 5 seconds, also when it has read nothing yet; not one this file holds up, itself or
 -- through another: a second batch of a run waits for the first one's advisory lock.
 -- Left open: a REPEATABLE READ transaction younger than that in the middle of a statement, or one waiting for this file, that reads the table only
--- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
+-- after the change. The store has none.
+-- Left open too: every transaction on the replica, where the ranking rig reads (platform phase 144a) and whose sessions this file cannot
+-- see. One that took its snapshot there before the change finds no rows after it, and the rig stops. So: merge this while no ranking Job runs.
 -- And while the commit has to wait for a standby, one has to be connected and hold the copy: the commit waits with the
 -- readers locked out.
 CREATE FUNCTION migrations.waits_for_079(copied pg_lsn) RETURNS text
