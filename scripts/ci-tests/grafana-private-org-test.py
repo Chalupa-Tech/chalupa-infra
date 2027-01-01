@@ -335,7 +335,7 @@ class MainOrganization(unittest.TestCase):
 
     METRIC = re.compile(r"schwab_(account|position)_\w+")
     TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
-                       r"|account_message_rejects|orders|transactions|forward_log_\w+|monthly_report_v)\b", re.I)
+                       r"|account_message_rejects|orders|transactions|forward_log_\w+|volatility_fifth_outcomes|volatility_fifth_history_v|monthly_report_v)\b", re.I)
 
     def queries(self, node):
         if isinstance(node, dict):
@@ -404,7 +404,7 @@ class LoginMapping(unittest.TestCase):
         [link] = re.findall(r'^  pageUrl: "(.*)"$', values, re.M)
         page = json.loads(MONTHLY.read_text())
         self.assertEqual(link, f"https://grafana.chalupatech.com/d/{page['uid']}?orgId={self.private_id}")
-        self.assertEqual([v["name"] for v in page["templating"]["list"]], ["period"], "go-notify adds var-period")
+        self.assertEqual([v["name"] for v in page["templating"]["list"] if not v["skipUrlSync"]], ["period"], "go-notify adds var-period, and no address sets another")
 
     def test_a_login_in_no_group_is_refused(self):
         self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")

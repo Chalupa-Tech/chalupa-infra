@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_final_test_v
+name: forward_log_final_test_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Where the final test stands, in one row: not opened, missed, passed, yes or no."
+  usage: "The top line of the private monthly page."
+  limitations: "The words are the page's own (scripts/dashboards/internal/monthlyranking)."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_final_test_v
+    physicalName: public.forward_log_final_test_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: state, physicalType: text, description: "not opened; missed: not passed so far, looks to come; passed: and no year of live picks in its range yet; yes; no: not passed at any of the six looks" }
+      - { name: looks, physicalType: int4, description: "how many of the six looks were taken" }
+      - { name: opened_on, physicalType: date, description: "the day of the first; NULL before it" }
+      - { name: last_look_on, physicalType: date, description: "the day of the last so far" }
+      - { name: opened, physicalType: bool, description: "whether the first look was taken, and no more" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from forward_log_final_test
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/073_monthly_page_past_and_verdict.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+      - go-notify RUN_MODE=monthly, as monthly_report, which may read opened alone (internal/store/monthly.go)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "always one row", timeliness: none, uniqueness: "one row", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_final_test_v }
