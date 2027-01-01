@@ -5830,7 +5830,11 @@ fw_refused "BEGIN; $(row083 "made_at=now()" held=2); $(row083 "made_at=now() - I
 fw_refused "BEGIN; $(row083 "made_at=now()" held=2); $(row083 "made_at=now()" held=2 place=2 "symbol='BBB'" "ranked_on='2026-12-30'"); $now083; COMMIT" "083: made of two days" "$whole083"
 fw_refused "BEGIN; $(row083 "made_at=now()" held=2); $(row083 "made_at=now()" held=2 place=2); COMMIT" "083: a symbol twice" "duplicate key"
 fw_refused "BEGIN; $(row083 "made_at=now()" held=2); $(row083 "made_at=now()" held=2 "symbol='BBB'"); COMMIT" "083: a place twice" "duplicate key"
-for bad083 in "list='another'" "period='2027-13'" "period='2027-1'" "ranked_on='2027-01-01'" "ranked_on='2026-12-21'" "ranked_on='infinity'" "place=0" "place=4" "symbol='aaa'" "symbol='AAA 1.5'" "symbol=''" \
+# The first and the last day a list of the month may be made from, each allowed: one day further is below.
+for day083 in 2026-12-22 2026-12-31; do
+  [ "$(fw "BEGIN; $(row083 "made_at=now()" held=1 "ranked_on='$day083'") $now083; SELECT count(*) FROM simple_list_names; ROLLBACK")" = 1 ] || fail "083: a list made from $day083 is refused"
+done
+for bad083 in "list='another'" "ranked_on='-infinity'" "period='2027-13'" "period='2027-1'" "ranked_on='2027-01-01'" "ranked_on='2026-12-21'" "ranked_on='infinity'" "place=0" "place=4" "symbol='aaa'" "symbol='AAA 1.5'" "symbol=''" \
   "held=0" "held=501" "fingerprint='ab'" "fingerprint='${hash083//a/A}'" "made_at=now() + INTERVAL '1 second'" "made_at='infinity'"; do
   fw_refused "$(row083 "made_at=now()" held=1 "$bad083")" "083: a row with $bad083" "check constraint"
 done

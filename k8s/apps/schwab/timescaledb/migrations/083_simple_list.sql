@@ -23,8 +23,9 @@ CREATE TABLE IF NOT EXISTS public.simple_list_names (
   UNIQUE (list, period, symbol),
   CHECK (place BETWEEN 1 AND held),
   CHECK (made_at <= recorded_at),
-  -- The last session before the month, so at most ten days before its first.
-  CHECK (ranked_on < make_date(left(period, 4)::integer, right(period, 2)::integer, 1) AND ranked_on >= make_date(left(period, 4)::integer, right(period, 2)::integer, 1) - 10)
+  -- The last session before the month, so one to ten days before its first. A period that is no month is for the rule on it to refuse: make_date would fail first.
+  CHECK (CASE WHEN period ~ '^\d{4}-(0[1-9]|1[0-2])$' THEN
+    ranked_on BETWEEN make_date(left(period, 4)::integer, right(period, 2)::integer, 1) - 10 AND make_date(left(period, 4)::integer, right(period, 2)::integer, 1) - 1 END)
 );
 
 CREATE OR REPLACE FUNCTION public.simple_list_names_guard() RETURNS trigger
