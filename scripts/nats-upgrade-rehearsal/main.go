@@ -241,7 +241,7 @@ func (r *rehearsal) run(file string) error {
 		}
 	}
 	stop()
-	if !r.best && r.changes() && !r.stayed {
+	if !r.best && r.stream214("from") != r.stream214("to") && !r.stayed {
 		return errors.New("no handled message stayed while two versions ran: this run did not rehearse what -leaders worst is for")
 	}
 	return r.control(ctx, before)
@@ -680,8 +680,16 @@ func (r *rehearsal) dump(ctx context.Context) {
 	}
 }
 
-// changes: the two sides are different servers, not a restart on one.
-func (r *rehearsal) changes() bool { return r.image("from") != r.image("to") }
+// stream214: on this side the stream's leader deletes handled messages (2.14 and
+// later), not the consumer's.
+func (r *rehearsal) stream214(side string) bool {
+	_, tag, _ := strings.Cut(r.image(side), ":")
+	var major, minor int
+	if _, err := fmt.Sscanf(tag, "%d.%d.", &major, &minor); err != nil {
+		panic(fmt.Sprintf("%s: %v", r.image(side), err))
+	}
+	return major > 2 || major == 2 && minor >= 14
+}
 
 func (r *rehearsal) mixed() bool { return r.side[0] != r.side[1] || r.side[1] != r.side[2] }
 
@@ -837,13 +845,17 @@ func (r *rehearsal) moveLeader(have, want, api string) error {
 // consumer leader on the new one or, with -leaders best, a stream leader on the
 // new version and a consumer leader on the old one.
 func (r *rehearsal) lead(ctx context.Context) error {
-	ofStream := "nats-" + strconv.Itoa(slices.Index(r.side[:], "from"))
-	ofConsumer := "nats-" + strconv.Itoa(slices.Index(r.side[:], "to"))
+	older, newer := "from", "to"
+	if r.stream214("from") { // a rehearsal of the way back from 2.14
+		older, newer = newer, older
+	}
+	ofStream := "nats-" + strconv.Itoa(slices.Index(r.side[:], older))
+	ofConsumer := "nats-" + strconv.Itoa(slices.Index(r.side[:], newer))
 	if r.best {
-		// The member that moves last, of those on the new version: nats-2 on the
-		// way up, nats-0 on the way back.
+		// Members move in the order 2, 1, 0, so of those on one version the one
+		// that stays on it longest is nats-2 or nats-0.
 		ofStream, ofConsumer = "nats-2", ofStream
-		if r.side[0] == "to" {
+		if r.side[0] == newer {
 			ofStream = "nats-0"
 		}
 		if _, err := r.queues("steer", ofStream); err != nil {

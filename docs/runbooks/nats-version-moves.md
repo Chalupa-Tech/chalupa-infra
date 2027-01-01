@@ -20,7 +20,7 @@ Some can stay on one member's copy after all three run 2.14.
 
 | Command | What it does |
 |---|---|
-| `queues.py check` | read-only: each queue's leaders and copies; exits 1 when handled messages are left, 2 when it could not tell |
+| `queues.py check` | read-only: each queue's leaders and copies; exits 1 when something is wrong, such as handled messages that are left, and 2 when it could not read them |
 | `queues.py steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
 
 ## The steps
@@ -29,13 +29,19 @@ Some can stay on one member's copy after all three run 2.14.
 2. Merge the change that moves `nats-2`. Wait until it is Ready on the new version and every stream has three current replicas again.
 3. `queues.py steer nats-2`, then `queues.py check`.
 4. The same for `nats-1`, then `nats-0`. Before each merge, run `queues.py check`; after it, `steer nats-2` again if `nats-2` no longer leads.
-5. `queues.py check` once more. If it says that a member still holds handled messages, restart that member alone, on the version it has: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: a message that was never acknowledged can be below its consumer's floor too.
+5. `queues.py check` once more. If it says that a member still holds handled messages, restart that member alone, on the version it has: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: nothing outside the server says which messages were handled.
 
 A member that is not back, or a stream without three current replicas, after ten minutes: stop, and do not move the next one.
 
 ## The way back
 
-Revert the whole change of `k8s/platform/nats` but for `partition: 2`: before 2.14.11 the server's version was `container.image.tag` in the values, not the chart's own.
+Change the server alone and leave the chart as it is: set `container.image.tag` to the old version in the values (`2.12.15-alpine` before 2.14.11), with `partition: 2`.
 That moves `nats-2` alone back, whatever the others run.
-Before it, and again after each move, `steer` the lowest-numbered member still on the new version: it is the last to leave it.
+CI accepts that change, and rehearses it.
+
+When the members are healthy, `steer` the lowest-numbered member on 2.14 before the change and again after each move, as long as one runs 2.14: it is the last to leave it.
 Then 1 and 0 as above, and `queues.py check` at the end.
+
+When `nats-2` did not come up on the new version, skip `steer` and `check`, which read all three members, and merge the change at once: the other two hold a majority of every stream.
+Its pod must then be Ready on the old version, and every stream have three current replicas.
+If the pod is not replaced within a few minutes, delete that one pod, and never its volume claim.

@@ -192,6 +192,10 @@ def main():
             else:
                 failed.append(what)
                 print("FAIL accepts", what)
+        # docs/runbooks/nats-version-moves.md, "The way back".
+        back = problems(render(chart, "--set-json", 'nats.container.image={"tag":"2.12.15-alpine"}'))
+        failed += back
+        print("FAIL the way back:" if back else "ok   accepts the way back", *back)
         # What the Secret check itself must see, put into the rendered template.
         guard = re.compile(r"{{- if not \(regexMatch.*?{{ end }}")
         for what, edit in {

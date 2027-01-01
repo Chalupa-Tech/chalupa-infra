@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [worst, best] # who leads the work queues between two moves
+        what: [worst, best, back] # see run.sh
     steps:
       - uses: actions/checkout@v4
         with:

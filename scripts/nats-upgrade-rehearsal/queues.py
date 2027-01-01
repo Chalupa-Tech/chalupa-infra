@@ -6,8 +6,10 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
 2.12 member and the consumer by a 2.14 one nobody does, and handled messages stay.
 
   check          (default, read-only) each queue's leaders and copies. Exits 1 when
-                 the copies differ in number or hold messages at or below their
-                 consumer's floor, and 2, as steer does, when it could not tell.
+                 a copy holds more than its consumer has still to handle, the
+                 copies differ, or a queue or consumer is missing (streams.json has
+                 the list), and 2, as steer does, when it could not read them. A
+                 queue in use can look uneven: then run it again.
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
 
@@ -16,6 +18,7 @@ Once NATS requires a login (data-boundaries phase 3c) steer needs one.
 """
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -33,22 +36,35 @@ def run(args, n, command, stdin=None):
     return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=30, check=True).stdout
 
 
+def expected():
+    """{queue: its durables}, from the definitions the rehearsal uses."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "streams.json")) as f:
+        return {d["config"]["name"]: {c["durable_name"] for c in d.get("consumers") or []}
+                for d in json.load(f) if d["config"]["retention"] == "workqueue"}
+
+
 def read(args):
-    """{queue: {copies: {member: state}, leaders: who leads, by any member's view, floors and consumer_leader: {consumer: ...}}}"""
-    queues = {}
+    """{queue: {copies: {member: state}, leaders: who leads, by any member's view,
+    consumers: {name: {leaders, left}}}}. left is how many messages the consumer
+    has still to handle, as its leader counts them."""
+    queues = {name: {"copies": {}, "leaders": set(), "consumers": {c: {"leaders": set(), "left": None} for c in durables}}
+              for name, durables in expected().items()}
     for n in range(3):
         out = json.loads(run(args, n, ["wget", "-qO-", "http://127.0.0.1:8222/jsz?accounts=true&streams=true&consumers=true&config=true"]))
         for account in out["account_details"]:
             for s in account.get("stream_detail", []):
                 if s["config"]["retention"] != "workqueue":
                     continue
-                q = queues.setdefault(s["name"], {"copies": {}, "leaders": set(), "floors": {}, "consumer_leader": {}})
+                q = queues.setdefault(s["name"], {"copies": {}, "leaders": set(), "consumers": {}})
                 q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
                 q["leaders"].add(s["cluster"].get("leader") or "nobody")
                 for c in s.get("consumer_detail", []):
-                    q["floors"][c["name"]] = max(c["ack_floor"]["stream_seq"], q["floors"].get(c["name"], 0))
-                    q["consumer_leader"][c["name"]] = c["cluster"].get("leader", "")
-    if not queues:
+                    have = q["consumers"].setdefault(c["name"], {"leaders": set(), "left": None})
+                    leader = c["cluster"].get("leader") or "nobody"
+                    have["leaders"].add(leader)
+                    if leader == f"nats-{n}":
+                        have["left"] = c["num_pending"] + c["num_ack_pending"]
+    if not any(q["copies"] for q in queues.values()):
         raise Failed("no work queue found: is this the right cluster?")
     return queues
 
@@ -56,16 +72,24 @@ def read(args):
 def problem(q):
     if len(q["copies"]) != 3:
         return f"{len(q['copies'])} copies"
-    if len(q["floors"]) > 1:
-        return "several consumers: look by hand"
-    floor = next(iter(q["floors"].values()), 0)
-    held = [m for m, (messages, first, _) in q["copies"].items() if messages and first <= floor]
-    if held:
-        return f"handled messages not deleted on {', '.join(sorted(held))}"
-    if len(set(q["copies"].values())) != 1:
-        return "the copies differ"
+    for c, have in q["consumers"].items():
+        if have["left"] is None or len(have["leaders"]) != 1:
+            return f"consumer {c} is missing, or has no leader the members agree on"
     if len(q["leaders"]) != 1 or "nobody" in q["leaders"]:
         return "the members do not agree on a leader"
+    if len({last for _, _, last in q["copies"].values()}) != 1:
+        return "the copies end at different messages: one is behind, or the queue is busy (then run this again)"
+    if len(q["consumers"]) > 1:
+        return "several consumers: look by hand"
+    if q["consumers"]:
+        # Floors would not do: behind one message in hand, later ones may be
+        # acknowledged and still be there.
+        left = next(iter(q["consumers"].values()))["left"]
+        held = [m for m, (messages, _, _) in q["copies"].items() if messages > left]
+        if held:
+            return f"handled messages not deleted on {', '.join(sorted(held))}"
+    if len(set(q["copies"].values())) != 1:
+        return "the copies differ"
     return None
 
 
@@ -78,8 +102,9 @@ def check(args, tries=5):
         time.sleep(2)
     for name, q in sorted(queues.items()):
         copies = ", ".join(f"{m} {c[0]}" for m, c in sorted(q["copies"].items()))
-        consumers = ", ".join(f"{c} led by {m}, floor {q['floors'][c]}" for c, m in sorted(q["consumer_leader"].items()))
-        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {' or '.join(sorted(q['leaders']))}; {consumers or 'no consumer'}; messages: {copies}"
+        consumers = ", ".join(f"{c} led by {' or '.join(sorted(have['leaders']))}, {have['left']} to handle"
+                              for c, have in sorted(q["consumers"].items()))
+        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {' or '.join(sorted(q['leaders'])) or 'nobody'}; {consumers or 'no consumer'}; messages: {copies}"
               + (f"; {bad[name]}" if name in bad else ""))
     return queues, bad
 
@@ -138,6 +163,6 @@ if __name__ == "__main__":
     except subprocess.CalledProcessError as e:
         print(f"{e}: {e.stderr}", file=sys.stderr)
         sys.exit(2)
-    except (Failed, subprocess.TimeoutExpired, ValueError, KeyError) as e:
+    except (Failed, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         sys.exit(2)

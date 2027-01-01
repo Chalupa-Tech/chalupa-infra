@@ -2,9 +2,10 @@
 # Rehearses a change of the NATS server's version on three real members, and the
 # way back (platform phase 180): main.go says what it checks.
 #
-# Usage: scripts/nats-upgrade-rehearsal/run.sh [<git ref to upgrade from> [worst|best|restart|restart-new]]
+# Usage: scripts/nats-upgrade-rehearsal/run.sh [<git ref to upgrade from> [worst|best|back|restart|restart-new]]
 # The ref defaults to origin/main; the version to go to is the working tree's.
-# worst (the default) and best are main.go's -leaders. With `restart` each member
+# worst (the default) and best are main.go's -leaders. `back` is best with the two
+# versions swapped: a change that takes the version back. With `restart` each member
 # restarts on the version it has, and with `restart-new` on the one to go to: what
 # a restart does by itself is not the upgrade's doing.
 # Needs: docker, helm, go, python3 with PyYAML. Takes about five minutes.
@@ -25,8 +26,8 @@ WHAT=${2:-worst}
 LEADERS=worst
 case "$WHAT" in
   worst | restart | restart-new) ;;
-  best) LEADERS=best ;;
-  *) echo "FAIL: $WHAT is not worst, best, restart or restart-new" >&2; exit 1 ;;
+  best | back) LEADERS=best ;;
+  *) echo "FAIL: $WHAT is not worst, best, back, restart or restart-new" >&2; exit 1 ;;
 esac
 if [[ "$WHAT" == restart ]]; then
   rm -rf "$WORK/to" && cp -R "$WORK/from" "$WORK/to"
@@ -35,6 +36,9 @@ elif [[ "$WHAT" == restart-new ]]; then
 elif cmp -s "$WORK/from/image" "$WORK/to/image"; then
   echo "SKIP: both run $(cat "$WORK/to/image"), so there is no upgrade to rehearse"
   exit 0
+fi
+if [[ "$WHAT" == back ]]; then
+  mv "$WORK/from" "$WORK/was" && mv "$WORK/to" "$WORK/from" && mv "$WORK/was" "$WORK/to"
 fi
 for side in from to; do docker pull -q "$(cat "$WORK/$side/image")"; done
 cd "$ROOT/scripts/nats-upgrade-rehearsal"
