@@ -4,7 +4,7 @@
 -- The login reads the recorded ranking, our prices and what belongs to them, headlines and quotes. It adds rows to
 -- derived.pick_checks and can change nothing, here or anywhere: not the ranking, and not an earlier check.
 -- That Job also reads Sharadar's rows, by another login on another server. Of them one word a stock may be written here,
--- `agrees` or `differs`, and pick_checks_second takes no other.
+-- `agrees` or `differs`: second_source takes no other. What the other columns hold is for month.py to keep to, which puts no figure of Sharadar's in them.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
@@ -15,7 +15,8 @@ DO $$ BEGIN
   -- A role of this name from elsewhere would bring its rights along.
   ELSIF EXISTS (SELECT FROM pg_roles r WHERE r.rolname = 'picks_check' AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
                   OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
-                  OR EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid AND d.deptype = 'o'))) THEN
+                  OR EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid
+                               AND (d.deptype = 'o' OR to_regclass('derived.pick_checks') IS NULL)))) THEN   -- before this file first ran, nothing is granted to it
     RAISE EXCEPTION '081: a role picks_check exists with rights that are not this file''s';
   END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN
@@ -24,31 +25,29 @@ END $$;
 
 CREATE TABLE IF NOT EXISTS derived.pick_checks (
   run_id           uuid        NOT NULL,
-  period           text        NOT NULL CONSTRAINT pick_checks_period CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  period           text        NOT NULL,
   ranked_on        date        NOT NULL,
   ranking_read_at  timestamptz NOT NULL,
-  symbol           text        NOT NULL CONSTRAINT pick_checks_symbol CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
-  second_source    text        CONSTRAINT pick_checks_second CHECK (second_source IN ('agrees', 'differs')),
+  symbol           text        NOT NULL,
+  second_source    text,
   being_bought     boolean     NOT NULL,
-  found            text[]      NOT NULL CONSTRAINT pick_checks_found CHECK (array_position(found, NULL) IS NULL),
-  still_open       text[]      NOT NULL CONSTRAINT pick_checks_open CHECK (array_position(still_open, NULL) IS NULL),
-  headlines_unread integer     NOT NULL CONSTRAINT pick_checks_unread CHECK (headlines_unread >= 0),
-  answers_known    integer     NOT NULL CONSTRAINT pick_checks_answers CHECK (answers_known >= 0),
-  code_version     text        NOT NULL CONSTRAINT pick_checks_version CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
+  found            text[]      NOT NULL,
+  still_open       text[]      NOT NULL,
+  headlines_unread integer     NOT NULL,
+  answers_known    integer     NOT NULL,
+  code_version     text        NOT NULL,
   checked_at       timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT pick_checks_pkey PRIMARY KEY (run_id, symbol),
-  -- A stock that no second source spoke for is never said to be wholly checked.
-  CONSTRAINT pick_checks_no_word CHECK (second_source IS NOT NULL OR cardinality(still_open) > 0)
+  CONSTRAINT pick_checks_pkey PRIMARY KEY (run_id, symbol)
 );
 CREATE INDEX IF NOT EXISTS pick_checks_by_month ON derived.pick_checks (period, ranking_read_at, checked_at DESC);
 
 -- What a reader said of a stock's headlines. It counts only while the headlines are those it was given for: `headlines` is how many there were and a mark of their text.
 CREATE TABLE IF NOT EXISTS derived.pick_headline_answers (
-  symbol      text        NOT NULL CONSTRAINT pick_headline_answers_symbol CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,9}$'),
-  headlines   text        NOT NULL CONSTRAINT pick_headline_answers_headlines CHECK (headlines ~ '^[1-9][0-9]{0,3}-[0-9a-f]{8}$'),
-  kind        text        NOT NULL CONSTRAINT pick_headline_answers_kind CHECK (kind IN ('buyout', 'notice', 'dividend', 'renamed', 'talk', 'nothing')),
-  words       text        NOT NULL CONSTRAINT pick_headline_answers_words CHECK (words ~ '\S'),
-  answered_by text        NOT NULL CONSTRAINT pick_headline_answers_by CHECK (answered_by ~ '\S'),
+  symbol      text        NOT NULL,
+  headlines   text        NOT NULL,
+  kind        text        NOT NULL,
+  words       text        NOT NULL,
+  answered_by text        NOT NULL,
   answered_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pick_headline_answers_pkey PRIMARY KEY (symbol, headlines, answered_at)
 );
@@ -85,16 +84,31 @@ BEGIN
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '081: % belongs to another role than %', bad, current_user;
   END IF;
-  IF (SELECT count(*) FROM pg_constraint WHERE convalidated AND contype IN ('c', 'p')
-         AND conrelid IN ('derived.pick_checks'::regclass, 'derived.pick_headline_answers'::regclass) AND conname IN (
-           'pick_checks_period', 'pick_checks_symbol', 'pick_checks_second', 'pick_checks_found', 'pick_checks_open', 'pick_checks_unread', 'pick_checks_answers',
-           'pick_checks_version', 'pick_checks_pkey', 'pick_checks_no_word', 'pick_headline_answers_symbol', 'pick_headline_answers_headlines',
-           'pick_headline_answers_kind', 'pick_headline_answers_words', 'pick_headline_answers_by', 'pick_headline_answers_pkey')) <> 16
-     OR (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'derived.pick_checks'::regclass AND conname = 'pick_checks_second')
-        <> 'CHECK ((second_source = ANY (ARRAY[''agrees''::text, ''differs''::text])))' THEN
-    RAISE EXCEPTION '081: a table exists without the rules on what it holds';
+  IF (SELECT count(*) FROM pg_constraint WHERE contype = 'p' AND (conrelid, pg_get_constraintdef(oid)) IN (
+        ('derived.pick_checks'::regclass, 'PRIMARY KEY (run_id, symbol)'),
+        ('derived.pick_headline_answers'::regclass, 'PRIMARY KEY (symbol, headlines, answered_at)'))) <> 2 THEN
+    RAISE EXCEPTION '081: a table exists without its key';
   END IF;
 END $$;
+
+-- The rules on what the tables hold, set anew at each run: a rule that has only the name of one of these would pass for it. A row that breaks one stops the file.
+-- The last of the first table: a stock that no second source spoke for is never said to be wholly checked.
+ALTER TABLE derived.pick_checks
+  DROP CONSTRAINT IF EXISTS pick_checks_period, ADD CONSTRAINT pick_checks_period CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  DROP CONSTRAINT IF EXISTS pick_checks_symbol, ADD CONSTRAINT pick_checks_symbol CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
+  DROP CONSTRAINT IF EXISTS pick_checks_second, ADD CONSTRAINT pick_checks_second CHECK (second_source IN ('agrees', 'differs')),
+  DROP CONSTRAINT IF EXISTS pick_checks_found, ADD CONSTRAINT pick_checks_found CHECK (array_position(found, NULL) IS NULL),
+  DROP CONSTRAINT IF EXISTS pick_checks_open, ADD CONSTRAINT pick_checks_open CHECK (array_position(still_open, NULL) IS NULL),
+  DROP CONSTRAINT IF EXISTS pick_checks_unread, ADD CONSTRAINT pick_checks_unread CHECK (headlines_unread >= 0),
+  DROP CONSTRAINT IF EXISTS pick_checks_answers, ADD CONSTRAINT pick_checks_answers CHECK (answers_known >= 0),
+  DROP CONSTRAINT IF EXISTS pick_checks_version, ADD CONSTRAINT pick_checks_version CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
+  DROP CONSTRAINT IF EXISTS pick_checks_no_word, ADD CONSTRAINT pick_checks_no_word CHECK (second_source IS NOT NULL OR cardinality(still_open) > 0);
+ALTER TABLE derived.pick_headline_answers
+  DROP CONSTRAINT IF EXISTS pick_headline_answers_symbol, ADD CONSTRAINT pick_headline_answers_symbol CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,9}$'),
+  DROP CONSTRAINT IF EXISTS pick_headline_answers_headlines, ADD CONSTRAINT pick_headline_answers_headlines CHECK (headlines ~ '^[1-9][0-9]{0,3}-[0-9a-f]{8}$'),
+  DROP CONSTRAINT IF EXISTS pick_headline_answers_kind, ADD CONSTRAINT pick_headline_answers_kind CHECK (kind IN ('buyout', 'notice', 'dividend', 'renamed', 'talk', 'nothing')),
+  DROP CONSTRAINT IF EXISTS pick_headline_answers_words, ADD CONSTRAINT pick_headline_answers_words CHECK (words ~ '\S'),
+  DROP CONSTRAINT IF EXISTS pick_headline_answers_by, ADD CONSTRAINT pick_headline_answers_by CHECK (answered_by ~ '\S');
 
 GRANT USAGE ON SCHEMA derived, picks_check TO picks_check;
 GRANT SELECT ON picks_check.events, picks_check.forward_log_entries, picks_check.forward_log_lines, picks_check.forward_log_rankings,
