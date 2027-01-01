@@ -73,7 +73,10 @@ rollouts, templates, told, others = {}, {}, set(), set()
 for chart in sorted(p.parent for p in (ROOT / "k8s/apps").rglob("Chart.yaml")):
     for d in render(chart):
         if d["kind"] in ("Deployment", "DaemonSet", "StatefulSet"):
-            pod = d["metadata"]["name"] + {"Deployment": "-7b4dfbb8bc-x2x4z", "DaemonSet": "-x2x4z", "StatefulSet": "-0"}[d["kind"]]
+            pod = (
+                d["metadata"]["name"]
+                + {"Deployment": "-7b4dfbb8bc-x2x4z", "DaemonSet": "-x2x4z", "StatefulSet": "-0"}[d["kind"]]
+            )
             declared = (d["metadata"].get("annotations") or {}).get("chalupatech.com/version-check")
             (told if declared == "alert VersionDoesNoWork" else others).add(pod)
         if d["kind"] == "Rollout":
