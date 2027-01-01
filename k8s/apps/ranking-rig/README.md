@@ -15,7 +15,8 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 
 `PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
 A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
-`rig record` and `rig import-preview` read the primary, and every write goes there.
+Every write goes to the primary, and so do these reads: `rig record`, `reasons` and `import-preview`; what runs on a writer's login (`verify-log`, so the daily `rig-verify-log`, `event`, `action`, `kalshi` and `previews`); and a purge's count.
+The weekly `rig-verify-prices` checks the replica's copy, so damage to the primary's disk alone does not show in it.
 `rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
 With no replica to read, set `database.host` to the same name as `database.writeHost`.
 
