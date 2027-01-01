@@ -157,9 +157,9 @@ reconcile:
 # migration 081, the login's password in OpenBao, and the first release that has scripts/picks/month.py.
 picksCheck:
   tag: v0.28.0
-  # After the nightly update (10:00 PM to about 1:00 AM Mountain) and through the day, so that a month recorded
-  # at any hour is checked within hours. A start with nothing to do reads a few rows and ends.
-  schedule: "30 5,8,12,17 * * *"
+  # The first start is after the latest that the nightly update can end by its own limits (12:00 UTC, 8:00 AM here in summer)
+  # and before the market opens. A start with nothing to do reads a few rows and ends.
+  schedule: "30 8,12,17,20 * * *"
   timeZone: America/New_York
   suspend: true
   # January's took about a minute by hand. Twice it may wait up to ten minutes for the standby to be level with the
