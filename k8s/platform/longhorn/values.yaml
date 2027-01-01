@@ -5,7 +5,8 @@ longhorn:
 
   # -- Global settings
   defaultSettings:
-    # Storage reservation: 25% of 234G NVMe (~58G) for OS/K3s/images (actual usage ~15G)
+    # Storage reservation: 25% of 234G NVMe (~58G) for what is no volume: the system, K3s and images. On 2026-12-30
+    # that took 31 GB on dpi1, 44 on dpi2 and 78 on dpi3, mostly images, in use and not (docs/runbooks/disk-space.md).
     storageOverProvisioningPercentage: 100
     storageMinimalAvailablePercentage: 25
     # For the default disk Longhorn makes on a new node only. dpi1-3 were lowered
@@ -28,8 +29,10 @@ longhorn:
     systemManagedComponentsNodeSelector: "compute-class:pi5"
     # Guaranteed engine manager CPU (prevents starvation on Pi)
     guaranteedInstanceManagerCPU: 5
-    # Prefer replica on same node as workload (reduces network attach latency)
-    defaultDataLocality: best-effort
+    # A volume stays where its replicas are. best-effort copies the whole volume to the node of the next pod: 36 GB
+    # twice on 2026-12-30, for a volume only Jobs mount (platform phase 199). For volumes whose StorageClass
+    # does not say; `longhorn-single` keeps best-effort, for volumes with one long-running pod.
+    defaultDataLocality: disabled
     # Proactively delete pods on failed nodes (bypasses K8s 5-min eviction wait)
     nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
     # Backups go to MinIO on fw1, bucket longhorn-backups (platform phase-98).
@@ -102,8 +105,9 @@ backup:
 #               (platform phase 191).
 # Not sharadar/sharadar-data, nor any volume with licensed rows: these backups
 # are not encrypted. The sharadar chart's `backup` job encrypts those files.
+#   trim-daily: vmsingle too, beside its backup-7d: it refills within days.
 #   trim-only:  the claims of the sharadar database (k8s/apps/sharadar/db) and the
-#               market database (k8s/apps/schwab/timescaledb). Trimmed, never
+#               market database (k8s/apps/schwab/timescaledb). Trimmed daily, never
 #               backed up or snapshotted: a backup group's label on the first
 #               would copy licensed rows to MinIO, and CloudNativePG backs up
 #               the second. Not sharadar-data: a trim
@@ -143,4 +147,15 @@ recurringJobs:
     task: filesystem-trim
     cron: "0 10 * * 0"
     retain: 0
-    groups: [backup-7d, backup-14d, trim-only]
+    groups: [backup-7d, backup-14d]
+  # Every day for what refills in days (platform phase 199): sharadar-db-1 went from
+  # 10 to 38 GB in the three and a half days after a trim, for 10 GB of files. The Sunday trim of all volumes took
+  # 80 seconds on 2026-12-27. 10:20 UTC is after the nightly Sharadar update
+  # (05:00, up to four hours), the backups (06:30, 07:30) and the Sunday trim,
+  # and before the Sharadar backup (12:30). vmsingle's local snapshots go with it, so
+  # they last about four hours; its backups stay.
+  - name: trim-daily
+    task: filesystem-trim
+    cron: "20 10 * * *"
+    retain: 0
+    groups: [trim-only, trim-daily]
