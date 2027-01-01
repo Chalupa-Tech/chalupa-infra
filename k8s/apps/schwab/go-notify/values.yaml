@@ -38,6 +38,14 @@ monthly:
     user: monthly_report
     secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
 
+# Before anything of a change is applied, the image runs each report once with
+# sending off (templates/trial-run.yaml); if one fails, the old version stays.
+# Turn it off to deploy while the market database or the feed is down (on a
+# trading day the close report needs an account snapshot under 30 minutes old),
+# and on a rebuilt cluster, where the reports' Secrets come with the first sync.
+trialRun:
+  enabled: true
+
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-notify

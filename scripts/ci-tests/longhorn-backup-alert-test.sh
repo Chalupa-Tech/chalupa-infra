@@ -69,6 +69,9 @@ def recurring(node):
 def tasks(group):
     return {j["task"] for j in recurring(longhorn) if group in j["groups"]}
 assert tasks("trim-only") == {"filesystem-trim"}, ("what runs on trim-only", tasks("trim-only"))
+assert tasks("trim-daily") == {"filesystem-trim"}, ("what runs on trim-daily", tasks("trim-daily"))
+daily = {g for j in recurring(longhorn) if j["cron"] == "20 10 * * *" for g in j["groups"]}
+assert daily == {"trim-only", "trim-daily"}, ("the daily trim", daily)
 # So is the market database's (platform phase 191), which CloudNativePG backs up.
 for path in ("k8s/apps/sharadar/db", "k8s/apps/schwab/timescaledb"):
     (cluster,) = [d for (kind, _), d in chart(path).items() if kind == "Cluster"]
