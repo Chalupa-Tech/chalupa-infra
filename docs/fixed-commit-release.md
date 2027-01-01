@@ -20,8 +20,7 @@ With `-f commit=<full id>` it releases that commit of `main` and not the newest 
 It opens `chore: promote Unreleased to vX.Y.Z`: one commit on top of the released one, which moves the entries in `changes/` under the version's heading and changes nothing else.
 The tests start when it opens and run on the released commit.
 Merges to `main` change neither the pull request nor its tests, and a push to `main` makes no release pull request.
-Two kinds of merge concern it: one that rewords a note the release took makes it conflict, and it is asked for again.
-One that takes a change back and withdraws its note does not: the release still holds that change, and says so. Ask again if it should not go out.
+A merge that takes a change back and withdraws its note does not stop it: the release still holds that change, and says so. Ask again if it should not go out.
 Never press "Update branch" on it: a release moved onto another commit is refused.
 
 The version comes from the pull request titles since the last release, as elsewhere; with no `feat:` among them it is a patch.
