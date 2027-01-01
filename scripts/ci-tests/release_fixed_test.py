@@ -24,7 +24,7 @@ SCRIPT = ROOT / "scripts/ci/release_fixed.py"
 CHECK = "ci / Full Test Suite"
 DEPLOY = yaml.safe_load((ROOT / ".github/workflows/release-reusable.yml").read_text())["jobs"]["deploy"]["name"]
 
-GH = '''#!/usr/bin/env python3
+GH = """#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 p = os.environ["GH_STATE"]; s = json.load(open(p)); a = sys.argv[1:]
 def opt(name): return a[a.index(name) + 1]
@@ -54,7 +54,7 @@ elif a[0] == "api" and (m := re.fullmatch("repos/o/r/releases/tags/(v.*)", a[1])
     print(json.dumps({"body": s["releases"][m[1]]})) if m[1] in s["releases"] else missing()
 else: sys.exit(f"stand-in gh: {a}")
 json.dump(s, open(p, "w"))
-'''
+"""
 
 
 def run(*cmd, cwd, check=True, **env):
@@ -141,8 +141,14 @@ class Case(unittest.TestCase):
         s["runs"][str(n)] = {"id": n, "status": status, "conclusion": conclusion, "event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
                              "head_repository": {"full_name": "o/r"}, "path": ".github/workflows/ci.yml", **made}  # fmt: skip
         s["checks"].setdefault(pr["headRefOid"], []).append(
-            {"id": n, "name": CHECK, "status": status, "conclusion": conclusion, "app": {"slug": "github-actions"},
-             "details_url": f"https://github.com/o/r/actions/runs/{n}/job/5"}
+            {
+                "id": n,
+                "name": CHECK,
+                "status": status,
+                "conclusion": conclusion,
+                "app": {"slug": "github-actions"},
+                "details_url": f"https://github.com/o/r/actions/runs/{n}/job/5",
+            }
         )
         self.save(s)
 
@@ -184,7 +190,9 @@ class TheWay(Case):
         self.assertEqual(self.load(), before, "the same pull request, head and tests")
         merged = self.merge(pr)
         got = self.publish()
-        self.assertEqual((got["skip"], got["version"], got["commit"], got["tagged"]), ("false", "0.2.0", commit, "false"))
+        self.assertEqual(
+            (got["skip"], got["version"], got["commit"], got["tagged"]), ("false", "0.2.0", commit, "false")
+        )
         self.assertNotEqual(got["commit"], merged)
         self.assertEqual((self.tmp / "notes.md").read_text(), "### Added\n\n- one\n\n<!-- release-run: 7 -->\n")
         self.release(got)
@@ -195,7 +203,15 @@ class TheWay(Case):
         self.git("fetch", "-q", "origin", following["headRefName"])
         self.assertEqual(
             self.notes("FETCH_HEAD")[1:],
-            [self.notes("FETCH_HEAD")[1], "- three", "- two", self.notes("FETCH_HEAD")[4], "- one", "## [0.1.0] - 2026-12-01", "- old"],
+            [
+                self.notes("FETCH_HEAD")[1],
+                "- three",
+                "- two",
+                self.notes("FETCH_HEAD")[4],
+                "- one",
+                "## [0.1.0] - 2026-12-01",
+                "- old",
+            ],
         )
         self.assertEqual(following["title"], "chore: promote Unreleased to v0.3.0")
 
@@ -276,7 +292,12 @@ class TheWay(Case):
         self.assertEqual([p["state"] for p in self.load()["prs"]], ["open", "open"])
 
     def test_the_size_of_the_step(self):
-        for title, want in (("fix: a (#9)", "0.1.1"), ("docs: a (#9)", "0.1.1"), ("feat(x): a (#9)", "0.2.0"), ("fix!: a (#9)", "1.0.0")):
+        for title, want in (
+            ("fix: a (#9)", "0.1.1"),
+            ("docs: a (#9)", "0.1.1"),
+            ("feat(x): a (#9)", "0.2.0"),
+            ("fix!: a (#9)", "1.0.0"),
+        ):
             with self.subTest(title):
                 self.setUp()
                 self.change("one", title)
@@ -352,7 +373,12 @@ class Refused(Case):
     def test_a_pass_that_is_not_this_pull_requests_ci(self):
         pr = self.waiting()
         self.merge(pr)
-        for made in ({"event": "push"}, {"head_branch": "x"}, {"head_sha": "0" * 40}, {"head_repository": {"full_name": "f/r"}}):
+        for made in (
+            {"event": "push"},
+            {"head_branch": "x"},
+            {"head_sha": "0" * 40},
+            {"head_repository": {"full_name": "f/r"}},
+        ):
             self.save({**self.load(), "checks": {}, "runs": {}})
             self.passed(pr, **made)
             self.publish(ok=False)
@@ -438,7 +464,14 @@ class Refused(Case):
     def in_place(self, pr):
         """The checkout's commit becomes the pull request's head."""
         sha = self.git("rev-parse", "HEAD")
-        self.git("push", "-q", "--force", "origin", f"HEAD:refs/heads/{pr['headRefName']}", f"HEAD:refs/pull/{pr['number']}/head")
+        self.git(
+            "push",
+            "-q",
+            "--force",
+            "origin",
+            f"HEAD:refs/heads/{pr['headRefName']}",
+            f"HEAD:refs/pull/{pr['number']}/head",
+        )
         self.git("switch", "-q", "main")
         s = self.load()
         s["prs"][pr["number"] - 1]["headRefOid"] = sha
@@ -446,20 +479,31 @@ class Refused(Case):
         return s["prs"][pr["number"] - 1]
 
     def test_anything_besides_the_notes(self):
-        for files in ((("one.py", "changed"),), (("changes/one.md", "### Added\n\n- kept\n"),), (("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n- other\n"),)):
+        for files in (
+            (("one.py", "changed"),),
+            (("changes/one.md", "### Added\n\n- kept\n"),),
+            (("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n- other\n"),),
+        ):
             with self.subTest(files[0][0]):
                 self.setUp()
                 pr = self.pushed(self.waiting(), *files)
                 self.passed(pr)
                 self.merge(pr)
                 self.publish(ok=False)
-                self.assertIn("is not what the entries give" if files[0][0] == "CHANGELOG.md" else "does not move the notes and no more", self.log)
+                self.assertIn(
+                    "is not what the entries give"
+                    if files[0][0] == "CHANGELOG.md"
+                    else "does not move the notes and no more",
+                    self.log,
+                )
 
     def test_a_version_that_no_release_pull_request_brought(self):
         self.change("one", "chore: promote Unreleased to v0.2.0 (#77)")
         self.assertEqual(self.publish(), {"skip": "true"}, "a title alone releases nothing")
         log = (self.dev / "CHANGELOG.md").read_text()
-        (self.dev / "CHANGELOG.md").write_text(log.replace("## [0.1.0]", "## [0.2.0] - 2027-01-01\n\n- by hand\n\n## [0.1.0]"))
+        (self.dev / "CHANGELOG.md").write_text(
+            log.replace("## [0.1.0]", "## [0.2.0] - 2027-01-01\n\n- by hand\n\n## [0.1.0]")
+        )
         self.change("two")
         self.publish(ok=False)
         self.assertIn("0 release pull requests made it", self.log)
@@ -506,7 +550,9 @@ class Refused(Case):
 class TheWorkflows(unittest.TestCase):
     def setUp(self):
         load = lambda name: yaml.safe_load((ROOT / f".github/workflows/{name}-reusable.yml").read_text())
-        self.release, self.build, self.ci, self.image = (load(n) for n in ("release", "build-push", "python-ci", "image-check"))
+        self.release, self.build, self.ci, self.image = (
+            load(n) for n in ("release", "build-push", "python-ci", "image-check")
+        )
 
     def step(self, job, name):
         return next(s for s in job["steps"] if s.get("name") == name)
@@ -526,15 +572,30 @@ class TheWorkflows(unittest.TestCase):
         self.assertEqual(tag["env"]["COMMIT"], commit)
         self.assertRegex(tag["run"], r'git tag -a "v\$VERSION" .* \$\{COMMIT:\+"\$COMMIT"\}\n')
         self.assertEqual(jobs["build-push"]["with"]["commit"], "${{ needs.release.outputs.commit }}")
-        self.assertEqual(jobs["build-push"]["with"]["build_args"], "${{ inputs.fixed_commit && needs.release.outputs.build_args || inputs.build_args }}")
-        self.assertEqual(self.step(jobs["deploy"], "Checkout the released version")["with"]["ref"], "${{ needs.release.outputs.commit || github.sha }}")
-        checkouts = [s for s in self.build["jobs"]["build-push"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
+        self.assertEqual(
+            jobs["build-push"]["with"]["build_args"],
+            "${{ inputs.fixed_commit && needs.release.outputs.build_args || inputs.build_args }}",
+        )
+        self.assertEqual(
+            self.step(jobs["deploy"], "Checkout the released version")["with"]["ref"],
+            "${{ needs.release.outputs.commit || github.sha }}",
+        )
+        checkouts = [
+            s
+            for s in self.build["jobs"]["build-push"]["steps"]
+            if str(s.get("uses", "")).startswith("actions/checkout")
+        ]
         self.assertEqual([s["with"]["ref"] for s in checkouts], ["${{ inputs.commit }}"])
 
     def test_the_released_commits_own_context_is_checked_before_the_tag(self):
         steps = self.release["jobs"]["release"]["steps"]
         names = [s.get("name") for s in steps]
-        order = ["Release one commit of main", "Stand on the released commit", "Check the released commit's build context", "Create Tag"]
+        order = [
+            "Release one commit of main",
+            "Stand on the released commit",
+            "Check the released commit's build context",
+            "Create Tag",
+        ]
         self.assertEqual(sorted(order, key=names.index), order)
         mine, first = self.step({"steps": steps}, order[2]), self.step({"steps": steps}, "Check the build context")
         self.assertEqual((mine["run"], mine["env"]), (first["run"], first["env"]))
@@ -544,7 +605,17 @@ class TheWorkflows(unittest.TestCase):
     def args(self, args, commit, sha="b" * 40):
         step = self.step(self.release["jobs"]["release"], "Name the commit in the build arguments")
         with tempfile.NamedTemporaryFile() as out:
-            p = run("bash", "-c", step["run"], cwd="/", check=False, BUILD_ARGS=args, COMMIT=commit, GITHUB_SHA=sha, GITHUB_OUTPUT=out.name)
+            p = run(
+                "bash",
+                "-c",
+                step["run"],
+                cwd="/",
+                check=False,
+                BUILD_ARGS=args,
+                COMMIT=commit,
+                GITHUB_SHA=sha,
+                GITHUB_OUTPUT=out.name,
+            )
             lines = Path(out.name).read_text().split("\n")
         return p.returncode, "\n".join(lines[1:-2])
 
@@ -562,15 +633,24 @@ class TheWorkflows(unittest.TestCase):
 
         def at(step, fixed, branch):
             """The ref and depth checkout is given; '' is the merge with main, and 1 its own depth."""
-            ctx = wj.Ctx({"inputs": {"fixed_release": fixed}, "github": {"head_ref": branch, "event": {"pull_request": {"head": {"sha": "H"}}}}})
+            ctx = wj.Ctx(
+                {
+                    "inputs": {"fixed_release": fixed},
+                    "github": {"head_ref": branch, "event": {"pull_request": {"head": {"sha": "H"}}}},
+                }
+            )
             return ctx.render(step["with"]["ref"]), ctx.render(str(step["with"].get("fetch-depth", 1)))
 
         stand = self.step(self.ci["jobs"]["tests"], "Stand on the released commit")["run"]
-        ours = [(self.ci, n) for n in ("scope", "tests", "test-part", "db-tests", "lint")] + [(self.image, n) for n in ("scope", "image-check")]
+        ours = [(self.ci, n) for n in ("scope", "tests", "test-part", "db-tests", "lint")] + [
+            (self.image, n) for n in ("scope", "image-check")
+        ]
         for wf, name in ours:
             steps = wf["jobs"][name]["steps"]
             i = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout"))
-            self.assertEqual(steps[i]["with"]["ref"], "${{ " + mine + " && github.event.pull_request.head.sha || '' }}", name)
+            self.assertEqual(
+                steps[i]["with"]["ref"], "${{ " + mine + " && github.event.pull_request.head.sha || '' }}", name
+            )
             depth = at(steps[i], False, "feat/x")[1]
             self.assertEqual(depth, {"scope": "0", "tests": "0", "test-part": "0"}.get(name, "1"), name)
             for fixed, branch in ((False, "ci/promote-v1.2.3"), (True, "feat/x")):

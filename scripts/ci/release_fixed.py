@@ -93,7 +93,9 @@ def releases():
             try:
                 out[tag[1:]] = text("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
             except Bad:
-                raise Bad(f"Release tag {tag} does not resolve to a commit, so the last release is not known.") from None
+                raise Bad(
+                    f"Release tag {tag} does not resolve to a commit, so the last release is not known."
+                ) from None
     return out
 
 
@@ -270,7 +272,12 @@ def tests_passed(repo, number, branch, head, name):
     checks = {}
     for check in whole(api(f"repos/{repo}/commits/{head}/check-runs?{query}", "READ_TOKEN"), "check_runs"):
         m = RUN_RE.match(check.get("details_url") or "")
-        if check["name"] == name and (check.get("app") or {}).get("slug") == "github-actions" and m and int(m[1]) in runs:
+        if (
+            check["name"] == name
+            and (check.get("app") or {}).get("slug") == "github-actions"
+            and m
+            and int(m[1]) in runs
+        ):
             checks.setdefault(int(m[1]), []).append(check)
     where = f"pull request #{number} on the release's commit {head[:12]}"
     workflows = {runs[r]["path"] for r in checks}
@@ -345,7 +352,10 @@ def publish(repo, checks, notes_path):
     sha = brought(version, MAIN)
     # A run of an earlier push, repeated, has the release.yml of then.
     if sha not in line_of("HEAD"):
-        say("No release", f"v{version} was merged after this run's commit. The run of that merge, or a later one, does it.")
+        say(
+            "No release",
+            f"v{version} was merged after this run's commit. The run of that merge, or a later one, does it.",
+        )
         return output(skip="true")
 
     pulls = [
@@ -354,7 +364,9 @@ def publish(repo, checks, notes_path):
         and (p["head"].get("repo") or {}).get("full_name") == repo
     ]  # fmt: skip
     if len(pulls) != 1:
-        raise Bad(f"{sha[:12]} put v{version} into {changelog.CHANGELOG}, and {len(pulls)} release pull requests made it.")
+        raise Bad(
+            f"{sha[:12]} put v{version} into {changelog.CHANGELOG}, and {len(pulls)} release pull requests made it."
+        )
     head = pulls[0]["head"]["sha"]
     git("fetch", "--quiet", "origin", f"refs/pull/{pulls[0]['number']}/head")
     if text("rev-parse", "FETCH_HEAD") != head:

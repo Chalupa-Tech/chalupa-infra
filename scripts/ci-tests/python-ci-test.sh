@@ -227,8 +227,12 @@ fixed_case() {
   mkdir -p "$CASE_DIR/repo"
   git init -q "$CASE_DIR/repo"
   local g=(git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
-  echo released >"$CASE_DIR/repo/which"; "${g[@]}" add which; "${g[@]}" commit -q -m released
-  mkdir "$CASE_DIR/repo/changes"; echo x >"$CASE_DIR/repo/CHANGELOG.md"; "${g[@]}" add .
+  echo released >"$CASE_DIR/repo/which"
+  "${g[@]}" add which
+  "${g[@]}" commit -q -m released
+  mkdir "$CASE_DIR/repo/changes"
+  echo x >"$CASE_DIR/repo/CHANGELOG.md"
+  "${g[@]}" add .
   if [ -n "${BESIDES:-}" ]; then echo besides >"$CASE_DIR/repo/which"; fi
   "${g[@]}" commit -qa -m notes -m "Release-Commit: ${NAMES:-$("${g[@]}" rev-parse HEAD)}"
   run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json 'echo "on=$(cat which)$(ls CHANGELOG.md 2>/dev/null) select=$CI_TEST_SELECT"; echo full > "$CI_TEST_RAN"'), \"check_command\": \"\", \"test_map\": true, \"fixed_release\": $2, \"test_parts\": 1}"
