@@ -112,6 +112,7 @@ for name, rollout in rollouts.items():
         "is down": ({did: 5, up: 0, restarts: 0}, False),
         "has no up metric": ({did: 5, restarts: 0}, False),
         "has no restart count": ({did: 5, up: 1}, False),
+        "was seen once": ({did: 5, up: 1, restarts: 0}, False),
         "has no data": ({}, False),
     }
     m = fill(raw, {**given, "pod-hash": "new"})
@@ -123,7 +124,8 @@ for name, rollout in rollouts.items():
         tests.append({
             "name": "%s %s" % (name, case),
             "interval": "1m",
-            "input_series": [{"series": s, "values": "%dx5" % v} for s, v in series.items()],
+            # A scrape a minute, or only one at the start of the three readings.
+            "input_series": [{"series": s, "values": ("%d" if case == "was seen once" else "%dx5") % v} for s, v in series.items()],
             "promql_expr_test": [{"expr": m["provider"]["prometheus"]["query"], "eval_time": "3m",
                                   "exp_samples": [{"labels": "{}", "value": value}]}],
         })

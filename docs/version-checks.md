@@ -49,6 +49,7 @@ If one fails, Argo CD applies nothing: the CronJobs and the subscriber keep the 
 If a second version fails within about an hour, it sends no new message: look at the app in Argo CD after a fix.
 
 It does not prove the send to Discord, nor the close message itself, which is not built with sending off.
+It logs in with the database password in use now, not with one the same change brings.
 On a day the market is closed, the close and morning runs stop after reading the calendar.
 The next scheduled run proves those.
 
