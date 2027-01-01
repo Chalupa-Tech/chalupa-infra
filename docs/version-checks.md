@@ -66,7 +66,7 @@ Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`, and ba
 ## Services that cannot be Rollouts
 
 `go-event-feed`, `headline-tagger` and `go-paper-trader` must never run twice, and `telemetry-mesh` is a DaemonSet, so nothing puts their old version back.
-The alert `VersionDoesNoWork` tells of a pod that has run for more than 10 minutes and shows no finished work: a successful poll, the names loaded, a healthy comparison of a paper book, a probe that came back.
+The alert `VersionDoesNoWork` tells of a pod that has run for more than 10 minutes and shows no finished work: an event read, the names loaded, a healthy comparison of a paper book, a probe that came back.
 It also fires when the pod's metrics are not collected, and for a pod that only restarted.
 Read the pod's log, and revert its deploy in this repository if the version is the cause.
 

@@ -3,7 +3,7 @@
 
 Renders the charts, fills in the shared AnalysisTemplate the way the Argo
 Rollouts controller does, and checks:
-  1. every Rollout under k8s/apps/schwab runs it as a step, with its own work,
+  1. every Rollout under k8s/apps runs it as a step, with its own work,
      and holds a release for at most 15 minutes when every query is
      answered;
   2. it always ends in a pass or a failure. In v1.9.0 a step's metric with no
@@ -30,7 +30,6 @@ import tempfile
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CHARTS = ROOT / "k8s/apps/schwab"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 MOST_MINUTES = 15
 # The series each Rollout's work is read from: labels as the service sets them.
@@ -39,14 +38,14 @@ WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="quote",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="refresh",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="written"}',
-    "go-market-store": 'natsconn_messages_settled_total{%s,consumer="market-store",outcome="written"}',
+    "go-market-store": 'marketstore_records_written_total{%s,type="quote"}',
 }
 
 OTHER_WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="orders",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="access",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify",outcome="written"}',
-    "go-market-store": 'natsconn_messages_settled_total{%s,consumer="market-store-events",outcome="written"}',
+    "go-market-store": 'marketstore_records_written_total{%s,type="orders"}',
 }
 
 
@@ -70,7 +69,7 @@ def passes(condition, value):
 
 
 rollouts, templates, told, others = {}, {}, set(), set()
-for chart in [*sorted(p.parent for p in CHARTS.glob("*/Chart.yaml")), ROOT / "k8s/apps/telemetry-mesh"]:
+for chart in sorted(p.parent for p in (ROOT / "k8s/apps").rglob("Chart.yaml")):
     for d in render(chart):
         if d["kind"] in ("Deployment", "DaemonSet", "StatefulSet"):
             pod = d["metadata"]["name"] + {"Deployment": "-7b4dfbb8bc-x2x4z", "DaemonSet": "-x2x4z", "StatefulSet": "-0"}[d["kind"]]

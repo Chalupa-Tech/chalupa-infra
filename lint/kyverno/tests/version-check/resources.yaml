@@ -246,3 +246,29 @@ spec:
       containers:
         - name: app
           image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: dry-run
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            dryRun: [{metricName: does-its-work}]
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: x
+              - name: work-metric
+                value: x_written_total
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3

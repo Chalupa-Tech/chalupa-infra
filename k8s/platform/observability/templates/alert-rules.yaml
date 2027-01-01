@@ -1700,6 +1700,8 @@ spec:
               "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"
               "container_memory_working_set_bytes"
+              "eventfeed_events_published_total"
+              "eventfeed_events_unchanged_total"
               "eventfeed_feature_up"
               "eventfeed_last_success_timestamp_seconds"
               "eventfeed_listing_runs_total"
@@ -1775,7 +1777,6 @@ spec:
               "paper_reconcile_healthy_sweeps_total"
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
-              "prober_probe_total"
               "process_start_time_seconds"
               "rollout_info"
               "rollout_info_replicas_available"
@@ -1847,8 +1848,9 @@ spec:
         # Services that must never run twice, and a DaemonSet, cannot be Rollouts:
         # nothing takes their new version back, so a person is told (platform
         # phase 118). By the slowest of their starts in 14 days, 2 minutes, 10 are
-        # plenty. go-event-feed sets each poller's last success to its own start
-        # time, so its work is one poller's being later than another's.
+        # plenty. Each metric starts at 0 and counts finished work. Two that do
+        # not: go-event-feed and go-paper-trader set their "last success" to their
+        # start time, and prober_probe_total is the kubelet's, for every pod.
         # statements-live has no metric that shows its work.
         - alert: VersionDoesNoWork
           expr: >-
@@ -1858,13 +1860,15 @@ spec:
               kube_pod_status_phase{phase="Running"} == 1
             )
             unless on (namespace, pod) (
-              max by (namespace, pod) (last_over_time(eventfeed_last_success_timestamp_seconds[10m])) > min by (namespace, pod) (last_over_time(eventfeed_last_success_timestamp_seconds[10m]))
+              max by (namespace, pod) (last_over_time(eventfeed_events_published_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(eventfeed_events_unchanged_total[10m])) > 0
               or
               max by (namespace, pod) (last_over_time(headline_tagger_names_loaded[10m])) > 0
               or
               max by (namespace, pod) (last_over_time(paper_reconcile_healthy_sweeps_total[10m])) > 0
               or
-              max by (namespace, pod) (last_over_time(prober_probe_total{result="successful"}[10m])) > 0
+              max by (namespace, pod) (last_over_time(telemetry_mesh_probe_total{result="success"}[10m])) > 0
             )
           labels:
             severity: warning

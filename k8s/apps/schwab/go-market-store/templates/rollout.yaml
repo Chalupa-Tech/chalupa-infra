@@ -21,8 +21,8 @@ spec:
       maxUnavailable: 0
       steps:
         - setWeight: 100
-        # It has stored a quote, which come day and night: none of the week's
-        # 5-minute spans was without one. 15 of 15 releases showed it within 6
+        # It has stored a quote, which come day and night: none of a week's
+        # 10-minute spans was without one. 16 of 16 releases showed it within 6
         # minutes of the pod's start (2026-12).
         - analysis:
             templates:
@@ -34,9 +34,9 @@ spec:
                 valueFrom:
                   podTemplateHashValue: Latest
               - name: work-metric
-                value: natsconn_messages_settled_total
+                value: marketstore_records_written_total
               - name: work-labels
-                value: 'consumer="market-store", outcome="written"'
+                value: 'type="quote"'
               - name: readings  # 10 minutes for its work
                 value: "13"
   template:

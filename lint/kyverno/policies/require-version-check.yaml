@@ -26,12 +26,14 @@ spec:
       expression: >-
         object.metadata.?annotations[?'chalupatech.com/version-check'].orValue('')
     # Steps that wait for work-check on a metric other than being up. An
-    # analysis beside the steps is not one: it does not hold the release.
+    # analysis beside the steps is not one, nor is a dry run: neither holds the
+    # release.
     - name: checks
       expression: >-
         object.kind != 'Rollout' ? [] :
         object.spec.?strategy.?canary.?steps.orValue([]).filter(s,
           s.?analysis.?templates.orValue([]).exists(t, t.?templateName.orValue('') == 'work-check') &&
+          s.?analysis.?dryRun.orValue([]).size() == 0 &&
           s.?analysis.?args.orValue([]).exists(a, a.name == 'work-metric' &&
             !(a.?value.orValue('') in ['', 'up', 'kube_pod_container_status_restarts_total'])))
   validations:

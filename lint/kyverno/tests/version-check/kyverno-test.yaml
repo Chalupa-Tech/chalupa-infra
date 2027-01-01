@@ -15,7 +15,7 @@ results:
     result: pass
   - policy: require-version-check
     kind: Rollout
-    resources: [only-up, no-metric, own-template, beside-the-steps, no-steps, only-annotated]
+    resources: [dry-run, only-up, no-metric, own-template, beside-the-steps, no-steps, only-annotated]
     result: fail
   - policy: require-version-check
     kind: Deployment

@@ -175,6 +175,8 @@ jobs:
 
       # Exits 1 when a workload fails a policy.
       - name: Apply the policies
+        # Names bash for its pipefail: without it `tee` hides a refusal.
+        shell: bash
         run: |
           kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/" | tee "$RUNNER_TEMP/apply.txt"
           # A run that matched no workload passes every policy: require results.
