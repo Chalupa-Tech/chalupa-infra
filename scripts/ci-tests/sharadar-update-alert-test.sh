@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for SharadarUpdateMissing (data-estate phase 3fb) and SharadarWeeklyCheckNotPassed (phase
-# 3zt) and SharadarDatabaseBackupMissing (phase 15): renders alert-rules.yaml, takes the rules out and runs them against the series in
+# 3zt) and SharadarDatabaseBackupMissing (phase 15) and SharadarUpdateMissing30Days (phase 3zk): renders alert-rules.yaml, takes the rules out and runs them against the series in
 # sharadar-update-alert.test.yaml. Also: the update must be over before the check for a held weekly pull
 # and before the backup of the same files starts, and that check runs the
 # update's release; the database's dump starts after the update and is over before `recurring`.
@@ -27,7 +27,7 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rule"
 import os, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ["SharadarUpdateMissing", "SharadarWeeklyCheckNotPassed", "SharadarDatabaseBackupMissing"]
+names = ["SharadarUpdateMissing", "SharadarUpdateMissing30Days", "SharadarWeeklyCheckNotPassed", "SharadarDatabaseBackupMissing"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert [r["alert"] for r in rules] == names and all(r.pop("annotations")["summary"] for r in rules)
 yaml.safe_dump({"groups": [{"name": "sharadar-update", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
@@ -56,4 +56,4 @@ PY
 cp "$root/scripts/ci-tests/sharadar-update-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: SharadarUpdateMissing, SharadarWeeklyCheckNotPassed and SharadarDatabaseBackupMissing, and the jobs' order"
+echo "PASS: SharadarUpdateMissing, SharadarUpdateMissing30Days, SharadarWeeklyCheckNotPassed and SharadarDatabaseBackupMissing, and the jobs' order"

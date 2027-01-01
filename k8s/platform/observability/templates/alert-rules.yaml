@@ -2292,6 +2292,27 @@ spec:
             summary: "No Sharadar pull has been loaded today"
             description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
+        # Thirty days without a pull: Sharadar's data has ended for us, or nobody mended the
+        # update. From its last day on the rig's returns rest on Schwab's prices, without
+        # ordinary dividends, and company accounts grow old (data-estate phases 7 and 39).
+        # It reads the CronJob's own record, so it starts again from nothing where the
+        # CronJob is made anew; one that is gone is SharadarUpdateMissing's.
+        - alert: SharadarUpdateMissing30Days
+          expr: |
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+              < time() - 30 * 86400
+            or (
+              (max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="update"})
+                < time() - 30 * 86400)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "No Sharadar pull has been loaded for 30 days"
+            description: "CronJob sharadar/update last succeeded more than 30 days ago, or has never succeeded in that time. Returns since Sharadar's last day rest on Schwab's prices without ordinary dividends, and company accounts and share counts stay as old as the last pull. If the data has ended, start data-estate phase 7 (dividends) and phase 39 (accounts from the SEC's filings) in chalupa-brain now, whatever their dates say. If not, mend the update: k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
+
         # `update` exits 0 while a weekly pull is held (data-estate phase 3zt): CronJob
         # sharadar/weekly-held fails instead, which is CronJobFailed's. This one is for
         # the check itself: suspended, gone, not started, or a Job deleted before it

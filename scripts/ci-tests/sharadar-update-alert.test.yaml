@@ -64,6 +64,40 @@ tests:
         alertname: SharadarUpdateMissing
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  # SharadarUpdateMissing30Days: 30 days after the last success, 06:00 on day 0, and an hour more.
+  - name: the last success is thirty days old
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '21600x9000'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '-7776000x9000'
+    alert_rule_test:
+      - {eval_time: 726h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+      - eval_time: 728h
+        alertname: SharadarUpdateMissing30Days
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  - name: a success after 29 missed days ends the count
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '21600x8411 2527200x588'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '-7776000x9000'
+    alert_rule_test:
+      - {eval_time: 728h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+  - name: no success in the thirty days since the CronJob was made
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '21600x9000'
+    alert_rule_test:
+      - {eval_time: 726h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+      - eval_time: 728h
+        alertname: SharadarUpdateMissing30Days
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
   # SharadarWeeklyCheckNotPassed: 50 hours without a success, never one, or no CronJob.
   - name: the weekly check passed two days ago is quiet
     interval: 5m
