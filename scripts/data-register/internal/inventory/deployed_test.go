@@ -36,7 +36,7 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n"}, "", "holds sub 1.0.0"},
 		"a rule in its own subchart": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: sub, version: 1.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n",
 			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n", "/charts/sub/templates/r.yaml": hiddenRule}, "HIDDEN", ""},
-		"a dependency of another repository": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: nats, version: 2.12.11, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
+		"a dependency of another repository": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: nats, version: 2.14.11, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
 			"", "not \"https://example.com\""},
 		"a source override":          {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source.yaml": "helm: {}\n"}, "", "overrides how"},
 		"an override for this one":   {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source-other.yaml": "helm: {}\n"}, "", "overrides how"},
