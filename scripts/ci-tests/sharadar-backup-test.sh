@@ -10,7 +10,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-backup.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 helm template j "$root/k8s/apps/sharadar/jobs" >"$work/render.yaml"
 WORK="$work" python3 -I - <<'PY'
@@ -76,8 +78,14 @@ export CREDS_DIR="$work/creds" BACKUP_STORE="$work/store" RCLONE_CONFIG="$work/n
 run() { sh "$work/backup.sh" "$@" >"$work/out" 2>&1; }
 expect_fail() { # text, then the command
   local text=$1; shift
-  if "$@"; then cat "$work/out"; fail "passed, but should say: $text"; fi
-  grep -qF -- "$text" "$work/out" || { cat "$work/out"; fail "did not say: $text"; }
+  if "$@"; then
+    cat "$work/out"
+    fail "passed, but should say: $text"
+  fi
+  grep -qF -- "$text" "$work/out" || {
+    cat "$work/out"
+    fail "did not say: $text"
+  }
 }
 
 cat >"$work/checks/common.py" <<'PY'
@@ -128,8 +136,9 @@ check() { # list or restored, directory, then the pulls to expect
   rm -f "$work/list"
   SHARADAR_CHECKS="$checks" SHARADAR_DATA_DIR="$dir" python3 "$work/check_files.py" "$mode" ${list[@]+"${list[@]}"} "$@" >"$work/out" 2>&1
 }
-src="$work/src"; back="$work/back"
-night() { check list "$src" p1 x1 && run backup "$src" "$work/list"; }      # the Job: the copy only after a good check
+src="$work/src"
+back="$work/back"
+night() { check list "$src" p1 x1 && run backup "$src" "$work/list"; } # the Job: the copy only after a good check
 stored() { find "$work/store" -type f | wc -l | tr -d ' '; }
 
 expect_fail "pull p2: not there" check list "$src" p1 x1 p2
@@ -139,31 +148,53 @@ expect_fail "FILES CHECK FAILED" check list "$src"
 : >"$work/none"
 expect_fail "names no file" run backup "$src" "$work/none"
 
-night || { cat "$work/out"; fail "the first backup"; }
+night || {
+  cat "$work/out"
+  fail "the first backup"
+}
 grep -q "^8 files are in the backup" "$work/out" || fail "expected 8 files: two pulls of 3, a diff, an index"
 [ "$(stored)" = 9 ] || fail "expected 9 stored objects: the 8 files and their list"
-night || { cat "$work/out"; fail "a second backup of the same files"; }
+night || {
+  cat "$work/out"
+  fail "a second backup of the same files"
+}
 [ "$(stored)" = 9 ] || fail "the same files made another object"
 # A nightly or weekly pull is neither listed nor checked, so deleting it a week on stops no backup.
-for each in d20261224 w20261224; do          # finished pulls, so only their names leave them out
+for each in d20261224 w20261224; do # finished pulls, so only their names leave them out
   cp -R "$src/pulls/p1" "$src/pulls/$each"
   sed "s/\"pull\": \"p1\"/\"pull\": \"$each\"/" "$src/pulls/p1/manifest.json" >"$src/pulls/$each/manifest.json"
 done
-night || { cat "$work/out"; fail "a night with nightly pulls on the volume"; }
+night || {
+  cat "$work/out"
+  fail "a night with nightly pulls on the volume"
+}
 [ "$(stored)" = 9 ] || fail "a nightly pull reached the backup"
 if grep -E '[dw]20261224' "$work/list"; then fail "a nightly pull is on the list"; fi
 rm -rf "$src/pulls/d20261224" "$src/pulls/w20261224"
-night || { cat "$work/out"; fail "the night after the nightly pulls were deleted"; }
-check list "$src" p1 x1; grep -q "pull p3: not finished, so not backed up" "$work/out" || fail "the check did not name the unfinished pull"
+night || {
+  cat "$work/out"
+  fail "the night after the nightly pulls were deleted"
+}
+check list "$src" p1 x1
+grep -q "pull p3: not finished, so not backed up" "$work/out" || fail "the check did not name the unfinished pull"
 if grep -E 'p3|half|writing|pending' "$work/list"; then fail "an unfinished file is on the list"; fi
 if grep -rlaE 'PLAIN|manifest' "$work/store"; then fail "readable text in the store"; fi
 if find "$work/store" | grep -E 'pulls|tickers|manifest'; then fail "a readable name in the store"; fi
 
-fetch() { rm -rf "$back"; run restore "$back"; }
-fetch || { cat "$work/out"; fail "the restore"; }
+fetch() {
+  rm -rf "$back"
+  run restore "$back"
+}
+fetch || {
+  cat "$work/out"
+  fail "the restore"
+}
 grep -q "9 stored objects are encrypted" "$work/out" || fail "the restore did not read every object"
 diff -r "$src/pulls/p1" "$back/pulls/p1" && diff -r "$src/pulls/x1" "$back/pulls/x1" || fail "a restored pull differs"
-check restored "$back" p1 x1 || { cat "$work/out"; fail "the check of the restored files"; }
+check restored "$back" p1 x1 || {
+  cat "$work/out"
+  fail "the check of the restored files"
+}
 
 # Damage that keeps a file's size and date, which a listing cannot show.
 rot() {
@@ -188,22 +219,30 @@ spoil rot "$back/pulls/p1/tickers.zip" "tickers file is not the one its manifest
 spoil rot "$(diff_file "$back")" "does not match its name" check restored "$back" p1 x1
 spoil rm "$(diff_file "$back")" "names 1 diffs that are not there" check restored "$back" p1 x1
 spoil rot "$(index_file "$back")" "is not a readable index" check restored "$back" p1 x1
-cp "$(find "$back/lists" -type f)" "$work/list-a"; sed 's/^.\{64\}/'"$(printf '%064d' 0)"'/' "$work/list-a" >"$work/list-b"
-list_b="$back/lists/$(shasum -a 256 "$work/list-b" | cut -c1-64).sha256"; cp "$work/list-b" "$list_b"
+cp "$(find "$back/lists" -type f)" "$work/list-a"
+sed 's/^.\{64\}/'"$(printf '%064d' 0)"'/' "$work/list-a" >"$work/list-b"
+list_b="$back/lists/$(shasum -a 256 "$work/list-b" | cut -c1-64).sha256"
+cp "$work/list-b" "$list_b"
 expect_fail "is on two lists with different hashes" check restored "$back" p1 x1
 rm "$list_b"
 spoil rm "$back/pulls/x1/manifest.json" "pulls/x1/manifest.json: was backed up and is not here" check restored "$back" p1
 spoil rot "$(find "$back/lists" -type f)" "does not match its name" check restored "$back" p1 x1
-mv "$back/diffs" "$work/diffs"      # the index and its diffs together, which only the list can tell
+mv "$back/diffs" "$work/diffs" # the index and its diffs together, which only the list can tell
 expect_fail "was backed up and is not here" check restored "$back" p1 x1
 mv "$work/diffs" "$back/diffs"
 mv "$back/lists" "$work/lists"
 expect_fail "lists: 0 read" check restored "$back" p1 x1
 mv "$work/lists" "$back/lists"
-check restored "$back" p1 x1 || { cat "$work/out"; fail "the restored files, put back"; }
+check restored "$back" p1 x1 || {
+  cat "$work/out"
+  fail "the restored files, put back"
+}
 # An index under another history's name.
-index="$(index_file "$back")"; other="$(dirname "$index")/index.$(printf '%064d' 7).json"
-mv "$index" "$other"; expect_fail "is not the index its name says" check restored "$back" p1 x1; mv "$other" "$index"
+index="$(index_file "$back")"
+other="$(dirname "$index")/index.$(printf '%064d' 7).json"
+mv "$index" "$other"
+expect_fail "is not the index its name says" check restored "$back" p1 x1
+mv "$other" "$index"
 
 # On the volume: the check stops the night before anything is copied.
 spoil rot "$src/pulls/p1/stocks.zip" "stocks file is not the one its manifest records" night
@@ -212,22 +251,30 @@ spoil rm "$(diff_file "$src")" "names 1 diffs that are not there" night
 [ "$(stored)" = 9 ] || fail "a damaged volume added to the backup"
 # A database rebuild writes a diff again: the same bytes, a new date.
 touch "$(diff_file "$src")"
-night || { cat "$work/out"; fail "a diff written again with the same bytes failed the night"; }
+night || {
+  cat "$work/out"
+  fail "a diff written again with the same bytes failed the night"
+}
 # A file damaged after the check read it and before its first copy.
-cp -Rp "$work/store" "$work/store-before"; rm -rf "$work/store"; mkdir "$work/store"
+cp -Rp "$work/store" "$work/store-before"
+rm -rf "$work/store"
+mkdir "$work/store"
 check list "$src" p1 x1
 spoil rot "$src/pulls/p1/stocks.zip" "what is stored is not what the list says" run backup "$src" "$work/list"
-rm -rf "$work/store"; mv "$work/store-before" "$work/store"
+rm -rf "$work/store"
+mv "$work/store-before" "$work/store"
 # What a killed restore leaves in a pull: named, never backed up.
 printf 'half' >"$src/pulls/p1/stocks.zip.a1b2.partial"
 expect_fail "stocks.zip.a1b2.partial is not in its manifest" night
 rm "$src/pulls/p1/stocks.zip.a1b2.partial"
 # A listed file that changed after its backup: refused, and the backup keeps the good one.
-check list "$src" p1 x1; cp "$work/list" "$work/kept-list"
+check list "$src" p1 x1
+cp "$work/list" "$work/kept-list"
 cp -p "$src/pulls/p1/stocks.zip" "$work/good"
 printf 'damage' >>"$src/pulls/p1/stocks.zip"
 expect_fail "rclone's ERROR lines above say why" run backup "$src" "$work/kept-list"
-fetch; cmp "$work/good" "$back/pulls/p1/stocks.zip" || fail "the damaged file replaced the backup"
+fetch
+cmp "$work/good" "$back/pulls/p1/stocks.zip" || fail "the damaged file replaced the backup"
 cp -p "$work/good" "$src/pulls/p1/stocks.zip"
 # Gone from the volume, still in the backup.
 mv "$src/diffs" "$work/diffs"
@@ -244,16 +291,24 @@ rm "$work/store/readable"
 plain() { printf 'PLAIN' >"$1"; }
 spoil plain "$object" "is not encrypted" fetch
 spoil rm "$object" "were backed up and are not in the store" fetch
-night || { cat "$work/out"; fail "a backup with everything put back"; }
+night || {
+  cat "$work/out"
+  fail "a backup with everything put back"
+}
 
 # The stored list, damaged: the next night says so, and so does a restore.
 only_list() { # the encrypted object that holds the list: the one whose folder holds a single file named by hash
   local o
   while read -r o; do
-    cp -p "$o" "$work/kept"; rm "$o"
-    if fetch; then cp -p "$work/kept" "$o"; continue; fi
+    cp -p "$o" "$work/kept"
+    rm "$o"
+    if fetch; then
+      cp -p "$work/kept" "$o"; continue
+    fi
     cp -p "$work/kept" "$o"
-    if grep -q "has no list of its files" "$work/out"; then echo "$o"; return; fi
+    if grep -q "has no list of its files" "$work/out"; then
+      echo "$o"; return
+    fi
   done < <(find "$work/store" -type f)
 }
 list_object="$(only_list)"
@@ -277,9 +332,16 @@ cp -Rp "$work/store" "$work/store-before"
 printf '%064d  %s\n' 0 "pulls/p1/not-yet-written.zip" >>"$work/half"
 expect_fail "what is stored is not what the list says" run backup "$work/later" "$work/half"
 [ "$(stored)" = 10 ] || fail "the stopped night should have left one object, not $(($(stored) - 9))"
-fetch && check restored "$back" p1 x1 || { cat "$work/out"; fail "a stopped night spoiled the backup before it"; }
-night || { cat "$work/out"; fail "what a stopped night left broke the night after a restore"; }
-rm -rf "$work/store"; mv "$work/store-before" "$work/store"
+fetch && check restored "$back" p1 x1 || {
+  cat "$work/out"
+  fail "a stopped night spoiled the backup before it"
+}
+night || {
+  cat "$work/out"
+  fail "what a stopped night left broke the night after a restore"
+}
+rm -rf "$work/store"
+mv "$work/store-before" "$work/store"
 
 # Another password: neither a restore nor a backup may pass over what it cannot decrypt.
 printf 'another password' >"$work/creds/crypt_password"

@@ -1,7 +1,0 @@
----
-apiVersion: v2
-name: filing-text
-description: One-time collection of how much each annual report was reworded (news-signals phase 2x)
-type: application
-version: 0.1.0
-appVersion: "0.1.0"

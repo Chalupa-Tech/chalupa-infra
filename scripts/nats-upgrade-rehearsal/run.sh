@@ -28,7 +28,9 @@ LEADERS=worst
 case "$WHAT" in
   worst | restart | restart-new) ;;
   best | back) LEADERS=best ;;
-  *) echo "FAIL: $WHAT is not worst, best, back, restart or restart-new" >&2; exit 1 ;;
+  *)
+    echo "FAIL: $WHAT is not worst, best, back, restart or restart-new" >&2; exit 1
+    ;;
 esac
 if [[ "$WHAT" == restart ]]; then
   rm -rf "$WORK/to" && cp -R "$WORK/from" "$WORK/to"

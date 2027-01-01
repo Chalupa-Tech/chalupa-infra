@@ -28,6 +28,7 @@ Prints file names, variable names and lines, never a value.
 Run from anywhere: python3 scripts/ci-tests/ansible-vault-encrypted-test.py
 Needs git and PyYAML. Exits 1 and names each problem.
 """
+
 import binascii
 import os
 import pathlib
@@ -42,17 +43,20 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[^;\s]+)?")
 VAULT_NAME = re.compile(
     r"(^|/)vault(\.[^/]*)?$|\.vault(\.[^/]*)?$|"
-    r"(^ansible/inventory/|/(vars|defaults|group_vars|host_vars)/)(.*/)?vault[^/]*$", re.I)
+    r"(^ansible/inventory/|/(vars|defaults|group_vars|host_vars)/)(.*/)?vault[^/]*$",
+    re.I,
+)
 # Any *key but a public key or an access key (a name here, see above).
 SECRET_NAME = re.compile(
     r"^vault_|passw(or)?d|passphrase|secret|token|credential|"
     r"(?<!public)(?<!public_)(?<!access)(?<!access_)key$|"
-    r"(^|_)(pass|psk|pwd|salt|pin)$", re.I)
+    r"(^|_)(pass|psk|pwd|salt|pin)$",
+    re.I,
+)
 DESCRIBES = re.compile(r"^(?!vault_).*_(file|path|name|ttl)$", re.I)
 # One expression that starts with a variable. Quotes only as a subscript
 # (x['k']) or empty (default('')): {{ "text" }} and {{ 1234 }} are literals.
-REFERENCE = re.compile(
-    r"(?!.*(?<!\w)\d)\s*\{\{-?\s*[a-z_]([^{}'\"]|\['\w+'\]|\[\"\w+\"\]|''|\"\")*\}\}\s*", re.I)
+REFERENCE = re.compile(r"(?!.*(?<!\w)\d)\s*\{\{-?\s*[a-z_]([^{}'\"]|\['\w+'\]|\[\"\w+\"\]|''|\"\")*\}\}\s*", re.I)
 
 
 def is_payload(data: bytes) -> bool:
@@ -102,8 +106,7 @@ def variables(name: str, data: bytes) -> list[str]:
         docs = [d for d in yaml.compose_all(text, yaml.SafeLoader) if d]
         if any(isinstance(d, yaml.ScalarNode) and d.value for d in docs):
             return [f"{name}: not a YAML mapping or list, so not checked"]
-        return [f"{name}:{line}: {var} is a literal value"
-                for doc in docs for var, line in literals(doc)]
+        return [f"{name}:{line}: {var} is a literal value" for doc in docs for var, line in literals(doc)]
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError):
         return [f"{name}: not readable as YAML, so not checked"]
 
@@ -112,7 +115,8 @@ def check(root: pathlib.Path) -> tuple[int, list[str]]:
     """How many files were checked, and a line for each problem."""
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", "ansible"],
-        check=True, capture_output=True,
+        check=True,
+        capture_output=True,
     ).stdout.decode()
     checked, problems = 0, []
     for name in filter(None, out.split("\0")):
@@ -124,9 +128,9 @@ def check(root: pathlib.Path) -> tuple[int, list[str]]:
         if path.is_symlink():
             problems.append(f"{name}: a symlink, so not checked")
         # The staged copy, which is what a commit publishes; in CI, the commit.
-        elif is_payload(data := subprocess.run(
-                ["git", "-C", str(root), "show", f":{name}"],
-                check=True, capture_output=True).stdout):
+        elif is_payload(
+            data := subprocess.run(["git", "-C", str(root), "show", f":{name}"], check=True, capture_output=True).stdout
+        ):
             continue
         elif vault:
             problems.append(f"{name}: not encrypted with Ansible Vault")
@@ -139,22 +143,22 @@ def self_test() -> None:
     """The check must fail on each kind of plain text, or a pass means nothing."""
     inner = b"\n".join(binascii.hexlify(os.urandom(n)) for n in (32, 32, 48))
     body = binascii.hexlify(inner)
-    good = b"$ANSIBLE_VAULT;1.1;AES256\n" + b"\n".join(
-        body[i:i + 80] for i in range(0, len(body), 80)) + b"\n"
+    good = b"$ANSIBLE_VAULT;1.1;AES256\n" + b"\n".join(body[i : i + 80] for i in range(0, len(body), 80)) + b"\n"
     inline = b"a_token: !vault |\n" + b"".join(b"  " + x + b"\n" for x in good.splitlines())
     inv = "ansible/inventory/"
     cases = {  # file: (content, problems expected)
         inv + "host_vars/ok/vault.yml": (good, 0),
-        inv + "host_vars/ok/main.yml": (
-            b"wg_private_key: \"{{ vault_k }}\"\npublic_key: abc\npassword:\n", 0),
+        inv + "host_vars/ok/main.yml": (b'wg_private_key: "{{ vault_k }}"\npublic_key: abc\npassword:\n', 0),
         inv + "host_vars/ok/inline.yml": (inline, 0),
         inv + "host_vars/ok/whole.yml": (good, 0),
         inv + "host_vars/ok/described.yml": (
-            b"ansible_ssh_private_key_file: ~/.ssh/id\ntoken_ttl: 1h\n"
-            b"a_token: \"{{ vault_a | default('') }}\"\n", 0),
+            b"ansible_ssh_private_key_file: ~/.ssh/id\ntoken_ttl: 1h\na_token: \"{{ vault_a | default('') }}\"\n",
+            0,
+        ),
         inv + "host_vars/ok/names.yml": (
-            b"a_access_key: name\nsecrets:\n  - path: p\n    data:\n"
-            b"      secret_key: \"{{ k }}\"\n", 0),
+            b'a_access_key: name\nsecrets:\n  - path: p\n    data:\n      secret_key: "{{ k }}"\n',
+            0,
+        ),
         inv + "host_vars/ok/id.yml": (good.replace(b"1.1;AES256", b"1.2;AES256;a+b"), 0),
         inv + "host_vars/ok/blank.yml": (b"---\n# nothing yet\n", 0),
         inv + "host_vars/plain/vault.yml": (b"---\nkey: x\n", 1),
@@ -169,7 +173,7 @@ def self_test() -> None:
         inv + "host_vars/other.yml": (b"vault_wg: abc\nnested:\n  db_password: x\n", 2),
         inv + "host_vars/mixed.yml": (inline + b"b_token: x\n", 1),
         inv + "host_vars/extensionless": (b"api_key: x\n", 1),
-        inv + "host_vars/list.yml": (b"tokens:\n  - x\n  - \"{{ y }}\"\n", 1),
+        inv + "host_vars/list.yml": (b'tokens:\n  - x\n  - "{{ y }}"\n', 1),
         inv + "host_vars/nested.yml": (b"vault_wg:\n  dpi2:\n    key: x\n", 1),
         inv + "host_vars/under.yml": (b"credentials:\n  value: x\n", 1),
         inv + "host_vars/deep.yml": (b"vault_a:\n  my_token:\n    value: x\n", 1),
@@ -177,12 +181,12 @@ def self_test() -> None:
         inv + "host_vars/alias.yml": (b"a: &a [1]\nb: *a\n", 1),
         inv + "host_vars/cycle.yml": (b"a: &a [*a]\n", 1),
         inv + "host_vars/ini_line": (b"host1 ansible_password=x\n", 1),
-        inv + "host_vars/pass.yml": (
-            b"ansible_become_pass: x\nwg_psk: x\ndb_pwd: x\nvault_a_name: x\n", 4),
+        inv + "host_vars/pass.yml": (b"ansible_become_pass: x\nwg_psk: x\ndb_pwd: x\nvault_a_name: x\n", 4),
         inv + "host_vars/keys.yml": (
-            b"openbao_unseal_key: x\noffsite_b2_key: x\noffsite_crypt_salt: x\n"
-            b"wg_public_key: x\nminio_access_key: x\n", 3),
-        inv + "host_vars/number.yml": (b"a_pin: \"{{ x | default(1234) }}\"\n", 1),
+            b"openbao_unseal_key: x\noffsite_b2_key: x\noffsite_crypt_salt: x\nwg_public_key: x\nminio_access_key: x\n",
+            3,
+        ),
+        inv + "host_vars/number.yml": (b'a_pin: "{{ x | default(1234) }}"\n', 1),
         inv + "host_vars/ok/subscript.yml": (b"a_key: \"{{ vault_wg['k'] }}\"\n", 0),
         inv + "host_vars/tagged.yml": (b"a: !vault\n  b: x\nc: !vault [x]\n", 2),
         inv + "host_vars/secrets.yml": (b"secrets:\n  - x\n", 1),
@@ -218,8 +222,7 @@ def main() -> int:
     for problem in problems:
         print(f"PLAIN TEXT? {problem}")
     if problems:
-        print("Encrypt the value (ansible-vault encrypt, or encrypt_string). "
-              "One already pushed is public: replace it.")
+        print("Encrypt the value (ansible-vault encrypt, or encrypt_string). One already pushed is public: replace it.")
     print(f"{checked} variable files checked, {len(problems)} problems")
     return 1 if problems else 0
 

@@ -28,6 +28,7 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
 --exec is how to run a command in member {n}; the rehearsal (run.sh) gives docker.
 Once NATS requires a login (data-boundaries phase 3c) steer needs one.
 """
+
 import argparse
 import json
 import os
@@ -57,8 +58,13 @@ def run(args, n, command, stdin=None):
 def expected():
     """{stream: (is it a work queue, its durables)}, from the definitions the rehearsal uses."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "streams.json")) as f:
-        return {d["config"]["name"]: (d["config"]["retention"] == "workqueue", {c["durable_name"] for c in d.get("consumers") or []})
-                for d in json.load(f)}
+        return {
+            d["config"]["name"]: (
+                d["config"]["retention"] == "workqueue",
+                {c["durable_name"] for c in d.get("consumers") or []},
+            )
+            for d in json.load(f)
+        }
 
 
 def read(args):
@@ -66,16 +72,25 @@ def read(args):
     A group is {views: who leads, by each member, behind: what its leader says of
     the other two}. left is how many messages the consumer has still to handle, as
     its leader counts them."""
+
     def empty(queue=False):
-        return {"queue": queue, "copies": {}, "led": {"views": {}, "behind": "has no leader that answers"}, "consumers": {}}
+        return {
+            "queue": queue,
+            "copies": {},
+            "led": {"views": {}, "behind": "has no leader that answers"},
+            "consumers": {},
+        }
 
     def look(group, n, cluster):
         leader = cluster.get("leader") or "nobody"
         if n in members:
             group["views"][f"nats-{n}"] = leader
         if leader == f"nats-{n}":
-            current = sum(bool(r.get("current")) and not r.get("lag") for r in cluster.get("replicas") or []
-                          if r["name"] in [f"nats-{m}" for m in members])
+            current = sum(
+                bool(r.get("current")) and not r.get("lag")
+                for r in cluster.get("replicas") or []
+                if r["name"] in [f"nats-{m}" for m in members]
+            )
             need = len([m for m in members if m != n])
             group["behind"] = None if current == need else f"has {current} of {need} followers current"
         return leader == f"nats-{n}"
@@ -183,17 +198,22 @@ def check(args, tries=6, passing=()):
         if all(p.startswith(tuple(passing)) for p in bad.values()):
             break
     others = [q for name, q in queues.items() if not q["queue"] and name not in bad and name != METADATA]
-    print(f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each is current on {len(members)} members")
+    print(
+        f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each is current on {len(members)} members"
+    )
     if METADATA not in bad:
         print(f"ok   {METADATA}: led by {leader(queues[METADATA]['led'])}; /healthz is ok on all {len(members)}")
     for name, q in sorted(queues.items()):
         if not q["queue"] and name not in bad:
             continue
         copies = ", ".join(f"{m} {c[0]}" for m, c in sorted(q["copies"].items()))
-        consumers = ", ".join(f"{c} led by {leader(have['led'])}, {have['left']} to handle"
-                              for c, have in sorted(q["consumers"].items()))
-        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {leader(q['led'])}; {consumers or 'no consumer'}; messages: {copies}"
-              + (f"; {bad[name]}" if name in bad else ""))
+        consumers = ", ".join(
+            f"{c} led by {leader(have['led'])}, {have['left']} to handle" for c, have in sorted(q["consumers"].items())
+        )
+        print(
+            f"{'BAD ' if name in bad else 'ok  '} {name}: led by {leader(q['led'])}; {consumers or 'no consumer'}; messages: {copies}"
+            + (f"; {bad[name]}" if name in bad else "")
+        )
     return queues, bad
 
 
@@ -216,7 +236,11 @@ def steer(args):
     if tuple(int(x) for x in version.split(".")[:2]) < (2, 14):
         raise Failed(f"{want} runs {version}: a stream led by it is what leaves messages behind")
     for left in reversed(range(11)):
-        todo = [name for name, q in read(args).items() if q["queue"] and (leader(q["led"]) != want or group_problem(q["led"]))]
+        todo = [
+            name
+            for name, q in read(args).items()
+            if q["queue"] and (leader(q["led"]) != want or group_problem(q["led"]))
+        ]
         if not todo:
             print(f"{want} ({version}) leads every work queue")
             return
@@ -230,7 +254,13 @@ def steer(args):
 
 
 def kubernetes(kind, name):
-    out = subprocess.run(["kubectl", "-n", "nats", "get", kind, name, "-o", "json"], capture_output=True, text=True, timeout=30, check=True).stdout
+    out = subprocess.run(
+        ["kubectl", "-n", "nats", "get", kind, name, "-o", "json"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout
     return json.loads(out)
 
 
@@ -256,7 +286,9 @@ def restart_problems(args):
     if sts["metadata"]["generation"] != status.get("observedGeneration"):
         wrong.append("the cluster has not acted on the newest change of the StatefulSet yet")
     if tag(spec["template"]["spec"]) != args.image:
-        wrong.append(f"the StatefulSet's template has {tag(spec['template']['spec'])}, not {args.image}: is the change merged and applied?")
+        wrong.append(
+            f"the StatefulSet's template has {tag(spec['template']['spec'])}, not {args.image}: is the change merged and applied?"
+        )
     if args.what == "before":
         strategy = spec["updateStrategy"]
         partition = (strategy.get("rollingUpdate") or {}).get("partition", 0)
@@ -282,13 +314,20 @@ def restart(args):
         members.remove(int(args.member.removeprefix("nats-")))
     # A member that is not back cannot answer: say that alone.
     if args.what == "before" or not wrong:
-        wrong += [f"{name}: {why}" for name, why in check(args, passing=(HANDLED,))[1].items() if not why.startswith((HANDLED, BUSY))]
+        wrong += [
+            f"{name}: {why}"
+            for name, why in check(args, passing=(HANDLED,))[1].items()
+            if not why.startswith((HANDLED, BUSY))
+        ]
     for w in wrong:
         print(f"NO   {w}")
     if wrong:
         sys.exit(1)
-    print(f"YES  {args.member} may be restarted now, and comes back on {args.image}" if args.what == "before"
-          else f"YES  {args.member} is back on {args.image}, and every stream, consumer and the metadata is on three members")
+    print(
+        f"YES  {args.member} may be restarted now, and comes back on {args.image}"
+        if args.what == "before"
+        else f"YES  {args.member} is back on {args.image}, and every stream, consumer and the metadata is on three members"
+    )
 
 
 def main():
