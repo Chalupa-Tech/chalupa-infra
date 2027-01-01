@@ -152,6 +152,7 @@ DELETE FROM price_fetch_fingerprints WHERE source = 'schwab';
 DELETE FROM price_daily              WHERE source = 'schwab';
 DELETE FROM corporate_actions        WHERE source IN ('schwab', 'inferred');
 DELETE FROM price_fetches            WHERE source = 'schwab';
+DELETE FROM price_gaps               WHERE source = 'schwab';
 COMMIT;
 ```
 
