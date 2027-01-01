@@ -308,18 +308,21 @@ def remember(mode: str) -> dict[str, dict]:
         mine = name(vol) in handles or (
             name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus"))
         )
-        if mine and name(vol) not in known:
+        if not mine:
+            continue
+        nodes = {
+            r["spec"].get("nodeID") or "unknown"
+            for r in replicas
+            if r["spec"]["volumeName"] == name(vol) and not never_placed(r)
+        }
+        if name(vol) not in known:
             new[name(vol)] = {
                 "uid": vol["metadata"]["uid"],
                 "bytes": int(vol["status"].get("actualSize") or 0),
-                "nodes": sorted(
-                    {
-                        r["spec"].get("nodeID") or "unknown"
-                        for r in replicas
-                        if r["spec"]["volumeName"] == name(vol) and not never_placed(r)
-                    }
-                ),
+                "nodes": sorted(nodes),
             }
+        elif nodes - set(known[name(vol)].get("nodes", [])):  # a copy placed or moved since it was listed
+            new[name(vol)] = known[name(vol)] | {"nodes": sorted(nodes | set(known[name(vol)].get("nodes", [])))}
     for handle in handles - known.keys() - new.keys():  # a PV whose volume is gone: its backup may not be
         new[handle] = {"uid": "", "bytes": 0}
     known |= new
