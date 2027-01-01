@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import check_squawk_exclusions as check  # noqa: E402
+import check_squawk_exclusions as check
 
 M = check.MIGRATIONS
 
@@ -35,6 +35,20 @@ class Exclusions(unittest.TestCase):
 
     def test_matching_lists_and_hashes_pass(self):
         self.assertEqual(check.problems(self.root), [])
+
+    def test_an_excluded_file_in_the_sharadar_directory_is_found_and_hashed(self):
+        (self.root / check.SHARADAR).mkdir(parents=True)
+        self.write(f"{check.SHARADAR}/003_c.sql", "SELECT 3;\n")
+        self.config(['"001_a.sql"', '"003_c.sql"'])
+        self.hashes([f"{M}/001_a.sql", f"{check.SHARADAR}/003_c.sql"])
+        self.assertEqual(check.problems(self.root), [])
+        self.write(f"{check.SHARADAR}/003_c.sql", "DROP TABLE t;\n")
+        self.assertTrue(check.problems(self.root))
+
+    def test_a_name_in_both_directories_is_refused(self):
+        (self.root / check.SHARADAR).mkdir(parents=True)
+        self.write(f"{check.SHARADAR}/001_a.sql", "SELECT 3;\n")
+        self.assertTrue(any("both" in p for p in check.problems(self.root)))
 
     def test_an_edited_excluded_file_fails(self):
         self.write(f"{M}/001_a.sql", "DROP TABLE t;\n")

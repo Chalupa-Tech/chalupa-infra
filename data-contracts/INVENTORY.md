@@ -8,7 +8,7 @@ The measurements and the claims behind each row are in `REPORT.md`; each column 
 | Table | Used for | Rows |
 |---|---|---:|
 | [corporate_actions](timescaledb/corporate_actions.yaml) | adjusting unadjusted bars for splits, and valuing a delisted pick. | 33 |
-| [finra_short_interest](timescaledb/finra_short_interest.yaml) | short-interest inputs, the round after the price-only model; nothing reads it yet. | ~3,938,921 |
+| [finra_short_interest](timescaledb/finra_short_interest.yaml) | short-interest inputs, the round after the price-only model; nothing reads it yet. | - |
 | [listing_snapshot_runs](timescaledb/listing_snapshot_runs.yaml) | saying which day's listing snapshot is whole and when it became known. | 44 |
 | [listing_snapshots](timescaledb/listing_snapshots.yaml) | which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources. | ~486,184 |
 | [price_daily](timescaledb/price_daily.yaml) | the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe. | ~24,548,657 |
@@ -31,7 +31,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [account_snapshots](timescaledb/account_snapshots.yaml) | One row per account message (every 15 minutes): headline account values of the live account, from migration 026 (market-data phase 20) also its three balance blocks as published, its flags and the margin-call and cash values, the full account number not kept. | withheld |
 | [candles](timescaledb/candles.yaml) | OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`). | ~1,682,432 |
 | [events](timescaledb/events.yaml) | Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises. | ~2,915,443 |
-| [finra_short_volume](timescaledb/finra_short_volume.yaml) | FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time. | ~7,102,299 |
+| [finra_short_volume](timescaledb/finra_short_volume.yaml) | FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time. | - |
 | [forward_log_entries](timescaledb/forward_log_entries.yaml) | One entry per period, book and model (or comparator fund), and one per book for the equal-weighted mix of the models' inputs: the month's recorded ranking, written before the period's first open, chained by hash. | 0 |
 | [forward_log_events](timescaledb/forward_log_events.yaml) | A comparator fund's start, strategy change, closure or rename, with the filing or page that states it. | 2 |
 | [forward_log_lines](timescaledb/forward_log_lines.yaml) | An entry's picks: rank, score, weight, and the reference close, its date and the fetch it came from. | 0 |

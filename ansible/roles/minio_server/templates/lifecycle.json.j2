@@ -1,0 +1,6 @@
+{% set rules = [] %}
+{% for rule in item.expire_prefixes | default([{'prefix': '', 'days': item.expire_days}]) %}
+{% set _ = rules.append({'ID': 'expire-' ~ (rule.prefix | replace('/', '-')) ~ rule.days ~ 'd', 'Status': 'Enabled',
+                         'Filter': {'Prefix': rule.prefix}, 'Expiration': {'Days': rule.days}}) %}
+{% endfor %}
+{{ {'Rules': rules} | to_nice_json }}

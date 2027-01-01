@@ -275,7 +275,7 @@ class Save(Case):
         self.assertNotIn("SECRETVALUE", err.getvalue())
 
     def test_paths_that_something_else_writes_are_refused(self):
-        for path in ("schwab-test/tokens/individual", "schwab-test/nats/go-notify", "schwab-test/timescaledb/backup", "sharadar/backup",
+        for path in ("schwab-test/tokens/individual", "schwab-test/nats/go-notify", "schwab-test/timescaledb/backup", "schwab-test/report-texts", "sharadar/backup",
                      "platform/nats/operator", "platform/grafana/admin-password", "platform/telemetry/gh-actions",
                      "platform/openbao-snapshot/minio", "platform/longhorn-backup", "platform/offsite-copy"):
             self.assertIn("not by hand", self.run_it("save", path, "password", code=1))

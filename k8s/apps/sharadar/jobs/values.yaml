@@ -50,6 +50,33 @@ backup:
     limits:
       memory: 512Mi
 
+# The encrypted backup of the database itself (data-estate phase 15, templates/db-backup.yaml): a dump
+# each morning, in a bucket of its own on the same MinIO, with `backup`'s keys. On our own servers only:
+# not in the off-site copy.
+dbBackup:
+  # The database's own image (../db/values.yaml): its pg_dump, and its TimescaleDB for a restore. The
+  # CI test fails when the two differ.
+  image: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
+  cluster: sharadar-db
+  scratchCluster: sharadar-scratch   # scripts/sharadar/ops.py scratch-up
+  # MinIO deletes by age: daily/ after 35 days, monthly/ after 370 (ansible/roles/minio_server).
+  bucket: sharadar-db-backup
+  # 5:45 AM Mountain standard time: after the latest the update can end (12:00 UTC). Started 45 minutes
+  # late at most and then given four hours, it is over by 17:30, before `recurring` (18:00).
+  schedule: "45 12 * * *"
+  startingDeadline: 2700
+  deadline: 14400
+  suspend: false
+  # Not measured: a restore runs on one core. The first one sets this.
+  restoreDeadline: 43200
+  # Not measured either: rclone holds up to 64 MiB of the stream.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
 # The paid key, copied by the operator from secret/schwab-ddowell/sharadar.
 vault:
   secretPath: secret/data/sharadar/api
@@ -169,8 +196,9 @@ daily:
 # A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
-  # Moved by hand, with the operator's checkout (README). `check-login` needs v0.16.0 or later.
-  tag: v0.22.0
+  # Moved by hand, with the operator's checkout (README). v0.22.0 refuses every
+  # trial, since it does not know the newer criteria files that py-ranking-rig's `main` sends with each.
+  tag: v0.25.0
   # The one chain of counted trials belongs on this volume, whatever data a trial uses: a
   # counted trial elsewhere would be a look the family's count never sees. It can count
   # nothing until `init-ledger` has run (README: when).

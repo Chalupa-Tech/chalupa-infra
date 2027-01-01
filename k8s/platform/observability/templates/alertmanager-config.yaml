@@ -73,6 +73,14 @@ stringData:
           receiver: discord-warning
           group_by: ['alertname', 'metric']
           repeat_interval: 24h
+        # A version that was rolled back stays so until git is changed: one
+        # message per service, and a reminder a day (platform phase 118).
+        - matchers:
+            - alertname = VersionRolledBack
+          receiver: discord-warning
+          group_by: ['alertname', 'namespace', 'name']
+          group_interval: 1m
+          repeat_interval: 24h
         # This alert says sends are failing, perhaps the critical webhook's
         # own, so the warning channel is told as well.
         - matchers:
@@ -112,7 +120,7 @@ stringData:
           - alertname = MetricsPipelineStale
           - cause = no-current-samples
         target_matchers:
-          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|WireGuardCheckStopped|ListingDayMissing|AssetTypesStale|PriceLoadMissed|ForwardLogCheckMissed|PriceFingerprintCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort|OrdersNotPolled|OrdersNotTold|SharadarWeeklyCheckNotPassed|AlertRuleHasNoSeries"
+          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|WireGuardCheckStopped|ListingDayMissing|AssetTypesStale|PriceLoadMissed|ForwardLogCheckMissed|PriceFingerprintCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort|OptionLongRunMissingOrShort|OrdersNotPolled|OrdersNotTold|SharadarWeeklyCheckNotPassed|AlertRuleHasNoSeries"
       - source_matchers:
           - severity = critical
         target_matchers:

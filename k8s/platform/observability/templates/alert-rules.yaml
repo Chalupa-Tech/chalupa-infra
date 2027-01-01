@@ -7,7 +7,7 @@ or
   kube_job_owner{namespace="sharadar",job_name=~"sharadar-scratch-.+"}
 )
 or
-kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-[0-9]+"}
+kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-notify-trial-run|go-event-feed-earnings-history-[0-9]+"}
 or
 kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|sharadar-db-grants-after-migrate|canary-seed"}
 or
@@ -1529,6 +1529,44 @@ spec:
             summary: "The 3:45 PM option run is missing or short"
             description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
+    # ── The long-dated option run (market-data phase 59) ─────────────
+    # Once each trading day, at 11:00 New York (the chart's optionsLongTime),
+    # for about 13 minutes and never past 30. Its prices cannot be fetched
+    # again. go-schwab-feed (v0.33.0 on) sets the due time only for a day with
+    # a run by the NYSE's scheduled calendar, so no holiday rule is needed (an
+    # unscheduled closure pages, as for 3:45 PM), and the rule is silent while
+    # the run is off. It is silent too for a feed down from before 11:00 until
+    # about 8 PM New York: the 3:45 PM and order alerts tell of that.
+    #
+    # The floor is 400: 421 stocks were published on 2026-12-31, 99 of 520
+    # having no expiry that far out (our measurement), so a run that loses 22
+    # or more fires. 62 of the 421 had nothing later than January 2028, which
+    # passes under 270 days out in late April 2027: the count can then fall to
+    # about 359 and this fires with nothing wrong. The chalupa-brain prompt for
+    # a per-run count of failed chains replaces the floor before then.
+    # Tests: scripts/ci-tests/option-run-alert-rules-test.sh.
+    - name: option-long-runs
+      rules:
+        - alert: OptionLongRunMissingOrShort
+          expr: |
+            (
+              max(max_over_time(schwab_feed_option_long_run_due_timestamp_seconds[9h])) < time() - 2400
+              and on () (max(max_over_time(schwab_feed_option_long_run_due_timestamp_seconds[9h])) > time() - 9 * 3600)
+            )
+            unless on () (
+              max(max_over_time((
+                schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="long"}
+                and on (pod, registration) (schwab_feed_option_fixed_run_published_chains{trigger="long"} >= 400)
+              )[9h:20s])) >= on () max(max_over_time(schwab_feed_option_long_run_due_timestamp_seconds[9h]))
+            )
+          for: 5m
+          labels:
+            severity: error
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The long-dated option run is missing or short"
+            description: "No finished run of long-dated chains published 400 stocks today. Today's prices can only be had today. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger long), and whether the pod is up."
+
     # ── The quote of every listed stock (market-data phase 60) ────────
     # Schwab serves no quote history, so a pass not taken is lost. Both rules
     # are silent while go-schwab-feed's UNIVERSE_QUOTES_INTERVAL is off, and
@@ -1695,6 +1733,7 @@ spec:
               "kube_statefulset_status_current_revision"
               "kube_statefulset_status_replicas_updated"
               "kube_statefulset_status_update_revision"
+              "kubelet_volume_stats_used_bytes"
               "longhorn_backup_state"
               "longhorn_cr_disk_allow_scheduling"
               "longhorn_cr_disk_available_bytes"
@@ -1702,7 +1741,10 @@ spec:
               "longhorn_cr_disk_reserved_bytes"
               "longhorn_cr_disk_scheduled_bytes"
               "longhorn_cr_node_allow_scheduling"
+              "longhorn_cr_replica_info"
               "longhorn_node_storage_capacity_bytes"
+              "longhorn_volume_actual_size_bytes"
+              "longhorn_volume_state"
               "longhorn_volume_robustness"
               "marketstore_event_last_collision_timestamp_seconds"
               "marketstore_last_event_timestamp"
@@ -1731,10 +1773,12 @@ spec:
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
               "process_start_time_seconds"
+              "rollout_info"
               "rollout_info_replicas_available"
               "rollout_info_replicas_desired"
               "schwab_auth_token_expiry_timestamp_seconds"
               "schwab_feed_last_poll_timestamp"
+              "schwab_feed_option_long_run_due_timestamp_seconds"
               "scrape_response_size_bytes"
               "telemetry_mesh_probe_total"
               "up"
@@ -1779,6 +1823,23 @@ spec:
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:
+        # A release was aborted and the old version is back (platform phase
+        # 118): a failed check, a pod never ready, or someone's hand. Held for 2
+        # minutes, so that a quick retry or revert does not end it unsent, and no
+        # longer, so that it has ended before the next version can fail: 3 minutes
+        # at the soonest. Its route looks every minute for the same reason.
+        - alert: VersionRolledBack
+          expr: >-
+            label_replace(
+              max by (exported_namespace, name) (max_over_time(rollout_info{phase="Abort"}[2m])) == 1,
+              "namespace", "$1", "exported_namespace", "(.+)"
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version was rolled back, the old one runs"
+            description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} describe rollout {{ "{{" }} $labels.name {{ "}}" }}` says which. See docs/version-checks.md."
+
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:
         #   - a CronJob's own run, named <cronjob>-<scheduled minute>
@@ -2132,6 +2193,24 @@ spec:
             summary: "The check for a held weekly Sharadar pull has not passed in 50h"
             description: "CronJob sharadar/weekly-held has not succeeded in 50 hours, never has, or is gone. Either a weekly pull has waited all that time (CronJobFailed names the failed run) or the check is not running, and then a waiting one may be reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
 
+        # The Sharadar database's own backup (data-estate phase 15): the CronJob dumps it, reads the
+        # dump back from MinIO and writes the dump's record last, so a success is a whole backup.
+        # 50h and the shape are SharadarWeeklyCheckNotPassed's: quiet for a new CronJob's first two days.
+        - alert: SharadarDatabaseBackupMissing
+          expr: |
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+            or (
+              (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="db-backup"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Sharadar database has had no whole backup in 50h"
+            description: "CronJob sharadar/db-backup has not succeeded in 50 hours, never has, or is gone. MinIO deletes the daily dumps after 35 days, so without a new one they run out. Read the newest `db-backup` Job as the operator: its FAIL line says whether the dump, MinIO on fw1 or the read back failed. k8s/apps/sharadar/jobs/README.md, \"db-backup\", in chalupa-infra."
+
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on
         # it. Longhorn refuses a replica larger than this, and a trim does not
@@ -2193,6 +2272,61 @@ spec:
           annotations:
             summary: "Longhorn disk on {{ "{{" }} $labels.node {{ "}}" }} is {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }}% used"
             description: "Longhorn places no new replica on a disk that would be more than 75% used. Deleted files may still hold space: see which volumes take more than their files and trim them. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
+
+        # Deleted data a trim should have given back: what Longhorn holds for a
+        # volume, less its files, at the lowest point of 26 hours, so that a
+        # daily trim clears it. On the 13 days to 2026-12-30 it caught
+        # sharadar-db-1 (28 GB) and timescaledb-1 (over 20), and after that Sunday's
+        # trim sharadar-db-1, vmsingle-vmstack and sharadar-data. 20 of 26 samples: a volume only Jobs
+        # mount cannot be trimmed, and is left out. State 2 is attached: a replaced
+        # volume keeps its claim's name, detached, beside the new one, and `volume`
+        # stays in the result so the two never share a history; both attached at once would be judged by
+        # one file count. The last part
+        # asks for it now, too: a volume detached an hour ago cannot be trimmed.
+        - alert: LonghornVolumeHoldsDeletedData
+          expr: |
+            {{- $excess := `(max by (pvc_namespace, pvc, volume) (longhorn_volume_actual_size_bytes{pvc!=""} and on (volume) longhorn_volume_state == 2) - on (pvc_namespace, pvc) group_left () max by (pvc_namespace, pvc) (label_replace(label_replace(kubelet_volume_stats_used_bytes, "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")))` }}
+            min_over_time({{ $excess }}[26h:1h]) / 1e9 > 3
+            and
+            count_over_time({{ $excess }}[26h:1h]) >= 20
+            and
+            {{ $excess }} / 1e9 > 3
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} holds {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB more than its files, most likely deleted data"
+            description: "In every hourly reading of the last 26 hours (at least 20) the volume took over 3 GB more on each of its disks than its files, local snapshots included. See whether a trim covers the volume, then the last trim-daily or trim-weekly Job in longhorn-system. A trim by hand also removes the local snapshots. docs/runbooks/disk-space.md in chalupa-infra."
+
+        # The other user of a node's disk: images, the journal, the system. Volumes
+        # and images share one disk, so LonghornDiskFilling cannot say which grew.
+        # 50 GB: dpi2 and dpi3, with 106 GB of volumes each, pass 65% disk use at
+        # 51 to 52. On 2026-12-31 dpi3 had 78, dpi2 44, tpi1 43 and dpi1 31;
+        # without the images no container has, about 31, 22, 12 and 11 (from the
+        # layer sizes on each node). The last lines keep the rule
+        # quiet when the exporter gives no replicas, and on a node with a volume
+        # whose size is missing: volumes would count as other space.
+        - alert: NodeSpaceOutsideVolumes
+          expr: |
+            (
+              sum by (node) (max by (node, disk) (longhorn_cr_disk_maximum_bytes) - max by (node, disk) (longhorn_cr_disk_available_bytes))
+              - on (node) (
+                sum by (node) (
+                  max by (node, volume, replica) (longhorn_cr_replica_info)
+                  * on (volume) group_left ()
+                  max by (volume) (longhorn_volume_actual_size_bytes)
+                )
+                or max by (node) (longhorn_cr_disk_maximum_bytes) * 0
+              )
+            ) / 1e9 > 50
+            and on () count(longhorn_cr_replica_info) > 0
+            unless on (node) (longhorn_cr_replica_info unless on (volume) longhorn_volume_actual_size_bytes)
+          for: 1d
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} GB on {{ "{{" }} $labels.node {{ "}}" }} belongs to no volume Longhorn knows: images, logs, the system, or data it left behind"
+            description: "Unused images leave after 8 days once k3s has restarted with the limit, but each kubelet restart starts the count again and a finished pod keeps its image. `kubectl -n longhorn-system get orphans.longhorn.io`, then `sudo k3s crictl images` on the node: docs/runbooks/disk-space.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

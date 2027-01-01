@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -232,6 +233,61 @@ func TestMeasureKindAgainstCatalog(t *testing.T) {
 		map[string]string{"timescaledb/x.yaml": strings.Replace(tableContract, "KIND", "table", 1)}))
 	if got := strings.Join(s.problems, "\n"); strings.Contains(got, "measure kind") {
 		t.Fatalf("a matching kind flagged:\n%s", got)
+	}
+}
+
+// A table the same change makes a hypertable: with changingFrom the last
+// collection may still show the old kind, and only that kind, and the word is
+// refused once a collection shows the new one.
+func TestMeasureKindThatIsChanging(t *testing.T) {
+	measured := "table|public.x|"
+	problems := func(measure string, live ...string) string {
+		t.Helper()
+		m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Datasets: map[string]*snapshot.Dataset{"i": {Selector: measured}}}
+		for _, kind := range live {
+			m.Relations = append(m.Relations, relation("public.x", kind))
+		}
+		c := strings.Replace(tableContract, "kind: KIND, target: public.x", measure, 1)
+		c = regexp.MustCompile(`(?m)^id: .*$`).ReplaceAllString(c, "id: i")
+		s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": c}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(s.problems, "\n")
+	}
+	const hyper = "kind: hypertable, target: public.x, timeColumn: t"
+	if got := problems(hyper, "table"); !strings.Contains(got, "but the live database has public.x a table") || !strings.Contains(got, "contract now says") {
+		t.Errorf("without changingFrom:\n%s", got)
+	}
+	got := problems(hyper+", changingFrom: table", "table")
+	if strings.Contains(got, "the live database") || strings.Contains(got, "contract now says") {
+		t.Errorf("a declared change is flagged:\n%s", got)
+	}
+	// Only this table's own earlier measurement is let through.
+	for sel, ok := range map[string]bool{"table|public.x|t": true, "table|public.y|": false, "table|public.x|other": false, "view|public.x|": false} {
+		measured = sel
+		if got := problems(hyper+", changingFrom: table", "table"); strings.Contains(got, "contract now says") == ok {
+			t.Errorf("measured for %s:\n%s", sel, got)
+		}
+	}
+	measured = "table|public.x|"
+	// The chart has to give the new kind already (the test's chart has a table).
+	if !strings.Contains(got, "but "+inventory.CatalogFile+" has public.x a table") {
+		t.Errorf("a change the chart does not make is taken:\n%s", got)
+	}
+	for _, live := range []string{"hypertable", "view"} {
+		if got := problems(hyper+", changingFrom: table", live); !strings.Contains(got, "remove changingFrom") {
+			t.Errorf("live %s:\n%s", live, got)
+		}
+	}
+	// Two entries for the table say nothing certain, in either order.
+	for _, live := range [][]string{{"hypertable", "table"}, {"table", "hypertable"}} {
+		if got := problems(hyper+", changingFrom: table", live...); !strings.Contains(got, "remove changingFrom") || !strings.Contains(got, "contract now says") {
+			t.Errorf("live %v:\n%s", live, got)
+		}
+	}
+	if got := problems("kind: table, target: public.x, changingFrom: table", "table"); !strings.Contains(got, "must be another relation kind") {
+		t.Errorf("a change from the same kind:\n%s", got)
 	}
 }
 

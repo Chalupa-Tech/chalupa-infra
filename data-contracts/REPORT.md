@@ -45,9 +45,9 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | mixed, by part | 33 | - | 88 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~2,915,443 | 258,418 | 2.1 GiB | ~6.0 MiB | unlimited | - | - | 3 | alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot) | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | 1 | alerted |
+| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling window, but the first receipt and the revisions seen since cannot) | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
-| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling one-year API window, but the first receipt and the revisions seen since cannot) | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | irreplaceable (the dates can be fetched again while they are inside FINRA's rolling one-year API window, but the first receipt and the revisions seen since cannot) | not read | not read | not read | not read | unlimited | - | - | **none** | alerted |
 | [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [forward_log_against_list](#timescaledb-market-public-forward-log-against-list) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [forward_log_against_list_v](#timescaledb-market-public-forward-log-against-list-v) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
@@ -488,6 +488,8 @@ Not checked:
 - [SCHWAB_MARKET](#nats-nats-nats-schwab-market): days to its limit not read (old messages expire on the way)
 - [annual_report_industry](#timescaledb-market-public-annual-report-industry): not collected since its contract was written or its measure changed
 - [annual_report_wording](#timescaledb-market-public-annual-report-wording): not collected since its contract was written or its measure changed
+- [finra_short_interest](#timescaledb-market-public-finra-short-interest): not collected since its contract was written or its measure changed
+- [finra_short_volume](#timescaledb-market-public-finra-short-volume): not collected since its contract was written or its measure changed
 - [forward_log_against_list](#timescaledb-market-public-forward-log-against-list): not collected since its contract was written or its measure changed
 - [forward_log_against_list_v](#timescaledb-market-public-forward-log-against-list-v): not collected since its contract was written or its measure changed
 - [forward_log_chance](#timescaledb-market-public-forward-log-chance): not collected since its contract was written or its measure changed
@@ -534,6 +536,8 @@ Not checked, because the value was not read, or is an estimate or provisional:
 
 Retention, compression and refresh the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs, and live jobs neither declares; intervals compared as PostgreSQL holds them, a month never as a number of days.
 
+- public.finra_short_interest: compression compress_after 30 days declared in `data-contracts/schema-catalog.json`, no live job
+- public.finra_short_volume: compression compress_after 7 days declared in `data-contracts/schema-catalog.json`, no live job
 - public.paper_cash: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_equity: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_positions: a live compression job (compress_after 7 days), and the repository's SQL declares none
@@ -2148,7 +2152,7 @@ Limitations: Nothing in the service code reads it; go-notify reads events direct
 
 FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
 Written by go-market-store from the FINRA stream. The ranking rig may read it as rig_reader, for its short-interest input (py-ranking-rig rig/short_interest.py, data-estate phase 3o) in Jobs of the namespace sharadar, once a release with that file runs there. received_at does not date the history, so a point-in-time reader needs a publication rule of its own (limitations). The view finra_short_interest_latest gives the newest version of each (settlement_date, symbol) for the present.
-Limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
+Limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest, and, until it is dropped, of the old copy named at the end. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ. The plain table it was until migration 071 is kept for about a week as migrations.finra_short_interest_before_071, which only the owner reads; until it is dropped, a purge under FINRA's terms empties both.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2161,8 +2165,8 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 | Transport | NATS stream FINRA, subject finra.short_interest, durable market-store-finra; published by go-event-feed |
 | Readers | the ranking rig may, as rig_reader (migration 058): rig/short_interest.py, in Jobs of the namespace sharadar once a release with it runs there, which dates the history by the 8th session after the settlement date |
 | Clock | event: settlement_date, FINRA's settlement date of the short position, receipt: received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication date is not recorded |
-| Policy | retention: (declared: none (migrations/013_finra_short_interest.sql), live: none), compression: none |
-| Aging | tier: hot, until: forever; tier: deleted, after: never |
+| Policy | retention: (declared: none (migrations/013_finra_short_interest.sql), live: none), compression: (declared: after 30 days, no segmentby, ordered by settlement_date, symbol (migrations/071_compress_finra_short_interest.sql), live: not measured yet: the migration has not run) |
+| Aging | tier: hot, until: 30 days; tier: compressed, until: forever; tier: deleted, after: never |
 | Quality | completeness: go-event-feed records a settlement date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total), timeliness: EventFeedPollerStale for poller finra_short_interest, a daily run, uniqueness: primary key (settlement_date, symbol, row_hash); go-event-feed counts a repeated symbolCode within a date (eventfeed_finra_duplicate_rows_total), validity: the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or whole number (marketstore_finra_messages_skipped_total{reason}) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_rows_skipped_total{dataset,reason} (a date with skipped rows is still recorded as whole); eventfeed_finra_dates_incomplete_total{dataset}, alert: FinraRowsSkipped, FinraDateIncomplete |
@@ -2174,12 +2178,10 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 
 | | |
 |---|---|
-| Rows | 3,938,921 (estimate: planner statistics) |
-| Rows a day | - |
-| Size | 1.8 GiB |
-| Bytes a day | - |
-| Limit | database volume -, - used |
-| Days to limit | - |
+| Rows | not read (not collected since its contract was written or its measure changed) |
+| Rows a day | not read (not collected since its contract was written or its measure changed) |
+| Size | not read (not collected since its contract was written or its measure changed) |
+| Bytes a day | not read (not collected since its contract was written or its measure changed) |
 
 ### finra_short_interest_latest
 
@@ -2225,7 +2227,7 @@ Limitations: Two rows of one symbol and date that arrive in one pull share recei
 
 FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time.
 Written by go-market-store from the FINRA stream. No reader yet; meant as point-in-time research input (a short-volume ratio feature), taking rows with received_at <= t and the newest per (trade_report_date, symbol, reporting_facility, market_code), which the view finra_short_volume_latest gives for the present.
-Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 2026-12-15 when read on 2026-12-16), so a day not pulled within a year is gone from the API; the monthly files on finra.org reach further and are not loaded. received_at is when go-event-feed first got that version, not FINRA's publication time, so the first run stamps a year of history with one run's times. Volumes are regular-hours volume reported to FINRA's trade reporting facilities only, not consolidated volume. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply as for finra_short_interest. After a restore of this database from backup, delete the regsho keys of the FINRA_STATE bucket and restart go-event-feed (it remembers recent row versions in memory) so it pulls every date again; that recovers the values FINRA serves now, not superseded versions or their first received_at. A version is its content, so a row that returns to values it held before inserts nothing and the newest-version reading keeps the values it left. go-event-feed sends this dataset only with FINRA_SHORT_VOLUME=true (feed.finraShortVolume); to stop it, set that false, check its pod is gone and let market-store-finra drain the FINRA stream (a queued row would be inserted after the delete) before deleting rows or state. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_volume on the live table; CNPG backups, archived WAL and the B2 copy keep earlier rows until they expire, so a restore to a time before the purge needs the DELETE again before the database serves.
+Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 2026-12-15 when read on 2026-12-16), so a day not pulled within a year is gone from the API; the monthly files on finra.org reach further and are not loaded. received_at is when go-event-feed first got that version, not FINRA's publication time, so the first run stamps a year of history with one run's times. Volumes are regular-hours volume reported to FINRA's trade reporting facilities only, not consolidated volume. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply as for finra_short_interest. After a restore of this database from backup, delete the regsho keys of the FINRA_STATE bucket and restart go-event-feed (it remembers recent row versions in memory) so it pulls every date again; that recovers the values FINRA serves now, not superseded versions or their first received_at. A version is its content, so a row that returns to values it held before inserts nothing and the newest-version reading keeps the values it left. go-event-feed sends this dataset only with FINRA_SHORT_VOLUME=true (feed.finraShortVolume); to stop it, set that false, check its pod is gone and let market-store-finra drain the FINRA stream (a queued row would be inserted after the delete) before deleting rows or state. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_volume on the live table, and, until it is dropped, on the old copy named at the end; CNPG backups, archived WAL and the B2 copy keep earlier rows until they expire, so a restore to a time before the purge needs the DELETE again before the database serves. The plain table it was until migration 072 is kept for about a week as migrations.finra_short_volume_before_072, which only the owner reads; until it is dropped, a purge under FINRA's terms empties both.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2238,8 +2240,8 @@ Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 202
 | Transport | NATS stream FINRA, subject finra.short_volume, durable market-store-finra; published by go-event-feed |
 | Readers | none |
 | Clock | event: trade_report_date, the trading day the volume was executed, receipt: received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication time is not recorded |
-| Policy | retention: (declared: none (migrations/024_finra_short_volume.sql), live: none), compression: none |
-| Aging | tier: hot, until: forever; tier: deleted, after: never |
+| Policy | retention: (declared: none (migrations/024_finra_short_volume.sql), live: none), compression: (declared: after 7 days, no segmentby, ordered by trade_report_date, symbol (migrations/072_compress_finra_short_volume.sql), live: not measured yet: the migration has not run) |
+| Aging | tier: hot, until: 7 days; tier: compressed, until: forever; tier: deleted, after: never |
 | Quality | completeness: go-event-feed records a trade date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total{dataset}), timeliness: EventFeedPollerStale for poller finra_short_volume, a daily run, uniqueness: primary key (trade_report_date, symbol, row_hash), validity: the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or number (marketstore_finra_messages_skipped_total{reason}) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_rows_skipped_total{dataset,reason} (a date with skipped rows is incomplete and pulled again); eventfeed_finra_dates_incomplete_total{dataset}, alert: FinraRowsSkipped, FinraDateIncomplete |
@@ -2251,12 +2253,10 @@ Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 202
 
 | | |
 |---|---|
-| Rows | 7,102,299 (estimate: planner statistics) |
-| Rows a day | - |
-| Size | 1.7 GiB |
-| Bytes a day | - |
-| Limit | database volume -, - used |
-| Days to limit | - |
+| Rows | not read (not collected since its contract was written or its measure changed) |
+| Rows a day | not read (not collected since its contract was written or its measure changed) |
+| Size | not read (not collected since its contract was written or its measure changed) |
+| Bytes a day | not read (not collected since its contract was written or its measure changed) |
 
 ### finra_short_volume_latest
 

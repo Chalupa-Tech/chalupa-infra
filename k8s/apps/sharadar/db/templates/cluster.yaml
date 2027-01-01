@@ -1,6 +1,6 @@
-# One instance, no backups and no WAL archive, on purpose (design section 11):
-# the pull files and the diffs beside them rebuild every row, and a backup
-# would be one more licensed copy to delete on a breach.
+# One instance, and no CloudNativePG backup or WAL archive, on purpose: those are
+# not encrypted before they leave the pod, which the licence asks for. The encrypted
+# dump of each morning is ../jobs' `db-backup` (data-estate phase 15).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -18,7 +18,7 @@ spec:
   enableSuperuserAccess: true
   imageName: {{ .Values.image.name }}
 
-  # Onto the claim: the weekly trim and nothing else (data-estate phase 3fb). The nightly loads
+  # Onto the claim: the daily trim and nothing else (data-estate phase 3fb). The nightly loads
   # write and free space, and a volume keeps what is freed until it is trimmed. Never a backup
   # group: the rows are licensed (longhorn chart, `trim-only`).
   inheritedMetadata:

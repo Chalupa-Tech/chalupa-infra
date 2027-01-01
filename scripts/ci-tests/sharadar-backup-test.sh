@@ -43,6 +43,16 @@ bucket = load("k8s/apps/sharadar/jobs/values.yaml")["backup"]["bucket"]
 assert bucket not in [b["name"] for b in load("k8s/platform/openbao/values.yaml")["offsiteCopy"]["buckets"]], "the licensed files must not go off-site"
 minio = load("ansible/roles/minio_server/defaults/main.yml")
 assert {"name": bucket, "expire_days": 0} in minio["minio_server_buckets"], "the bucket, with no expiry"
+# The database's dumps (data-estate phase 15): the same rules, and kept 35 days, the monthly ones a year.
+jobs = load("k8s/apps/sharadar/jobs/values.yaml")
+dumps = jobs["dbBackup"]["bucket"]
+assert dumps not in [b["name"] for b in load("k8s/platform/openbao/values.yaml")["offsiteCopy"]["buckets"]], "the dumps must not go off-site"
+kept, = [b for b in minio["minio_server_buckets"] if b["name"] == dumps]
+assert kept["expire_days"] == 0 and kept["expire_prefixes"] == [{"prefix": "daily/", "days": 35}, {"prefix": "monthly/", "days": 370}], kept
+assert [u["policy"] for u in minio["minio_server_scoped_users"] if any(dumps in r for s in u["statements"] for r in s["Resource"])] == ["sharadar-backup-put"]
+objects = [r for u in minio["minio_server_scoped_users"] for s in u["statements"] for r in s["Resource"] if dumps + "/" in r]
+assert objects == [f"arn:aws:s3:::{dumps}/daily/*", f"arn:aws:s3:::{dumps}/monthly/*"], objects
+assert jobs["dbBackup"]["image"] == load("k8s/apps/sharadar/db/values.yaml")["image"]["name"], "the dump's image is not the database's"
 touching = [u for u in minio["minio_server_scoped_users"] if any(bucket in r for s in u["statements"] for r in s["Resource"])]
 assert [u["policy"] for u in touching] == ["sharadar-backup-put"], touching
 assert not [a for s in touching[0]["statements"] for a in s["Action"] if "Delete" in a or "*" in a], "the backup's user must not delete"
