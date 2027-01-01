@@ -145,7 +145,9 @@ def unsafe(q):
 
 def odd(q):
     """What is wrong with what a queue's copies hold, in a reading that stands."""
-    if not q["queue"] or empty_everywhere(q):
+    if not q["queue"]:
+        return None
+    if empty_everywhere(q) and not any(c["left"] for c in q["consumers"].values()):
         return None
     if len({last for _, _, last in q["copies"].values()}) != 1:
         return "the copies end at different messages"
@@ -175,7 +177,8 @@ def check(args, tries=6, passing=()):
         before, queues = queues, (time.sleep(1), read(args))[1]
         bad = {}
         for name, q in queues.items():
-            if p := unsafe(q) or (BUSY if q["queue"] and q != before.get(name) and not empty_everywhere(q) else odd(q)):
+            changes = q["queue"] and q != before.get(name)
+            if p := unsafe(q) or (odd(q) if not changes else None if empty_everywhere(q) else BUSY):
                 bad[name] = p
         if all(p.startswith(tuple(passing)) for p in bad.values()):
             break

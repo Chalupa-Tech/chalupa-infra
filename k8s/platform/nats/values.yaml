@@ -72,7 +72,7 @@ nats:
 
   statefulSet:
     # No merge restarts a member: a pod takes a new template only when it is
-    # deleted, one at a time, each between two checks. How, and the way back:
+    # evicted, one at a time, each between two checks. How, and the way back:
     # docs/runbooks/nats-version-moves.md. KubeStatefulSetUpdateNotRolledOut
     # fires when that is left undone for a day.
     merge:

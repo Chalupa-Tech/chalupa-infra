@@ -1,7 +1,7 @@
 # Moving the NATS servers to another version
 
 The StatefulSet has the strategy `OnDelete`: a merge restarts no member, and a pod that is deleted comes back from the newest template.
-So one merge changes the version, and then the three pods are deleted one at a time.
+So one merge changes the version, and then the three pods are evicted one at a time.
 Do it outside market hours with no large load running, and move all three in one sitting.
 
 ## Rehearse first
@@ -30,15 +30,21 @@ Only `steer` changes anything.
 | `steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
 
 `before` and `after` print handled messages that are left and queues in use, and say `YES` all the same.
-Delete a pod only at once after the `YES` of `before`, and never its volume claim.
+Evict a pod only at once after the `YES` of `before`, and never delete its volume claim:
+
+```bash
+echo '{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": {"name": "nats-2", "namespace": "nats"}}' | kubectl create --raw /api/v1/namespaces/nats/pods/nats-2/eviction -f -
+```
+
+Unlike `kubectl delete pod`, Kubernetes refuses that while another member is down, for instance when its node is being drained. Then start again at `before`.
 Touch no other member until `after` says `YES` for the last one.
 Ten minutes without that `YES`: stop, and go to "The way back".
 
 ## The way there
 
-1. `check` finds nothing, or nothing but handled messages that an earlier try left.
+1. `check` finds nothing, or nothing but queues in use and handled messages that an earlier try left.
 2. Merge the change of version. Nothing restarts.
-3. `before nats-2 --image 2.14.11-alpine`, `kubectl -n nats delete pod nats-2`, `after nats-2 --image 2.14.11-alpine`, `steer nats-2`.
+3. `before nats-2 --image 2.14.11-alpine`, evict `nats-2`, `after nats-2 --image 2.14.11-alpine`, `steer nats-2`.
 4. The same for `nats-1`, then `nats-0`, with `steer nats-2` after each.
 5. `check` once more. If a member still holds handled messages, do step 3 for it without `steer`: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: nothing outside the server says which messages were handled.
 
@@ -55,7 +61,7 @@ It is the same for one member that does not come up, at any point, and for all t
      promExporter: {image: {tag: 0.20.1}}
    ```
 
-2. For the member that failed, or else for `nats-2`: `before`, delete, `after`, with `--image 2.12.15-alpine`.
+2. For the member that failed, or else for `nats-2`: `before`, evict, `after`, with `--image 2.12.15-alpine`.
 3. To take the others back too, step 2 for each, `nats-2` first and `nats-0` last. Before each, `steer` the lowest-numbered member on 2.14, unless the one about to move is the last there.
 4. `check` at the end. In the rehearsal the last move back clears every handled message. If some stay, the queue has less room and no message is lost; the way there clears them.
 
