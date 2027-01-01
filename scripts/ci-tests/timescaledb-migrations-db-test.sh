@@ -5160,7 +5160,7 @@ rm -f "$work/fifo079"; mkfifo "$work/fifo079"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo079" >"$work/old079" 2>&1 &
 older=$!
 exec 9>"$work/fifo079"
-echo "BEGIN;" >&9; printf '%s\n' '\echo begun' >&9
+echo "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM listing_snapshot_complete_runs;" >&9; printf '%s\n' '\echo begun' >&9
 for _ in $(seq 50); do grep -q begun "$work/old079" && break; sleep 0.2; done
 grep -q begun "$work/old079" || fail "079: the older transaction did not begin: $(cat "$work/old079")"
 sleep 6   # the file waits for a transaction open for 5 seconds
@@ -5181,9 +5181,6 @@ wait "$first" || fail "079: the writer that had the table failed: $(cat "$work/f
 waiting=""
 for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'public.$t'::regclass AND l.mode = 'ShareRowExclusiveLock' AND l.granted AND a.wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.2; done
 [ -n "$waiting" ] || fail "079: the file did not wait with its copy made: $(cat "$work/mig079")"
-# Readers go on meanwhile, whatever else waits; a try for the change of names holds them up for half a second.
-[ "$(sql "SET ROLE rig_reader; SET lock_timeout = '3s'; SELECT count(*) FROM $t WHERE run_id = '$(run079 1)'")" = 60 ] && [ "$(sql "SET ROLE pricereader; SET lock_timeout = '3s'; SELECT count(*) FROM ${t}_latest")" = "${latest% *}" ] \
-  || fail "079: a reader is held up while the file waits"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/store079" 2>&1 <<SQL &
 SET ROLE marketstore;
 BEGIN;
@@ -5208,6 +5205,9 @@ SQL
 second=$!
 sleep 6
 [ "$(sql "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")" = 1 ] || fail "079: no second batch waits for the first: $(cat "$work/second079")"
+# Readers go on meanwhile, whatever else waits; a try for the change of names holds them up for half a second.
+[ "$(sql "SET ROLE rig_reader; SET lock_timeout = '3s'; SELECT count(*) FROM $t WHERE run_id = '$(run079 1)'")" = 60 ] && [ "$(sql "SET ROLE pricereader; SET lock_timeout = '3s'; SELECT count(*) FROM ${t}_latest")" = "${latest% *}" ] \
+  || fail "079: a reader is held up while the file waits"
 echo "SELECT 'rows ' || count(*) FROM ${t}_latest; COMMIT;" >&9
 exec 9>&-
 wait "$older" || fail "079: the older transaction failed: $(cat "$work/old079")"
@@ -5251,9 +5251,11 @@ grep -q "not the one this file makes: its policy" <<<"$out" || fail "079: refuse
 sql "SELECT remove_compression_policy('public.$t')" >/dev/null
 out="$(migrate 2>&1)" || fail "079: did not put its policy back: $out"
 # A purge under Nasdaq's terms is one DELETE on each table.
+sec079() { sum071 "(SELECT * FROM $1 WHERE source = 'sec_company_tickers')"; }
+kept="$(sec079 "$t") and $(sec079 "migrations.${t}_before_079")"
 sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
 sql "DELETE FROM $t WHERE source IN ('nasdaqlisted', 'otherlisted'); DELETE FROM migrations.${t}_before_079 WHERE source IN ('nasdaqlisted', 'otherlisted')"
-[ "$(sql "SELECT string_agg(DISTINCT source, ',') FROM (SELECT source FROM $t UNION ALL SELECT source FROM migrations.${t}_before_079) x")" = sec_company_tickers ] || fail "079: a purge left rows"
+[ "$(sum071 "$t") and $(sum071 "migrations.${t}_before_079")" = "$kept" ] || fail "079: a purge left rows, or took others"
 sql "SET session_replication_role = replica; DELETE FROM listing_snapshot_runs; DELETE FROM $t; DROP TABLE migrations.${t}_before_079"
 [ "$(sql "SELECT _timescaledb_functions.start_background_workers()")" = t ] || fail "079: the job scheduler did not start again"
 
