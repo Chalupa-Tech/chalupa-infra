@@ -5551,7 +5551,7 @@ bad080 "a plan under another hash" monthly_plans_named_by_hash "$(store080 "$(pl
 bad080 "a plan whose month is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' 2027-03)"
 bad080 "a plan whose image is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' '' "rig@sha256:$(printf 'b%.0s' {1..64})")"
 bad080 "a text that is no plan" monthly_plans_as_written "$(store080 '{"from": "2027-02"}')"
-bad080 "an image by its tag" "violates check constraint" "$(store080 "$(plan080 two)" '' '' rig:v0.27.0)"
+bad080 "an image by its tag" monthly_plans_image_check "$(tagged="$(plan080 two)"; store080 "${tagged/"$image080"/rig:v0.27.0}" '' '' rig:v0.27.0)"
 bad080 "a plan stored at another time" "its transaction's own time" "INSERT INTO monthly_plans (plan_sha256, from_period, image, document, stored_at)
   SELECT encode(sha256(convert_to(d, 'UTF8')), 'hex'), '2027-02', '$image080', d, now() - interval '1 day' FROM (VALUES ('$(plan080 two)')) v(d)"
 one080="$(sql "SELECT plan_sha256 FROM monthly_plans")"

@@ -3,7 +3,8 @@
 --   monthly_plans              which models record a month, on which image: one text, named by its sha256
 --   monthly_rehearsals         a row as each rehearsal of a plan begins
 --   monthly_rehearsal_results  a row as it ends: passed, a fault of the night, or a fault of the plan
---   monthly_plan_state         the live plan, when it last passed, and whether it may record (for the alert)
+--   monthly_plan_state         the live plan, when it last passed, and whether it is stopped (for alerts to come;
+--                              the recording also asks for a pass of the last 7 days, which is not judged here)
 --
 -- A row in monthly_plans approves nothing. A plan is approved by merging its sha256 and its image's digest into the chart
 -- k8s/apps/ranking-rig; the recording is given both there and takes no other.
@@ -11,7 +12,7 @@
 -- Nothing is updated, deleted or truncated (018's trigger), and each row's time is the database's own.
 --
 -- monthly_rehearsal_writer (LOGIN, a CloudNativePG managed role): INSERT and SELECT on the three tables, and SELECT on the forward
--- log, which a rehearsal compares itself with. It can write nothing in the log: the rehearsal asks that each night.
+-- log, which a rehearsal compares itself with. It has no right to write in the log: the rehearsal asks that of each forward_log table, each night.
 -- forward_log_writer reads the three tables: the recording asks them before a month's first entry.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
@@ -148,10 +149,10 @@ COMMENT ON COLUMN public.monthly_rehearsal_results.run_id IS 'the rehearsal';
 COMMENT ON COLUMN public.monthly_rehearsal_results.outcome IS 'passed; night: a fault a later night can mend; plan: a fault of the plan or of an unknown kind';
 COMMENT ON COLUMN public.monthly_rehearsal_results.session IS 'the session at whose close it ranked; NULL when it ranked nothing';
 COMMENT ON COLUMN public.monthly_rehearsal_results.as_of IS 'the moment its prices were read as of';
-COMMENT ON COLUMN public.monthly_rehearsal_results.document IS 'faults, notes, seconds, memory, and each entry it would have written; the scores themselves only where no earlier pass holds the same';
+COMMENT ON COLUMN public.monthly_rehearsal_results.document IS 'faults, notes, seconds, memory, and each entry it would have written; the scores themselves, but where an earlier pass or the forward log holds every one of them';
 COMMENT ON COLUMN public.monthly_rehearsal_results.ended_at IS 'when it ended';
 COMMENT ON VIEW public.monthly_plan_state IS
-'Used for: the alerts on the monthly recording: the live plan, when it last passed a rehearsal, whether it is stopped, and the month it records next. No row before the first live rehearsal.';
+'Used for: what monitoring reads of the monthly recording: the live plan, when it last passed a rehearsal, whether it is stopped, and the month it records next. No row before the first live rehearsal.';
 COMMENT ON COLUMN public.monthly_plan_state.passed_at IS 'when a rehearsal of it last passed; NULL when none has';
 COMMENT ON COLUMN public.monthly_plan_state.stopped IS 'whether a fault of the plan, or a run that was killed, stands since then: no month is recorded until it passes again';
 COMMENT ON COLUMN public.monthly_plan_state.coming_period IS 'the month whose first open is still ahead';

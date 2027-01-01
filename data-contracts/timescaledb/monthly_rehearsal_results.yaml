@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30)."
   usage: "outcome decides whether the plan may record: passed in the last 7 days, and no 'plan' or killed run since. PRACTICE ONLY: no entry of the forward log."
-  limitations: "Created by migration 080_monthly_plans.sql. The scores are in document only where no earlier pass of the plan holds the same ones."
+  limitations: "Created by migration 080_monthly_plans.sql. The scores are left out of document where an earlier pass of the plan, or the forward log, holds every one of them."
 servers:
   - server: timescaledb
     type: postgresql
@@ -23,7 +23,7 @@ schema:
     properties:
       - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "the rehearsal" }
       - { name: outcome, physicalType: text, required: true, description: "passed; night: a fault a later night can mend; plan: a fault of the plan or of an unknown kind" }
-      - { name: document, physicalType: jsonb, required: true, description: "faults, notes, seconds, memory, and each entry it would have written; the scores themselves only where no earlier pass holds the same" }
+      - { name: document, physicalType: jsonb, required: true, description: "faults, notes, seconds, memory, and each entry it would have written; the scores themselves, but where an earlier pass or the forward log holds every one of them" }
       - { name: ended_at, physicalType: timestamptz, required: true, description: "when it ended" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }

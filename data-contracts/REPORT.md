@@ -3704,7 +3704,7 @@ Limitations: Created by migration 080_monthly_plans.sql. Any Job with the login 
 
 How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30).
 outcome decides whether the plan may record: passed in the last 7 days, and no 'plan' or killed run since. PRACTICE ONLY: no entry of the forward log.
-Limitations: Created by migration 080_monthly_plans.sql. The scores are in document only where no earlier pass of the plan holds the same ones.
+Limitations: Created by migration 080_monthly_plans.sql. The scores are left out of document where an earlier pass of the plan, or the forward log, holds every one of them.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
