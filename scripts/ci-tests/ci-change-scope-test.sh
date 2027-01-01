@@ -250,17 +250,32 @@ for wf, (keys, always) in WORKFLOWS.items():
         # The parts: run when asked for and Change Scope did not say skip, with the very script, map and
         # checkout Tests has, and joined by it.
         part = jobs["test-part"]
+        def step(job, name):
+            return next(s for s in jobs[job]["steps"] if name in (s.get("name"), str(s.get("uses", "")).split("@")[0]))
         for result, answer, attempt, n in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""), ("1", "2"), (1, 2, 3)):
-            got = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {"tests": answer}}}, "inputs": {"test_parts": n},
-                          "github": {"run_attempt": attempt}}).condition(part["if"])
+            got = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {"tests": answer}}}, "inputs": {"test_parts": n, "test_map": True},
+                          "github": {"run_attempt": attempt, "head_ref": "feat/x", "event": {"label": {"name": ""}}}}).condition(part["if"])
             if got != (n != 1 and not (result == "success" and answer == "skip" and attempt == "1")):
                 err(wf, f"the parts {'run' if got else 'are skipped'} with test_parts {n} when Change Scope ended {result} with {answer!r} on attempt {attempt}")
+        # A release pull request nobody asked to test: one text wherever it is read, true for nothing else.
+        waits = str(step("tests", "Tests")["env"].get("CI_WF_WAITS"))[4:-3]
+        readers = {"the parts": part["if"], "Database Tests": jobs["db-tests"]["if"],
+                   "a part's step": "!(" + str(step("test-part", "Tests")["env"].get("CI_WF_WAITS"))[4:-3] + ")",
+                   "Full Test Suite": "!(" + str(full["steps"][0]["env"].get("WAITS"))[4:-3] + ")"}
+        for who, text in readers.items():
+            if str(text).count(f"!({waits})") != 1:
+                err(wf, f"{who} does not wait on a release pull request as Tests does")
+        for has_map, ref, attempt, label in itertools.product((True, False), ("ci/promote-v1.2.3", "feat/ci/promote-v1", ""), ("1", "2"), ("", "other", "full-tests")):
+            ctx = wj.Ctx({"needs": {"scope": {"result": "success", "outputs": {"tests": "run"}}},
+                          "inputs": {"test_map": has_map, "test_parts": 3, "timescaledb_image": "x", "db_test_command": "x"},
+                          "github": {"head_ref": ref, "run_attempt": attempt, "event": {"label": {"name": label}}}})
+            want = has_map and ref == "ci/promote-v1.2.3" and attempt == "1" and label != "full-tests"
+            if [ctx.condition(waits), not ctx.condition(part["if"]), not ctx.condition(jobs["db-tests"]["if"])] != [want] * 3:
+                err(wf, f"test_map {has_map}, branch {ref!r}, attempt {attempt}, label {label!r}: the tests should {'wait' if want else 'run'}")
         if part.get("needs") != "scope" or not str(part["if"]).startswith("${{ !cancelled() && "):
             err(wf, "a failed or skipped Change Scope would skip the parts")
         if part["strategy"].get("fail-fast") is not False:
             err(wf, "a failing part would cancel the others")
-        def step(job, name):
-            return next(s for s in jobs[job]["steps"] if name in (s.get("name"), str(s.get("uses", "")).split("@")[0]))
         for name in ("actions/checkout", "actions/setup-python", "Clear an earlier test map", "Restore the test map", "Name this call"):
             if step("tests", name) != step("test-part", name):
                 err(wf, f"a part's step {name!r} is not the one Tests has")
@@ -283,6 +298,10 @@ for wf, (keys, always) in WORKFLOWS.items():
         last = jobs["tests"]["steps"][-1]
         if last.get("name") != "Keep the test map" or "cancelled()" in str(last["if"]) or "always()" in str(last["if"]):
             err(wf, "the test map is kept before the job is known to be green")
+        for has_map, outcome, ran in itertools.product((True, False), ("success", "failure", "skipped"), ("full", "selected 3 of 9 tests", "waits")):
+            ctx = wj.Ctx({"inputs": {"test_map": has_map}, "github": {"event_name": "pull_request"}, "steps": {"tests": {"outcome": outcome, "outputs": {"ran": ran}}}})
+            if ctx.condition(last["if"]) != (has_map and outcome == "success" and ran != "waits"):
+                err(wf, f"the test map: test_map {has_map}, Tests ended {outcome} and ran {ran!r}: kept when it should not be, or not kept")
         maps = [s["with"] for s in jobs["tests"]["steps"] if "actions/cache" in str(s.get("uses", ""))]
         if len(maps) != 2 or any("needs.scope.outputs.config" not in w["key"] for w in maps) \
                 or any(not w["restore-keys"].endswith("config }}-") for w in maps if "restore-keys" in w):

@@ -65,8 +65,7 @@ name: Reusable Python CI
 #   CI_TEST_SELECT  1 when it may select, else everything runs
 #   CI_TEST_RAN     the file it writes `full` to, or what it selected
 # No map (the first push) means everything runs, and so does any run that is
-# not a pull request's, and a release pull request (ci/promote-*), which nobody
-# labels. A selected run is not enough to merge: "Full Test Suite" fails until
+# not a pull request's. A selected run is not enough to merge: "Full Test Suite" fails until
 # everything has run on the pull request's last commit, which the label
 # `full-tests` or a re-run of all the jobs (not "failed jobs", which skips
 # Tests) does. A later push selects again, label or not, so one put on early
@@ -77,6 +76,16 @@ name: Reusable Python CI
 # request (another label, a new title) runs everything too. A caller that sets test_map triggers on `labeled` too. Only a full run
 # is recorded for Change Scope, so a selected pass never lets a later full run
 # be skipped.
+#
+# A release pull request (ci/promote-*) of such a caller is pushed again after
+# every merge to main and merged once, so its runs test nothing until they are
+# asked to: no Test Part, no Database Tests, and Tests runs check_command only.
+# Full Test Suite is red and says so. The label full-tests, put on or taken off,
+# or a re-run of all the jobs, runs everything on that commit; ask just before
+# the merge (fw-infra phase 25: six runs in 46 minutes for a release on hold).
+# The condition is written out in each place that reads it, and
+# ci-change-scope-test.sh holds them to one text: a job's `if` can read no env,
+# and Database Tests must not wait for Change Scope.
 #
 # The tests in parts (fw-infra phase 25), with `test_parts: 2` to 4: as many
 # "Test Part" jobs run side by side, on CI_RUNNER's label, and Tests joins
@@ -310,11 +319,18 @@ jobs:
           CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
+          CI_WF_WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: &run-tests |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
             echo "::error::test_command is empty: give the command that runs the tests."
             exit 1
+          fi
+          # A release pull request nobody has asked to test yet (header comment).
+          if [ "$CI_WF_WAITS" = true ]; then
+            echo "No test ran: a release pull request runs them when asked, by the label full-tests."
+            echo "ran=waits" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # Which run this is: a part, the join of the parts, or, when no part ran, all of it. Only the
           # workflow says so, never what the runner's own environment holds.
@@ -382,7 +398,7 @@ jobs:
 
       # Last: a run that failed anywhere leaves no map.
       - name: Keep the test map
-        if: inputs.test_map && github.event_name == 'pull_request' && steps.tests.outcome == 'success'
+        if: inputs.test_map && github.event_name == 'pull_request' && steps.tests.outcome == 'success' && steps.tests.outputs.ran != 'waits'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/test-map.json
@@ -393,7 +409,7 @@ jobs:
   test-part:
     name: Test Part ${{ matrix.part }}
     needs: scope
-    if: ${{ !cancelled() && inputs.test_parts != 1 && (needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1') }}
+    if: ${{ !cancelled() && inputs.test_parts != 1 && (needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1') && !(inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
     strategy:
       fail-fast: false   # a failure in one part does not hide another's
       matrix:
@@ -439,6 +455,7 @@ jobs:
           CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
+          CI_WF_WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: *run-tests
 
       # Another call of this workflow in the same run (another Python version,
@@ -476,9 +493,15 @@ jobs:
           RAN: ${{ needs.tests.outputs.ran }}
           DB_RESULT: ${{ needs.db-tests.result }}
           DB_WANTED: ${{ inputs.timescaledb_image != '' || inputs.db_test_command != '' }}
+          WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: |
           if [ "$RESULT" != success ]; then
             echo "::error::The Tests job ended $RESULT."
+            exit 1
+          fi
+          # RAN too: re-running only this job is a later attempt, and still nothing ran.
+          if [ "$WAITS" = true ] || [ "$RAN" = waits ]; then
+            echo "::error title=Not ready to merge::A release pull request runs its tests once, when asked, and nobody has asked on this commit. Just before the merge, add the label full-tests to it. If it is on already, take it off and add it again."
             exit 1
           fi
           if [ "$DB_WANTED" = true ] && [ "$DB_RESULT" != success ]; then
@@ -499,7 +522,8 @@ jobs:
     name: Database Tests
     # Either input alone is a mistake the job reports, not a reason to skip:
     # a skipped job counts as passing a required check.
-    if: inputs.timescaledb_image != '' || inputs.db_test_command != ''
+    # The one that is no mistake, a release pull request nobody has asked to test, is red in Full Test Suite.
+    if: ${{ (inputs.timescaledb_image != '' || inputs.db_test_command != '') && !(inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read

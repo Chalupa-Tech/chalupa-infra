@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.annual_report_industry
+name: annual_report_industry
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The industry code (SIC) each company had at each annual report (10-K, 10-K405) of 1996 to 2019, as the filing's header gave it, so that a past year can be read with the codes of its day."
+  usage: "Read by the counts of data-estate phase 5d, as rig_reader. The code was public from accepted_at, or from the end of filed_on (New York) where that is null. Never read a blank as an industry."
+  limitations: "Created by migration 070_annual_report_industry.sql. The code is the one the SEC had on record that day, and it lags a change of business. Only companies that file a 10-K or 10-K405: no 10-KSB, no foreign forms. Nothing after 2019 is loaded."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: annual_report_industry
+    physicalName: public.annual_report_industry
+    physicalType: table # one row per company and filing, loaded once
+    properties:
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the SEC's number of the company; a filing of several companies has a row for each, with that company's own code" }
+      - { name: accession, physicalType: text, required: true, primaryKey: true, description: "the filing's accession number, with its dashes" }
+      - { name: filed_on, physicalType: date, required: true, description: "the SEC's filing date" }
+      - { name: accepted_at, physicalType: timestamptz, description: "when the SEC accepted it; NULL where the header has no time (most before 2002): count it as the end of filed_on, New York" }
+      - { name: sic, physicalType: int4, description: "the industry code (SIC) the filing's header gives the company, up to four digits, so 100 is 0100. It is the code the SEC had on record that day, and it lags a change of business" }
+      - { name: blank, physicalType: text, description: "why there is no code: unread (the filing could not be had), not_named (the header does not name the company), no_code (it names it without a code, or with 0), unreadable (what stands there is no code), two_codes (it gives the company two)" }
+      - { name: code_version, physicalType: text, required: true, description: "commit of py-ranking-rig that loaded it" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the row was written" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: derived # from the headers of the SEC's public files; making it again without the kept ones takes about a day
+  - property: replay
+    value: "none (py-ranking-rig scripts/filing_text loads it again, with load-codes, once the table is emptied and while the volume filing-text holds the headers)"
+  - property: producer
+    value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text (k8s/apps/schwab/filing-text), started by hand"
+  - property: transport
+    value: "none: the Job reads the headers kept on its volume and writes the table in one transaction"
+  - property: readers
+    value:
+      - "the counts of data-estate phase 5d (rig_reader), a Job of the namespace sharadar"
+  - property: clock
+    value: { event: "accepted_at, or the end of filed_on in New York where it is null", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/070_annual_report_industry.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "the load refuses while the header of any filing of the SEC's indexes is not kept; one the SEC no longer has, or named by hand as never coming whole, has a row whose blank is unread, and more than 1 in 200 gone stops the load", timeliness: "none: a history, loaded once", uniqueness: "the primary key", validity: "a code or a reason, never both (a check of the table)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the Job fails", alert: "none: started and read by hand" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.annual_report_industry }

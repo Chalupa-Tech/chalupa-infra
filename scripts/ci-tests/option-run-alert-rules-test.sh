@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Unit tests for the option-runs alert group (market-data phase 46): renders
-# alert-rules.yaml, takes that group out and runs it against the simulated
-# series in option-run-alert-rules.test.yaml; then checks what the rule takes
-# from the rest of the repo.
+# Unit tests for the option run alert groups: option-runs (market-data phase
+# 46) and option-long-runs (phase 59). Renders alert-rules.yaml, takes those
+# groups out and runs them against the simulated series in
+# option-run-alert-rules.test.yaml and option-run-alert-rules-long.test.yaml;
+# then checks what the rules take from the rest of the repo.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
 set -euo pipefail
@@ -25,11 +26,13 @@ ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered rules"
 import os, re, yaml
 root, work = os.environ["ROOT"], os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-groups = [g for g in rule["spec"]["groups"] if g["name"] == "option-runs"]
-assert len(groups) == 1, "option-runs group missing"
-assert [r["alert"] for r in groups[0]["rules"]] == ["OptionRunMissingOrShort"]
-for r in groups[0]["rules"]:
-    assert r.pop("annotations")["summary"], r["alert"]
+want = {"option-runs": ["OptionRunMissingOrShort"],
+        "option-long-runs": ["OptionLongRunMissingOrShort"]}
+groups = [g for g in rule["spec"]["groups"] if g["name"] in want]
+assert {g["name"]: [r["alert"] for r in g["rules"]] for g in groups} == want
+for g in groups:
+    for r in g["rules"]:
+        assert r.pop("annotations")["summary"], r["alert"]
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 
 # The rule is for the run that takes the wide set, and 480 is short of it.
@@ -45,10 +48,18 @@ cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
 stale = [i for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"]]
 assert [i["source_matchers"][1:] for i in stale] == [["cause = no-current-samples"]], "only that cause may mute"
 muted = [m for i in stale for m in i["target_matchers"] if m.startswith("alertname =~ ")]
-assert any(re.search(r"\bOptionRunMissingOrShort\b", m) for m in muted), "not muted by MetricsPipelineStale"
+for name in ("OptionRunMissingOrShort", "OptionLongRunMissingOrShort"):
+    assert any(re.search(r"\b%s\b" % name, m) for m in muted), name + " not muted by MetricsPipelineStale"
+
+# The long rule reads trigger long, which the chart turns on with its time, and
+# the due gauge is v0.33.0's.
+assert values["feed"]["optionsLongTime"] == "11:00", "the long rule expects the 11:00 New York run; turning it off also takes its due gauge off the AlertRuleHasNoSeries list"
+assert tuple(int(n) for n in tag.lstrip("v").split(".")) >= (0, 33, 0), "go-schwab-feed " + tag + " is older than v0.33.0"
 PY
 
 cp "$root/scripts/ci-tests/option-run-alert-rules.test.yaml" "$work/test.yaml"
+cp "$root/scripts/ci-tests/option-run-alert-rules-long.test.yaml" "$work/long.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: option-runs alert rules"
+"$promtool" test rules "$work/long.yaml"
+echo "PASS: option run alert rules"

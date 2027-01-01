@@ -2604,6 +2604,137 @@
      ]
     }
    ]
+  },
+  {
+   "name": "public.annual_report_industry",
+   "type": "BASE TABLE",
+   "comment": "Used for: counts of how many ranked companies have an industry code of their day (data-estate phase 5d); no model reads it.\nOne row for each original 10-K or 10-K405 of 1996 to 2019 and each company it was filed for: the industry code its header gave that company, so the code of that day and not today's. Made of the SEC's own files. Either sic has a value or blank says why it has none.",
+   "columns": [
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "the SEC's number of the company; a filing of several companies has a row for each, with that company's own code"
+    },
+    {
+     "name": "accession",
+     "type": "text",
+     "nullable": false,
+     "comment": "the filing's accession number, with its dashes"
+    },
+    {
+     "name": "filed_on",
+     "type": "date",
+     "nullable": false,
+     "comment": "the SEC's filing date"
+    },
+    {
+     "name": "accepted_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the SEC accepted it; NULL where the header has no time (most before 2002): count it as the end of filed_on, New York"
+    },
+    {
+     "name": "sic",
+     "type": "integer",
+     "nullable": true,
+     "comment": "the industry code (SIC) the filing's header gives the company, up to four digits, so 100 is 0100. It is the code the SEC had on record that day, and it lags a change of business"
+    },
+    {
+     "name": "blank",
+     "type": "text",
+     "nullable": true,
+     "comment": "why there is no code: unread (the filing could not be had), not_named (the header does not name the company), no_code (it names it without a code, or with 0), unreadable (what stands there is no code), two_codes (it gives the company two)"
+    },
+    {
+     "name": "code_version",
+     "type": "text",
+     "nullable": false,
+     "comment": "commit of py-ranking-rig that loaded it"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "annual_report_industry_pkey",
+     "def": "CREATE UNIQUE INDEX annual_report_industry_pkey ON public.annual_report_industry USING btree (cik, accession)",
+     "table": "public.annual_report_industry",
+     "columns": [
+      "cik",
+      "accession"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "annual_report_industry_accession_check",
+     "type": "CHECK",
+     "def": "CHECK ((accession ~ '^[0-9]{10}-[0-9]{2}-[0-9]{6}$'::text))",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "accession"
+     ]
+    },
+    {
+     "name": "annual_report_industry_blank_check",
+     "type": "CHECK",
+     "def": "CHECK ((blank = ANY (ARRAY['unread'::text, 'not_named'::text, 'no_code'::text, 'unreadable'::text, 'two_codes'::text])))",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "blank"
+     ]
+    },
+    {
+     "name": "annual_report_industry_check",
+     "type": "CHECK",
+     "def": "CHECK (((sic IS NULL) = (blank IS NOT NULL)))",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "sic",
+      "blank"
+     ]
+    },
+    {
+     "name": "annual_report_industry_filed_on_check",
+     "type": "CHECK",
+     "def": "CHECK ((filed_on < '2020-01-01'::date))",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "filed_on"
+     ]
+    },
+    {
+     "name": "annual_report_industry_sic_check",
+     "type": "CHECK",
+     "def": "CHECK (((sic >= 1) AND (sic <= 9999)))",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "sic"
+     ]
+    },
+    {
+     "name": "annual_report_industry_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (cik, accession)",
+     "table": "public.annual_report_industry",
+     "referenced_table": "",
+     "columns": [
+      "cik",
+      "accession"
+     ]
+    }
+   ]
   }
  ],
  "relations": [
