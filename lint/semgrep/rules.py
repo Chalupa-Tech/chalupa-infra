@@ -40,9 +40,7 @@ def fills(df: pl.DataFrame):
     # ok: fill-null-constant
     df = df.with_columns(pl.col("g").fill_null(pl.col("h")))
     # ok: fill-null-constant
-    df = df.with_columns(
-        pl.col("i").fill_null(0)
-    )  # nosemgrep: fill-null-constant - a missing count is no trades
+    df = df.with_columns(pl.col("i").fill_null(0))  # nosemgrep: fill-null-constant - a missing count is no trades
     return df
 
 
