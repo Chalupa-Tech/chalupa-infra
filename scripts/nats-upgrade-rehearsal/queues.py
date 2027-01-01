@@ -6,16 +6,13 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
 2.12 member and the consumer by a 2.14 one nobody does, and handled messages stay.
 
   check          (default, read-only) each queue's leaders and copies. Exits 1 when
-                 the copies differ or hold messages their consumer has acknowledged,
-                 and 2, as the others do, when it could not tell or do its work.
+                 the copies differ in number or hold messages at or below their
+                 consumer's floor, and 2, as steer does, when it could not tell.
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
-  purge          deletes what a queue's only consumer has acknowledged, up to its
-                 floor, in the queues `check` names. Nothing unacknowledged goes: a
-                 consumer that reads only some of the queue's subjects is refused.
 
 --exec is how to run a command in member {n}; the rehearsal (run.sh) gives docker.
-Once NATS requires a login (data-boundaries phase 3c) steer and purge need one.
+Once NATS requires a login (data-boundaries phase 3c) steer needs one.
 """
 import argparse
 import json
@@ -45,15 +42,12 @@ def read(args):
             for s in account.get("stream_detail", []):
                 if s["config"]["retention"] != "workqueue":
                     continue
-                q = queues.setdefault(s["name"], {"copies": {}, "floors": {}, "consumer_leader": {}, "partial": set()})
+                q = queues.setdefault(s["name"], {"copies": {}, "floors": {}, "consumer_leader": {}})
                 q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
                 q["leader"] = s["cluster"].get("leader", "")
                 for c in s.get("consumer_detail", []):
                     q["floors"][c["name"]] = max(c["ack_floor"]["stream_seq"], q["floors"].get(c["name"], 0))
                     q["consumer_leader"][c["name"]] = c["cluster"].get("leader", "")
-                    reads = c["config"].get("filter_subjects") or [c["config"].get("filter_subject") or ">"]
-                    if reads != [">"] and set(reads) != set(s["config"]["subjects"]):
-                        q["partial"].add(c["name"])
     if not queues:
         raise Failed("no work queue found: is this the right cluster?")
     return queues
@@ -120,33 +114,18 @@ def steer(args):
         time.sleep(1)
 
 
-def purge(args):
-    queues, bad = check(args)
-    for name in bad:
-        floors = queues[name]["floors"]
-        if len(floors) != 1 or queues[name]["partial"]:
-            raise Failed(f"{name}: not one consumer that reads every subject, so it is not purged")
-        floor = next(iter(floors.values()))
-        reply = request(args, f"$JS.API.STREAM.PURGE.{name}", {"seq": floor + 1})
-        print(f"{name}: purged up to {floor}: {reply.get('error') or reply.get('success')}")
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", nargs="?", default="check", choices=["check", "steer", "purge"])
+    p.add_argument("what", nargs="?", default="check", choices=["check", "steer"])
     p.add_argument("member", nargs="?", choices=["nats-0", "nats-1", "nats-2"])
     p.add_argument("--exec", default=KUBECTL)
     args = p.parse_args()
     args.via = None
     if (args.what == "steer") != bool(args.member):
-        p.error("steer takes a member, and the others take none")
+        p.error("steer takes a member, and check takes none")
     if args.what == "steer":
         steer(args)
         return
-    if args.what == "purge":
-        purge(args)
-        print()
-        time.sleep(1)
     if check(args)[1]:
         sys.exit(1)
 

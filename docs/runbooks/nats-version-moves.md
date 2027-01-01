@@ -22,7 +22,6 @@ Some can stay on one member's copy after all three run 2.14.
 |---|---|
 | `queues.py check` | read-only: each queue's leaders and copies; exits 1 when handled messages are left, 2 when it could not tell |
 | `queues.py steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
-| `queues.py purge` | deletes what a queue's only consumer has acknowledged, and nothing else |
 
 ## The steps
 
@@ -30,7 +29,7 @@ Some can stay on one member's copy after all three run 2.14.
 2. Merge the change that moves `nats-2`. Wait until it is Ready on the new version and every stream has three current replicas again.
 3. `queues.py steer nats-2`, then `queues.py check`.
 4. The same for `nats-1`, then `nats-0`. Before each merge, run `queues.py check`; after it, `steer nats-2` again if `nats-2` no longer leads.
-5. `queues.py check` once more. If it names a queue, `queues.py purge`.
+5. `queues.py check` once more. If it says that a member still holds handled messages, restart that member alone, on the version it has: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: a message that was never acknowledged can be below its consumer's floor too.
 
 A member that is not back, or a stream without three current replicas, after ten minutes: stop, and do not move the next one.
 

@@ -23,8 +23,8 @@
 // up to 2.12 the consumer's leader does, from 2.14 the stream's. With the stream
 // led by an old member and the consumer by a new one nobody does, so handled
 // messages stay, and the copies may differ in how many. They can stay on one copy
-// after the last member has moved too. None may be unhandled, and a purge up to
-// the consumer's floor must leave three equal, empty copies.
+// after the last member has moved too. None may be unhandled, and a restart of
+// the member that holds them must leave three equal, empty copies.
 //
 // -leaders says who leads the work queues under load after each move: `worst`
 // gives the stream to an old member and the consumer to a new one, `best` gives
@@ -87,9 +87,10 @@ func main() {
 	file := flag.String("streams", "streams.json", "stream and consumer definitions")
 	leaders := flag.String("leaders", "worst", "who leads the work queues between two moves: worst or best")
 	flag.Parse()
-	// The names are fixed, and the run ends by removing them.
-	if left, err := docker("ps", "-aq", "--filter", "name=^"+prefix+"-"); err != nil || strings.TrimSpace(left) != "" {
-		fmt.Printf("FAIL: another rehearsal runs here, or one was cut off (then: docker rm -f -v %s): %v\n", strings.Join(strings.Fields(left), " "), err)
+	// The names are fixed and the run ends by removing them, so the network, which
+	// only one run can create, comes first.
+	if _, err := docker("network", "create", prefix); err != nil {
+		fmt.Printf("FAIL: another rehearsal runs here, or one was cut off (then remove the containers and volumes %s-0 to -2 and the network %s): %v\n", prefix, prefix, err)
 		os.Exit(1)
 	}
 	r := &rehearsal{work: *work, best: *leaders == "best", logs: map[string]int{}}
@@ -100,8 +101,8 @@ func main() {
 		fmt.Println("FAIL:", err)
 		os.Exit(1)
 	}
-	if r.purged > 0 {
-		fmt.Printf("Handled messages had to be purged %d times.\n", r.purged)
+	if r.again > 0 {
+		fmt.Printf("Handled messages took %d more restarts to go.\n", r.again)
 	}
 	fmt.Println("PASS: NATS upgrade rehearsal")
 }
@@ -116,7 +117,7 @@ type rehearsal struct {
 	load []*traffic
 	logs map[string]int
 
-	purged int
+	again int // restarts for handled messages that stayed
 }
 
 func (r *rehearsal) run(file string) error {
@@ -142,10 +143,6 @@ func (r *rehearsal) run(file string) error {
 		}
 	}
 
-	r.cleanUp()
-	if _, err := docker("network", "create", prefix); err != nil {
-		return err
-	}
 	for i := range members {
 		if err := r.start(i, "from"); err != nil {
 			return err
@@ -219,7 +216,7 @@ func (r *rehearsal) run(file string) error {
 				if r.mixed() {
 					return fmt.Errorf("%s: %w", name, err)
 				}
-				if err := r.purgeHandled(ctx, err); err != nil {
+				if err := r.restartHolders(ctx, err); err != nil {
 					return fmt.Errorf("%s: %w", name, err)
 				}
 			}
@@ -291,6 +288,13 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 				problems = append(problems, fmt.Sprintf("queues.py check does not see %s's handled messages:\n%s", t.stream, out))
 			}
 		}
+	}
+	if !r.mixed() {
+		differ, err := r.everyCopy(ctx, now)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, differ...)
 	}
 	problems = append(problems, r.declareAgain(ctx)...)
 	var mem []string
@@ -721,22 +725,82 @@ func (r *rehearsal) check() (clean bool, out string, err error) {
 	return err == nil, out, err
 }
 
-// purgeHandled deletes what the work queues hold and their consumers have
-// acknowledged. why is what is wrong; without such messages it stays wrong.
-func (r *rehearsal) purgeHandled(ctx context.Context, why error) error {
-	clean, _, err := r.check()
+// restartHolders restarts, on the version it has, each member that check says
+// still holds handled messages: a 2.14 server deletes them when it starts. why is
+// what is wrong; without such messages it stays wrong.
+func (r *rehearsal) restartHolders(ctx context.Context, why error) error {
+	clean, out, err := r.check()
 	if err != nil {
 		return err
 	}
 	if clean {
 		return why
 	}
-	if _, err := r.queues("purge"); err != nil {
+	for i := range members {
+		holds := slices.ContainsFunc(strings.Split(out, "\n"), func(line string) bool {
+			_, on, ok := strings.Cut(line, "not deleted on ")
+			return ok && strings.Contains(on, "nats-"+strconv.Itoa(i))
+		})
+		if !holds {
+			continue
+		}
+		fmt.Printf("\nnats-%d still holds handled messages: restarting it\n", i)
+		if err := r.stop(i); err != nil {
+			return err
+		}
+		if err := r.start(i, r.side[i]); err != nil {
+			return err
+		}
+		if err := r.healthy(ctx); err != nil {
+			return err
+		}
+		r.again++
+	}
+	return r.settled(ctx)
+}
+
+// everyCopy reads every message from each member's own copy, by giving it the
+// lead of every stream, and compares it with now: a follower with the right
+// counts could hold something else.
+func (r *rehearsal) everyCopy(ctx context.Context, now *state) ([]string, error) {
+	var out []string
+	for i := members - 1; i >= 0; i-- {
+		member := "nats-" + strconv.Itoa(i)
+		for _, d := range r.defs {
+			if err := wait(ctx, d.stream.Name+" led by "+member, func() error {
+				s, err := r.js.Stream(ctx, d.stream.Name)
+				if err != nil {
+					return err
+				}
+				return r.moveLeader(s.CachedInfo().Cluster.Leader, member, "STREAM.LEADER.STEPDOWN."+d.stream.Name)
+			}); err != nil {
+				return nil, err
+			}
+		}
+		if err := r.settled(ctx); err != nil {
+			return nil, err
+		}
+		own, err := r.snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range now.compare(own, nil, false) {
+			out = append(out, member+"'s own copy: "+p)
+		}
+	}
+	return out, nil
+}
+
+// moveLeader asks for another leader, and fails until it leads.
+func (r *rehearsal) moveLeader(have, want, api string) error {
+	if have == want {
+		return nil
+	}
+	m, err := r.nc.Request("$JS.API."+api, fmt.Appendf(nil, `{"placement":{"preferred":%q}}`, want), 3*time.Second)
+	if err != nil {
 		return err
 	}
-	r.purged++
-	fmt.Println("\nhandled messages did not go by themselves: queues.py purged them")
-	return r.settled(ctx)
+	return fmt.Errorf("%s led by %s, not %s: %s", api, have, want, m.Data)
 }
 
 // lead gives each work queue under load a stream leader on the old version and a
@@ -773,14 +837,9 @@ func (r *rehearsal) lead(ctx context.Context) error {
 				{s.CachedInfo().Cluster.Leader, ofStream, "STREAM.LEADER.STEPDOWN." + t.stream},
 				{c.CachedInfo().Cluster.Leader, ofConsumer, "CONSUMER.LEADER.STEPDOWN." + t.stream + "." + t.consumer},
 			} {
-				if l.have == l.want {
-					continue
-				}
-				m, err := r.nc.Request("$JS.API."+l.api, fmt.Appendf(nil, `{"placement":{"preferred":%q}}`, l.want), 3*time.Second)
-				if err != nil {
+				if err := r.moveLeader(l.have, l.want, l.api); err != nil {
 					return err
 				}
-				return fmt.Errorf("%s led by %s, not %s: %s", l.api, l.have, l.want, m.Data)
 			}
 			return nil
 		}); err != nil {
@@ -835,15 +894,16 @@ func (r *rehearsal) snapshot(ctx context.Context) (*state, error) {
 			st.consumers[key] = fmt.Sprintf("delivered %d/%d, acknowledged to %d/%d, unacknowledged %d, pending %d",
 				i.Delivered.Consumer, i.Delivered.Stream, i.AckFloor.Consumer, i.AckFloor.Stream, i.NumAckPending, i.NumPending)
 		}
-		if err := st.read(ctx, s, name, copies[name]); err != nil {
+		if err := st.read(ctx, r.nc, name, copies[name]); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	return st, nil
 }
 
-// read hashes every message of a stream.
-func (st *state) read(ctx context.Context, s jetstream.Stream, name string, c copyState) error {
+// read hashes every message of a stream, from its leader's copy: the client's
+// GetMsg may ask any member.
+func (st *state) read(ctx context.Context, nc *natsconn.Conn, name string, c copyState) error {
 	st.last[name] = c.LastSeq
 	if c.Messages == 0 {
 		return nil
@@ -858,9 +918,23 @@ func (st *state) read(ctx context.Context, s jetstream.Stream, name string, c co
 	for range 32 {
 		wg.Go(func() {
 			for seq := next.Add(1) - 1; seq <= c.LastSeq; seq = next.Add(1) - 1 {
-				m, err := s.GetMsg(ctx, seq)
-				if errors.Is(err, jetstream.ErrMsgNotFound) {
-					continue
+				var got struct {
+					Message struct {
+						Subject    string
+						Hdrs, Data []byte
+						Time       time.Time
+					}
+					Error *jetstream.APIError
+				}
+				m, err := nc.RequestWithContext(ctx, "$JS.API.STREAM.MSG.GET."+name, fmt.Appendf(nil, `{"seq":%d}`, seq))
+				if err == nil {
+					err = json.Unmarshal(m.Data, &got)
+				}
+				if err == nil && got.Error != nil {
+					if got.Error.ErrorCode == jetstream.JSErrCodeMessageNotFound {
+						continue
+					}
+					err = got.Error
 				}
 				mu.Lock()
 				if err != nil {
@@ -869,7 +943,7 @@ func (st *state) read(ctx context.Context, s jetstream.Stream, name string, c co
 					return
 				}
 				st.messages[fmt.Sprintf("%s message %d", name, seq)] = sha256.Sum256(
-					fmt.Appendf(nil, "%s\n%v\n%d\n%s", m.Subject, m.Header, m.Time.UnixNano(), m.Data))
+					fmt.Appendf(nil, "%s\n%s\n%d\n%s", got.Message.Subject, got.Message.Hdrs, got.Message.Time.UnixNano(), got.Message.Data))
 				mu.Unlock()
 			}
 		})
