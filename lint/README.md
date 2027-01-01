@@ -20,6 +20,8 @@ The Kyverno policies cover Pods, Deployments, StatefulSets, DaemonSets, Jobs, Cr
 
 `python3 lint/run.py yaml|shell|ansible|python|sql` takes the files from git, asks the linter which of them it reads, prints both counts, and fails when a file is left out without a reason in `SKIPPED`, or when nothing was read.
 A linter pointed at nothing passes: `ansible-lint --profile production .` read one file from 2026-03-28 to 2026-12-31.
+`run.py rendered` and `run.py policies` do the same for the rendered app charts and the Kyverno policies.
+Do not put a check before a `|` in a workflow step without `shell: bash`: GitHub's default shell has no `pipefail`, and `kyverno apply ... | tee` passed with failing workloads until platform phase 203.
 `test_run.py` plants a fault in each kind of file for each linter; a new linter, or a new kind of file, gets its case there.
 To run it here: `pip install -r lint/requirements.txt` in a virtual environment; `LINT_OFFLINE=1` keeps ansible-lint from downloading collections.
 

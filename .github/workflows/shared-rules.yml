@@ -27,6 +27,12 @@ on:
 permissions:
   contents: read
 
+# GitHub's default shell is `bash -e`, where a failure before a `|` is not one.
+# Naming bash adds pipefail.
+defaults:
+  run:
+    shell: bash
+
 env:
   # Each pin is the version the rules were measured with.
   GOLANGCI_LINT_VERSION: v2.15.0
@@ -224,9 +230,16 @@ jobs:
           "$RUNNER_TEMP/yamllint/bin/pip" install --quiet --disable-pip-version-check "$(grep '^yamllint==' lint/requirements.txt)"
           PATH="$RUNNER_TEMP/yamllint/bin:$PATH" "$RUNNER_TEMP/yamllint/bin/python" lint/run.py rendered "$RUNNER_TEMP/rendered"
 
-      # Exits 1 when a workload fails a policy.
-      - name: Apply the policies
+      # The faults of lint/kyverno/tests must fail this step's command, or a
+      # green answer on the charts says nothing.
+      - name: A planted fault fails the policies
         run: |
-          kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/" | tee "$RUNNER_TEMP/apply.txt"
-          # A run that matched no workload passes every policy: require results.
-          grep -qE 'pass: [1-9]' "$RUNNER_TEMP/apply.txt" || { echo "::error::the policies evaluated no workload"; exit 1; }
+          mkdir "$RUNNER_TEMP/planted"
+          cp lint/kyverno/tests/resources.yaml "$RUNNER_TEMP/planted/"
+          if python3 lint/run.py policies "$RUNNER_TEMP/planted" > "$RUNNER_TEMP/planted.txt"; then
+            echo "::error::workloads that break the policies passed"; exit 1
+          fi
+          grep -E 'fail: [1-9]' "$RUNNER_TEMP/planted.txt"
+
+      - name: Apply the policies
+        run: python3 lint/run.py policies "$RUNNER_TEMP/rendered"

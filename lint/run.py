@@ -3,6 +3,7 @@
 
     python3 lint/run.py yaml|shell|ansible|python|sql
     python3 lint/run.py rendered <folder of `helm template` output>
+    python3 lint/run.py policies <the same folder>
 
 A linter that is pointed at nothing passes: from 2026-03-28 to 2026-12-31
 `ansible-lint --profile production .` read one file, and said "passed". So the
@@ -26,8 +27,6 @@ from pathlib import Path, PurePosixPath
 
 LINT = Path(__file__).resolve().parent
 
-MIGRATIONS = ("k8s/apps/schwab/timescaledb/migrations", "k8s/apps/sharadar/db/migrations")
-
 #: A path every tool reads as that path: it cannot start with a dash.
 NAME = re.compile(r"[\w.@+=~,][\w.@+=~,/-]*", re.ASCII)
 
@@ -38,11 +37,18 @@ HELM = "a chart's templates/"
 SKIPPED = {
     "yaml": [
         (HELM, "Helm templates are not YAML until they are rendered; `rendered` reads the output of the app charts, and nothing that of the platform charts"),
-        (r"^ansible/.*\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
+        (r"^ansible/.*\.ya?ml\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
     ],
     "ansible": [
         (r"^ansible/playbooks/demote-server\.yml$", "its hosts come from -e at run time (ansible/.ansible-lint)"),
         (r"^ansible/playbooks/rejoin-node\.yml$", "its hosts come from -e at run time, so its syntax check fails (ansible/.ansible-lint-ignore)"),
+    ],
+    "rendered": [
+        (r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$", "a one-time load, rendered only while earningsHistory.run is set"),
+    ],
+    "sql": [
+        (r"^k8s/apps/(schwab/timescaledb/checks|sharadar/db/files)/restricted-grants\.sql$", "only reads: who may read what, run by the grants check"),
+        (r"^scripts/timescaledb/catalog-checks\.sql$", "only reads the catalog"),
     ],
     "python": [(r"(^|/)tests/", "lint/ruff.toml leaves out folders named tests")],
 }
@@ -142,7 +148,7 @@ def show(r: subprocess.CompletedProcess) -> None:
 
 def yaml() -> bool:
     files = tracked()
-    want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.yamllint$", f)]
+    want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.(yamllint|ansible-lint)$", f)]
     asked = [f for f in want if not f.endswith(".j2")]
     if not fit("yaml", want):
         return False
@@ -184,7 +190,33 @@ def rendered(folder: str) -> bool:
             if d.get("kind") not in CHECKED_KINDS and has_containers(d):
                 print(f"::error::{Path(f).name}: {d.get('kind')} runs containers, and lint/kyverno/policies does not check that kind")
                 ok = False
-    return account("rendered", files, set(listed.stdout.splitlines())) and ok
+    ok = account("rendered", files, set(listed.stdout.splitlines())) and ok
+    # `yaml` skips the app charts' templates because they are read here, so one
+    # that the charts' own values switch off must be named.
+    sources = {m for f in files for m in re.findall(r"^# Source: (\S+)", Path(f).read_text(), re.M)}
+    templates = {}
+    for f in tracked():
+        chart, inside, rest = f.partition("/templates/")
+        if inside and f.startswith("k8s/apps/") and re.search(r"\.ya?ml$", rest) and os.path.isfile(f"{chart}/Chart.yaml"):
+            name = pyyaml.safe_load(Path(f"{chart}/Chart.yaml").read_text())["name"]
+            templates[f] = f"{name}/templates/{rest}"
+    if templates:
+        print("The app charts' templates, by the charts' output:")
+        ok = account("rendered", list(templates), {f for f, source in templates.items() if source in sources}) and ok
+    return ok
+
+
+def policies(folder: str) -> bool:
+    """The Kyverno policies over rendered charts. Not a pipe in a workflow
+    step: GitHub's default shell has no pipefail, and `kyverno apply | tee`
+    hid every failure until platform phase 203."""
+    r = run(["kyverno", "apply", str(LINT / "kyverno/policies"), "--resource", folder])
+    show(r)
+    said = re.search(r"pass: (\d+), fail: (\d+), warn: \d+, error: (\d+)", r.stdout)
+    if not said or int(said[1]) < 1:
+        print("::error::policies: no workload passed a policy, so none may have been read")
+        return False
+    return r.returncode == 0 and said[2] == said[3] == "0"
 
 
 def has_containers(node: object) -> bool:
@@ -198,7 +230,7 @@ def has_containers(node: object) -> bool:
 
 def shell() -> bool:
     files = tracked()
-    want = sorted({f for f in files if f.endswith((".sh", ".bash"))} | set(with_shebang(files, "(?:ba|da|k)?sh")))
+    want = sorted({f for f in files if re.search(r"\.(sh|bash|bats)(\.\w+)?$", f)} | set(with_shebang(files, "(?:ba|da|a|k)?sh")))
     if not fit("shell", want):
         return False
     with ThreadPoolExecutor(4) as pool:
@@ -230,7 +262,7 @@ def ansible() -> bool:
 
 def python() -> bool:
     files = tracked()
-    want = sorted({f for f in files if f.endswith((".py", ".pyi"))} | set(with_shebang(files, "(?:python|uv)")))
+    want = sorted({f for f in files if f.endswith((".py", ".pyi", ".ipynb"))} | set(with_shebang(files, "(?:python|uv)")))
     if not fit("python", want):
         return False
     if not want:
@@ -248,12 +280,14 @@ def python() -> bool:
 
 
 def sql() -> bool:
-    want = [f for f in tracked() if f.endswith(".sql") and str(PurePosixPath(f).parent) in MIGRATIONS]
+    want = [f for f in tracked() if f.endswith(".sql")]
     if not fit("sql", want):
         return False
-    if not want:
+    files = set(tracked())
+    asked = [f for f in want if reason("sql", f, files) is None]
+    if not asked:
         return account("sql", want, set())
-    r = run(["squawk", "--config", str(LINT / "squawk.toml"), *want])
+    r = run(["squawk", "--config", str(LINT / "squawk.toml"), *asked])
     show(r)
     # It counts what it checked and does not count what squawk.toml excludes, by
     # name. Only a file that is still the one reviewed is excused here.
@@ -262,24 +296,24 @@ def sql() -> bool:
 
     excluded = set(tomllib.loads((LINT / "squawk.toml").read_text())["excluded_paths"])
     reviewed = {tuple(ln.split("  ", 1)) for ln in (LINT / "squawk-excluded.sha256").read_text().splitlines()}
-    left_out = [f for f in want if PurePosixPath(f).name in excluded]
+    left_out = [f for f in asked if PurePosixPath(f).name in excluded]
     changed = [f for f in left_out if (hashlib.sha256(Path(f).read_bytes()).hexdigest(), f) not in reviewed]
     for f in changed:
         print(f"::error file={f}::sql: squawk.toml excludes this name, and lint/squawk-excluded.sha256 does not have this file as it is now")
-    checked = [f for f in want if f not in left_out]
+    checked = [f for f in asked if f not in left_out]
     said = re.search(r"checked (\d+) source file|Found 0 issues in (\d+) file", r.stdout + r.stderr)
     count = int(said[1] or said[2]) if said else 0
     if count != len(checked):
         print(f"::error::sql: squawk says it checked {count} files, and there are {len(checked)}")
         return False
-    print(f"sql: skipped {len(want) - len(checked)}: applied and reviewed (lint/squawk-excluded.sha256)")
-    return account("sql", checked, set(checked)) and not changed and r.returncode == 0
+    print(f"sql: skipped {len(left_out)}: applied and reviewed (lint/squawk-excluded.sha256)")
+    return account("sql", [f for f in want if f not in left_out], set(checked)) and not changed and r.returncode == 0
 
 
 def main(argv: list[str]) -> int:
     checks = {"yaml": yaml, "shell": shell, "ansible": ansible, "python": python, "sql": sql}
-    if len(argv) == 2 and argv[0] == "rendered":
-        return 0 if rendered(argv[1]) else 1
+    if len(argv) == 2 and argv[0] in ("rendered", "policies"):
+        return 0 if {"rendered": rendered, "policies": policies}[argv[0]](argv[1]) else 1
     if len(argv) != 1 or argv[0] not in checks:
         print(__doc__, file=sys.stderr)
         return 2
