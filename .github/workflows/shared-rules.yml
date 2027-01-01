@@ -16,27 +16,13 @@ name: Shared Rules
 # - lint/check_datasource_secrets.py: no Grafana datasource under k8s/ holds a
 #   secret as a literal (platform phase-131).
 
+# No path filter: a filter is a second list of what each linter reads, and a
+# file it forgets (a script with no extension, .yamllint) is checked by nobody.
 on:
   push:
     branches: [main]
-    paths:
-      - 'lint/**'
-      - 'k8s/apps/**'
-      - 'k8s/platform/**'
-      - '.github/workflows/shared-rules.yml'
-      - '.github/workflows/go-ci-reusable.yml'
-      - '**.py'
-      - '.yamllint'
   pull_request:
     branches: [main]
-    paths:
-      - 'lint/**'
-      - 'k8s/apps/**'
-      - 'k8s/platform/**'
-      - '.github/workflows/shared-rules.yml'
-      - '.github/workflows/go-ci-reusable.yml'
-      - '**.py'
-      - '.yamllint'
 
 permissions:
   contents: read
@@ -126,6 +112,35 @@ jobs:
       - name: squawk
         run: python3 lint/run.py sql
 
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install yamllint
+        run: pip install "$(grep '^yamllint==' lint/requirements.txt)"
+
+      # It fails when it read no file, or left one out without a reason.
+      - name: Run yamllint
+        run: python3 lint/run.py yaml
+
+  shell-check:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install ShellCheck
+        run: pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
+
+      - name: Run ShellCheck
+        run: python3 lint/run.py shell
+
   # This repository's own Python, and a fault planted in every kind of file
   # each linter of lint/run.py is trusted for.
   linters:
@@ -200,7 +215,8 @@ jobs:
           n=$(find "$RUNNER_TEMP/rendered" -name '*.yaml' -size +0 | wc -l)
           if [ "$n" -lt 1 ]; then echo "::error::no app chart rendered"; exit 1; fi
 
-      # yamllint leaves the templates out, so their output is read here.
+      # yamllint leaves the templates out. The app charts' output is read here;
+      # nothing reads that of the platform charts.
       - name: Lint the rendered charts
         run: |
           python3 -m venv "$RUNNER_TEMP/yamllint"

@@ -29,7 +29,7 @@ MIGRATIONS = ("k8s/apps/schwab/timescaledb/migrations", "k8s/apps/sharadar/db/mi
 #: Files a linter leaves out on purpose: a pattern of the path, and why.
 SKIPPED = {
     "yaml": [
-        (r"^k8s/.*/templates/", "Helm templates are not YAML until they are rendered; `rendered` reads the app charts' output"),
+        (r"^k8s/.*/templates/", "Helm templates are not YAML until they are rendered; `rendered` reads the output of the app charts, and nothing that of the platform charts"),
         (r"\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
     ],
     "ansible": [
@@ -100,7 +100,7 @@ def show(r: subprocess.CompletedProcess) -> None:
 
 def yaml() -> bool:
     files = tracked()
-    want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$", f)]
+    want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.yamllint$", f)]
     asked = [f for f in want if not f.endswith(".j2")]
     if not asked:
         return account("yaml", want, set())

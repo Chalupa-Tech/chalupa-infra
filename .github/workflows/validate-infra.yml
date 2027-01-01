@@ -51,8 +51,6 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      yaml: ${{ steps.filter.outputs.yaml }}
-      shell: ${{ steps.filter.outputs.shell }}
       ansible: ${{ steps.filter.outputs.ansible }}
       release: ${{ steps.filter.outputs.release }}
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
@@ -77,18 +75,6 @@ jobs:
         id: filter
         with:
           filters: |
-            yaml:
-              - '**.yml'
-              - '**.yaml'
-              - '.yamllint'
-              - 'lint/run.py'
-              - 'lint/requirements.txt'
-            shell:
-              - '**.sh'
-              # A shell script with no .sh name.
-              - 'ansible/roles/*/files/**'
-              - 'lint/run.py'
-              - 'lint/requirements.txt'
             ansible:
               - 'ansible/**'
               - 'lint/run.py'
@@ -864,37 +850,6 @@ jobs:
       - name: Server log
         if: failure()
         run: docker logs pg 2>&1 | tail -n 200
-
-  yaml-lint:
-    name: YAML Lint
-    needs: changes
-    if: needs.changes.outputs.yaml == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install yamllint
-        run: pip install "$(grep '^yamllint==' lint/requirements.txt)"
-
-      # It fails when it read no file, or left one out without a reason.
-      - name: Run yamllint
-        run: python3 lint/run.py yaml
-
-  shell-check:
-    name: ShellCheck
-    needs: changes
-    if: needs.changes.outputs.shell == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install ShellCheck
-        run: pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
-
-      - name: Run ShellCheck
-        run: python3 lint/run.py shell
 
   ansible-lint:
     name: Ansible Lint

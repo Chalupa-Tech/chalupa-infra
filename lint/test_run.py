@@ -68,7 +68,7 @@ class Yaml(Repo):
         self.write("x.yaml", "a: 1\n")
         self.write("k8s/apps/x/templates/t.yaml", "a: {{ .Values.a }}\n")
         out = self.passes("yaml")
-        self.assertIn("read 1 of 2 files", out)
+        self.assertIn("read 2 of 3 files", out)  # .yamllint is one
         self.assertIn("skipped 1: Helm templates", out)
 
     def test_a_folder_ignored_without_a_reason_fails(self):
@@ -81,6 +81,7 @@ class Yaml(Repo):
         self.assertIn("docs/y.yaml", self.fails("gives no reason", "yaml"))
 
     def test_templates_alone_are_nothing_to_read(self):
+        self.write(".git/info/exclude", ".yamllint\n")  # in force, and not a file to read
         self.write("k8s/apps/x/templates/t.yaml", "a: 1\na: 2\n")
         self.fails("read no file", "yaml")
 

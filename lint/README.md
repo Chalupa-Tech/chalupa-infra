@@ -9,7 +9,7 @@ Design and measurements: chalupa-brain `workstreams/platform/briefs/2026-12-enfo
 | `semgrep/rules.yml` | the Lint job of `go-ci-reusable.yml` and of `python-ci-reusable.yml` | `ERROR` rules; `WARNING` rules only report |
 | `ruff.toml` | `python-ci-reusable.yml` Lint job, every Python repository (a repository's own `ruff.toml` is not read; `tests` directories are skipped here, not by the caller) | yes |
 | `squawk.toml` | `shared-rules.yml`, over the migrations of `k8s/apps/schwab/timescaledb` and `k8s/apps/sharadar/db` | yes |
-| `run.py` with `requirements.txt` | `validate-infra.yml` (YAML, shell, Ansible) and `shared-rules.yml` (Python, migrations, rendered charts), over this repository | yes |
+| `run.py` with `requirements.txt` | `shared-rules.yml` on every pull request, and `validate-infra.yml` (Ansible), over this repository | yes |
 | `kyverno/policies/` | `shared-rules.yml`, over `helm template` of each chart under `k8s/apps` | yes |
 | `check_datasource_secrets.py` | `shared-rules.yml`, over every YAML, template and JSON file under `k8s/` | yes |
 
