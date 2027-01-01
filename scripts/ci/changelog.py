@@ -4,7 +4,9 @@
 Two pull requests that each add lines under `## [Unreleased]` in CHANGELOG.md
 conflict; two that each add a file do not (platform phase 174). An entry is
 `changes/<name>.md`, named after its branch, and holds what would have been
-written under `## [Unreleased]`: one or more `### ` sections. The release joins
+written under `## [Unreleased]`: one or more `### ` sections. It belongs to one
+pull request: a name main has or had is not used again (platform phase 212),
+since a release deletes the file while a branch still writes in it. The release joins
 the files under the new version's heading and deletes them, so CHANGELOG.md
 reads as before. Lines under `[Unreleased]` still work beside them.
 
@@ -36,6 +38,8 @@ CHANGELOG = "CHANGELOG.md"
 FOLDER = "changes"
 WITHDRAWN = "changelog-entry-withdrawn"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+# A version's heading as join() writes it.
+CUT_RE = re.compile(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - (\S+)$", re.M)
 # Headings, as the release workflow finds them: any blanks after the ##.
 UNRELEASED_RE = re.compile(r"^##[ \t]+\[Unreleased\][^\n]*$", re.M)
 SECTION_RE = re.compile(r"^##[ \t]+\[", re.M)
@@ -163,6 +167,31 @@ def newest(changelog):
     return m[1], changelog[m.end() : end.start() if end else len(changelog)].partition("\n")[2]
 
 
+def released(path, text, rev):
+    """The versions whose release took this entry, with this text, up to `rev`.
+    From the commits that deleted it, not from a search of CHANGELOG.md: another
+    entry can say the same, and a note can be reworded there."""
+    log = ("log", "--full-history", "--format=%H", "--no-renames", "--diff-filter=D", rev, "--", path)
+    out = set()
+    for commit in git(*log).decode().split():
+        if text_at(f"{commit}^", path) == text:
+            before, after = read_changelog(f"{commit}^"), read_changelog(commit)
+            version, notes = newest(after)
+            # Its release cut a version, or a PR moved it under the one that waits.
+            if version and version != newest(before)[0] or text.strip("\n") in notes:
+                out.add(version)
+    return out
+
+
+def is_promotion(before, entries, now):
+    """Whether `now` is, to the letter, what the release makes of these."""
+    cut = CUT_RE.search(now)
+    try:
+        return bool(cut) and now == join(before, entries, *cut.groups())
+    except Bad:
+        return False
+
+
 # --- the pull request's check ----------------------------------------------
 
 
@@ -170,6 +199,38 @@ def paths(rev):
     """Every path at or under changes/ at a revision, as `git diff` names them."""
     out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", FOLDER)
     return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
+
+
+def in_history(rev, what):
+    """Every path under changes/ that a commit up to `rev` added (A) or deleted (D)."""
+    if git("rev-parse", "--is-shallow-repository").strip() == b"true":
+        raise Bad(f"This checkout has part of the history alone, so what {FOLDER}/ had is not known: fetch all of it.")
+    log = ("log", "--full-history", "--format=", "--name-only", "-z", "--no-renames", f"--diff-filter={what}")
+    return {p for p in git(*log, rev, "--", FOLDER).decode("utf-8", "surrogateescape").split("\0") if p}
+
+
+def own_entry(branch, used):
+    """The entry's path for a pull request of this branch: the branch's name, or
+    for a later pull request of it the name with the first free number. Git
+    allows no '..' in a branch's name, so no branch is called that itself. (`a/b`
+    and `a-b` give the same name: the second to merge is refused, or conflicts.)"""
+    name = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}"
+    path, n = f"{name}.md", 1
+    while path in used:
+        n += 1
+        path = f"{name}..{n}.md"
+    return path
+
+
+def carried(base):
+    """Entries of main that the branch of a test merge has from elsewhere than
+    main: an earlier pull request's, squashed there. They are in no diff while
+    main has them, and once a release deletes them the merge adds them again."""
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode().split()[1:]
+    if len(parents) < 2 or parents[0] != base:
+        return []
+    fork = git("merge-base", base, parents[1]).decode().strip()
+    return sorted((paths(parents[1]) & paths(base)) - paths(fork))
 
 
 def base_of(base_ref):
@@ -187,8 +248,8 @@ def base_of(base_ref):
 def check(base, files, release_gate, labels, branch):
     """What Enforce Changelog says of HEAD; raises Bad when it fails.
 
-    `files`: the repository has moved, so an entry is a file, named after the
-    branch: what tells it from another change's. Elsewhere one is refused: a
+    `files`: the repository has moved, so an entry is a file of this pull
+    request's own, named after the branch. Elsewhere one is refused: a
     repository whose release does not read changes/ would lose it."""
     # --no-renames lists both sides of a move, so a file moved into .github/
     # still counts as a change to its old path.
@@ -199,6 +260,12 @@ def check(base, files, release_gate, labels, branch):
         .split("\0")
         if p
     ]
+    old = carried(base) if files else []
+    if old:
+        raise Bad(
+            f"This PR's branch has {', '.join(old)} from before main had it, so after a release the merge would "
+            "add it again, and its note would stand in two versions. Merge main into the branch."
+        )
     changed = [p for p in changed if not p.startswith(".github/") and p != ".gitignore"]
     if not changed:
         return "Only CI/config files changed, skipping changelog requirement."
@@ -224,18 +291,21 @@ def check(base, files, release_gate, labels, branch):
     if version and git("tag", "-l", f"v{version}"):
         version, notes = None, ""
 
-    # A waiting entry leaves only for that version's notes. Rewording one is a
-    # pull request of its own; one with other changes may only add to it.
-    lost = [
-        p
-        for p in changed
-        if p in before_there
-        and text_at(base, p).strip("\n") not in notes
-        and (p not in now_there or (others and text_at(base, p).strip("\n") not in text_at("HEAD", p)))
-    ]
-    if lost and WITHDRAWN not in labels:
+    # A waiting entry leaves only for that version's notes.
+    # Each needs a place of its own there, the longest first: one can say all of another.
+    # With the label none is read: it is also how a file that is no text leaves main.
+    gone = [] if WITHDRAWN in labels else [p for p in changed if p in before_there - now_there]
+    if gone and files and is_promotion(before, read_entries(base), now):
+        gone = []
+    lost = []
+    for p in sorted(gone, key=lambda p: -len(text_at(base, p))):
+        if (text := text_at(base, p).strip("\n")) in notes:
+            notes = notes.replace(text, "", 1)
+        else:
+            lost.append(p)
+    if lost:
         raise Bad(
-            f"This PR deletes or rewrites {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
+            f"This PR deletes {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
             "that waits for its tag: the change would be released without its note. Put the text back, or, to "
             f"withdraw it on purpose, label the PR '{WITHDRAWN}'."
         )
@@ -243,11 +313,39 @@ def check(base, files, release_gate, labels, branch):
     mine = False
     if files:
         entries = read_entries("HEAD")
-        own = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}.md"
-        # With something in it that was not there: an earlier PR of the branch
-        # can have left the file.
-        there = text_at(base, own).split("\n") if own in before_there else []
-        mine = says_something("\n".join(line for line in entries.get(own, "").split("\n") if line not in there))
+        used = before_there | in_history(base, "A")
+        own = own_entry(branch, used)
+        mine = own in entries
+        # Undoing a release puts its entries back, and takes its version out.
+        undone = set(VERSION_RE.findall(before)) - set(VERSION_RE.findall(now))
+        back = {p for p in entries if undone and p not in before_there and released(p, entries[p], base) & undone}
+        taken = [p for p in changed if p in used and p in entries and p not in back]
+        if taken:
+            raise Bad(
+                f"This PR writes in {', '.join(taken)}, which main has or had: an entry belongs to one PR, and a "
+                f"release deletes it. Put this PR's own note, a correction too, in {own}. Leave the other as main "
+                "has it now: unchanged, or deleted if main no longer has it."
+            )
+        # Another PR's entry, from a branch this one was cut from: once that PR
+        # is merged and released, this one would add the file again.
+        extra = [p for p in changed if p in entries and p not in used and p != own]
+        if extra:
+            raise Bad(
+                f"This PR adds {', '.join(extra)}: its one entry is {own}. Move this PR's own note there, and delete "
+                "the file of another PR from this branch."
+            )
+        # A merge would see the old file renamed, and conflict with a release that deletes it.
+        moves = git("diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", base, "HEAD").split(b"\0")
+        renamed = [
+            new.decode(errors="replace")
+            for old, new in zip(moves[1::3], moves[2::3], strict=True)
+            if old.startswith(b"changes/")
+        ]
+        if renamed:
+            raise Bad(
+                f"This PR withdraws an entry and adds a file much like it, {', '.join(renamed)}: Git takes that for "
+                "a rename, which conflicts with a release. Withdraw the one in a PR of its own."
+            )
         if added:
             raise Bad(
                 f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
@@ -262,8 +360,7 @@ def check(base, files, release_gate, labels, branch):
         # other way for a change to be noted.
         if others and not mine:
             raise Bad(
-                f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
-                "'### Added'. If the file is there already, add to what it says."
+                f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as '### Added'."
             )
     if release_gate and (added or mine) and "release-deferred" not in labels:
         here = "" if files else "Put it under a numbered '## [X.Y.Z] - YYYY-MM-DD' heading in this PR. "
@@ -304,7 +401,16 @@ def main(argv=None):
             if git("status", "--porcelain", "--", CHANGELOG, FOLDER):
                 raise Bad(f"{CHANGELOG} or {FOLDER}/ has changes that are not committed.")
             entries = read_entries("HEAD")
-            text = join(read_changelog("HEAD"), entries, args.version, args.date)
+            changelog = read_changelog("HEAD")
+            # The check keeps these out; a PR merged without its check can bring one.
+            gone, versions = in_history("HEAD", "D"), set(VERSION_RE.findall(changelog))
+            twice = [p for p in entries if p in gone and released(p, entries[p], "HEAD") & versions]
+            if twice:
+                raise Bad(
+                    f"{', '.join(twice)} came back after a release took it, and {CHANGELOG} has its text: the notes "
+                    f"would name it twice. Delete it in a PR labelled '{WITHDRAWN}'."
+                )
+            text = join(changelog, entries, args.version, args.date)
             with open(CHANGELOG, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
             git("add", "--", CHANGELOG)

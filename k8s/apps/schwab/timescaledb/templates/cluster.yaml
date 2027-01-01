@@ -226,6 +226,15 @@ spec:
         connectionLimit: {{ .Values.database.practiceRankingWriterConnectionLimit }}
         passwordSecret:
           name: timescaledb-practice-ranking-writer-secret
+      # The monthly plan's rehearsals (data-estate phase 30). Grants and session
+      # settings are in migration 080, which also creates the role if this
+      # reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.monthlyRehearsalWriterUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.monthlyRehearsalWriterConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-monthly-rehearsal-writer-secret
       - name: {{ .Values.database.monthlyReportUser }}
         ensure: present
         login: true
