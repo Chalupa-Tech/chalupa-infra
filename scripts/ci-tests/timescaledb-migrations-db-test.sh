@@ -2567,8 +2567,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_wording:(UPD
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_industry:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 077 takes UPDATE and DELETE on eleven tables the store only adds to away from it, and every write on their three views and its own.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^((events|option_snapshots|quotes|movers|finra_short_interest|listing_snapshots|listing_snapshot_runs|account_snapshots|position_snapshots|order_status_history|account_message_rejects):(UPDATE|DELETE)|(events_current|finra_short_interest_latest|listing_snapshot_complete_runs|earnings_forecast_age):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
-# 078 takes every write on the price gaps and their views away from the store's own login; it adds gaps as price_writer.
-m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_gaps|price_gaps_open|price_gaps_told|price_series_stopped):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 078 takes UPDATE and DELETE on the price gaps, and every write on their views, away from the store; price_writer, which it is a member of, adds them.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_gaps:(UPDATE|DELETE)|(price_gaps_open|price_gaps_told|price_series_stopped):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
