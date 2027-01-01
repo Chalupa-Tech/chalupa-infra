@@ -23,7 +23,7 @@ results:
     result: pass
   - policy: require-version-check
     kind: Deployment
-    resources: [undeclared, empty-reason, blank-reason, other-alert]
+    resources: [undeclared, empty-reason, blank-reason, tabs-reason, other-alert]
     result: fail
   - policy: require-version-check
     kind: DaemonSet

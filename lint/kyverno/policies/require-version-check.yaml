@@ -44,6 +44,6 @@ spec:
     - expression: >-
         object.kind == 'Rollout' ||
         variables.declared == 'alert VersionDoesNoWork' ||
-        variables.declared.matches('^none: [^ ].{14,}$')
+        variables.declared.matches('^none: [A-Za-z0-9].{14,}$')
       messageExpression: >-
         object.kind + ' ' + object.metadata.name + ': the annotation chalupatech.com/version-check must be "alert VersionDoesNoWork" or "none: <why>"'

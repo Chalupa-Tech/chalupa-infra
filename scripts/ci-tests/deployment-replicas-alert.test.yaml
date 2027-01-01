@@ -189,6 +189,13 @@ tests:
         values: '0+6x30'
       - series: 'prober_probe_total{namespace="schwab-ddowell", pod="go-market-store-7b4dfbb8bc-bbbbb", result="successful"}'
         values: '0+6x30'
+      # Waited 15 minutes for a node, then started.
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc", phase="Running"}'
+        values: '0x14 1x15'
+      - series: 'headline_tagger_names_loaded{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc"}'
+        values: '_x16 900x13'
     alert_rule_test:
       - eval_time: 9m
         alertname: VersionDoesNoWork
@@ -200,6 +207,25 @@ tests:
             exp_annotations:
               summary: "schwab-ddowell/go-event-feed-7b4dfbb8bc-bbbbb runs but has done no work"
               description: &noWork "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: headline-tagger-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/headline-tagger-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-paper-trader-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-paper-trader-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: telemetry-mesh, pod: telemetry-mesh-bbbbb}
+            exp_annotations:
+              summary: "telemetry-mesh/telemetry-mesh-bbbbb runs but has done no work"
+              description: *noWork
+      - eval_time: 16m
+        alertname: VersionDoesNoWork
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-event-feed-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-event-feed-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
           - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: headline-tagger-7b4dfbb8bc-bbbbb}
             exp_annotations:
               summary: "schwab-ddowell/headline-tagger-7b4dfbb8bc-bbbbb runs but has done no work"

@@ -82,6 +82,7 @@ for chart in sorted(p.parent for p in (ROOT / "k8s/apps").rglob("Chart.yaml")):
 assert set(rollouts) == set(WORK), "give each Rollout a working series in WORK: %s" % sorted(set(rollouts) ^ set(WORK))
 assert set(templates) == {"work-check"}, sorted(templates)
 template = templates["work-check"]["spec"]
+assert "dryRun" not in template, "a dry run keeps every version"
 defaults = {a["name"]: a["value"] for a in template["args"]}
 
 tests, wanted = [], {}
