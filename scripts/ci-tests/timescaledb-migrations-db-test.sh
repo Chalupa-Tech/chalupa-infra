@@ -5446,17 +5446,18 @@ for bad in "'', 'S', 'x'" "'schwab', '', 'x'" "'schwab', 'S', ''"; do
 done
 [ "$(sql "SELECT has_table_privilege('pricereader', 'price_gaps', 'SELECT') AND NOT has_table_privilege('pricereader', 'price_gaps', 'INSERT, UPDATE, DELETE')")" = t ] || fail "078: pricereader's rights"
 sql "SET price.allow_delete = on; DELETE FROM price_gaps" >/dev/null
-[ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid = 'public.price_gaps'::regclass AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] \
-  || fail "078: a column has no comment"
+[ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid = 'public.price_gaps'::regclass AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] ||
+  fail "078: a column has no comment"
 # What a reader sees of a list and fetches made here, rolled back. replica: the rows need none of the guards' loading first.
 # fetch078 SYMBOL KIND STATUS ROWS COMPLETED-AGO LAST-DATE [SOURCE]
 fetch078() { echo "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at)
   VALUES (gen_random_uuid(), '${7:-schwab}', '$1', '$2', CASE '$2' WHEN 'append' THEN gen_random_uuid() END, $6, $6, $4, '$3', now() - INTERVAL '$5', CASE '$3' WHEN 'complete' THEN now() - INTERVAL '$5' END)"; }
-list078() {  # day, source, class, etf, symbols
+list078() { # day, source, class, etf, symbols
   echo "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, is_etf, is_test_issue, raw, received_at)
-    SELECT '00000000-0000-0000-0000-00000078000$1', DATE '2100-01-0$1', '$2', s, '$3', $4, false, '{}', now() FROM unnest(string_to_array('$5', ' ')) s"; }
+    SELECT '00000000-0000-0000-0000-00000078000$1', DATE '2100-01-0$1', '$2', s, '$3', $4, false, '{}', now() FROM unnest(string_to_array('$5', ' ')) s"
+}
 done078() { echo "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at) VALUES ('00000000-0000-0000-0000-00000078000$1', '2100-01-0$1', '{}', 'complete', now())"; }
-see078() {  # rows, query, role
+see078() { # rows, query, role
   sql "BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM listing_snapshots; DELETE FROM listing_snapshot_runs; DELETE FROM price_fetches;
     $1; SET LOCAL session_replication_role = origin; SET LOCAL ROLE ${3:-pricereader}; SELECT 'got ' || coalesce(($2), ''); ROLLBACK" | sed -n 's/^got //p'
 }
@@ -5478,8 +5479,9 @@ told078="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
 cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 print(yaml.safe_load(cm["data"]["queries"])["price_gaps"]["query"])')"
-is078() {  # what is told, what the case is, the gaps
-  local got; got="$(see078 "$(list078 2 nasdaqlisted common false "A B C $(seq -f 'N%02g' -s ' ' 1 23)"); $(done078 2); $3" "SELECT string_agg(stage || ':' || symbols || ':' || gaps, ' | ' ORDER BY stage, symbols) FROM ($told078) q" pg_monitor)"
+is078() { # what is told, what the case is, the gaps
+  local got
+  got="$(see078 "$(list078 2 nasdaqlisted common false "A B C $(seq -f 'N%02g' -s ' ' 1 23)"); $(done078 2); $3" "SELECT string_agg(stage || ':' || symbols || ':' || gaps, ' | ' ORDER BY stage, symbols) FROM ($told078) q" pg_monitor)"
   [ "$got" = "$1" ] || fail "078: $2: $got"
 }
 is078 "opened::0 | week::0" "no gap" "SELECT 1"
@@ -5489,7 +5491,8 @@ is078 "opened::0 | week::0" "a gap older than three hours, missed again" "$(gap0
 is078 "opened::0 | week::0" "a gap just under a week old" "$(gap078 02 A '167 hours')"
 is078 "opened::0 | week:A:1" "a gap a week old, and one that has closed since" "$(gap078 02 A '169 hours'); $(gap078 02 B '169 hours'); $(fetch078 B full complete 3 '100 hours' "DATE '2026-12-31'")"
 is078 "opened::0 | week::0" "a week and three hours" "$(gap078 02 A '171 hours 1 minute')"
-many078=""; for n in $(seq -f 'N%02g' 1 23); do many078+="$(gap078 02 "$n" '1 hour'); "; done
+many078=""
+for n in $(seq -f 'N%02g' 1 23); do many078+="$(gap078 02 "$n" '1 hour'); "; done
 is078 "opened:$(seq -f 'N%02g' -s ', ' 1 20) and 3 more:23 | week::0" "23 gaps of one run" "$many078 SELECT 1"
 # Stocks whose prices ended: ten sessions before most others, by the NYSE's calendar; not a gap, a fund or one without prices.
 stop078="$(list078 2 nasdaqlisted common false 'S1 S2 S3 S4 TEN NINE GAP NONE'); $(list078 2 otherlisted other true ETF); $(done078 2)"
@@ -5501,7 +5504,11 @@ got="$(see078 "$stop078" "SELECT string_agg(symbol || ' ' || last_date || ' ' ||
 sql "DELETE FROM migrations.schema_migrations WHERE name = '078_price_gaps.sql'; $(gap078 01 KEPT '1 hour')"
 out="$(migrate 2>&1)" || fail "078 does not run again: $out"
 [ "$(sql "SELECT count(*) FROM price_gaps")" = 1 ] || fail "078: run again it changed the rows"
-if out="$( (echo "BEGIN; ALTER VIEW public.price_gaps_told OWNER TO pg_monitor;"; cat "$chart/migrations/078_price_gaps.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "078: took over another role's view"; fi
+if out="$( (
+  echo "BEGIN; ALTER VIEW public.price_gaps_told OWNER TO pg_monitor;"
+  cat "$chart/migrations/078_price_gaps.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "078: took over another role's view"; fi
 grep -q '078: price_gaps_told belongs to another role' <<<"$out" || fail "078: with another role's view: $out"
 sql "SET price.allow_delete = on; DELETE FROM price_gaps" >/dev/null
 
