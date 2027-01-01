@@ -6,6 +6,7 @@ PreSync Job of every chart that waits, and the retry in the ApplicationSet.
 The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
+import glob
 import contextlib
 import importlib
 import io
@@ -494,13 +495,25 @@ class AppSet(unittest.TestCase):
                 # A rollback takes at most an attempt and a pause to start.
                 self.assertLessEqual(pause, 5 * 60)
 
-    def test_only_a_chart_that_waits_is_retried(self):
+    def test_only_a_chart_that_waits_is_retried_for_long(self):
         # The database is in this file: a day of retries would run a failing
         # migration again every few minutes.
         waits = charts_that_wait()
         for g in self.lists:
-            if self.policy(g).get("retry"):
+            if (self.policy(g).get("retry") or {}).get("limit", 0) > 5:
                 self.assertEqual([e["path"] for e in g["elements"] if e["path"] not in waits], [])
+
+    def test_a_retry_of_its_own_is_for_a_chart_that_waits_or_tries_its_image(self):
+        # The second kind runs its new image before a sync (docs/version-checks.md):
+        # a fix must be taken by the next try, and more than a few say nothing new.
+        tries = {os.path.relpath(os.path.dirname(os.path.dirname(p)), ROOT)
+                 for p in glob.glob(os.path.join(ROOT, "k8s/apps/**/templates/trial-run.yaml"), recursive=True)}
+        self.assertTrue(tries)
+        retried = {e["path"]: self.policy(g)["retry"] for g in self.lists if self.policy(g).get("retry") for e in g["elements"]}
+        self.assertEqual(set(retried), set(charts_that_wait()) | tries)
+        for chart in tries:
+            self.assertIs(retried[chart]["refresh"], True)
+            self.assertLessEqual(retried[chart]["limit"], 5)
 
     def test_a_list_with_its_own_template_changes_only_the_retry(self):
         for g in self.lists:

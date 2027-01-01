@@ -1819,8 +1819,8 @@ spec:
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:
-        # A new version failed its check and the old one is back (platform phase
-        # 118). It lasts while git still names the version that failed.
+        # A release was aborted and the old version is back (platform phase
+        # 118): a failed check, a pod never ready, or someone's hand. It lasts while git still names the version that failed.
         - alert: VersionRolledBack
           expr: >-
             label_replace(
@@ -1830,8 +1830,8 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version failed its check, the old one is back"
-            description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. Which check failed: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} get analysisruns`. See docs/version-checks.md."
+            summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version was rolled back, the old one runs"
+            description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} describe rollout {{ "{{" }} $labels.name {{ "}}" }}` says which. See docs/version-checks.md."
 
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:

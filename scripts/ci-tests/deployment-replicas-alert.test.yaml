@@ -105,8 +105,8 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
             exp_annotations:
-              summary: "schwab-ddowell/go-schwab-feed: the new version failed its check, the old one is back"
-              description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. Which check failed: `kubectl -n schwab-ddowell get analysisruns`. See docs/version-checks.md."
+              summary: "schwab-ddowell/go-schwab-feed: the new version was rolled back, the old one runs"
+              description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n schwab-ddowell describe rollout go-schwab-feed` says which. See docs/version-checks.md."
       - eval_time: 20m
         alertname: VersionRolledBack
         exp_alerts: []

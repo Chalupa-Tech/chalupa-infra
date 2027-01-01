@@ -31,6 +31,8 @@ spec:
     - name: work-minutes
       value: "5"
   metrics:
+    # Work counts only from a pod that has not restarted: does-not-restart, below,
+    # ends after three good readings, and the work may come later than that.
     - name: does-its-work
       interval: 60s
       # One good reading is enough. The first reading is at minute 0, so the
@@ -47,7 +49,11 @@ spec:
         prometheus:
           address: &address http://vmsingle-vmstack.observability.svc.cluster.local:8428
           query: |
-            sum({{ `{{args.work-metric}}` }}{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*", {{ `{{args.work-labels}}` }}}) or vector(0)
+            (
+              sum({{ `{{args.work-metric}}` }}{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*", {{ `{{args.work-labels}}` }}})
+              and on ()
+              max(kube_pod_container_status_restarts_total{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}) == 0
+            ) or vector(0)
 
     # Up in three readings in a row. The first readings may come before the
     # pod's first scrape, hence three allowed misses.

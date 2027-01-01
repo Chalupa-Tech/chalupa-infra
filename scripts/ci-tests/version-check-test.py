@@ -9,8 +9,9 @@ Rollouts controller does, and checks:
      at least failureLimit + consecutiveSuccessLimit, or the Rollout is
      InvalidSpec and deploys nothing;
   3. each query, run by promtool on made-up series, passes a version that works
-     and fails one that is up but does nothing, one that restarted, one whose
-     predecessor alone did the work, and one with no data at all.
+     and fails one that is up but does nothing or only other work (a retry, another
+     kind of message), one that restarted, one whose predecessor alone did the
+     work, and one with no data at all.
 
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
@@ -29,10 +30,17 @@ CHARTS = ROOT / "k8s/apps/schwab"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 MOST_MINUTES = 15
 # The series each Rollout's work is read from: labels as the service sets them.
+# Beside it, what the same metric says of a pod that did not do that work.
 WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="quote",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="refresh",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="written"}',
+}
+
+OTHER_WORK = {
+    "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="orders",registration="r"}',
+    "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="access",registration="r"}',
+    "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="retry"}',
 }
 
 
@@ -96,8 +104,9 @@ for name, rollout in rollouts.items():
     cases = {
         "works": ({WORK[name] % new: 5, alive[0]: 1, alive[1]: 0}, set()),
         "is up but does nothing": ({WORK[name] % new: 0, WORK[name] % old: 9, WORK[name] % other: 9, alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
+        "does only other work": ({OTHER_WORK[name] % new: 5, alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
         "is up with no work metric": ({alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
-        "restarted": ({WORK[name] % new: 5, alive[0]: 1, alive[1]: 1}, {"does-not-restart"}),
+        "restarted": ({WORK[name] % new: 5, alive[0]: 1, alive[1]: 1}, {"does-its-work", "does-not-restart"}),
         "is down": ({WORK[name] % new: 5, alive[0]: 0, alive[1]: 0}, {"stays-up"}),
         "has no data": ({}, {"does-its-work", "stays-up", "does-not-restart"}),
     }
@@ -107,7 +116,7 @@ for name, rollout in rollouts.items():
             must_pass = m["name"] not in failing
             # Each reading is decided: exactly one of the two conditions holds.
             value = {  # what the query must answer, worked out from the case
-                "does-its-work": series.get(WORK[name] % new, 0),
+                "does-its-work": series.get(WORK[name] % new, 0) if series.get(alive[1]) == 0 else 0,
                 "stays-up": series.get(alive[0], 0),
                 "does-not-restart": series.get(alive[1], -1),
             }[m["name"]]

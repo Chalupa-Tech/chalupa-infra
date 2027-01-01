@@ -15,11 +15,11 @@ On a release the new pod takes over, and then the shared check runs (`k8s/apps/s
 | go-schwab-auth | read the login record from OpenBao | 5 minutes |
 | go-notify | handle a message (the feed publishes the orders every 5 minutes) | 10 minutes |
 
-It must also be up in three readings in a row and must not restart.
+It must also be up in three readings in a row, a minute apart, and must not restart before it has done its work or within those readings.
 No data counts as a failure, so a check never waits with no end.
 The times come from the releases of November and December 2026: the slowest good one took 2 minutes for the feed and auth, and 6 for go-notify, of which there were only three to measure.
 
-When the check fails, the old version starts again by itself and the alert `VersionRolledBack` says so, once and then daily.
+When the check fails, or the new pod is not ready in 10 minutes, the old version starts again by itself and the alert `VersionRolledBack` says so, once and then daily.
 Until then the new version did the work: what a bad feed published stays stored, and quotes it missed are gone.
 
 **What to do then.** Git still names the version that failed, so revert its deploy commit in this repository, or release a fixed version.
@@ -41,6 +41,8 @@ If one fails, Argo CD applies nothing: the CronJobs and the subscriber keep the 
 It does not prove the send to Discord, nor the close message itself, which is not built with sending off.
 On a day the market is closed, the close and morning runs stop after reading the calendar.
 The next scheduled run proves those.
+
+Argo CD tries a failed sync five more times, each time with the newest commit, so a revert or a fix is taken without waiting for the tries to end.
 
 Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`:
 
