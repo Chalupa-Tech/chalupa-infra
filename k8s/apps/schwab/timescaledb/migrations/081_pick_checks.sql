@@ -5,6 +5,7 @@
 -- derived.pick_checks and can change nothing, here or anywhere: not the ranking, and not an earlier check.
 -- That Job also reads Sharadar's rows, by another login on another server. Of them one word a stock may be written here,
 -- `agrees` or `differs`: second_source takes no other. What the other columns hold is for month.py to keep to, which puts no figure of Sharadar's in them.
+-- squawk-ignore-file ban-drop-constraint
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
@@ -92,6 +93,7 @@ BEGIN
 END $$;
 
 -- The rules on what the tables hold, set anew at each run: a rule that has only the name of one of these would pass for it. A row that breaks one stops the file.
+-- Each is dropped and added in one statement, so that the table is never without it.
 -- The last of the first table: a stock that no second source spoke for is never said to be wholly checked.
 ALTER TABLE derived.pick_checks
   DROP CONSTRAINT IF EXISTS pick_checks_period, ADD CONSTRAINT pick_checks_period CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
