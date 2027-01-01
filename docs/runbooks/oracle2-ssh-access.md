@@ -43,10 +43,11 @@ Nothing on the machine refuses SSH, so that one rule is enough.
    Never `0.0.0.0/0`.
 6. `ssh ddowell@<public address>`. The address is on the instance's page, and changes if the machine is made again.
 
-Close it again as soon as a private way works:
+Close it again in the same sitting, as soon as a private way works:
 
-1. Delete that rule from `oracle2-ssh`. Leave the group attached.
-2. From outside (not on Tailscale), check that it no longer answers: `nc -vz -w 5 <public address> 22` must time out.
+1. Delete that rule from `oracle2-ssh`. Leave the group attached, and read on the website that it has no rules.
+2. From the address the rule named, and not over Tailscale, check that it no longer answers: `nc -vz -w 5 <public address> 22` must time out.
+   From any other address it would time out with the rule still there.
    An open SSH session goes on after the rule is gone, so this check is the proof, not the session.
 
 If SSH still does not answer with the rule in place, read the rules again before anything else:

@@ -158,6 +158,9 @@
         line: "127.0.1.1 {{ inventory_hostname }}"
   roles:
     - preflight
+    # Before Tailscale: an error there (its API is asked about the expiry) must
+    # not leave a machine with no login but the image's own.
+    - user_setup
     - tailscale_install
 
 - name: Provision K3s Agents

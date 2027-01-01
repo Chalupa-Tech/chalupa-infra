@@ -20,4 +20,12 @@
   loop:
     - INPUT
     - FORWARD
-  notify: Save iptables
+
+# The file the next boot loads, judged by itself: a run cut off after the task
+# above finds nothing to remove the next time, and a save that hangs on that
+# change would never come.
+- name: Remove the same rules from the saved firewall
+  ansible.builtin.lineinfile:
+    path: /etc/iptables/rules.v4
+    regexp: '^-A (INPUT|FORWARD) -j REJECT --reject-with icmp-host-prohibited\s*$'
+    state: absent

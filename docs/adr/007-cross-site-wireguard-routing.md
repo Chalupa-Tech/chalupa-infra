@@ -58,7 +58,8 @@ No gateway, no double encapsulation, no additional software.
   On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
 - **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51823 to dpi3, each to the same port on the node.
   The numbers must match (`tests/test_mesh.py` checks it): with both gateways listening on 51821, the router rewrote the port of one of them, and the far end followed to a port that leads nowhere (2026-12-21 and 2026-12-23).
-  oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
+  oracle1 has a public address, and a security group of its own admits UDP 51821 from any source.
+  Not the security list of its subnet, which would open the port on oracle2 too (`docs/runbooks/oracle2-ssh-access.md`).
   Any source, because the tayven address changes; WireGuard answers no one without a listed key.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
 - **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
@@ -75,12 +76,22 @@ Oracle's network stands between the two, unlike the switch at home, and needs th
    Oracle's documentation says that its table decides where a packet to an address outside the subnet goes, and does not say whether a route on the machine is enough by itself.
 3. Security rules that admit those three networks and 10.0.0.0/24 to oracle2, and 10.0.0.0/24 to oracle1. They apply between two machines of one subnet too.
 
+Two checks first:
+
+- **Oracle's rules.** Read every rule that reaches oracle2, in the subnet's list and in the machine's groups.
+  The next step takes the host firewall's REJECT rules away, and from then on Oracle's rules alone decide what gets in, so no public source may be allowed but SSH for the join itself.
+- **The machine's identity.** `ansible.cfg` accepts any SSH host key, and the join sends a Tailscale key and the cluster's token.
+  A new machine prints its key fingerprints to the console ("SSH HOST KEY FINGERPRINTS", in the console history on Oracle's website).
+  Log in once by hand, compare before typing `yes`, and run the playbooks with `ANSIBLE_HOST_KEY_CHECKING=True`.
+
 Then, with the public address while there is no other (`-e ansible_host=<public>`), from `ansible/`:
 
 1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, and Oracle's own REJECT rules out of the host firewall.
 2. From oracle2, `ping -c 3 192.168.2.24` and `curl -sk -m 5 https://192.168.2.24:6443/ping` (any answer means the path works). Do not go on before both answer.
-3. `ansible-playbook playbooks/bootstrap.yml --limit oracle2`: the hostname, Tailscale, the users, then K3s.
-4. Merge the inventory only after that: CI logs in over Tailscale as `ci`, and both exist only then.
+3. `ansible-playbook playbooks/bootstrap.yml --limit oracle2`: the hostname, the users, Tailscale, then K3s.
+4. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
+   `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`.
+5. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
 
 Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
 
