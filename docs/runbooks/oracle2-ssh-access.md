@@ -68,6 +68,9 @@ For a machine that no longer answers on any network.
 
 Without a password it still shows the boot messages, and **Reboot** on the instance's page still works.
 If SSH itself is broken and no user has a password, put a new system on the machine: **More actions**, **Replace boot volume**, an Ubuntu 24.04 image, and keep the old volume.
+If the website does not let you, as on 2027-01-01, terminate `oracle2`, keeping its boot volume, and create it anew: the same name, shape, subnet and SSH key, Ubuntu 24.04 for ARM, and the private address in `host_vars/oracle2/k3s.yml`.
+The free allowance has no room for both, and Oracle may have no free machine at that moment.
+A new machine has a new network interface: attach `oracle2-ssh` to it, and read every rule that reaches it.
 Then join it again (`docs/adr/007-cross-site-wireguard-routing.md`, "A node behind oracle1").
 What exists only on `oracle2` is what it has buffered and home has not copied yet; the old volume still has it.
 
