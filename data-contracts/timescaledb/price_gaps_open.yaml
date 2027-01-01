@@ -36,7 +36,7 @@ customProperties:
       - "the operator, by hand"
       - "price_gaps_told and price_series_stopped (migration 078)"
   - property: clock
-    value: { event: "first_missed_at and last_missed_at, go-schwab-feed's clock", receipt: none }
+    value: { event: "first_missed_at and last_missed_at, go-schwab-feed's clock", receipt: "first_stored_at, the database's clock" }
   - property: policy
     value:
       retention: { declared: none, live: none }

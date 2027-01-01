@@ -5429,7 +5429,8 @@ got="$(sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_
 [ "$got" = "days 5 3 1" ] || fail "077: the newest of each: $got"
 
 echo "== the symbols a price load did not get: added and never changed, open until prices come or the stock leaves the lists, told twice (078)"
-gap078() { echo "INSERT INTO price_gaps (run_id, source, symbol, outcome, last_date, recorded_at) VALUES ('00000000-0000-0000-0000-0000000780$1', '${4:-schwab}', '$2', 'no_history', NULL, now() - INTERVAL '$3')"; }
+# gap078 RUN SYMBOL MISSED-AGO [SOURCE] [STORED-AGO]
+gap078() { echo "INSERT INTO price_gaps (run_id, source, symbol, outcome, last_date, recorded_at, stored_at) VALUES ('00000000-0000-0000-0000-0000000780$1', '${4:-schwab}', '$2', 'no_history', NULL, now() - INTERVAL '$3', now() - INTERVAL '${5:-$3}')"; }
 sql "SET ROLE marketstore; SET ROLE price_writer; $(gap078 01 KEPT '1 hour')" >/dev/null || fail "078: the store cannot add a gap as price_writer"
 for change in "INSERT INTO price_gaps SELECT * FROM price_gaps" "UPDATE price_gaps SET outcome = 'x'" "DELETE FROM price_gaps" "UPDATE price_gaps_open SET outcome = 'x'"; do
   if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "078: the store's own login ran $change"; fi
@@ -5488,6 +5489,8 @@ is078 "opened::0 | week::0" "no gap" "SELECT 1"
 is078 "opened:A, B:2 | week::0" "two gaps of one run" "$(gap078 02 B '1 hour'); $(gap078 02 A '1 hour')"
 is078 "opened:A:1 | opened:B:1 | week::0" "the gaps of two runs" "$(gap078 02 A '1 hour'); $(gap078 03 B '2 hours')"
 is078 "opened::0 | week::0" "a gap older than three hours, missed again" "$(gap078 02 A '181 minutes'); $(gap078 03 A '1 hour')"
+is078 "opened:A:1 | week::0" "a gap the store took a day late" "$(gap078 02 A '25 hours' schwab '1 hour')"
+[ "$(sql "BEGIN; INSERT INTO price_gaps (run_id, source, symbol, outcome, recorded_at) VALUES (gen_random_uuid(), 'schwab', 'S', 'x', now() - INTERVAL '1 day'); SELECT stored_at = now() FROM price_gaps; ROLLBACK" | grep -x -e t -e f)" = t ] || fail "078: a gap is not dated by when it was stored"
 is078 "opened::0 | week::0" "a gap just under a week old" "$(gap078 02 A '167 hours')"
 is078 "opened::0 | week:A:1" "a gap a week old, and one that has closed since" "$(gap078 02 A '169 hours'); $(gap078 02 B '169 hours'); $(fetch078 B full complete 3 '100 hours' "DATE '2026-12-31'")"
 is078 "opened::0 | week::0" "a week and three hours" "$(gap078 02 A '171 hours 1 minute')"

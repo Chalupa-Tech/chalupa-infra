@@ -27,6 +27,7 @@ schema:
       - { name: outcome, physicalType: text, required: true, description: "why it was not taken, in the loader's words: no_history, no_response, failed, short_refetch, refetch_disagrees and others" }
       - { name: last_date, physicalType: date, description: "the last day its stored prices hold; null when it has none" }
       - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the run ended asking, by the loader's clock" }
+      - { name: stored_at, physicalType: timestamptz, required: true, description: "when the database took it" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job; migration 078 declares none }
 customProperties:
@@ -43,7 +44,7 @@ customProperties:
       - "go-schwab-feed feed prices, as pricereader (internal/feed/prices_gaps.go)"
       - "price_gaps_open and, through it, price_gaps_told and price_series_stopped (migration 078)"
   - property: clock
-    value: { event: "recorded_at, go-schwab-feed's clock", receipt: none }
+    value: { event: "recorded_at, go-schwab-feed's clock", receipt: "stored_at, the database's clock" }
   - property: policy
     value:
       retention: { declared: none (migrations/078_price_gaps.sql), live: none }

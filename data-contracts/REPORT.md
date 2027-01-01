@@ -4752,7 +4752,7 @@ Limitations: Created by migration 078_price_gaps.sql. A run without gaps writes 
 | Producer | go-market-store, Store.InsertPriceGaps (internal/store/price_gaps.go) from the market-store-prices consumer (internal/consumer/prices.go); originates in go-schwab-feed (internal/feed/prices_gaps.go) |
 | Transport | NATS stream PRICES, subject prices.gaps, durable market-store-prices |
 | Readers | go-schwab-feed feed prices, as pricereader (internal/feed/prices_gaps.go); price_gaps_open and, through it, price_gaps_told and price_series_stopped (migration 078) |
-| Clock | event: recorded_at, go-schwab-feed's clock, receipt: none |
+| Clock | event: recorded_at, go-schwab-feed's clock, receipt: stored_at, the database's clock |
 | Policy | retention: (declared: none (migrations/078_price_gaps.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: the load waits until every gap of its run is stored, timeliness: none, uniqueness: the primary key; a message delivered twice adds nothing, validity: check constraints, and a message with a bad gap is terminated whole |
@@ -4789,7 +4789,7 @@ Limitations: A stock that leaves the exchange files is no gap. One whose class l
 | Producer | none: a view |
 | Transport | direct |
 | Readers | the operator, by hand; price_gaps_told and price_series_stopped (migration 078) |
-| Clock | event: first_missed_at and last_missed_at, go-schwab-feed's clock, receipt: none |
+| Clock | event: first_missed_at and last_missed_at, go-schwab-feed's clock, receipt: first_stored_at, the database's clock |
 | Policy | retention: (declared: none, live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
 | Quality | completeness: follows its tables, timeliness: none, uniqueness: one row per symbol, validity: none |
@@ -4812,9 +4812,9 @@ Limitations: A stock that leaves the exchange files is no gap. One whose class l
 
 <a id="timescaledb-market-public-price-gaps-told"></a>`timescaledb.market.public.price_gaps_told` · `data-contracts/timescaledb/price_gaps_told.yaml` · proposed
 
-The stocks whose gap opened in the last three hours, and those whose gap opened seven days before that and still stands.
-The exporter reads it as pg_monitor. Each stage is shown for three hours, so that it is one message.
-Limitations: Names at most 20 stocks of a run. An exporter that is down for all of the three hours loses the message; the gap stays in price_gaps_open.
+The stocks whose gap was first stored in the last three hours, and those whose gap was first stored seven days before that and still stands.
+The exporter reads it as pg_monitor. Each stage is shown for three hours, so that it is one message. The hours count from when the gap was stored.
+Limitations: Names at most 20 stocks of a run. When one of them gets its prices within the three hours, the others are told again, without it. An exporter that is down for all of the three hours loses the message; the gap stays in price_gaps_open.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

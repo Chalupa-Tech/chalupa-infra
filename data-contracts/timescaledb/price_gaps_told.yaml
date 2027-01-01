@@ -6,9 +6,9 @@ version: 0.1.0
 status: proposed
 domain: market-data
 description:
-  purpose: "The stocks whose gap opened in the last three hours, and those whose gap opened seven days before that and still stands."
-  usage: "The exporter reads it as pg_monitor. Each stage is shown for three hours, so that it is one message."
-  limitations: "Names at most 20 stocks of a run. An exporter that is down for all of the three hours loses the message; the gap stays in price_gaps_open."
+  purpose: "The stocks whose gap was first stored in the last three hours, and those whose gap was first stored seven days before that and still stands."
+  usage: "The exporter reads it as pg_monitor. Each stage is shown for three hours, so that it is one message. The hours count from when the gap was stored."
+  limitations: "Names at most 20 stocks of a run. When one of them gets its prices within the three hours, the others are told again, without it. An exporter that is down for all of the three hours loses the message; the gap stays in price_gaps_open."
 servers:
   - server: timescaledb
     type: postgresql

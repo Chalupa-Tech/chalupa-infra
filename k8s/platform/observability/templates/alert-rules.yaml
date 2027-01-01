@@ -1277,7 +1277,8 @@ spec:
         # A stock a load did not get does not fail the load (market-data phase
         # 68). The database shows each gap for 3 hours when it opens and for 3
         # more a week later, so each is one message: a warning that stands is
-        # repeated every 4 hours. One load's gaps are one series. The last
+        # repeated every 4 hours. One load's gaps are one series; when one of
+        # them ends within the 3 hours, the rest are a new one, told again. The last
         # value stands in through a gap in the metric, for 30 minutes.
         - alert: PriceGapsOpened
           expr: |
@@ -1286,7 +1287,7 @@ spec:
             severity: warning
           annotations:
             summary: "No prices from Schwab for {{ "{{" }} $labels.symbols {{ "}}" }}"
-            description: "The last price load asked for these listed stocks twice and got nothing it could store; it took the others, and asks for these again at each load. A stock listed in the last days may have no prices yet, or Schwab may know it under another name. You are told once more if it lasts 7 days. SELECT * FROM price_gaps_open (database market) gives each one's reason and the last day we have."
+            description: "The last price load asked for these listed stocks twice and got nothing it could store; it took the others, and asks for these again at each load while they are on the list of stocks we load. A stock listed in the last days may have no prices yet, or Schwab may know it under another name. You are told once more if it lasts 7 days. SELECT * FROM price_gaps_open (database market) gives each one's reason and the last day we have."
 
         - alert: PriceGapsStillOpen
           expr: |
