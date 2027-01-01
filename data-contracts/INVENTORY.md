@@ -94,6 +94,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [forward_log_past_against_list](timescaledb/forward_log_past_against_list.yaml) | What the monthly page's first table would have shown in the past, worked out afterwards: the average return of the picks and of the whole list, held 1, 3, 12 and 36 months. | - |
 | [forward_log_reason_names](timescaledb/forward_log_reason_names.yaml) | The reasons and the fifth of volatility of every name in a month's ranking. | - |
 | [forward_log_reasons](timescaledb/forward_log_reasons.yaml) | Why a model placed each stock of a month's ranking where it did: the inputs and the base of the split of its scores. | - |
+| [monthly_plans](timescaledb/monthly_plans.yaml) | Which models record a month, and on which image: one text per plan, named by its sha256 (data-estate phase 30). | - |
+| [monthly_rehearsal_results](timescaledb/monthly_rehearsal_results.yaml) | How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30). | - |
+| [monthly_rehearsals](timescaledb/monthly_rehearsals.yaml) | That a rehearsal of a monthly plan began: one row per run (data-estate phase 30). | - |
 | [price_gaps](timescaledb/price_gaps.yaml) | The listed stocks a price load asked Schwab for, twice, and did not get (market-data phase 68): one row per stock per run. | - |
 | [volatility_fifth_outcomes](timescaledb/volatility_fifth_outcomes.yaml) | How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average. | - |
 

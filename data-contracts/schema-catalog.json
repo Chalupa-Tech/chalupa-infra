@@ -351,6 +351,22 @@
     },
     {
       "kind": "view",
+      "name": "public.monthly_plan_state"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_plans"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_rehearsal_results"
+    },
+    {
+      "kind": "table",
+      "name": "public.monthly_rehearsals"
+    },
+    {
+      "kind": "view",
       "name": "public.monthly_report_v"
     },
     {

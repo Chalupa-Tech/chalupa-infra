@@ -10,6 +10,8 @@
 # security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
 #   (SecurityIdsNotRead). The view and its grant are migration 064's.
 # earnings_forecast: the age of the older of the newest earnings and the newest sales forecast (EarningsForecastsStopped). Migration 077's view.
+# monthly_plan: the plan the last live rehearsal ran, when it last passed and whether it is stopped (MonthlyPlanNotRehearsed,
+#   MonthlyPlanInUse). No row before the first one. Migration 080's view.
 # price_gaps: the stocks a price load did not get, for three hours after the gap opens and again a week later
 #   (PriceGapsOpened, PriceGapsStillOpen); 0 when there is none. Migration 078's view.
 apiVersion: v1
@@ -79,6 +81,29 @@ data:
         - age_seconds:
             usage: "GAUGE"
             description: "How long since a new or changed calendar row held an earnings forecast, or a sales forecast, whichever is longer ago; at most 14 days"
+    monthly_plan:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT left(plan_sha256, 12) AS plan, from_period, coming_period, COALESCE(EXTRACT(EPOCH FROM passed_at), 0)::float AS passed_at, stopped::int AS stopped, EXTRACT(EPOCH FROM first_open)::float AS first_open FROM public.monthly_plan_state"
+      metrics:
+        - plan:
+            usage: "LABEL"
+            description: "The first 12 characters of the plan's sha256"
+        - from_period:
+            usage: "LABEL"
+            description: "The first month the plan holds for, YYYY-MM"
+        - coming_period:
+            usage: "LABEL"
+            description: "The month it records next, YYYY-MM"
+        - passed_at:
+            usage: "GAUGE"
+            description: "When a rehearsal of it last passed, Unix time; 0 when none has"
+        - stopped:
+            usage: "GAUGE"
+            description: "1 when a fault of the plan, or a run that was killed, stands since then: no month is recorded until it passes"
+        - first_open:
+            usage: "GAUGE"
+            description: "The coming month's first open, after which nothing is recorded for it, Unix time"
     price_gaps:
       primary: true
       target_databases: [{{ .Values.database.name | quote }}]

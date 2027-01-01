@@ -1468,7 +1468,7 @@ reads() { # role privilege
 }
 fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
-[ "$(reads forward_log_writer SELECT)" = "$fl nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+[ "$(reads forward_log_writer SELECT)" = "$fl monthly_plans monthly_rehearsal_results monthly_rehearsals nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
 [ "$(reads monthly_report SELECT)" = "monthly_message_v monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
@@ -2569,6 +2569,9 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^annual_report_industry:(UP
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^((events|option_snapshots|quotes|movers|finra_short_interest|listing_snapshots|listing_snapshot_runs|account_snapshots|position_snapshots|order_status_history|account_message_rejects):(UPDATE|DELETE)|(events_current|finra_short_interest_latest|listing_snapshot_complete_runs|earnings_forecast_age):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 078 takes UPDATE and DELETE on the price gaps, and every write on their views, away from the store; price_writer, which it is a member of, adds them.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_gaps:(UPDATE|DELETE)|(price_gaps_open|price_gaps_told|price_series_stopped):(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
+# 080 takes the monthly plans and their rehearsals away from the store, reading included, and the three tables from grafana.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^monthly_(plans|plan_state|rehearsals|rehearsal_results):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^monthly_(plans|rehearsals|rehearsal_results):' | paste -sd ' ' -)"
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
@@ -5518,6 +5521,79 @@ if out="$( (
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "078: took over another role's view"; fi
 grep -q '078: price_gaps_told belongs to another role' <<<"$out" || fail "078: with another role's view: $out"
 sql "SET price.allow_delete = on; DELETE FROM price_gaps" >/dev/null
+
+echo "== a monthly plan is named by its hash, its rehearsals are kept as they ended, and nothing of either is changed (080)"
+mp="monthly_plans monthly_rehearsal_results monthly_rehearsals"
+[ "$(reads monthly_rehearsal_writer INSERT)" = "$mp" ] || fail "080: the rehearsal's login inserts into $(reads monthly_rehearsal_writer INSERT)"
+[ "$(reads monthly_rehearsal_writer SELECT)" = "forward_log_entries forward_log_events forward_log_lines forward_log_rankings $mp" ] ||
+  fail "080: the rehearsal's login reads $(reads monthly_rehearsal_writer SELECT)"
+[ "$(reads monthly_rehearsal_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "080: the rehearsal's login can change something"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'monthly_rehearsal_writer'")" = 0 ] || fail "080: the rehearsal's login is a member of a role"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('monthly_rehearsal_writer', oid, 'CREATE')")" = 0 ] || fail "080: the rehearsal's login can create in a schema"
+who080="$(sql "SELECT string_agg(r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r WHERE NOT r.rolsuper AND NOT starts_with(r.rolname, 'pg_')
+  AND EXISTS (SELECT FROM unnest(ARRAY['monthly_plans', 'monthly_rehearsals', 'monthly_rehearsal_results']) t WHERE has_table_privilege(r.oid, t, 'SELECT, INSERT, UPDATE, DELETE'))")"
+[ "$who080" = "forward_log_writer monthly_rehearsal_writer" ] || fail "080: the plans and rehearsals are reached by $who080"
+image080="rig@sha256:$(printf 'a%.0s' {1..64})"
+# plan080 MARK: a plan's text; store080 TEXT [NAME] [FROM] [IMAGE]
+plan080() { echo "{\"from\": \"2027-02\", \"image\": \"$image080\", \"kind\": \"monthly_plan\", \"mark\": \"$1\"}"; }
+store080() {
+  echo "INSERT INTO monthly_plans (plan_sha256, from_period, image, document)
+    VALUES (coalesce(nullif('${2:-}', ''), encode(sha256(convert_to('$1', 'UTF8')), 'hex')), '${3:-2027-02}', '${4:-$image080}', '$1')"
+}
+as080() { sql "SET ROLE monthly_rehearsal_writer; $1"; }
+bad080() { # what, error, statement
+  local out
+  if out="$(as080 "$3" 2>&1)"; then fail "080: took $1"; fi
+  grep -q -e "$2" <<<"$out" || fail "080: $1 failed for another reason: $out"
+}
+as080 "$(store080 "$(plan080 one)")" >/dev/null || fail "080: the login cannot store a plan"
+bad080 "a plan under another hash" monthly_plans_named_by_hash "$(store080 "$(plan080 two)" "$(printf '0%.0s' {1..64})")"
+bad080 "a plan whose month is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' 2027-03)"
+bad080 "a plan whose image is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' '' "rig@sha256:$(printf 'b%.0s' {1..64})")"
+bad080 "a text that is no plan" monthly_plans_as_written "$(store080 '{"from": "2027-02"}')"
+bad080 "an image by its tag" "violates check constraint" "$(store080 "$(plan080 two)" '' '' rig:v0.27.0)"
+bad080 "a plan stored at another time" "its transaction's own time" "INSERT INTO monthly_plans (plan_sha256, from_period, image, document, stored_at)
+  SELECT encode(sha256(convert_to(d, 'UTF8')), 'hex'), '2027-02', '$image080', d, now() - interval '1 day' FROM (VALUES ('$(plan080 two)')) v(d)"
+one080="$(sql "SELECT plan_sha256 FROM monthly_plans")"
+[ "$(sql "SELECT count(*) FROM monthly_plan_state")" = 0 ] || fail "080: a state before any live rehearsal"
+# ran080 N BEGAN-AGO ROLE [OUTCOME]: a rehearsal that began then and, with an outcome, ended 30 minutes later. replica: the guard of the times is off.
+ran080() {
+  echo "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role, began_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$one080', '$image080', '$3', now() - interval '$2')"
+  [ -z "${4:-}" ] || echo "; INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at)
+    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '{}', now() - interval '$2' + interval '30 minutes')"
+}
+state080() { # rows: "passed-hours-ago stopped", rolled back
+  sql "BEGIN; SET LOCAL session_replication_role = replica; $1; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
+    SELECT 'got ' || coalesce(round(extract(epoch FROM now() - passed_at) / 3600, 1)::text, 'never') || ' ' || stopped FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p'
+}
+is080() {
+  local got
+  got="$(state080 "$3")"
+  [ "$got" = "$1" ] || fail "080: $2: $got"
+}
+is080 "" "a candidate's rehearsal is not the live plan's" "$(ran080 1 '5 hours' candidate passed)"
+is080 "never false" "a bad night alone" "$(ran080 1 '5 hours' live night)"
+is080 "4.5 false" "a pass" "$(ran080 1 '5 hours' live passed)"
+is080 "28.5 false" "a bad night after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live night)"
+is080 "28.5 true" "a fault of the plan after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live plan); $(ran080 3 '3 hours' live night)"
+is080 "2.5 false" "a pass after it" "$(ran080 1 '5 hours' live plan); $(ran080 2 '3 hours' live passed)"
+is080 "28.5 false" "a run that may still be running" "$(ran080 1 '29 hours' live passed); $(ran080 2 '1 hour' live)"
+is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $(ran080 2 '3 hours' live)"
+[ "$(sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || (first_open > now()) || ' ' || (first_open = forward_log_first_open(coming_period)) || ' ' || (first_open < now() + interval '35 days') FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true true" ] ||
+  fail "080: the coming month's first open"
+bad080 "a pass that ranked nothing" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+  INSERT INTO monthly_rehearsal_results (run_id, outcome, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '{}')"
+for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM monthly_rehearsals" "TRUNCATE monthly_rehearsal_results"; do
+  bad080 "$change" 'permission denied for' "$change"
+  if out="$(sql "$change" 2>&1)"; then fail "080: the owner ran $change"; fi
+  grep -q 'append-only\|insert-only\|never' <<<"$out" || fail "080: the owner's $change was refused for another reason: $out"
+done
+[ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid IN ('public.monthly_plans'::regclass, 'public.monthly_rehearsals'::regclass, 'public.monthly_rehearsal_results'::regclass)
+  AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] || fail "080: a column has no comment"
+# A second run of the file changes nothing it holds.
+sql "DELETE FROM migrations.schema_migrations WHERE name = '080_monthly_plans.sql'"
+out="$(migrate 2>&1)" || fail "080 re-run: $out"
+[ "$(sql "SELECT count(*) FROM monthly_plans")" = 1 ] || fail "080 re-run changed the rows"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

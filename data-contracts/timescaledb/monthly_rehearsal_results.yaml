@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_rehearsal_results
+name: monthly_rehearsal_results
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30)."
+  usage: "outcome decides whether the plan may record: passed in the last 7 days, and no 'plan' or killed run since. PRACTICE ONLY: no entry of the forward log."
+  limitations: "Created by migration 080_monthly_plans.sql. The scores are in document only where no earlier pass of the plan holds the same ones."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_rehearsal_results
+    physicalName: public.monthly_rehearsal_results
+    physicalType: table # plain table: one or two rows a night, 10 to 300 KB each
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "the rehearsal" }
+      - { name: outcome, physicalType: text, required: true, description: "passed; night: a fault a later night can mend; plan: a fault of the plan or of an unknown kind" }
+      - { name: document, physicalType: jsonb, required: true, description: "faults, notes, seconds, memory, and each entry it would have written; the scores themselves only where no earlier pass holds the same" }
+      - { name: ended_at, physicalType: timestamptz, required: true, description: "when it ended" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a run again reads another night
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "Chalupa-Tech/py-ranking-rig rig/rehearse.py (rig rehearse), as monthly_rehearsal_writer"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - "rig record, as forward_log_writer (rig/plan.py, may_record)"
+      - "rig rehearse, as monthly_rehearsal_writer, to compare a ranking with an earlier one"
+      - "monthly_plan_state (migration 080)"
+  - property: clock
+    value: { event: "as_of, the moment the prices were read as of", receipt: "ended_at, the database's clock" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/080_monthly_plans.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one row a run; a run that could not write it counts as killed", timeliness: "as the run ends", uniqueness: "run_id", validity: "a pass names its session and as_of (check); never updated or deleted (trigger)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a run in monthly_rehearsals with no row here", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.monthly_rehearsal_results, timeColumn: ended_at }
