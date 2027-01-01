@@ -5593,7 +5593,11 @@ sql "DROP TRIGGER t079 ON $t; ALTER TABLE $t DISABLE TRIGGER ${t}_guard"
 refused079 "a guard that is off" "it has the trigger ${t}_guard"
 sql "ALTER TABLE $t ENABLE TRIGGER ${t}_guard; CREATE VIEW public.other079 AS SELECT symbol FROM $t"
 refused079 "a view it does not know" "more than its views hangs on it: .*other079"
-sql "DROP VIEW public.other079"
+sql "DROP VIEW public.other079; ALTER VIEW price_gaps_open SET (security_invoker = true)"
+refused079 "a view with an option, which making it again would clear" "the options of price_gaps_open"
+sql "ALTER VIEW price_gaps_open RESET (security_invoker); CREATE RULE rule079 AS ON INSERT TO price_gaps_open DO INSTEAD SELECT 1 FROM $t"
+refused079 "another rule of a view it knows" "more than its views hangs on it: rule rule079"
+sql "DROP RULE rule079 ON price_gaps_open"
 # What the file waits for, asked of its own function: of two transactions under 5 seconds old and idle, the one that keeps its snapshot.
 sql "$(sed -n '/^CREATE FUNCTION migrations.waits_for_079/,/^\$f\$;/p' "$chart"/migrations/079_*.sql)"
 young079() { # isolation level: what the file says of such a transaction, and whether it was still young

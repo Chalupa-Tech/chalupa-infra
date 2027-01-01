@@ -45,7 +45,7 @@ BEGIN ATOMIC
 END;
 
 -- What this file would leave on the old table or lose: a view it does not know or a key on it, a trigger but its two (or one of them off), a right on one column,
--- a right one login gave another, row security, a foreign key, an index of another name, a publication, or a view of
+-- a right one login gave another, an option of a view, row security, a foreign key, an index of another name, a publication, or a view of
 -- the name that reads something else. The chart gives it none of these.
 CREATE FUNCTION migrations.not_carried_079() RETURNS text
   LANGUAGE sql STABLE
@@ -54,7 +54,7 @@ AS $f$
   SELECT string_agg(what, ', ') FROM (
     SELECT DISTINCT 'more than its views hangs on it: ' || pg_describe_object(d.classid, d.objid, 0) AS what
       FROM pg_depend d
-      LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+      LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid AND r.rulename = '_RETURN'
       LEFT JOIN pg_constraint c ON d.classid = 'pg_constraint'::regclass AND c.oid = d.objid
      WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = 'public.listing_snapshots'::regclass
        AND d.deptype = 'n' AND coalesce(r.ev_class, 0::oid) NOT IN ('public.listing_snapshots_latest'::regclass,
@@ -69,7 +69,9 @@ AS $f$
      WHERE c.oid = 'public.listing_snapshots'::regclass AND a.grantor <> c.relowner
     UNION ALL SELECT 'its view does not read it' WHERE NOT EXISTS (
       SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
-       WHERE r.ev_class = 'public.listing_snapshots_latest'::regclass AND d.refobjid = 'public.listing_snapshots'::regclass)
+       WHERE r.rulename = '_RETURN' AND r.ev_class = 'public.listing_snapshots_latest'::regclass AND d.refobjid = 'public.listing_snapshots'::regclass)
+    UNION ALL SELECT 'the options of ' || relname FROM pg_class
+     WHERE oid IN ('public.listing_snapshots_latest'::regclass, 'public.price_gaps_open'::regclass, 'public.price_series_stopped'::regclass) AND reloptions IS NOT NULL
     UNION ALL SELECT 'row security' FROM pg_class WHERE oid = 'public.listing_snapshots'::regclass AND (relrowsecurity OR relforcerowsecurity)
     UNION ALL SELECT 'the policy ' || polname FROM pg_policy WHERE polrelid = 'public.listing_snapshots'::regclass
     UNION ALL SELECT 'the key ' || conname FROM pg_constraint
@@ -199,6 +201,10 @@ BEGIN
       IF problem IS NULL THEN
         BEGIN
           SET LOCAL lock_timeout = '500ms';
+          -- What the views say, while the old table still has the name; the search path makes them say the schema too.
+          -- Before any reader is held up: this locks what they read, price_fetches too, which making them again needs.
+          stopped := pg_get_viewdef('public.price_series_stopped'::regclass);
+          gaps := pg_get_viewdef('public.price_gaps_open'::regclass);
           -- The views first, in the order a reader takes them: who reads one holds it, and goes on to the table, which is still free to read.
           ALTER VIEW public.price_series_stopped RESET (security_barrier);
           ALTER VIEW public.price_gaps_open RESET (security_barrier);
@@ -242,10 +248,6 @@ BEGIN
                      CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE g.grantee::regrole::text END,
                      CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
     END LOOP;
-    -- Read while the old table still has the name, which they then say; the search path makes them say the schema too.
-    stopped := pg_get_viewdef('public.price_series_stopped'::regclass);
-    gaps := pg_get_viewdef('public.price_gaps_open'::regclass);
-
     ALTER TABLE public.listing_snapshots RENAME CONSTRAINT listing_snapshots_pkey TO listing_snapshots_before_079_pkey;
     IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.listing_snapshots_by_date')
                   AND indrelid = 'public.listing_snapshots'::regclass) THEN
@@ -306,7 +308,7 @@ BEGIN
       IS DISTINCT FROM '7 days true'
     UNION ALL SELECT 'its views' WHERE (
       SELECT count(DISTINCT r.ev_class) FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
-       WHERE d.refobjid = 'public.listing_snapshots'::regclass AND r.ev_class IN ('public.listing_snapshots_latest'::regclass,
+       WHERE r.rulename = '_RETURN' AND d.refobjid = 'public.listing_snapshots'::regclass AND r.ev_class IN ('public.listing_snapshots_latest'::regclass,
          'public.price_gaps_open'::regclass, 'public.price_series_stopped'::regclass)) <> 3
     UNION ALL SELECT 'its triggers' WHERE (SELECT count(*) FROM pg_trigger
       WHERE tgrelid = 'public.listing_snapshots'::regclass AND (tgname, tgfoid::regproc::text, tgtype, tgenabled) IN (
