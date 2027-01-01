@@ -343,6 +343,34 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "delete", "scratch"), 1)
         self.assertIn("does not say whose it is", self.out.getvalue())
 
+    def test_a_second_copy_that_was_never_placed_held_nothing(self):
+        # The scratch volume of 2027-01-01: Longhorn had no room for its second copy.
+        for healthy, code in (("", 0), ("2027-01-01T13:54:00Z", 1)):
+            c = after_the_move()
+            volume = next(
+                k[2]
+                for k, v in c.s.items()
+                if k[0] == ops.LHV and "scratch" in v["status"]["kubernetesStatus"]["pvcName"]
+            )
+            spec = {"volumeName": volume, "nodeID": "", "healthyAt": healthy}
+            c.add("replicas.longhorn.io", volume + "-r2", LH, spec=spec)
+            self.assertEqual(self.go(c, "delete", "scratch"), code, self.out.getvalue())
+            self.assertEqual("NODE unknown held a replica" in self.out.getvalue(), code == 1)
+            self.assertEqual(("configmaps", NS, "sharadar-deletion-scratch") in c.s, code == 1)
+
+    def test_a_copy_placed_after_the_list_was_made_is_listed_too(self):
+        c = after_the_move()
+        volume = next(
+            k[2] for k, v in c.s.items() if k[0] == ops.LHV and "scratch" in v["status"]["kubernetesStatus"]["pvcName"]
+        )
+        c.add("replicas.longhorn.io", volume + "-r2", LH, spec={"volumeName": volume, "nodeID": ""})
+        with mock.patch.object(ops, "kc", c.kc):
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1"])
+            c.s["replicas.longhorn.io", LH, volume + "-r2"]["spec"]["nodeID"] = "n2"
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1", "n2"])
+            del c.s["replicas.longhorn.io", LH, volume + "-r2"]
+            self.assertEqual(ops.remember("scratch")[volume]["nodes"], ["n1", "n2"])
+
     def test_an_orphan_of_pulls_already_gone(self):
         c = after_the_move()
         del c.s["pv", "", PV], c.s["pvc", NS, "sharadar-data"], c.s[ops.LHV, LH, PV]
