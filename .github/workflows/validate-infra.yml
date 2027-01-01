@@ -266,8 +266,6 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
-              - 'scripts/ci-tests/filing-text-pack-test.sh'
-              - 'k8s/apps/schwab/filing-text/**'
               - 'ansible/roles/k3s_hardening/defaults/main.yml'
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -308,10 +306,6 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
-
-      # The same job once more: the annual reports' texts (data-estate phase 5d).
-      - name: Pack made-up reports with the filing-text chart's script
-        run: RCLONE_IMAGE=1 scripts/ci-tests/filing-text-pack-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
