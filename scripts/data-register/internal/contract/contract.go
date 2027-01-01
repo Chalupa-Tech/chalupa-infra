@@ -91,6 +91,10 @@ type Measure struct {
 	Kind       string
 	Target     string
 	TimeColumn string
+	// ChangingFrom is the kind the live relation still has when the same
+	// change turns it into Kind (a table that becomes a hypertable). It stands
+	// only until a collection finds the new kind.
+	ChangingFrom string
 }
 
 // Selector is the measure as one string, kept with each measured dataset.
@@ -111,7 +115,7 @@ func (c *Contract) Measure() Measure {
 	v, _ := c.Label("measure")
 	m, _ := v.(map[string]any)
 	s := func(k string) string { x, _ := m[k].(string); return x }
-	return Measure{Kind: s("kind"), Target: s("target"), TimeColumn: s("timeColumn")}
+	return Measure{Kind: s("kind"), Target: s("target"), TimeColumn: s("timeColumn"), ChangingFrom: s("changingFrom")}
 }
 
 // Retention returns the live retention from slaProperties as written.
@@ -346,7 +350,7 @@ func Validate(c *Contract) []string {
 			add("measure must be a map")
 		}
 		for k, x := range mm {
-			if k != "kind" && k != "target" && k != "timeColumn" {
+			if k != "kind" && k != "target" && k != "timeColumn" && k != "changingFrom" {
 				add("measure has unknown key %q", k)
 			}
 			if _, isStr := x.(string); !isStr {
@@ -360,6 +364,10 @@ func Validate(c *Contract) []string {
 	}
 	if m.Target == "" {
 		add("measure target missing")
+	}
+	relations := map[string]bool{"hypertable": true, "table": true, "cagg": true, "view": true}
+	if m.ChangingFrom != "" && (!relations[m.ChangingFrom] || !relations[m.Kind] || m.ChangingFrom == m.Kind) {
+		add("measure changingFrom %q must be another relation kind than kind %q", m.ChangingFrom, m.Kind)
 	}
 	switch m.Kind {
 	case "pvc", "cnpg-backup", "cronjob":

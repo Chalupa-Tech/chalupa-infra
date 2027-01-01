@@ -56,3 +56,22 @@ spec:
               path: [status, diskStatus]
               labelFromKey: disk
               valueFrom: [storageScheduled]
+    # Which node holds a replica of which volume, so that a rule can take the
+    # volumes off a node's disk use: Longhorn 1.7.2 exports no size per replica.
+    - groupVersionKind:
+        group: longhorn.io
+        version: v1beta2
+        kind: Replica
+      metricNamePrefix: longhorn_cr
+      labelsFromPath:
+        replica: [metadata, name]
+        node: [spec, nodeID]
+      metrics:
+        - name: replica_info
+          help: "1 for each replica, with the node that holds it"
+          each:
+            type: Info
+            # An info with no label of its own gives no series at all (v2.18.0).
+            info:
+              labelsFromPath:
+                volume: [spec, volumeName]

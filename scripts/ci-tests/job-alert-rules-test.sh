@@ -54,6 +54,7 @@ for name in tested:
 decided = {
     ("apps/schwab/timescaledb/templates/migrate-job.yaml", "timescaledb-migrate"): ["timescaledb-migrate"],
     ("apps/schwab/go-market-store/templates/wait-for-migrations.yaml", "go-market-store-wait-for-migrations"): ["go-market-store-wait-for-migrations"],
+    ("apps/schwab/go-notify/templates/trial-run.yaml", "go-notify-trial-run"): ["go-notify-trial-run"],
     ("apps/schwab/go-event-feed/templates/earnings-history.yaml", "go-event-feed-earnings-history-{{ .Values.earningsHistory.run }}"): ["go-event-feed-earnings-history-1"],
     ("apps/sharadar/db/templates/migrate.yaml", "{{ .Values.name }}-migrate"): ["sharadar-db-migrate"],  # sharadar-scratch-migrate is made by hand (scripts/sharadar/ops.py)
     ("apps/sharadar/db/templates/grants-check.yaml", "{{ .Values.name }}-grants-after-migrate"): ["sharadar-db-grants-after-migrate"],
