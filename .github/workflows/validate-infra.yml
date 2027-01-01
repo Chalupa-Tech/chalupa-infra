@@ -175,6 +175,7 @@ jobs:
               # The WireGuard alerts' test reads which metrics this writes.
               - 'ansible/roles/wireguard_tunnel/files/**'
               - 'scripts/ci-tests/deployment-replicas-alert*'
+              - 'scripts/ci-tests/version-check-test.py'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/scrape-size-alert*'
               - 'scripts/ci-tests/sharadar-update-alert*'
@@ -265,6 +266,8 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
+              - 'scripts/ci-tests/filing-text-pack-test.sh'
+              - 'k8s/apps/schwab/filing-text/**'
               - 'ansible/roles/k3s_hardening/defaults/main.yml'
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -305,6 +308,10 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
+
+      # The same job once more: the annual reports' texts (data-estate phase 5d).
+      - name: Pack made-up reports with the filing-text chart's script
+        run: RCLONE_IMAGE=1 scripts/ci-tests/filing-text-pack-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -549,6 +556,9 @@ jobs:
       - name: Test the check of an old Schwab login
         run: python3 scripts/ci-tests/schwab-old-login-check-test.py
 
+      - name: Test that the monthly ranking's image is fetched the day before
+        run: python3 scripts/ci-tests/rig-image-fetch-test.py
+
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
     needs: changes
@@ -667,6 +677,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/deployment-replicas-alert-test.sh
+
+      # Same job (its name is a status check): platform phase-118.
+      - name: Test the check a new version must pass
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/version-check-test.py
 
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule

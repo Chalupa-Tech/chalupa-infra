@@ -2,7 +2,9 @@
 The environment both CronJobs share: telemetry, every message kind's route,
 the metrics push, the account's name and re-authorization link, and the
 read-only market database.
-Called with a dict: Values, and runMode (report or morning).
+Called with a dict: Values, and runMode (report, morning or monthly); trial
+makes it a trial run (trial-run.yaml), which sends nothing: sending is off, the
+webhook is an address nobody listens on, and no message count is pushed.
 */}}
 {{- define "go-notify.jobEnv" -}}
 env:
@@ -28,8 +30,16 @@ env:
     value: {{ .Values.notifications.tokenAlert.level | quote }}
   - name: NOTIFY_TOKEN_ALERT_THREAD_ID
     value: {{ .Values.notifications.tokenAlert.threadId | quote }}
+  {{- if .trial }}
+  - name: ENABLE_DISCORD_REPORT
+    value: "false"
+  # env wins over envFrom, where schwab-secrets holds the real one.
+  - name: DISCORD_WEBHOOK_URL
+    value: "http://127.0.0.1:9/trial-run"
+  {{- else }}
   - name: METRICS_PUSH_URL
     value: {{ .Values.metrics.pushUrl | quote }}
+  {{- end }}
   - name: SCHWAB_REGISTRATION
     value: {{ .Values.schwab.registration | quote }}
   - name: SCHWAB_AUTH_URL
@@ -43,7 +53,7 @@ env:
   - name: NOTIFY_MONTHLY_THREAD_ID
     value: {{ .Values.notifications.monthly.threadId | quote }}
   - name: NOTIFY_MONTHLY_ENABLED
-    value: {{ .Values.monthly.enabled | quote }}
+    value: {{ and .Values.monthly.enabled (not .trial) | quote }}
   - name: NOTIFY_MONTHLY_PAGE_URL
     value: {{ .Values.monthly.pageUrl | quote }}
   # pgx reads the PG* variables, so the password is never part of a URL.

@@ -39,7 +39,7 @@ spec:
   enableSuperuserAccess: true
   imageName: {{ .Values.image.name }}
 
-  # Onto each instance's claim: Longhorn's weekly trim and nothing else (platform
+  # Onto each instance's claim: Longhorn's daily trim and nothing else (platform
   # phase 191). A volume keeps the space of deleted files until it is trimmed.
   # Never a backup group: CloudNativePG backs this database up.
   inheritedMetadata:

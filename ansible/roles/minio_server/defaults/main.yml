@@ -49,6 +49,11 @@ minio_server_buckets:
   # own servers, so offsite-copy below must not read it.
   - name: sharadar-backup
     expire_days: 0
+  # The texts of the annual reports of 1996 to 2019, packed (data-estate phase
+  # 5d). The README.md in the bucket says what they are and when to decide
+  # whether they go: no expiry. Not in offsite-copy below: the SEC serves them.
+  - name: report-texts
+    expire_days: 0
 # Secret keys by access key. Kept out of minio_server_scoped_users so that
 # the tasks looping over that list (policies, attach) never hold a secret
 # in their loop item; only the no_log "Create users" task reads this.
@@ -59,7 +64,8 @@ minio_server_scoped_user_secret_keys: >-
        [minio_openbao_snapshot_access_key, minio_openbao_snapshot_secret_key],
        [minio_offsite_copy_access_key, minio_offsite_copy_secret_key],
        [minio_longhorn_backup_access_key, minio_longhorn_backup_secret_key],
-       [minio_sharadar_backup_access_key, minio_sharadar_backup_secret_key]]) }}
+       [minio_sharadar_backup_access_key, minio_sharadar_backup_secret_key],
+       [minio_report_texts_access_key, minio_report_texts_secret_key]]) }}
 minio_server_scoped_users:
   - access_key: "{{ minio_etcd_access_key }}"
     policy: etcd-snapshots-rw
@@ -119,3 +125,16 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject"]
         Resource: ["arn:aws:s3:::sharadar-backup/*"]
+  # The annual reports' texts (data-estate phase 5d): adds and reads objects in
+  # its own bucket and cannot delete one. It could write over one, so the pull
+  # request that removes the filing-text chart takes PutObject away as well,
+  # before the volume with the originals is deleted.
+  - access_key: "{{ minio_report_texts_access_key }}"
+    policy: report-texts-put
+    statements:
+      - Effect: Allow
+        Action: ["s3:GetBucketLocation", "s3:ListBucket"]
+        Resource: ["arn:aws:s3:::report-texts"]
+      - Effect: Allow
+        Action: ["s3:GetObject", "s3:PutObject"]
+        Resource: ["arn:aws:s3:::report-texts/*"]
