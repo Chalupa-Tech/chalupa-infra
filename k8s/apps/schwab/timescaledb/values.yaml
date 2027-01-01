@@ -119,7 +119,8 @@ migrations:
   # Role and Secret CloudNativePG creates when enableSuperuserAccess is on.
   role: postgres
   secretName: timescaledb-superuser
-  activeDeadlineSeconds: 300
+  # Long enough for a file that copies a table of several million rows (071, 072).
+  activeDeadlineSeconds: 1200
 
 # Database backups: CloudNativePG base backups + continuous WAL archiving to
 # MinIO on fw1, in its own bucket.

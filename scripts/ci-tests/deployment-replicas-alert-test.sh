@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Unit tests for DeploymentReplicasUnavailable and RolloutReplicasUnavailable
-# (alert-triage phase-26): renders alert-rules.yaml, takes the two rules out
+# (alert-triage phase-26) and VersionRolledBack and VersionDoesNoWork (platform phase 118): renders
+# alert-rules.yaml, takes the four rules out
 # and runs them against deployment-replicas-alert.test.yaml.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
@@ -23,7 +24,7 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-want = ["DeploymentReplicasUnavailable", "RolloutReplicasUnavailable"]
+want = ["DeploymentReplicasUnavailable", "RolloutReplicasUnavailable", "VersionRolledBack", "VersionDoesNoWork"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in want]
 assert sorted(r["alert"] for r in rules) == sorted(want), [r.get("alert") for r in rules]
 for r in rules:
@@ -34,4 +35,4 @@ PY
 cp "$root/scripts/ci-tests/deployment-replicas-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: DeploymentReplicasUnavailable, RolloutReplicasUnavailable"
+echo "PASS: DeploymentReplicasUnavailable, RolloutReplicasUnavailable, VersionRolledBack, VersionDoesNoWork"

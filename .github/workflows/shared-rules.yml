@@ -8,38 +8,35 @@ name: Shared Rules
 #   lint/ruff.toml) in every Python repository by python-ci-reusable.yml's:
 #   here they are checked (config verify, rule tests). validate-infra.yml's
 #   python-ci-test runs ruff.toml and the Semgrep rules through that workflow.
-# - lint/squawk.toml: squawk over the TimescaleDB migrations.
+# - lint/squawk.toml: squawk over the TimescaleDB and Sharadar migrations.
+# - lint/run.py: runs squawk, ruff, yamllint, ShellCheck and ansible-lint and
+#   fails when one leaves a file out; test_run.py plants the faults.
 # - lint/kyverno: our Kyverno policies, tested, then applied to every app
 #   chart as `helm template` renders it.
 # - lint/check_datasource_secrets.py: no Grafana datasource under k8s/ holds a
 #   secret as a literal (platform phase-131).
 
+# No path filter: a filter is a second list of what each linter reads, and a
+# file it forgets (a script with no extension, .yamllint) is checked by nobody.
 on:
   push:
     branches: [main]
-    paths:
-      - 'lint/**'
-      - 'k8s/apps/**'
-      - 'k8s/platform/**'
-      - '.github/workflows/shared-rules.yml'
-      - '.github/workflows/go-ci-reusable.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'lint/**'
-      - 'k8s/apps/**'
-      - 'k8s/platform/**'
-      - '.github/workflows/shared-rules.yml'
-      - '.github/workflows/go-ci-reusable.yml'
 
 permissions:
   contents: read
+
+# GitHub's default shell is `bash -e`, where a failure before a `|` is not one.
+# Naming bash adds pipefail.
+defaults:
+  run:
+    shell: bash
 
 env:
   # Each pin is the version the rules were measured with.
   GOLANGCI_LINT_VERSION: v2.15.0
   SEMGREP_VERSION: 1.189.0
-  SQUAWK_VERSION: 2.75.0
   KYVERNO_VERSION: v1.20.0
   # sha256 of kyverno-cli_v1.20.0_linux_x86_64.tar.gz, from the release's
   # checksums.txt.
@@ -95,7 +92,7 @@ jobs:
       - name: Install squawk
         run: |
           python3 -m venv "$RUNNER_TEMP/squawk"
-          "$RUNNER_TEMP/squawk/bin/pip" install --quiet --disable-pip-version-check "squawk-cli==$SQUAWK_VERSION"
+          "$RUNNER_TEMP/squawk/bin/pip" install --quiet --disable-pip-version-check "$(grep '^squawk-cli==' lint/requirements.txt)"
           echo "$RUNNER_TEMP/squawk/bin" >> "$GITHUB_PATH"
 
       # Exits 1 on any report: a change that breaks a reader still running
@@ -113,13 +110,64 @@ jobs:
         run: |
           # Against the base this merge commit was made on (its first parent),
           # with renames shown as a removal: any status but Added fails.
-          edited=$(git diff --no-renames --name-only --diff-filter=a HEAD^1 HEAD -- k8s/apps/schwab/timescaledb/migrations/)
+          edited=$(git diff --no-renames --name-only --diff-filter=a HEAD^1 HEAD -- k8s/apps/schwab/timescaledb/migrations/ k8s/apps/sharadar/db/migrations/)
           if [ -n "$edited" ]; then
             for f in $edited; do echo "::error file=$f::a migration on $BASE_REF was edited, renamed or removed; add a new numbered file instead"; done
             exit 1
           fi
       - name: squawk
-        run: squawk --config lint/squawk.toml k8s/apps/schwab/timescaledb/migrations/*.sql
+        run: python3 lint/run.py sql
+
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install yamllint
+        run: pip install "$(grep '^yamllint==' lint/requirements.txt)"
+
+      # It fails when it read no file, or left one out without a reason.
+      - name: Run yamllint
+        run: python3 lint/run.py yaml
+
+  shell-check:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install ShellCheck
+        run: pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
+
+      - name: Run ShellCheck
+        run: python3 lint/run.py shell
+
+  # This repository's own Python, and a fault planted in every kind of file
+  # each linter of lint/run.py is trusted for.
+  linters:
+    name: Linters Look
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install the linters
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check -r lint/requirements.txt
+          echo "$RUNNER_TEMP/lint/bin" >> "$GITHUB_PATH"
+
+      - name: A planted fault fails each linter
+        run: python3 -m unittest -v lint/test_run.py
+
+      - name: ruff on this repository's Python
+        run: python3 lint/run.py python
 
   datasource-secrets:
     name: Datasource Secrets
@@ -156,13 +204,14 @@ jobs:
 
       # Each policy says what it should of the cases in lint/kyverno/tests.
       - name: Policy tests
-        run: kyverno test --require-tests lint/kyverno/tests
+        run: python3 lint/run.py policy-tests lint/kyverno/tests
 
       - name: Render the app charts
         run: |
           mkdir -p "$RUNNER_TEMP/rendered"
           find k8s/apps -name Chart.yaml -printf '%h\n' | sort | while read -r d; do
             n=$(echo "${d#k8s/apps/}" | tr / _)
+            if [ -e "$RUNNER_TEMP/rendered/$n.yaml" ]; then echo "::error::two charts are both written to $n.yaml"; exit 1; fi
             if ! helm template m "$d" > "$RUNNER_TEMP/rendered/$n.yaml"; then
               echo "::error::helm template $d failed"
               exit 1
@@ -173,9 +222,26 @@ jobs:
           n=$(find "$RUNNER_TEMP/rendered" -name '*.yaml' -size +0 | wc -l)
           if [ "$n" -lt 1 ]; then echo "::error::no app chart rendered"; exit 1; fi
 
-      # Exits 1 when a workload fails a policy.
-      - name: Apply the policies
+      # yamllint leaves the templates out. The app charts' output is read here;
+      # nothing reads that of the platform charts.
+      - name: Lint the rendered charts
         run: |
-          kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/" | tee "$RUNNER_TEMP/apply.txt"
-          # A run that matched no workload passes every policy: require results.
-          grep -qE 'pass: [1-9]' "$RUNNER_TEMP/apply.txt" || { echo "::error::the policies evaluated no workload"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/yamllint"
+          "$RUNNER_TEMP/yamllint/bin/pip" install --quiet --disable-pip-version-check "$(grep '^yamllint==' lint/requirements.txt)"
+          echo "$RUNNER_TEMP/yamllint/bin" >> "$GITHUB_PATH"  # its python has PyYAML, which the steps below need too
+          export PATH="$RUNNER_TEMP/yamllint/bin:$PATH"
+          python3 lint/run.py rendered "$RUNNER_TEMP/rendered"
+
+      # The faults of lint/kyverno/tests must fail this step's command, or a
+      # green answer on the charts says nothing.
+      - name: A planted fault fails the policies
+        run: |
+          mkdir "$RUNNER_TEMP/planted"
+          cp lint/kyverno/tests/resources.yaml "$RUNNER_TEMP/planted/"
+          if python3 lint/run.py policies "$RUNNER_TEMP/planted" > "$RUNNER_TEMP/planted.txt"; then
+            echo "::error::workloads that break the policies passed"; exit 1
+          fi
+          grep -E 'fail: [1-9]' "$RUNNER_TEMP/planted.txt"
+
+      - name: Apply the policies
+        run: python3 lint/run.py policies "$RUNNER_TEMP/rendered"

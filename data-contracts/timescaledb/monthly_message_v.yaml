@@ -1,0 +1,70 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_message_v
+name: monthly_message_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What the monthly Discord message says of each pick for new money: its company, how many models pick it, the main reason for and against, and whether it is new."
+  usage: "Read by go-notify's monthly CronJob as monthly_report. The rest is on the private monthly page, which the message links to."
+  limitations: "Only names the rig's gate let through to Discord (forward_log_message_lines). A month recorded with none of them has one row without a symbol; a month not recorded has none."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_message_v
+    physicalName: public.monthly_message_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: period, physicalType: text, description: "the month, YYYY-MM" }
+      - { name: models, physicalType: int4, description: "how many models recorded picks for new money that month, the equal mix left out" }
+      - { name: models_withheld, physicalType: int4, description: "how many of them have picks that may not go to Discord" }
+      - { name: models_explained, physicalType: int4, description: "how many of them have their reasons, which are written after every entry of the month" }
+      - { name: symbol, physicalType: text, description: "the symbol; NULL when none of the month's may be named" }
+      - { name: company, physicalType: text, description: "the company's newest name in the listing (forward_log_picks_v.company); NULL when it is not known" }
+      - { name: picked_by, physicalType: int4, description: "how many of the models pick it" }
+      - { name: rank, physicalType: int4, description: "its best place in a whole ranking, of a model that has reasons for it where one has" }
+      - { name: main_for, physicalType: text, description: "what raised its score most, in words; NULL when no reasons were recorded" }
+      - { name: main_against, physicalType: text, description: "what lowered its score most, in words; NULL when nothing stands out, and when no reasons were recorded" }
+      - { name: risk, physicalType: text, description: "how much its price swung last month against the rest of the list: calmest, calm, average, bumpy or bumpiest; NULL when it is not known" }
+      - { name: explained_later, physicalType: date, description: "the day these reasons were recorded, when that was later; NULL otherwise" }
+      - { name: is_new, physicalType: bool, description: "whether no model picked it the month before; NULL when that month was not recorded, has fewer models than this one, or has a model whose picks are withheld" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log, its reasons and the listing
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows the forward log tables)"
+  - property: producer
+    value: none # a view (migrations/074_monthly_message.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - go-notify RUN_MODE=monthly, as monthly_report (internal/store/monthly.go)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/074_monthly_message.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "names passed by the gate only", timeliness: none, uniqueness: "one row a month and stock", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.monthly_message_v }

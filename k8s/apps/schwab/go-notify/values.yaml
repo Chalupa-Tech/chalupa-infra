@@ -21,22 +21,36 @@ morning:
   schedule: "30 8 * * 1-5"
   timeZone: "America/New_York"
 
-# The monthly message (data-estate phase 1z). enabled: false runs the job and
+# The monthly message (data-estate phase 3zza). enabled: false runs the job and
 # sends nothing (it logs that it sent nothing); true once the operator has
-# seen the layout and a production model is recorded (data-estate phase 1u).
+# seen the message. The chart refuses true with an image older than v0.18.0:
+# that one keeps no record of what was sent.
 monthly:
   enabled: false
   # The month's whole ranking, in the private Grafana organization (orgId is
-  # grafanaPrivateOrg.id in the observability chart). The message's title links
-  # to it; go-notify adds the month. Read from the release after v0.15.1 on.
+  # grafanaPrivateOrg.id in the observability chart). The message links to it;
+  # go-notify adds the month.
   pageUrl: "https://grafana.chalupatech.com/d/monthly-ranking?orgId=2"
-  # 09:45 New York: after the first open, when no entry for the month can
-  # be written any more (the app also refuses to send before 09:30).
-  schedule: "45 9 1-7 * *"
+  # How many models rig/production.yaml of py-ranking-rig lists for new money: a
+  # month with fewer, or without their reasons, is not complete. Change it with
+  # that list; too high only makes the message wait for the first weekday 09:30.
+  models: 4
+  # Each run sends the month only when it is complete, or from 09:30 New York on
+  # the month's first weekday on, and only when no run before it did: 08:45 to
+  # be read before the open, 09:45 for a month that was not complete by then.
+  schedule: "45 8,9 1-7 * *"
   timeZone: "America/New_York"
   database:
     user: monthly_report
     secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
+
+# Before anything of a change is applied, the image runs each report once with
+# sending off (templates/trial-run.yaml); if one fails, the old version stays.
+# Turn it off to deploy while the market database or the feed is down (on a
+# trading day the close report needs an account snapshot under 30 minutes old),
+# and on a rebuilt cluster, where the reports' Secrets come with the first sync.
+trialRun:
+  enabled: true
 
 image:
   registry: gitea.tailbecff0.ts.net

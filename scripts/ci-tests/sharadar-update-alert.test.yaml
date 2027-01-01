@@ -99,3 +99,38 @@ tests:
         alertname: SharadarWeeklyCheckNotPassed
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: weekly-held}
+  # SharadarDatabaseBackupMissing: the same three ways.
+  - name: the database was dumped two days ago
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"}'
+        values: '46800x864'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}'
+        values: '-777600x864'
+    alert_rule_test:
+      - {eval_time: 63h, alertname: SharadarDatabaseBackupMissing, exp_alerts: []}
+      - eval_time: 64h
+        alertname: SharadarDatabaseBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: db-backup}
+  - name: a new dump CronJob is quiet for two days, then fires with no success
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}'
+        values: '0x864'
+    alert_rule_test:
+      - {eval_time: 50h, alertname: SharadarDatabaseBackupMissing, exp_alerts: []}
+      - eval_time: 51h
+        alertname: SharadarDatabaseBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: db-backup}
+  - name: there is no dump CronJob
+    interval: 5m
+    input_series:
+      - series: 'up'
+        values: '1x864'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: SharadarDatabaseBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: db-backup}

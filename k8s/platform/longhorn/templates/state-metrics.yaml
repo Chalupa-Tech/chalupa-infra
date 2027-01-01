@@ -1,8 +1,9 @@
 # Longhorn's disk bookkeeping as metrics (platform phase-155).
 # Longhorn 1.7.2 exports no metric for the space it has promised, which is
 # what makes it refuse a volume, so a kube-state-metrics that does nothing else
-# reads it from the nodes.longhorn.io records. The alerts LonghornRoomLow and
-# LonghornDiskFilling (observability alert-rules.yaml) read these series.
+# reads it from the nodes.longhorn.io records, and from replicas.longhorn.io
+# which node holds which volume. The alerts LonghornRoomLow, LonghornDiskFilling
+# and NodeSpaceOutsideVolumes (observability alert-rules.yaml) read these series.
 #
 # Its own instance, not a setting on the cluster's kube-state-metrics: with
 # custom resources on, v2.18.0 rebuilds every store it has each time any CRD
@@ -21,7 +22,7 @@ metadata:
   namespace: longhorn-system
 rules:
   - apiGroups: ["longhorn.io"]
-    resources: ["nodes"]
+    resources: ["nodes", "replicas"]
     verbs: ["list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

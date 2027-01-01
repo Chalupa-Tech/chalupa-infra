@@ -1,4 +1,4 @@
-# squawk over k8s/apps/schwab/timescaledb/migrations/*.sql, in
+# squawk over the two migrations directories (lint/run.py sql), in
 # shared-rules.yml ("Migration Lint"). Design: chalupa-brain
 # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md (C2).
 #
@@ -19,7 +19,7 @@ excluded_rules = [
   "prefer-bigint-over-smallint",
 ]
 
-# Applied migrations whose only report is `ban-drop-function` on a temporary
+# Unless its own comment says otherwise: applied migrations whose only report is `ban-drop-function` on a temporary
 # helper they create in the `migrations` schema and drop at the end. An applied
 # file cannot carry a `-- squawk-ignore` line: the Job records each file's
 # checksum and fails on any edit. A new file uses `-- squawk-ignore
@@ -34,4 +34,8 @@ excluded_paths = [
   "012_compress_candles.sql",
   "015_price_history.sql",
   "017_keep_market_history.sql",
+  # sharadar, on main since before squawk read that directory: an index built
+  # without CONCURRENTLY, which blocks writes. The file says to apply it while
+  # no load runs.
+  "004_actions_by_security_and_metrics_batches.sql",
 ]

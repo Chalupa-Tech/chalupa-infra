@@ -36,6 +36,9 @@ if args[0] == "delete":
     os.replace(p("job.json"), p("deleted.json"))
 if args[:2] == ["get", "cronjob"]:
     print("registry/rig:v1", end="")
+elif args[:2] == ["get", "pods"] and os.environ.get("FULL") and has("job.json"):
+    print(json.dumps({"items": [{"metadata": {"name": "pod-1"}, "status": {"phase": "Pending", "conditions": [
+        {"type": "PodScheduled", "status": "False", "message": "1 Insufficient memory"}]}}]}))
 elif args[:2] == ["get", "pods"]:
     print(json.dumps({"items": [pod({"running": {}})] if has("job.json") or os.environ.get("LINGERS") else []}))
 elif args[0] == "exec":
@@ -226,10 +229,18 @@ class TestRun(unittest.TestCase):
         self.assertEqual([list(v) for v in pod["volumes"]], [["name", "emptyDir"]])
         self.assertFalse([e for e in c["env"] if "valueFrom" in e] or c.get("envFrom"))
         self.assertEqual(pod["nodeSelector"], {"compute-class": "framework"})
-        self.assertEqual(c["resources"]["limits"], {"cpu": "3", "memory": "2Gi"})
+        self.assertEqual(c["resources"], {"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {"cpu": "3", "memory": "2Gi"}})
         self.assertIn({"name": "PYTHON_CPU_COUNT", "value": "3"}, c["env"])
         self.assertEqual(job["spec"]["backoffLimit"], 0)
         self.assertGreater(job["spec"]["activeDeadlineSeconds"], 5 * 60)
+
+    def test_a_run_the_machine_has_no_room_for_says_so_and_is_gone(self):
+        quick = self.tmp / "quick.py"
+        quick.write_text(RUN.read_text().replace("STARTS_IN, SENT_IN = 600, 300", "STARTS_IN, SENT_IN = 1, 300"))
+        r = subprocess.run([sys.executable, str(quick), "--", "true"], cwd=self.repo, capture_output=True, text=True, timeout=60, env=self.env(FULL="1"))
+        self.assertEqual((r.returncode, r.stdout), (98, ""))
+        self.assertIn("(1 Insufficient memory)", r.stderr)
+        self.assertIn("is stopped and gone", r.stderr)
 
     def test_what_goes_wrong_is_no_result(self):
         for refuse, says in (("create", "kubectl create"), ("exec", "could not be sent"), ("get", "kubectl get")):

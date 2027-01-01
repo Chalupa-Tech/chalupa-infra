@@ -1,0 +1,54 @@
+{{- if .Values.trialRun.enabled }}
+# A new version's reports, run once before the version is deployed (platform
+# phase 118). Argo CD runs this Job before it applies anything else, so when a
+# report fails the sync stops there: the CronJobs and the subscriber keep the old
+# version, and CronJobFailed says so.
+#
+# It proves that each report starts, logs in to the market database and reads
+# what it needs, and that the morning and monthly messages are built. It does not
+# prove the send, nor the close message, which is not built with sending off; and
+# on a day the market is closed the close and morning runs end after the
+# calendar. The next scheduled run proves those.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: go-notify-trial-run
+  labels:
+    app: go-notify
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    # A failed Job stays for its log until the next attempt replaces it.
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  # One more try, for a database that was just failing over.
+  backoffLimit: 1
+  # No newer commit is synced while this runs, a revert neither: keep it short.
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app: go-notify
+    spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: close
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          {{- include "go-notify.jobEnv" (dict "Values" .Values "runMode" "report" "trial" true) | nindent 10 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        - name: morning
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          {{- include "go-notify.jobEnv" (dict "Values" .Values "runMode" "morning" "trial" true) | nindent 10 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        - name: monthly
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          {{- include "go-notify.jobEnv" (dict "Values" .Values "runMode" "monthly" "trial" true "dbUser" .Values.monthly.database.user "dbSecret" "notify-monthly-db-secrets") | nindent 10 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}
