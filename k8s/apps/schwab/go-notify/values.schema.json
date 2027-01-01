@@ -158,6 +158,7 @@
         "schedule",
         "timeZone",
         "pageUrl",
+        "models",
         "database"
       ],
       "additionalProperties": false,
@@ -172,6 +173,10 @@
         "timeZone": {
           "type": "string",
           "minLength": 1
+        },
+        "models": {
+          "type": "integer",
+          "minimum": 0
         },
         "pageUrl": {
           "type": "string",

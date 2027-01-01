@@ -1053,6 +1053,24 @@ spec:
             summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
             description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, a first message (jsz) younger than max_age is a clue that the cap truncates the stream: check the stream's history (bytes and first sequence over the last days) before attributing it. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
 
+        # A member whose full /healthz fails, from the exporter's -healthz
+        # (platform phase 180). From 2.14 a stream or the cluster's metadata
+        # that meets a disk error stops on that member until it restarts, and
+        # says so only here: the pod's readiness and liveness probes ask about
+        # the server alone, and the other members take over, so nothing else
+        # changes. A restarted member is unhealthy while it catches up: 15 to 45
+        # seconds on 2026-12-22. Ten minutes is where the upgrade steps stop too.
+        # The exporter puts the state in a label, so an unhealthy member is one
+        # with no series at 1. Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsServerUnhealthy
+          expr: max by (pod) (nats_healthz_status_value) == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS member {{ "{{" }} $labels.pod {{ "}}" }} reports that it is not healthy"
+            description: "For 10 minutes its /healthz has failed, though the pod looks ready. The server logs the reason at each check: kubectl -n nats logs {{ "{{" }} $labels.pod {{ "}}" }} -c nats --since=10m, lines with \"Healthcheck failed\". A write error is the disk: check the pod's Longhorn volume first, then restart that one member, once scripts/nats-upgrade-rehearsal/queues.py before {{ "{{" }} $labels.pod {{ "}}" }} --image with the server tag it runs says YES. A stream that is not current is one still catching up, or stuck."
+
         # A login, publish or subscription NATS refused, counted by Vector from
         # the server's own log lines (data-boundaries phase 3a). A refused
         # JetStream request is a timeout to its client, so this is the signal
@@ -1469,7 +1487,7 @@ spec:
             severity: error
           annotations:
             summary: "No ranking is recorded for {{ "{{" }} $labels.period {{ "}}" }}"
-            description: "The forward log holds no model's ranking for the month, and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob."
+            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob."
 
         - alert: MonthlyRankingCheckMissing
           expr: absent(max(cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"}))
@@ -1493,6 +1511,25 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.database_job {{ "}}" }} has not read a listing for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
             description: "Until it has, stocks listed or renamed that day have no id, or the wrong one. The job's error is in timescaledb_information.job_errors (database market) and the postgres container's log. A list refused as cut short: the header of migration 031 says how to allow it or pass over it. 'more than 100 pointer rows': look at the list before anything else, then migration 064's point_security_ids. No error at all: the list completed after a later day's had been read, so it is never read, and this alert ends when that day is a week old; stocks that left or came on it are judged by the next list."
+
+        # Finnhub's free calendar can lose its forecast fields without a failed
+        # request, so EventFeedPollerStale would stay quiet. The longest time
+        # without one was 3 days 5 hours in December 2026, over a holiday.
+        # The last known age stands in while there is no current one: a gap in
+        # the metric must not say that it has ended. 4 days: by then
+        # AlertRuleHasNoSeries has told the gap itself, after 3.
+        - alert: EarningsForecastsStopped
+          expr: |
+            (
+              max by (namespace) (cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"})
+              or max by (namespace) (last_over_time(cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}[4d]))
+            ) > 7 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "No new or changed calendar row from Finnhub has held an earnings forecast, or none a sales forecast, for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
+            description: "The age counts to 14 days at most. Which of the two stopped: SELECT * FROM earnings_forecast_age (database market) shows when the newest of each came, and the newest calendar row (row_at); empty means none in 14 days. Rows still come: ask Finnhub's /calendar/earnings for the coming weeks; companies we know to be followed, without a number there, can mean that our plan lost the field. No rows: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events. It ends when both have come again, and also when the metric itself has been gone for 4 days, which AlertRuleHasNoSeries tells after 3."
 
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to
@@ -1688,6 +1725,7 @@ spec:
               "cnpg_collector_last_available_backup_timestamp"
               "cnpg_collector_pg_wal_archive_status"
               "cnpg_collector_sync_replicas"
+              "cnpg_earnings_forecast_age_seconds"
               "cnpg_forward_log_month_first_open"
               "cnpg_forward_log_month_model_entries"
               "cnpg_forward_log_month_month_start"
@@ -1700,6 +1738,8 @@ spec:
               "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"
               "container_memory_working_set_bytes"
+              "eventfeed_events_published_total"
+              "eventfeed_events_unchanged_total"
               "eventfeed_feature_up"
               "eventfeed_last_success_timestamp_seconds"
               "eventfeed_listing_runs_total"
@@ -1708,6 +1748,7 @@ spec:
               "go_notify_orders_told_through_timestamp_seconds"
               "go_notify_orders_unsent"
               "headline_tagger_lag_seconds"
+              "headline_tagger_names_loaded"
               "k3s_etcd_snapshot_save_s3_duration_seconds_count"
               "kube_cronjob_created"
               "kube_cronjob_next_schedule_time"
@@ -1729,6 +1770,7 @@ spec:
               "kube_pod_container_resource_limits"
               "kube_pod_container_status_restarts_total"
               "kube_pod_created"
+              "kube_pod_status_phase"
               "kube_statefulset_replicas"
               "kube_statefulset_status_current_revision"
               "kube_statefulset_status_replicas_updated"
@@ -1744,8 +1786,8 @@ spec:
               "longhorn_cr_replica_info"
               "longhorn_node_storage_capacity_bytes"
               "longhorn_volume_actual_size_bytes"
-              "longhorn_volume_state"
               "longhorn_volume_robustness"
+              "longhorn_volume_state"
               "marketstore_event_last_collision_timestamp_seconds"
               "marketstore_last_event_timestamp"
               "marketstore_listing_last_complete_run_timestamp_seconds"
@@ -1755,6 +1797,7 @@ spec:
               "nats_consumer_num_ack_pending"
               "nats_consumer_num_pending"
               "nats_consumer_num_waiting"
+              "nats_healthz_status_value"
               "nats_stream_limit_bytes"
               "nats_stream_total_bytes"
               "nats_varz_jetstream_config_max_storage"
@@ -1770,6 +1813,7 @@ spec:
               "node_uname_info"
               "paper_held_fills"
               "paper_order_rejects_total"
+              "paper_reconcile_healthy_sweeps_total"
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
               "process_start_time_seconds"
@@ -1839,6 +1883,38 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version was rolled back, the old one runs"
             description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} describe rollout {{ "{{" }} $labels.name {{ "}}" }}` says which. See docs/version-checks.md."
+
+        # Services that must never run twice, and a DaemonSet, cannot be Rollouts:
+        # nothing takes their new version back, so a person is told (platform
+        # phase 118). By the slowest of their starts in 14 days, 2 minutes, 10 are
+        # plenty. Each metric is 0 until a first piece of work is done; the
+        # tagger's is its list of names, since a headline can be hours away and
+        # HeadlineTaggerLagging tells of one that stops reading. Two do not fit: go-event-feed and go-paper-trader set their "last success" to their
+        # start time, and prober_probe_total is the kubelet's, for every pod.
+        # statements-live has no metric that shows its work.
+        - alert: VersionDoesNoWork
+          expr: >-
+            (
+              time() - max by (namespace, pod) (kube_pod_created{pod=~"(go-event-feed|headline-tagger|go-paper-trader)-[0-9a-f]+-[0-9a-z]{5}|telemetry-mesh-[0-9a-z]{5}"}) > 600
+              and on (namespace, pod)
+              min_over_time(kube_pod_status_phase{phase="Running"}[10m]) == 1
+            )
+            unless on (namespace, pod) (
+              max by (namespace, pod) (last_over_time(eventfeed_events_published_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(eventfeed_events_unchanged_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(headline_tagger_names_loaded[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(paper_reconcile_healthy_sweeps_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(telemetry_mesh_probe_total{result="success"}[10m])) > 0
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} runs but has done no work"
+            description: "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
 
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:
@@ -2012,7 +2088,7 @@ spec:
             severity: warning
           annotations:
             summary: "StatefulSet {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.statefulset {{ "}}" }} not rolled out for a day"
-            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
+            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0 or, with OnDelete, pods not been deleted: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
 
     # ── Storage and log pipeline (platform phase-95) ─────────────────
     # On 2026-11-17 a longhorn-manager on tpi1 replayed an old engine log

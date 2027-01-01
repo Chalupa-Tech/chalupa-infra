@@ -1,0 +1,304 @@
+# Workloads for kyverno-test.yaml, one way to declare or miss the check each.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: checked
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: x
+              - name: work-metric
+                value: x_written_total
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: only-up
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: x
+              - name: work-metric
+                value: up
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: no-metric
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            templates:
+              - templateName: work-check
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: own-template
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            templates:
+              - templateName: x-canary
+            args:
+              - name: app
+                value: x
+              - name: work-metric
+                value: x_written_total
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: beside-the-steps
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      analysis:
+        templates:
+          - templateName: work-check
+        args:
+          - name: work-metric
+            value: x_written_total
+      steps:
+        - setWeight: 100
+        - pause: {duration: 2m}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: no-steps
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary: {}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: only-annotated
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: named-alert
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: with-reason
+  annotations:
+    chalupatech.com/version-check: "none: it has no metric that shows its work"
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: undeclared
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-reason
+  annotations:
+    chalupatech.com/version-check: "none: "
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: other-alert
+  annotations:
+    chalupatech.com/version-check: alert SomethingElse
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemon-undeclared
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: stateful-undeclared
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: dry-run
+spec:
+  selector: {matchLabels: {app: x}}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 100
+        - analysis:
+            dryRun: [{metricName: does-its-work}]
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: x
+              - name: work-metric
+                value: x_written_total
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blank-reason
+  annotations:
+    chalupatech.com/version-check: "none:                     "
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tabs-reason
+  annotations:
+    chalupatech.com/version-check: "none: \t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3

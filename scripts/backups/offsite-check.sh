@@ -251,7 +251,7 @@ esac
 cname="$(date -u +%Y%m%dT%H%M%SZ).txt"
 canary="key-scope-canary/$cname"
 mkdir -p "$work/canary"; echo "offsite-check canary" > "$work/canary/$cname"
-listed() { rclone lsf "b2r:$BUCKET/key-scope-canary/" --include "$cname" 2>/dev/null | grep -qx "$cname"; }
+listed() { rclone lsf "b2r:$BUCKET/key-scope-canary/" --include "$cname" 2>/dev/null | grep -x "$cname" >/dev/null; }
 rb() { rclone "$@" --retries 1 --low-level-retries 1 >/dev/null 2>&1; }
 if rb copy "$work/canary" "b2w:$BUCKET/key-scope-canary/" && listed; then
   echo "write: allowed (expected)"
