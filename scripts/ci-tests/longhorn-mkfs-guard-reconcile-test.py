@@ -9,6 +9,7 @@ image the CronJob names, so with its sh and curl (curl 8.5 exits 0 where the ima
 fails a long Retry-After). Needs helm and PyYAML, and docker or curl. Where a port cannot be
 opened it checks the time limits only and says so; in CI that is a failure.
 """
+
 import os, pathlib, re, shutil, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -49,11 +50,16 @@ code_lines = "\n".join(l for l in script.splitlines() if not l.lstrip().startswi
 assert len(re.findall(r"\bcurl\b", code_lines)) == 1, "a curl outside api() has no time limit"
 # The server below speaks HTTP/1.0, so it cannot show what curl does over HTTP/2.
 assert re.search(r"\bcurl\b[^\n]*--http1\.1", code_lines), "over HTTP/2 a timed-out try can keep its connection"
-limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time")}
+limit = {
+    k: int(re.search(rf"--{k} (\d+)", script).group(1))
+    for k in ("connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time")
+}
 # curl checks retry-max-time before the pause, so the last try starts at most a pause later.
 call = limit["retry-max-time"] + limit["retry-delay"] + limit["max-time"]
 # The last retry is scheduled when the try before it ends: a cap below that drops a try.
-assert limit["retry-max-time"] > limit["retry"] * limit["max-time"] + (limit["retry"] - 1) * limit["retry-delay"], "the cap drops a try"
+assert limit["retry-max-time"] > limit["retry"] * limit["max-time"] + (limit["retry"] - 1) * limit["retry-delay"], (
+    "the cap drops a try"
+)
 # What the real API server would insist on, written here rather than read from the script.
 PATH = "/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-csi-plugin"
 PATCH_TYPE = "application/strategic-merge-patch+json"
@@ -73,7 +79,9 @@ class API(BaseHTTPRequestHandler):
             s.seen.append((self.command, body.decode()))
             if self.path != PATH or self.headers.get("Authorization") != "Bearer t":
                 s.wrong.append((self.command, self.path))
-            if self.command == "PATCH" and (self.headers.get("Content-Type") != PATCH_TYPE or body.decode() != data["patch.json"]):
+            if self.command == "PATCH" and (
+                self.headers.get("Content-Type") != PATCH_TYPE or body.decode() != data["patch.json"]
+            ):
                 s.wrong.append((self.command, self.headers.get("Content-Type"), len(body)))
             failing = s.errors > 0
             s.errors -= failing
@@ -112,13 +120,28 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
     text = once(script, "sa=/var/run/secrets/kubernetes.io/serviceaccount", f"sa={d}")
     text = once(text, "https://kubernetes.default.svc", "http://127.0.0.1:%d" % server.server_port)
     text = once(text, "@/guard/patch.json", f"@{d}/patch.json")
-    text = once(text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1")  # only the limits of one try are shortened
+    text = once(
+        text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1"
+    )  # only the limits of one try are shortened
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     try:
         shell = ["sh", "-c", text]
         if docker:
-            shell = [docker, "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}",
-                     "-v", f"{d}:{d}", "-e", f"TMPDIR={d}", image, *shell]
+            shell = [
+                docker,
+                "run",
+                "--rm",
+                "--network",
+                "host",
+                "--user",
+                f"{os.getuid()}:{os.getgid()}",
+                "-v",
+                f"{d}:{d}",
+                "-e",
+                f"TMPDIR={d}",
+                image,
+                *shell,
+            ]
         done = subprocess.run(shell, capture_output=True, text=True, timeout=60, env={**env, "TMPDIR": str(d)})
     finally:
         server.over.set()
@@ -151,7 +174,12 @@ for n in (1, limit["retry"]):
     code, out, methods = run(silent={"GET": n})
     assert code == 0 and "present" in out and methods == ["GET"] * (n + 1), ("unanswered tries", n, code, out, methods)
 code, out, methods = run(errors=1)
-assert code == 0 and "present" in out and methods == ["GET", "GET"], ("a try answered with an error", code, out, methods)
+assert code == 0 and "present" in out and methods == ["GET", "GET"], (
+    "a try answered with an error",
+    code,
+    out,
+    methods,
+)
 code, out, methods = run(present=False, silent={"PATCH": 1})
 assert code == 0 and "patched" in out and methods == ["GET", "PATCH", "PATCH"], (code, out, methods)
 code, out, methods = run(present=False, silent={"GET": 99})
@@ -159,11 +187,19 @@ assert code != 0 and not out and methods == ["GET"] * (limit["retry"] + 1), ("no
 code, out, methods = run(present=False, silent={"PATCH": 99})
 assert code != 0 and "patched" not in out, ("the patch never lands", code, out, methods)
 code, out, methods = run(present=False, every_other=True)
-assert code == 0 and "patched" in out and methods == ["GET", "GET", "PATCH", "PATCH"], ("every other call unanswered", code, out, methods)
+assert code == 0 and "patched" in out and methods == ["GET", "GET", "PATCH", "PATCH"], (
+    "every other call unanswered",
+    code,
+    out,
+    methods,
+)
 # Throttled and told to come back after the Job's deadline: give up now, not then.
 code, out, methods = run(present=False, status=429, wait=300)
 assert code != 0 and methods == ["GET"] and not out, ("a long Retry-After", code, out, methods)
 code, out, methods = run(present=False, status=403)
 assert code != 0 and "PATCH" not in methods and not out, ("refused", code, out, methods)
 shutil.rmtree(work, ignore_errors=True)
-print("ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After (%s)" % (image if docker else "this machine's curl"))
+print(
+    "ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After (%s)"
+    % (image if docker else "this machine's curl")
+)

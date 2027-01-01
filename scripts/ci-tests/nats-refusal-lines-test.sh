@@ -19,7 +19,7 @@ export HELM_CACHE_HOME="$WORK/helm/cache" HELM_CONFIG_HOME="$WORK/helm/config" H
 cp -R "$ROOT/k8s/platform/vector" "$WORK/chart"
 rm -rf "$WORK/chart/charts" "$WORK/chart/Chart.lock"
 if [[ $# -gt 0 ]]; then cp -R "$1" "$WORK/chart/charts"; else helm dependency update "$WORK/chart" >/dev/null; fi
-helm template vector "$WORK/chart" -n observability > "$WORK/render.yaml"
+helm template vector "$WORK/chart" -n observability >"$WORK/render.yaml"
 
 WORK="$WORK" ROOT="$ROOT" python3 -I - <<'PY'
 import os

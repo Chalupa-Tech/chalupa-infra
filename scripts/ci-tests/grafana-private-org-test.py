@@ -94,7 +94,7 @@ def handler(world):
                 return self.answer(200, {"auth": {"client_token": "bao-token"}})
             if self.headers.get("X-Vault-Token") != "bao-token":
                 return self.answer(403, {"errors": ["permission denied"]})
-            secret = world.secrets.get(self.path[len(KV):])
+            secret = world.secrets.get(self.path[len(KV) :])
             if secret is None:
                 return self.answer(404, {"errors": []})
             return self.answer(200, {"data": {"data": secret}})
@@ -175,12 +175,26 @@ class PrivateOrg(unittest.TestCase):
     def run_script(self, **env):
         url = f"http://127.0.0.1:{self.server.server_port}"
         base = {
-            "PATH": f"{self.tmp}/bin:{os.environ['PATH']}", "TMPDIR": str(self.tmp), "NO_PROXY": "*",
-            "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
-            "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
-            "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
-            "DB_TABLES": "account_snapshots orders", "METRICS_UID": "VictoriaMetrics", "METRICS_URL": "http://metrics:8428",
-            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILES": f"{DASHBOARD} {MONTHLY}",
+            "PATH": f"{self.tmp}/bin:{os.environ['PATH']}",
+            "TMPDIR": str(self.tmp),
+            "NO_PROXY": "*",
+            "GRAFANA_URL": url,
+            "BAO_ADDR": url,
+            "SA_TOKEN_FILE": str(self.tmp / "jwt"),
+            "WAIT_TRIES": "3",
+            "WAIT_SECONDS": "0",
+            "ORG_NAME": "schwab-ddowell",
+            "ORG_ID": "2",
+            "DS_UID": "schwab-account",
+            "DS_NAME": "Schwab Account",
+            "DB_URL": "db:5432",
+            "DB_NAME": "market",
+            "DB_TABLES": "account_snapshots orders",
+            "METRICS_UID": "VictoriaMetrics",
+            "METRICS_URL": "http://metrics:8428",
+            "DB_USER": "grafana_schwab_ddowell",
+            "DB_KV_PATH": DB_PATH,
+            "DASHBOARD_FILES": f"{DASHBOARD} {MONTHLY}",
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -205,11 +219,17 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(source["secureJsonData"], {"password": DB_PASSWORD})
         self.assertEqual(source["jsonData"]["database"], "market")
         metrics = self.world.datasources[(2, "VictoriaMetrics")]
-        self.assertEqual((metrics["type"], metrics["url"], metrics["isDefault"]), ("prometheus", "http://metrics:8428", False))
+        self.assertEqual(
+            (metrics["type"], metrics["url"], metrics["isDefault"]), ("prometheus", "http://metrics:8428", False)
+        )
         sent = self.world.dashboards[(2, "schwab-account")]
         self.assertTrue(sent["overwrite"])
-        used = set(re.findall(r'"uid": "([^"]+)"', json.dumps([p.get("datasource") for p in sent["dashboard"]["panels"]])))
-        self.assertEqual({(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here")
+        used = set(
+            re.findall(r'"uid": "([^"]+)"', json.dumps([p.get("datasource") for p in sent["dashboard"]["panels"]]))
+        )
+        self.assertEqual(
+            {(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here"
+        )
         self.assertIsNone(sent["dashboard"]["id"])
         self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
         monthly = self.world.dashboards[(2, "monthly-ranking")]
@@ -334,8 +354,11 @@ class MainOrganization(unittest.TestCase):
     """Every member of the main organization can query its datasources, so nothing there may hold the live account or the forward log."""
 
     METRIC = re.compile(r"schwab_(account|position)_\w+")
-    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
-                       r"|account_message_rejects|orders|transactions|forward_log_\w+|volatility_fifth_outcomes|volatility_fifth_history_v|monthly_report_v)\b", re.I)
+    TABLE = re.compile(
+        r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
+        r"|account_message_rejects|orders|transactions|forward_log_\w+|volatility_fifth_outcomes|volatility_fifth_history_v|monthly_report_v)\b",
+        re.I,
+    )
 
     def queries(self, node):
         if isinstance(node, dict):
@@ -351,7 +374,11 @@ class MainOrganization(unittest.TestCase):
     def test_no_dashboard_or_rule_outside_the_private_organization_uses_account_data(self):
         seen = set()
         for path in sorted((ROOT / "k8s").rglob("*")):
-            if path.suffix not in (".json", ".yaml", ".yml") or "private-orgs" in path.parts or path.name == "vmservicescrape.yaml":
+            if (
+                path.suffix not in (".json", ".yaml", ".yml")
+                or "private-orgs" in path.parts
+                or path.name == "vmservicescrape.yaml"
+            ):
                 continue
             text = path.read_text()
             self.assertIsNone(self.METRIC.search(text), path)
@@ -364,7 +391,11 @@ class MainOrganization(unittest.TestCase):
         self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
 
     def test_the_checks_would_see_it(self):
-        for query in ("SELECT 1\nFROM orders WHERE x", 'SELECT 1 FROM "public"."orders"', "SELECT 1 FROM a JOIN public.transactions t"):
+        for query in (
+            "SELECT 1\nFROM orders WHERE x",
+            'SELECT 1 FROM "public"."orders"',
+            "SELECT 1 FROM a JOIN public.transactions t",
+        ):
             self.assertTrue(self.TABLE.search(query), query)
         self.assertFalse(self.TABLE.search("SELECT 1 FROM paper_orders"))
         self.assertTrue(self.METRIC.search('sum(schwab_position_value{a="b"})'))
@@ -372,14 +403,27 @@ class MainOrganization(unittest.TestCase):
 
     def test_the_feed_scrape_drops_the_account_metrics(self):
         text = (ROOT / "k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml").read_text()
-        rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
+        rule = re.search(
+            r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text
+        )
         self.assertIsNotNone(rule)
         self.assertEqual(text.count("- port:"), 1, "another endpoint needs the rule too")
-        scrapes = [p.name for p in (ROOT / "k8s").rglob("*.y*ml")
-                   if re.search(r"kind: (VM\w*Scrape|ServiceMonitor|PodMonitor)\b", p.read_text()) and "go-schwab-feed" in p.read_text()]
+        scrapes = [
+            p.name
+            for p in (ROOT / "k8s").rglob("*.y*ml")
+            if re.search(r"kind: (VM\w*Scrape|ServiceMonitor|PodMonitor)\b", p.read_text())
+            and "go-schwab-feed" in p.read_text()
+        ]
         self.assertEqual(scrapes, ["vmservicescrape.yaml"], "another scrape of the feed needs the rule too")
-        for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
-                     "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
+        for name in (
+            "account_value",
+            "account_day_gain_loss",
+            "account_buying_power",
+            "position_value",
+            "position_day_gain_loss",
+            "position_avg_price",
+            "position_unrealized_pl",
+        ):
             self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
         for name in ("quote_price", "feed_last_poll_timestamp"):
             self.assertFalse(re.fullmatch(rule[1], f"schwab_{name}"), name)
@@ -390,21 +434,26 @@ class LoginMapping(unittest.TestCase):
 
     def setUp(self):
         text = (ROOT / "k8s/platform/observability/values.yaml").read_text()
-        self.oauth = text[text.index("auth.generic_oauth:"):text.index("skip_org_role_sync:")]
+        self.oauth = text[text.index("auth.generic_oauth:") : text.index("skip_org_role_sync:")]
         mapping = re.search(r'^ *org_mapping: "(.*)"$', self.oauth, re.M).group(1)
         self.mapping = [tuple(entry.split(":")) for entry in mapping.split()]
         self.private_id = re.search(r'^grafanaPrivateOrg:\n(?:  .*\n)*?  id: "(\d+)"$', text, re.M).group(1)
 
     def test_only_the_tenants_group_reaches_the_private_organization(self):
-        self.assertEqual(self.mapping, [("grafana-admin", "1", "Admin"),
-                                        ("grafana-schwab-ddowell", self.private_id, "Admin")])
+        self.assertEqual(
+            self.mapping, [("grafana-admin", "1", "Admin"), ("grafana-schwab-ddowell", self.private_id, "Admin")]
+        )
 
     def test_the_monthly_message_links_to_the_page_in_this_organization(self):
         values = (ROOT / "k8s/apps/schwab/go-notify/values.yaml").read_text()
         [link] = re.findall(r'^  pageUrl: "(.*)"$', values, re.M)
         page = json.loads(MONTHLY.read_text())
         self.assertEqual(link, f"https://grafana.chalupatech.com/d/{page['uid']}?orgId={self.private_id}")
-        self.assertEqual([v["name"] for v in page["templating"]["list"] if not v["skipUrlSync"]], ["period"], "go-notify adds var-period, and no address sets another")
+        self.assertEqual(
+            [v["name"] for v in page["templating"]["list"] if not v["skipUrlSync"]],
+            ["period"],
+            "go-notify adds var-period, and no address sets another",
+        )
 
     def test_a_login_in_no_group_is_refused(self):
         self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")

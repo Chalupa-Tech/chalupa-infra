@@ -11,7 +11,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/scrape-size-rules.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
 

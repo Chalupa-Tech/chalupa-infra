@@ -8,7 +8,9 @@ set -euo pipefail
 chart="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/tsdb-migrations.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 helm lint "$chart" >/dev/null || fail "helm lint"
 helm template t "$chart" >"$work/render.yaml"
@@ -109,7 +111,7 @@ if grep -qE '(FROM|INTO) schema_migrations' <<<"$out"; then fail "unqualified le
 # Bad input is rejected before psql is ever reached.
 mkdir "$work/dup" "$work/bad" "$work/empty" "$work/broken"
 touch "$work/dup/001_a.sql" "$work/dup/001_b.sql" "$work/bad/Bad.sql" "$work/broken/002_ok.sql"
-ln -s "$work/does-not-exist.sql" "$work/broken/001_gone.sql"   # unreadable: must not be skipped
+ln -s "$work/does-not-exist.sql" "$work/broken/001_gone.sql" # unreadable: must not be skipped
 for d in dup bad empty broken; do
   if gen "$work/$d" >/dev/null 2>&1; then fail "accepted $d"; fi
 done

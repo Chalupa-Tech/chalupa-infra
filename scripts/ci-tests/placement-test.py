@@ -24,6 +24,7 @@ Every placement order and every tie-break is tried. Each must end with:
     vmsingle may sit beside either instance, and then no node is left over.
 Needs python3 with PyYAML. No cluster, no network.
 """
+
 import itertools
 import os
 import sys
@@ -47,20 +48,39 @@ def terms(affinity):
     out = []
     for kind, sign in (("podAntiAffinity", -1), ("podAffinity", 1)):
         block = (affinity or {}).get(kind, {})
-        assert not block.get("requiredDuringSchedulingIgnoredDuringExecution"), f"{kind}: a required term would leave a pod Pending when a node is down"
+        assert not block.get("requiredDuringSchedulingIgnoredDuringExecution"), (
+            f"{kind}: a required term would leave a pod Pending when a node is down"
+        )
         out += [(sign, t) for t in block.get("preferredDuringSchedulingIgnoredDuringExecution", [])]
     return out
 
 
 PODS = {
-    "vmsingle": {"ns": "observability", "labels": {"app.kubernetes.io/name": "vmsingle"},
-                 "terms": terms(obs["vmsingle"]["spec"]["affinity"])},
-    "victoria-logs": {"ns": "observability", "labels": {"app.kubernetes.io/name": "victoria-logs-single"},
-                      "terms": terms(vl["server"]["affinity"])},
-    "grafana": {"ns": "observability", "labels": {"app.kubernetes.io/name": "grafana"},
-                "terms": terms(obs["grafana"]["affinity"])},
-    "timescaledb": {"ns": "schwab-ddowell", "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"}, "terms": []},
-    "replica": {"ns": "schwab-ddowell", "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "replica"}, "terms": []},
+    "vmsingle": {
+        "ns": "observability",
+        "labels": {"app.kubernetes.io/name": "vmsingle"},
+        "terms": terms(obs["vmsingle"]["spec"]["affinity"]),
+    },
+    "victoria-logs": {
+        "ns": "observability",
+        "labels": {"app.kubernetes.io/name": "victoria-logs-single"},
+        "terms": terms(vl["server"]["affinity"]),
+    },
+    "grafana": {
+        "ns": "observability",
+        "labels": {"app.kubernetes.io/name": "grafana"},
+        "terms": terms(obs["grafana"]["affinity"]),
+    },
+    "timescaledb": {
+        "ns": "schwab-ddowell",
+        "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"},
+        "terms": [],
+    },
+    "replica": {
+        "ns": "schwab-ddowell",
+        "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "replica"},
+        "terms": [],
+    },
 }
 STORES = ["vmsingle", "victoria-logs", "grafana"]
 NODES = ["dpi1", "dpi2", "dpi3"]
@@ -132,4 +152,6 @@ if max(g, key=g.get) == "dpi3" or g["dpi3"] >= max(g["dpi1"], g["dpi2"]):
 if failures:
     print("\n".join("FAIL: " + f for f in failures))
     sys.exit(1)
-print(f"PASS: {checked} placements; the two stores on separate nodes, Grafana never on the primary's; Grafana scores with stores on dpi1/dpi2 and db on dpi3: {g}")
+print(
+    f"PASS: {checked} placements; the two stores on separate nodes, Grafana never on the primary's; Grafana scores with stores on dpi1/dpi2 and db on dpi3: {g}"
+)

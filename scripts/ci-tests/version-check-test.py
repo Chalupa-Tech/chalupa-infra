@@ -20,6 +20,7 @@ Rollouts controller does, and checks:
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
 """
+
 import json
 import os
 import pathlib
@@ -130,14 +131,24 @@ for name, rollout in rollouts.items():
         # Each reading is decided: exactly one of the two conditions holds.
         assert passes(m["successCondition"], value) is good, (name, case)
         assert passes(m["failureCondition"], value) is not good, (name, case)
-        tests.append({
-            "name": "%s %s" % (name, case),
-            "interval": "1m",
-            # A scrape a minute, or only one at the start of the three readings.
-            "input_series": [{"series": s, "values": ("%d" if case == "was seen once" else "%dx5") % v} for s, v in series.items()],
-            "promql_expr_test": [{"expr": m["provider"]["prometheus"]["query"], "eval_time": "3m",
-                                  "exp_samples": [{"labels": "{}", "value": value}]}],
-        })
+        tests.append(
+            {
+                "name": "%s %s" % (name, case),
+                "interval": "1m",
+                # A scrape a minute, or only one at the start of the three readings.
+                "input_series": [
+                    {"series": s, "values": ("%d" if case == "was seen once" else "%dx5") % v}
+                    for s, v in series.items()
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": m["provider"]["prometheus"]["query"],
+                        "eval_time": "3m",
+                        "exp_samples": [{"labels": "{}", "value": value}],
+                    }
+                ],
+            }
+        )
 
 rules = (ROOT / "k8s/platform/observability/templates/alert-rules.yaml").read_text()
 [reads] = re.findall(r'alert: VersionDoesNoWork\n.*?kube_pod_created\{pod=~"([^"]+)"', rules, re.S)

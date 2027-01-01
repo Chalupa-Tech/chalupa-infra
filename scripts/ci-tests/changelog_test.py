@@ -2,6 +2,7 @@
 """Tests of scripts/ci/changelog.py: what Enforce Changelog accepts, and that
 both shared CI workflows run it, through pr_checks.py, with the title check. What the release makes of the entries is
 release-detect-version-test.sh; a promotion's class is change_scope_test.py."""
+
 import contextlib
 import io
 import os
@@ -41,8 +42,11 @@ class Case(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
 
     def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+            check=True,
+            capture_output=True,
+        )
 
     def commit(self, files):
         for path, data in files.items():
@@ -63,8 +67,13 @@ class Check(Case):
         if tag:
             self.git("tag", tag)
         self.commit(change)
-        env = {"BASE_REF": "main", "CHANGELOG_FILES": str(files).lower(), "RELEASE_GATE": str(gate).lower(),
-               "PR_LABELS": labels, "GITHUB_HEAD_REF": branch}
+        env = {
+            "BASE_REF": "main",
+            "CHANGELOG_FILES": str(files).lower(),
+            "RELEASE_GATE": str(gate).lower(),
+            "PR_LABELS": labels,
+            "GITHUB_HEAD_REF": branch,
+        }
         os.environ.update(env)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -121,8 +130,12 @@ class Check(Case):
         self.fails("Every PR needs", CODE, base={"changes/other.md": ENTRY})
 
     def test_withdrawing_an_entry_is_not_an_entry(self):
-        self.fails("Every PR needs", {**CODE, "changes/other.md": None}, base={"changes/other.md": ENTRY},
-                   labels='["changelog-entry-withdrawn"]')
+        self.fails(
+            "Every PR needs",
+            {**CODE, "changes/other.md": None},
+            base={"changes/other.md": ENTRY},
+            labels='["changelog-entry-withdrawn"]',
+        )
 
     def test_a_touched_changelog_is_not_an_entry(self):
         self.fails("Every PR needs", {**CODE, "CHANGELOG.md": BASE.replace("first", "First")})
@@ -147,14 +160,27 @@ class Check(Case):
     def test_an_entry_moved_under_its_version(self):
         # The recovery the failed release asks for, and the same without the text.
         moved = CUT.replace("- second\n", "- second\n\n" + OTHER)
-        self.passes({"CHANGELOG.md": moved, "changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
-        self.fails("released without its note", {"changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+        self.passes(
+            {"CHANGELOG.md": moved, "changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER}
+        )
+        self.fails(
+            "released without its note",
+            {"changes/other.md": None},
+            base={"CHANGELOG.md": CUT, "changes/other.md": OTHER},
+        )
         # Under the version before, or one already tagged, no release names it.
         older = CUT.replace("- first\n", "- first\n\n" + OTHER)
-        self.fails("released without its note", {"CHANGELOG.md": older, "changes/other.md": None},
-                   base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
-        self.fails("released without its note", {"CHANGELOG.md": moved, "changes/other.md": None},
-                   base={"CHANGELOG.md": CUT, "changes/other.md": OTHER}, tag="v0.2.0")
+        self.fails(
+            "released without its note",
+            {"CHANGELOG.md": older, "changes/other.md": None},
+            base={"CHANGELOG.md": CUT, "changes/other.md": OTHER},
+        )
+        self.fails(
+            "released without its note",
+            {"CHANGELOG.md": moved, "changes/other.md": None},
+            base={"CHANGELOG.md": CUT, "changes/other.md": OTHER},
+            tag="v0.2.0",
+        )
 
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
@@ -162,16 +188,22 @@ class Check(Case):
         self.passes(back, base={OWN: ENTRY}, files=False, labels='["changelog-entry-withdrawn"]')
 
     def test_another_entry_rewritten_beside_a_change_of_ones_own(self):
-        self.fails("released without its note", {**CODE, OWN: ENTRY, "changes/other.md": ENTRY},
-                   base={"changes/other.md": OTHER})
+        self.fails(
+            "released without its note",
+            {**CODE, OWN: ENTRY, "changes/other.md": ENTRY},
+            base={"changes/other.md": OTHER},
+        )
 
     def test_the_same_text_as_another_entry(self):
         self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
 
     def test_a_promotion(self):
         text = cl.join(BASE, {"changes/other.md": OTHER, OWN: ENTRY}, "0.2.0", "2026-02-01")
-        self.passes({"CHANGELOG.md": text, "changes/other.md": None, OWN: None}, base={"changes/other.md": OTHER, OWN: ENTRY},
-                    branch="ci/promote-v0.2.0")
+        self.passes(
+            {"CHANGELOG.md": text, "changes/other.md": None, OWN: None},
+            base={"changes/other.md": OTHER, OWN: ENTRY},
+            branch="ci/promote-v0.2.0",
+        )
 
     def test_a_version_cut_by_hand(self):
         self.passes({"CHANGELOG.md": CUT})
@@ -201,8 +233,11 @@ class Check(Case):
         self.fails("Every PR needs", {**CODE, "changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
         for text in (ENTRY, ENTRY + "- more\n"):
             with self.subTest(text=text):
-                self.fails("released without its note", {**CODE, "changes/other.md": None, OWN: text},
-                           base={"changes/other.md": ENTRY})
+                self.fails(
+                    "released without its note",
+                    {**CODE, "changes/other.md": None, OWN: text},
+                    base={"changes/other.md": ENTRY},
+                )
 
     def test_the_name_it_suggests_is_one_it_accepts(self):
         for branch in ("_wip", "feat/a b", "-.x."):
@@ -273,8 +308,9 @@ class Promote(Case):
                 self.fresh()
                 self.commit({"CHANGELOG.md": OLD_FORM.replace("## [Unr", f"##{blanks}[Unr"), OWN: "### Fixed\n\n- a\n"})
                 self.assertEqual(self.promote(), (0, ""))
-                self.assertEqual(Path("CHANGELOG.md").read_text(),
-                                 CUT.replace("- second\n", "- second\n\n### Fixed\n\n- a\n"))
+                self.assertEqual(
+                    Path("CHANGELOG.md").read_text(), CUT.replace("- second\n", "- second\n\n### Fixed\n\n- a\n")
+                )
                 self.assertFalse(Path("changes").exists())
 
     def test_a_version_already_there(self):
@@ -304,10 +340,22 @@ class PrChecks(Case):
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.commit({**CODE, OWN: ENTRY} if change is None else change)
-        env = {"TITLE": title, "BASE_REF": "main", "CHANGELOG_FILES": "true", "RELEASE_GATE": "false",
-               "PR_LABELS": "[]", "GITHUB_HEAD_REF": "a", "GITHUB_OUTPUT": str(Path("out").resolve()), **(env or {})}
-        p = subprocess.run([sys.executable, "-I", ROOT / "scripts/ci/pr_checks.py"], text=True, capture_output=True,
-                           env={"PATH": os.environ["PATH"], **env})
+        env = {
+            "TITLE": title,
+            "BASE_REF": "main",
+            "CHANGELOG_FILES": "true",
+            "RELEASE_GATE": "false",
+            "PR_LABELS": "[]",
+            "GITHUB_HEAD_REF": "a",
+            "GITHUB_OUTPUT": str(Path("out").resolve()),
+            **(env or {}),
+        }
+        p = subprocess.run(
+            [sys.executable, "-I", ROOT / "scripts/ci/pr_checks.py"],
+            text=True,
+            capture_output=True,
+            env={"PATH": os.environ["PATH"], **env},
+        )
         self.assertEqual(p.returncode, 0, p.stderr)
         self.log = p.stdout + p.stderr
         return dict(line.split("=", 1) for line in Path("out").read_text().splitlines())
@@ -319,8 +367,18 @@ class PrChecks(Case):
         for title in ("feat: x", "fix(ci)!: x", "revert: x", "release: v1.2.3", "release: v1.2.3 (y)"):
             with self.subTest(title=title):
                 self.assertIn(title, pr_checks.title({"TITLE": title}))
-        for title in ("", "x", "feat:x", "feat(): x", "Feat: x", "feature: x", "a feat: x", "release: v1.2",
-                      "release: v1.2.3x", "release: 1.2.3"):
+        for title in (
+            "",
+            "x",
+            "feat:x",
+            "feat(): x",
+            "Feat: x",
+            "feature: x",
+            "a feat: x",
+            "release: v1.2",
+            "release: v1.2.3x",
+            "release: 1.2.3",
+        ):
             with self.subTest(title=title), self.assertRaises(cl.Bad):
                 pr_checks.title({"TITLE": title})
 
@@ -351,10 +409,14 @@ class PrChecks(Case):
     def test_the_title_s_answer_is_out_before_the_changelog_is_read(self):
         def killed(env):
             raise SystemExit("killed")
+
         self.fresh()
-        with unittest.mock.patch.object(pr_checks.changelog, "check_env", killed), \
-                unittest.mock.patch.dict(os.environ, {"TITLE": "feat: x", "GITHUB_OUTPUT": "out"}), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+        with (
+            unittest.mock.patch.object(pr_checks.changelog, "check_env", killed),
+            unittest.mock.patch.dict(os.environ, {"TITLE": "feat: x", "GITHUB_OUTPUT": "out"}),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
             pr_checks.main()
         self.assertEqual(Path("out").read_text(), "title=ok\n")
 
@@ -381,29 +443,39 @@ class Workflows(unittest.TestCase):
             [step] = [s for s in scope["steps"] if s.get("id") == "pr"]
             # Right after the script's checkout, before the step that reads the API.
             i = scope["steps"].index(step)
-            self.assertEqual([s.get("id") or s["with"]["path"] for s in scope["steps"][i - 1:]],
-                             [".ci-scope", "pr", "scope"])
+            self.assertEqual(
+                [s.get("id") or s["with"]["path"] for s in scope["steps"][i - 1 :]], [".ci-scope", "pr", "scope"]
+            )
             steps.append(step)
-            for jid, check, title in (("pr-title", "title", "Conventional PR Title"),
-                                      ("check-changelog", "changelog", "Enforce Changelog")):
+            for jid, check, title in (
+                ("pr-title", "title", "Conventional PR Title"),
+                ("check-changelog", "changelog", "Enforce Changelog"),
+            ):
                 job = wf["jobs"][jid]
                 self.assertEqual(job["name"], title)
                 self.assertEqual(job["needs"], "scope")
                 self.assertEqual(job["permissions"], {})
-                self.assertEqual(job["if"], "${{ always() && github.event_name == 'pull_request' && "
-                                            f"needs.scope.outputs.{check} != 'ok' }}}}")
+                self.assertEqual(
+                    job["if"],
+                    "${{ always() && github.event_name == 'pull_request' && "
+                    f"needs.scope.outputs.{check} != 'ok' }}}}",
+                )
                 self.assertEqual(job["steps"][0]["env"], {"WHY": f"${{{{ needs.scope.outputs.{check}_why }}}}"})
                 for out in (check, f"{check}_why"):
                     self.assertEqual(scope["outputs"][out], f"${{{{ steps.pr.outputs.{out} }}}}")
         self.assertEqual(*steps)
         # After a failed checkout there is no script to trust.
         self.assertNotIn("if", steps[0])
-        self.assertEqual(steps[0]["env"], {
-            "TITLE": "${{ github.event.pull_request.title }}",
-            "BASE_REF": "${{ github.base_ref }}",
-            "CHANGELOG_FILES": "${{ inputs.changelog_files }}",
-            "RELEASE_GATE": "${{ inputs.changelog_release_gate }}",
-            "PR_LABELS": "${{ toJSON(github.event.pull_request.labels.*.name) }}"})
+        self.assertEqual(
+            steps[0]["env"],
+            {
+                "TITLE": "${{ github.event.pull_request.title }}",
+                "BASE_REF": "${{ github.base_ref }}",
+                "CHANGELOG_FILES": "${{ inputs.changelog_files }}",
+                "RELEASE_GATE": "${{ inputs.changelog_release_gate }}",
+                "PR_LABELS": "${{ toJSON(github.event.pull_request.labels.*.name) }}",
+            },
+        )
         self.assertEqual(steps[0]["run"], "python3 -I .ci-scope/scripts/ci/pr_checks.py")
 
 
