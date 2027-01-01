@@ -16,10 +16,12 @@ MinIO's root key can change or delete them, and the market database's backup use
 
 Only when rows are lost and no backup of the database has them.
 
-1. Bring back the chart and its entry in `k8s/bootstrap/user-apps-appset.yaml` from git history: the last commit that had them is the parent of the one that added this page. It comes with an empty volume.
+1. Bring back the directory `k8s/apps/schwab/filing-text` and its entry in `k8s/bootstrap/user-apps-appset.yaml` as they are at commit `9b1403c9` of `main`, and nothing else of that commit. They come with an empty volume. Go on once the CronJob `filing-text` is there and the claim is bound.
 2. Unpack every tar of the bucket into the volume, checked as its README says.
-3. Run py-ranking-rig `scripts/filing_text/run.py fetch --without <the 19 below>`. It counts the words of each report that is there again and asks the SEC only for the filings `gone.txt` names, which the SEC did not have in December 2026. If the SEC has one now, the table gets a value where it had a reason.
-4. Empty the table, then `load` (wording) or `load-codes` (industry), with the same `--without`.
+3. Industry: `python3 scripts/filing_text/run.py codes --without <the 19 below>` in py-ranking-rig reads the unpacked headers alone, asks the SEC for nothing and writes nothing. Compare its counts with `filing-text-16` of December 31, 2026: 206,098 rows, 201,654 with a code.
+   Wording: `fetch --without <the 19 below>` counts the words again. It can ask the SEC for a filing: those in `gone.txt`, and one that lists several companies and is kept under another's address. A refusal by the SEC stops it, and it is run again. Go on only once it has ended without an error.
+4. Copy the rows that are left into a table of their own, and keep it until the new rows are checked: the loaders write only into an empty table, and emptying it is not part of their transaction.
+5. Empty the table, then `load-codes` (industry) or `load` (wording), with the same `--without`. If it fails, put the copied rows back.
 
 Nobody has tried this way from the packed copy.
 The other way is to read every report from the SEC again with the same code, about a day.
