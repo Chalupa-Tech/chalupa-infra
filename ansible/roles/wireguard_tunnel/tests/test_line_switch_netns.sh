@@ -41,8 +41,9 @@ work=$(mktemp -d)
 # A copy, because Ubuntu's AppArmor profile keeps /usr/bin/wg out of $work.
 mkdir "$work/bin"
 cp "$(command -v wg)" "$work/bin/wg"
-# shellcheck disable=SC2016 # the stub runs date, not this line
-printf '#!/bin/bash\necho "@$(date +%%s)"\n' >"$work/bin/systemctl"
+# wg0 here has no wg-quick unit: it started once, after the configs were written.
+# shellcheck disable=SC2016 # the stub reads the file, not this line
+printf '#!/bin/bash\necho "@$(<%q)"\n' "$work/started" >"$work/bin/systemctl"
 chmod +x "$work/bin/systemctl"
 PATH="$work/bin:$PATH"
 spaces=(net far router cgnat one two nat away)
@@ -137,6 +138,7 @@ conf far one $home:51821 two $home:51823 away - >"$work/far.conf"
 conf one far 203.0.113.9:51821 away - >"$work/one.conf"
 conf two far 203.0.113.9:51821 away - >"$work/two.conf"
 conf away one $home:51821 two $home:51823 far 203.0.113.9:51821 >"$work/away.conf"
+date +%s >"$work/started"
 for n in far one two away; do
   ipn "$n" link add wg0 mtu 1420 type wireguard
   in_ns "$n" wg setconf wg0 "$work/$n.conf"
