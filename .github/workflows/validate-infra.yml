@@ -60,6 +60,7 @@ jobs:
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
       pythonci: ${{ steps.filter.outputs.pythonci }}
+      cidatabase: ${{ steps.filter.outputs.cidatabase }}
       changescope: ${{ steps.filter.outputs.changescope }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
@@ -122,6 +123,11 @@ jobs:
               # The rules the Lint job runs.
               - 'lint/ruff.toml'
               - 'lint/semgrep/**'
+              - '.github/workflows/validate-infra.yml'
+            cidatabase:
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/go-ci-reusable.yml'
+              - 'scripts/ci-tests/ci-database-start-test.sh'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
@@ -520,6 +526,29 @@ jobs:
 
       - name: Test python-ci-reusable.yml
         run: scripts/ci-tests/python-ci-test.sh
+
+  # The step both reusable CIs start their test database with, run with the
+  # images the callers name.
+  ci-database-start-test:
+    name: CI Test Database Start Test (${{ matrix.image }})
+    needs: changes
+    if: needs.changes.outputs.cidatabase == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # py-ranking-rig and go-market-store; go-schwab-accounts-and-trading.
+        image: ['timescale/timescaledb:2.32.3-pg16', 'timescale/timescaledb-ha:pg16']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start the test database as the workflows do
+        env:
+          DATABASE_IMAGE: ${{ matrix.image }}
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/ci-database-start-test.sh "$DATABASE_IMAGE"
 
   session-access-test:
     name: Session Access Probe Test
