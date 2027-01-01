@@ -5528,6 +5528,8 @@ mp="monthly_plans monthly_rehearsal_results monthly_rehearsals"
 [ "$(reads monthly_rehearsal_writer SELECT)" = "forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings $mp" ] ||
   fail "080: the rehearsal's login reads $(reads monthly_rehearsal_writer SELECT)"
 [ "$(reads monthly_rehearsal_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "080: the rehearsal's login can change something"
+[ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND relname ~ '^(forward_log|operator_pick)' AND has_any_column_privilege('monthly_rehearsal_writer', oid, 'INSERT, UPDATE')")" = 0 ] ||
+  fail "080: the rehearsal's login can write a column of the log"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'monthly_rehearsal_writer'")" = 0 ] || fail "080: the rehearsal's login is a member of a role"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('monthly_rehearsal_writer', oid, 'CREATE')")" = 0 ] || fail "080: the rehearsal's login can create in a schema"
 # A right on one column counts too, and so do the server's own roles, the exporter's pg_monitor among them.
@@ -5552,6 +5554,10 @@ bad080 "a plan under another hash" monthly_plans_named_by_hash "$(store080 "$(pl
 bad080 "a plan whose month is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' 2027-03)"
 bad080 "a plan whose image is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' '' "rig@sha256:$(printf 'b%.0s' {1..64})")"
 bad080 "a text that is no plan" monthly_plans_as_written "$(store080 '{"from": "2027-02"}')"
+bad080 "a text of another kind" monthly_plans_as_written "$(
+  other="$(plan080 two)"
+  store080 "${other/monthly_plan/weekly_plan}"
+)"
 bad080 "an image by its tag" monthly_plans_image_check "$(
   tagged="$(plan080 two)"
   store080 "${tagged/"$image080"/rig:v0.27.0}" '' '' rig:v0.27.0
@@ -5605,8 +5611,20 @@ second080="$(ran080 2 '3 hours' live)"
 is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
 bad080 "a pass that names no entry" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
   INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '{}')"
-bad080 "a pass that ranked nothing" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
-  INSERT INTO monthly_rehearsal_results (run_id, outcome, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '{}')"
+for lacks in "NULL, now()" "'2026-12-31', NULL"; do
+  bad080 "a pass without its session or its moment" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', $lacks, '{\"entries\": [{}]}')"
+done
+# The coming month on both sides of a first open: the view's own text, with a time in place of now().
+view080="$(sql "SELECT pg_get_viewdef('public.monthly_plan_state'::regclass)")"
+grep -q 'now()' <<<"$view080" || fail "080: the view does not read the time"
+coming080() { # the time, SQL
+  local at="($1)"
+  sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || coming_period FROM (${view080//now()/$at}) v; ROLLBACK" | sed -n 's/^got //p'
+}
+view080="${view080%;}"
+[ "$(coming080 "forward_log_first_open('2027-01') - interval '1 minute'") $(coming080 "forward_log_first_open('2027-01')") $(coming080 "timestamptz '2027-01-31 23:30 America/New_York'")" = "2027-01 2027-02 2027-02" ] ||
+  fail "080: the coming month around a first open and a month's last evening"
 for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM monthly_rehearsals" "TRUNCATE monthly_rehearsal_results"; do
   bad080 "$change" 'permission denied for' "$change"
   if out="$(sql "$change" 2>&1)"; then fail "080: the owner ran $change"; fi
