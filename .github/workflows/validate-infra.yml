@@ -84,6 +84,11 @@ jobs:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci/changelog.py'
+              - 'scripts/ci/release_fixed.py'
+              - 'scripts/ci-tests/release_fixed_test.py'
+              - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/image-check-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
@@ -350,6 +355,9 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           git config --global init.defaultBranch main
           scripts/ci-tests/release-detect-version-test.sh
+
+      - name: Test a release made from one commit of main
+        run: python3 scripts/ci-tests/release_fixed_test.py
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh

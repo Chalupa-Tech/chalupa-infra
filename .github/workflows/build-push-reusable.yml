@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: ''
+      commit:
+        description: 'The full commit id to build, for a release made from a commit that is not the newest (release-reusable.yml, fixed_commit). Empty builds the commit of the run.'
+        required: false
+        type: string
+        default: ''
     secrets:
       TS_OAUTH_CLIENT_ID:
         required: true
@@ -74,6 +79,7 @@ jobs:
       BUILD_CONTEXT: ${{ inputs.context }}
       PLATFORMS: ${{ inputs.platforms }}
       EXTRA_TAG: ${{ inputs.extra_tag }}
+      COMMIT: ${{ inputs.commit }}
       # No build record artifact: it holds BuildKit's raw logs, readable by
       # anyone who can read the run, where a build step could echo GH_PAT.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -155,7 +161,11 @@ jobs:
             fi
           fi
 
-          SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
+          if [[ -n "$COMMIT" && ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit '$COMMIT' is not a full commit id."
+            exit 1
+          fi
+          SHA_SHORT=$(echo "${COMMIT:-$GITHUB_SHA}" | head -c 7)
           echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
 
           # Version from explicit input, tag ref, or empty
@@ -183,6 +193,9 @@ jobs:
           echo "has_version=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
+        with:
+          # Empty is the run's own commit, checkout's default.
+          ref: ${{ inputs.commit }}
 
       # The context checked as text above, checked again on disk, before any
       # network or registry step.
