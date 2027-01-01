@@ -90,12 +90,13 @@ if helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 >/dev/
 fi
 grep -q "rig v0.26.0 writes where PGHOST says and waits for no replica" "$work/refused.txt" || fail "rig v0.26.0 refused for another reason: $(cat "$work/refused.txt")"
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 --set database.host="$primary" >/dev/null || fail "rig v0.26.0 refused with its reads on the primary"
-for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local; do
+for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local timescaledb-r.schwab-ddowell.svc.cluster.local; do
   if helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost="$wrong" >/dev/null 2>"$work/refused.txt"; then
     fail "the rig renders with database.writeHost '$wrong'"
   fi
   grep -q "database.writeHost is the primary's service" "$work/refused.txt" || fail "writeHost '$wrong' refused for another reason: $(cat "$work/refused.txt")"
 done
+helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost=timescaledb-rw.schwab-ddowell.svc.cluster.local >/dev/null || fail "the -rw service refused as writeHost"
 # rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 >"$work/rig-replica.yaml"
 python3 -I - "$work/rig-replica.yaml" <<'PY' || fail "which server each rig job names"
