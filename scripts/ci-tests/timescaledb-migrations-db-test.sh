@@ -5118,7 +5118,7 @@ sql "BEGIN; CREATE TABLE public.plain079 (LIKE public.$t INCLUDING DEFAULTS INCL
   CREATE INDEX ${t}_by_date ON public.$t (snapshot_date, source, symbol);
   CREATE TRIGGER ${t}_guard BEFORE INSERT ON public.$t FOR EACH ROW EXECUTE FUNCTION public.${t}_guard();
   CREATE TRIGGER ${t}_no_update BEFORE UPDATE ON public.$t FOR EACH ROW EXECUTE FUNCTION public.${t}_no_update();
-  CREATE OR REPLACE VIEW public.${t}_latest AS $(sed -n "/CREATE OR REPLACE VIEW public.${t}_latest AS/,/;/p" "$chart"/migrations/079_*.sql | sed 1d)
+  CREATE OR REPLACE VIEW public.${t}_latest AS $(sed -n "/CREATE OR REPLACE VIEW public.${t}_latest AS/,/;/p" "$chart"/migrations/045_*.sql | sed 1d)
   DROP TABLE public.gone079; COMMIT"
 [ "$(hyper071 $t)" = 0 ] && [ "$(rights071 $t)" = "$rights079" ] && [ "$(comments071 $t)" = "$comments079" ] || fail "079 fixture: not the plain table with its rights and comments"
 run079() { echo "00000000-0000-0000-0079-$(printf '%012d' "$1")"; }
@@ -5131,8 +5131,11 @@ done079() { echo "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_
           VALUES ('$(run079 "$1")', '$2', '{\"nasdaqlisted\": $3, \"sec_company_tickers\": $3}', 'complete', now())"; }
 for i in $(seq 1 12); do day="$(sql "SELECT date '2095-01-01' + 5 * $i")"; sql "$(rows079 "$i" "$day" 30); $(done079 "$i" "$day" 30)"; done
 sql "$(rows079 13 2095-01-06 7)"   # an attempt that never completed is kept too
+day="$(sql "SELECT date '2095-01-01' + 60")"   # a second whole run on the last date: the view takes the later one
+sql "$(rows079 15 "$day" 20); $(done079 15 "$day" 20)"
+newest079() { sql "SELECT string_agg(DISTINCT run_id::text, ',') FROM ${t}_latest WHERE snapshot_date = '$day'"; }
 before="$(sum071 $t)" latest="$(sum071 ${t}_latest)"
-[ "${before% *}" = 734 ] && [ "${latest% *}" = 720 ] || fail "079 fixture: $before rows, $latest in the view"
+[ "${before% *}" = 774 ] && [ "${latest% *}" = 700 ] && [ "$(newest079)" = "$(run079 15)" ] || fail "079 fixture: $before rows, $latest in the view"
 # Refused, and the table left as it was: a trigger of another name, one of its own that is off, a second view.
 refused079() { # what, the words of the refusal
   if out="$(again079)"; then fail "079: took $1"; fi
@@ -5157,8 +5160,20 @@ echo "BEGIN;" >&9; printf '%s\n' '\echo begun' >&9
 for _ in $(seq 50); do grep -q begun "$work/old079" && break; sleep 0.2; done
 grep -q begun "$work/old079" || fail "079: the older transaction did not begin: $(cat "$work/old079")"
 sleep 6   # the file waits for a transaction open for 5 seconds
+# A writer that has the table when the file starts: the file tries again and again, and never queues for it.
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "BEGIN; INSERT INTO $t (run_id, snapshot_date, source, symbol, security_class, raw, received_at) VALUES ('$(run079 13)', '2095-01-06', 'nasdaqlisted', 'HELD', 'common', '{}', now()); SELECT pg_sleep(8); COMMIT" >"$work/first079" 2>&1 &
+first=$!
+for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND mode = 'RowExclusiveLock' AND granted")" = 1 ] && break; sleep 0.1; done
 again079 >"$work/mig079" 2>&1 &
 moving=$!
+tried=""
+for _ in $(seq 60); do
+  [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'public.$t'::regclass AND NOT granted")" = 0 ] || fail "079: the file queued for the table behind a writer"
+  [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")" = 2 ] && tried=1 && break
+  sleep 0.1
+done
+[ -n "$tried" ] || fail "079: the file did not wait for the writer that had the table: $(cat "$work/mig079")"
+wait "$first" || fail "079: the writer that had the table failed: $(cat "$work/first079")"
 waiting=""
 for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'public.$t'::regclass AND l.mode = 'ShareRowExclusiveLock' AND l.granted AND a.wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.2; done
 [ -n "$waiting" ] || fail "079: the file did not wait with its copy made: $(cat "$work/mig079")"
@@ -5175,15 +5190,28 @@ store=$!
 queued=""
 for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_locks w JOIN pg_locks r USING (pid) WHERE w.relation = 'public.$t'::regclass AND NOT w.granted AND r.relation = 'public.listing_snapshot_runs'::regclass AND r.mode = 'RowExclusiveLock' AND r.granted")" = 1 ] && queued=1 && break; sleep 0.1; done
 [ -n "$queued" ] || fail "079: no batch that holds the runs was queued for the table, so the case was not tried: $(cat "$work/store079")"
+# And a second batch of that run, which waits for the first one's advisory lock, not for the file, and is soon 5 seconds old.
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/second079" 2>&1 <<SQL &
+SET ROLE marketstore;
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('$(run079 14)', 0));
+$(rows079 14 2095-03-10 3) ON CONFLICT DO NOTHING;
+COMMIT;
+SQL
+second=$!
+sleep 6
+[ "$(sql "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")" = 1 ] || fail "079: no second batch waits for the first: $(cat "$work/second079")"
 echo "SELECT 'rows ' || count(*) FROM ${t}_latest; COMMIT;" >&9
 exec 9>&-
 wait "$older" || fail "079: the older transaction failed: $(cat "$work/old079")"
 grep -qx "rows ${latest% *}" "$work/old079" || fail "079: the older transaction read $(cat "$work/old079")"
 wait "$moving" || fail "079 with a batch of the store queued: $(cat "$work/mig079")"
 wait "$store" || fail "079: the queued batch failed: $(cat "$work/store079")"
+wait "$second" || fail "079: the second batch failed: $(cat "$work/second079")"
 [ "$(sql "SELECT count(*) FROM $t WHERE run_id = '$(run079 14)'")" = 6 ] || fail "079: the queued batch is not in the new table"
 before="$(sum071 "migrations.${t}_before_079")"
-[ "${before% *}" = 734 ] || fail "079: the old table holds $before, not the 734 rows"
+[ "${before% *}" = 775 ] || fail "079: the old table holds $before, not the 774 rows and the first writer's"
+[ "$(newest079)" = "$(run079 15)" ] || fail "079: the view takes another run of a date with two: $(newest079)"
 grep -q "copied and compared, rows and hash $before" "$work/mig079" || fail "079: did not say what it copied: $(cat "$work/mig079")"
 shape079 "over a table with rows"
 [ "$(sum071 "(SELECT * FROM $t WHERE run_id <> '$(run079 14)')")" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: the rows differ after the change"
@@ -5206,8 +5234,8 @@ sql "SET ROLE marketstore; $(rows079 14 2095-03-10 5) ON CONFLICT DO NOTHING; $(
 [ "$(sql "SELECT count(*) FROM ${t}_latest WHERE snapshot_date = '2095-03-10'")" = 10 ] || fail "079: the view does not show the run completed after the change"
 # The files before it run again on the compressed table, as after a lost ledger: 014 makes its index again, this one takes it away.
 before="$(sum071 $t)"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('014', '036', '041', '045')"
-out="$(again079)" || fail "014, 036, 041, 045 and 079 on the compressed table: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('014', '036', '041', '045', '077')"
+out="$(again079)" || fail "014, 036, 041, 045, 077 and 079 on the compressed table: $out"
 [ "$(sum071 $t)" = "$before" ] || fail "079 run again changed the rows"
 shape079 "run again"
 sql "SELECT remove_compression_policy('public.$t'); SELECT add_compression_policy('public.$t', INTERVAL '99 days')" >/dev/null

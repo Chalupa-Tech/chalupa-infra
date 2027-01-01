@@ -4,9 +4,11 @@
 -- A chunk is a week, compressed by run and source, since every reader takes whole runs or a source of one. The order is
 -- by symbol; the date is the same in all of a run, and TimescaleDB would add it by itself.
 --
--- The key gains snapshot_date, which a hypertable's key must hold. A run still has one date: the guard trigger refuses
--- a row dated otherwise than its run, so the key keeps out what it kept out before.
--- Before this file: go-market-store v0.34.0, which names no key in ON CONFLICT, has to be live, or its inserts fail.
+-- The key gains snapshot_date, which a hypertable's key must hold. Once a run has a status, which the store writes before
+-- its first row, the guard trigger refuses a row dated otherwise, so the key keeps out what it kept out before; rows put
+-- in by hand before any status can differ in date, now for one symbol too, and such a run can never complete.
+-- Before this file: go-market-store v0.34.0, which names no key in ON CONFLICT, has to be live, or its inserts fail. An
+-- older one must not come back after it.
 --
 -- The procedure is 071's: a new table filled beside the old, writers waiting and readers not, refused unless rows and
 -- a sum of a hash of every row agree, then a change of names. What differs:
@@ -77,7 +79,8 @@ $f$;
 
 -- What the change of names has to wait for, NULL when nothing.
 -- A transaction that took its snapshot before this file commits would find the new table empty (its rows are newer than
--- the snapshot). One open for 5 seconds is waited for, also when it has read nothing yet; not one this file holds up.
+-- the snapshot). One open for 5 seconds is waited for, also when it has read nothing yet; not one this file holds up, itself or
+-- through another: a second batch of a run waits for the first one's advisory lock.
 -- Left open: a REPEATABLE READ transaction younger than that, or one waiting for this file, that reads the table only
 -- after the change. The readers with such transactions (the ranking rig, a dump) run for minutes; the store has none.
 -- And while the commit has to wait for a standby, one has to be connected and hold the copy: the commit waits with the
@@ -87,11 +90,17 @@ CREATE FUNCTION migrations.waits_for_079(copied pg_lsn) RETURNS text
   SET search_path = pg_catalog, pg_temp
 AS $f$
   SELECT pg_stat_clear_snapshot();
+  WITH RECURSIVE waiting AS MATERIALIZED (
+    SELECT pid, pg_blocking_pids(pid) AS behind FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+  ), held_up AS (
+    SELECT pid FROM waiting WHERE pg_backend_pid() = ANY (behind)
+    UNION SELECT w.pid FROM waiting w JOIN held_up h ON h.pid = ANY (w.behind)
+  )
   SELECT CASE
     WHEN EXISTS (SELECT 1 FROM pg_stat_activity a
                   WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'
                     AND a.xact_start < clock_timestamp() - interval '5 seconds'
-                    AND NOT pg_backend_pid() = ANY (pg_blocking_pids(a.pid)))
+                    AND a.pid NOT IN (SELECT pid FROM held_up))
       THEN 'a transaction that began before the change is still open'
     WHEN current_setting('synchronous_standby_names') <> '' AND NOT EXISTS (
       SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum') AND flush_lsn >= copied)

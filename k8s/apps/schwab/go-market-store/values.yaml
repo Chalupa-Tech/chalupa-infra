@@ -2,6 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-market-store
+  # Not below v0.34.0 once timescaledb's migration 079 has run: an older version names a key listing_snapshots no longer has.
   tag: v0.34.0
 
 metrics:
