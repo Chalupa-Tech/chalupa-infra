@@ -156,7 +156,7 @@ On every run `wg-tunnel-check` pings such a peer's tunnel address.
 - The peer's own tunnel works, but nothing has answered for 20 seconds: it moves them back at once, because then the other end is not going round (it was restarted, or its check does not run).
 
 WireGuard accepts a packet only from the entry that holds its source address, so the two ends must go the same way.
-They send each other no message: a ping fails at both ends alike, and when they differ, the last rule brings both to their own tunnel once that works.
+They send each other no message: a ping fails at both ends alike, and when they differ, the other end goes round within seconds too, or the last rule brings both to their own tunnel once that works.
 A restart or a reload of `wg0` ends the way round at that end.
 
 `wireguard_peer_relayed` is 1 while it is in use, `journalctl -u wg-tunnel-check` has each change, and `sudo wg show wg0 allowed-ips` shows `(none)` at the peer that is reached through `oracle1`.

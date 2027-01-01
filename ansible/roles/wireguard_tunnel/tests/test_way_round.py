@@ -36,11 +36,14 @@ wg() {
   case "$1 $3" in
     "show listen-port") ;;
     "show dump") say dump ;;
-    "set peer") echo "$4 $6" >>"$D/sets" ;;
+    "set peer")
+      [ ! -f "$D/cut-off" ] || { echo "$4 $6" >>"$D/sets"; kill -9 $$; }
+      echo "$4 $6" >>"$D/sets"
+      ;;
     *) echo "stub wg: $*" >&2; return 2 ;;
   esac
 }
-ping() { [ -f "$D/answers-${!#}" ]; }
+ping() { [ ! -f "$D/broken-ping" ] || return 2; [ -f "$D/answers-${!#}" ]; }
 date() { say clock; }
 hostname() { say name; }
 systemctl() { say started; }
@@ -108,6 +111,8 @@ class End:
         # The metric is there for a peer with a way round, and says what the kernel holds.
         found = [r for r in (self.dir / "metrics/wireguard.prom").read_text().splitlines() if r.startswith("wireguard_peer_relayed{")]
         want = f'wireguard_peer_relayed{{gateway="{self.name}",peer="{other}"}} {int(self.round(other))}'
+        if (self.dir / "cut-off").exists():
+            return  # it ended before it wrote them
         self.reported = (want in found) if f"\n{other} " in (self.dir / "wg0.relay").read_text() else not found
 
 
@@ -320,8 +325,56 @@ def config_written_while_round(w, check):
     check("a config written while round: what was moved goes back, not what the file says now", end.holds[HOME] == end.peers[HOME]["allowed_ips"])
 
 
-TOGETHER = [outage, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
-ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round]
+def back_between_the_two(w, check):
+    w.go(5 * 10)
+    for seconds in (40, 50, 60):
+        w.line(False)
+        w.go(seconds)
+        w.line(True)
+        w.go(30)
+        check(f"a break of {seconds} s: 30 s later both take the same way", w.works())
+        w.go(200)
+        check("and end up direct", w.way() == "direct direct" and w.works())
+
+
+def ping_fails(w, check):
+    (w.ends[AWAY].dir / "broken-ping").touch()
+    w.go(120)
+    check("a ping that cannot run is no outage, and it says so", w.way() == "direct direct" and w.works() and w.ends[AWAY].rc != 0)
+
+
+def clock_steps(w, check):
+    w.go(60)
+    w.line(False)
+    w.go(10)
+    w.now += 40
+    w.line(True, (HOME, AWAY))
+    w.shaken = w.now - 1
+    w.line(False)
+    w.go(20)
+    check("a clock set 40 s forward is not 40 s without an answer", w.way() == "direct direct")
+    w.go(40)
+    check("and a real outage still counts", w.way() == "round round")
+
+
+def cut_off(w, check):
+    w.line(False)
+    w.go(50)
+    end = w.ends[AWAY]
+    (end.dir / "cut-off").touch()
+    w.go(10)
+    (end.dir / "cut-off").unlink()
+    conf = end.dir / "wg0.conf"
+    conf.write_text(conf.read_text().replace("192.168.2.0/24", "192.168.2.0/24, 192.168.9.0/24"))
+    (end.dir / "written").write_text("200")
+    check("killed just after the move: it is round", end.round(HOME))
+    w.line(True)
+    w.go(STEADY + 60)
+    check("and it knew what to put back", end.holds[HOME] == end.peers[HOME]["allowed_ips"] and w.works())
+
+
+TOGETHER = [outage, back_between_the_two, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
+ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round, ping_fails, clock_steps, cut_off]
 
 
 def run_case(case, late):
