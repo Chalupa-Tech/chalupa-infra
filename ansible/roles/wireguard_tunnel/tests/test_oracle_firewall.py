@@ -26,7 +26,12 @@ IMAGE = """*filter
 -A InstanceServices -d 169.254.0.0/16 -p tcp -j REJECT --reject-with tcp-reset
 COMMIT
 """
-CLEAN = "".join(line for line in IMAGE.splitlines(True) if "icmp-host-prohibited" not in line)
+# The same as `iptables-save -c` writes it.
+COUNTED = IMAGE.replace("-A ", "[12:3456] -A ")
+
+
+def clean(text):
+    return "".join(line for line in text.splitlines(True) if "icmp-host-prohibited" not in line)
 
 
 def main():
@@ -39,7 +44,8 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         env = dict(os.environ, ANSIBLE_LOCAL_TEMP=f"{work}/l", ANSIBLE_REMOTE_TEMP=f"{work}/r",
                    ANSIBLE_HOME=f"{work}/h", ANSIBLE_LOCALHOST_WARNING="false")
-        for name, before, changed in (("the image's file", IMAGE, 1), ("a clean file", CLEAN, 0)):
+        for name, before, changed in (("the image's file", IMAGE, 1), ("one with counters", COUNTED, 1),
+                                      ("a clean file", clean(IMAGE), 0)):
             saved = pathlib.Path(work, "rules.v4")
             saved.write_text(before)
             module["path"] = str(saved)
@@ -47,7 +53,7 @@ def main():
             play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": [task]}]))
             run = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play)],
                                  env=env, cwd=work, capture_output=True, text=True)
-            good = run.returncode == 0 and saved.read_text() == CLEAN and f"changed={changed}" in run.stdout
+            good = run.returncode == 0 and saved.read_text() == clean(before) and f"changed={changed}" in run.stdout
             failed |= not good
             print(f"{'ok  ' if good else 'FAIL'} {name}" + ("" if good else f"\n{run.stdout}{run.stderr}{saved.read_text()}"))
     return 1 if failed else 0

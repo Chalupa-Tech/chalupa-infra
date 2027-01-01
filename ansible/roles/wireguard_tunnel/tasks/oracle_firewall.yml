@@ -27,5 +27,5 @@
 - name: Remove the same rules from the saved firewall
   ansible.builtin.lineinfile:
     path: /etc/iptables/rules.v4
-    regexp: '^-A (INPUT|FORWARD) -j REJECT --reject-with icmp-host-prohibited\s*$'
+    regexp: '^(\[\d+:\d+\] )?-A (INPUT|FORWARD) -j REJECT --reject-with icmp-host-prohibited\s*$'
     state: absent

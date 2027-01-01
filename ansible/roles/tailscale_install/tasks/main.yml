@@ -108,6 +108,9 @@
       Content-Type: "application/x-www-form-urlencoded"
     status_code: [200]
   register: ts_oauth_resp
+  until: ts_oauth_resp is succeeded
+  retries: 5
+  delay: 10
   when: ts_status_json.rc == 0
   no_log: true
 
@@ -121,6 +124,10 @@
     headers:
       Authorization: "Bearer {{ ts_oauth_resp.json.access_token }}"
     status_code: [200, 204]
+  register: tailscale_install_expiry
+  until: tailscale_install_expiry is succeeded
+  retries: 5
+  delay: 10
   when: ts_status_json.rc == 0
   changed_when: false
   no_log: true

@@ -79,7 +79,7 @@ Oracle's network stands between the two, unlike the switch at home, and needs th
 Two checks first:
 
 - **Oracle's rules.** Read every rule that reaches oracle2, in the subnet's list and in the machine's groups.
-  The next step takes the host firewall's REJECT rules away, and from then on Oracle's rules alone decide what gets in, so no public source may be allowed but SSH for the join itself.
+  The next step takes the host firewall's REJECT rules away, and from then on Oracle's rules alone decide what gets in, so no public source may be allowed but SSH for the join itself, and that from your own address alone (`<address>/32`, TCP 22, in the group `oracle2-ssh`).
 - **The machine's identity.** `ansible.cfg` accepts any SSH host key, and the join sends a Tailscale key and the cluster's token.
   A new machine prints its key fingerprints to the console ("SSH HOST KEY FINGERPRINTS", in the console history on Oracle's website).
   Log in once by hand, compare before typing `yes`, and run the playbooks with `ANSIBLE_HOST_KEY_CHECKING=True`.
@@ -89,9 +89,13 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
 1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, and Oracle's own REJECT rules out of the host firewall.
 2. From oracle2, `ping -c 3 192.168.2.24` and `curl -sk -m 5 https://192.168.2.24:6443/ping` (any answer means the path works). Do not go on before both answer.
 3. `ansible-playbook playbooks/bootstrap.yml --limit oracle2`: the hostname, the users, Tailscale, then K3s.
-4. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
+4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.
+5. Close public SSH: prove both private ways in, a reboot between them included, then take the rule out of `oracle2-ssh` and check from that address that port 22 no longer answers.
+   `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, leave the rule and stop.
+6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
    `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`.
-5. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
+7. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
+   That run is the first login by CI itself. If it fails on oracle2 the other nodes are still done, but docker1 is skipped: mend it and run the workflow again.
 
 Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
 
