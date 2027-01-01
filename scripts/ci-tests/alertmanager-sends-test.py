@@ -46,10 +46,12 @@ def render(work, window):
             (work / r["name"]).write_text(f"http://127.0.0.1:{HOOK}/{r['name']}")
             c["webhook_url_file"] = str(work / r["name"])
     (listed,) = [r for r in written["route"]["routes"] if r["receiver"] == "discord-morning-list"]
-    assert listed["group_interval"] == "5m", "the 15-minute window has room for three looks at the list"
+    assert listed["group_interval"] == "5m", (
+        "six looks in 30 minutes: failures in three 10-minute spans, which DiscordNotificationsFailing needs"
+    )
     assert listed["repeat_interval"] == "12h", "a list that has not changed is due again the next morning"
     (times,) = config["time_intervals"][0]["time_intervals"]
-    assert times == {"times": [{"start_time": "07:00", "end_time": "07:15"}], "location": "America/Denver"}, times
+    assert times == {"times": [{"start_time": "07:00", "end_time": "07:30"}], "location": "America/Denver"}, times
     times["times"] = [window]
     stack = yaml.safe_load((OBS / "values.yaml").read_text())["victoria-metrics-k8s-stack"]
     (work / "discord.tmpl").write_text(stack["alertmanager"]["templateFiles"]["discord.tmpl"])
@@ -225,7 +227,7 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
         (1, 0),
     )
 
-PDB = {"alertname": "APdb", "namespace": "n", "severity": "warning", "poddisruptionbudget": "b1", "service": "ksm"}
+PDB = {"alertname": "APdb", "namespace": "n", "severity": "warning", "poddisruptionbudget": "b1[z-a", "service": "ksm"}
 with Run({"start_time": "00:00", "end_time": "24:00"}, refuse=["discord-morning-list"]) as r:
     r.post(*ALL, PDB)
     time.sleep(REMINDED)
@@ -237,7 +239,7 @@ with Run({"start_time": "00:00", "end_time": "24:00"}, refuse=["discord-morning-
         "what it lists",
         sorted(re.sub(r", since \w+ \d+, \d+:\d\d [AP]M$", ", since T", x) for x in embed["description"].splitlines()),
         [
-            "- **APdb** (n/b1), since T",
+            "- **APdb** (n/b1[z-a), since T",
             "- **AWarning**, since T",
             "- **PaperTraderFillsHeld**, since T",
             "- **SchwabRefreshTokenExpiringSoon**, since T",

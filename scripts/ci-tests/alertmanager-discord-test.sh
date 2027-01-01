@@ -166,7 +166,7 @@ for name, alerts in {
     "resolved": [alert("resolved", "warning", "")],
     "one": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used")],
     "two": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used"), alert("firing", "warning", "x", "")],
-    "named": [named("One or more targets are unreachable.", namespace="schwab-ddowell", service="go-event-feed", job="go-event-feed"), named("PDB does not have enough healthy pods.", namespace="nats", poddisruptionbudget="nats", service="kube-state-metrics"), named("ArgoCD app web is Degraded", namespace="argocd", name="web", pod="argocd-application-controller-0"), named("Node dpi1:9100 disk > 85%", job="node-exporter", instance="dpi1:9100", pod="node-exporter-x", mountpoint="/var"), named("Disk on dpi3 is 70% used", node="dpi3")],
+    "named": [named("One or more targets are unreachable.", namespace="schwab-ddowell", service="go-event-feed", job="go-event-feed"), named("PDB does not have enough healthy pods.", namespace="nats", poddisruptionbudget="nats", service="kube-state-metrics"), named("ArgoCD app web is Degraded", namespace="argocd", name="web", pod="argocd-application-controller-0"), named("Node dpi1:9100 disk > 85%", job="node-exporter", instance="dpi1:9100", pod="node-exporter-x", mountpoint="/var"), named("Clock is off", job="node-exporter", instance="[fe80::1%b-a]:9100"), named("Disk on dpi3 is 70% used", node="dpi3")],
 }.items():
     json.dump({"status": alerts[0]["status"], "alerts": alerts},
               open(f"{os.environ['WORK']}/{name}.json", "w"))
@@ -206,6 +206,7 @@ expect named morning-message '- **One or more targets are unreachable.** (schwab
 - **PDB does not have enough healthy pods.** (nats/nats), since Dec 30, 11:31 AM
 - **ArgoCD app web is Degraded**, since Dec 30, 11:31 AM
 - **Node dpi1:9100 disk > 85%** /var, since Dec 30, 11:31 AM
+- **Clock is off** ([fe80::1%b-a]:9100), since Dec 30, 11:31 AM
 - **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM'
 
 # A sample a minute, as Alertmanager is scraped.
@@ -228,6 +229,13 @@ tests:
         values: '0x14 3x29 6x60'
     alert_rule_test:
       - {eval_time: 60m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+  # The morning list refused at all six looks.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="clientError"}'
+        values: '0x3 1x4 2x4 3x4 4x4 5x4 6x60'
+    alert_rule_test:
+      - {eval_time: 31m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
   # Refused at every send, 5 minutes apart.
   - interval: 1m
     input_series:

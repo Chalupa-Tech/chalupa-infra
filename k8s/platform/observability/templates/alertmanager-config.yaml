@@ -53,9 +53,9 @@ stringData:
         # Jobs are left out: a failure is final, and was told. A run that did
         # not start is in it: that lasts until a run starts.
         # Alertmanager looks at the list every group_interval and sends it only
-        # within the window. The window has room for three looks: Discord may
-        # refuse one (Alertmanager does not retry a 429 by itself), and one may
-        # fall just outside. A later look in it sends again only when the first
+        # within the window: five or six looks, since Discord may refuse one
+        # (Alertmanager does not retry a 429 by itself), and enough of them for
+        # DiscordNotificationsFailing if it refuses all. A later look in it sends again only when the first
         # was refused or a warning has been added. No alert has the label
         # "morning_list", so all are one group.
         - matchers:
@@ -148,7 +148,7 @@ stringData:
         time_intervals:
           - times:
               - start_time: '07:00'
-                end_time: '07:15'
+                end_time: '07:30'
             location: America/Denver
 
     inhibit_rules:
