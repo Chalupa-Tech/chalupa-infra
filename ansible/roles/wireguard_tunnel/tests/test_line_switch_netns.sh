@@ -337,13 +337,13 @@ oneway_part() {
 echo "== 5. only one direction is lost"
 watch_over away one two
 all_up "on cable"
-in_ns net iptables -I FORWARD -i nat -o cable -j DROP
+in_ns net iptables -I FORWARD -i away -o cable -j DROP
 check "home hears nothing from away: all four go round" "$(becomes "$round4" 30)" "$round4"
 check "away reaches one" "$(reach away one)" yes
 sleep 30
 check "30 s later still round" "$(ways)" "$round4"
-in_ns net iptables -D FORWARD -i nat -o cable -j DROP
-check "mended: all four return" "$(becomes "$direct4" 75)" "$direct4"
+in_ns net iptables -D FORWARD -i away -o cable -j DROP
+check "mended: all four return" "$(becomes "$direct4" 150)" "$direct4"
 all_up "direct again"
 }
 
@@ -389,7 +389,8 @@ sleep 3
 check "cable down again: away reaches one" "$(reach away one 60)" yes
 check "all four end up round" "$(becomes "$round4" 40)" "$round4"
 cable_returns
-check "cable back for good: all four return" "$(becomes "$direct4" 75)" "$direct4"
+# No new handshake was due in the second break, and one may take two minutes.
+check "cable back for good: all four return" "$(becomes "$direct4" 150)" "$direct4"
 all_up "direct again"
 }
 

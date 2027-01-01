@@ -160,13 +160,17 @@ while read -r name key _ ips; do
 
   if [ "$round" = 0 ]; then
     if [ $((now - answered)) -ge "$lost_after" ] && [ -z "$staged" ]; then go_round; fi
-  # A handshake needs both directions, and the peer's keepalive comes every 25 s.
-  elif [ "$handshake" -gt "$since" ] && [ $((now - handshake)) -le "$dead_after" ] && [ $((now - grew)) -le 60 ]; then
+  # The peer's keepalive comes every 25 s while its own tunnel works.
+  elif [ $((now - handshake)) -le "$dead_after" ] && [ $((now - grew)) -le 60 ]; then
     [ "$steady" != 0 ] || steady=$now
-    # Not one that has just died: at 60 s the time starts again, at 30 it waits.
-    if [ $((now - steady)) -ge "$steady_for" ] && [ $((now - grew)) -le 30 ]; then
+    silent=$((now - (answered > since ? answered : since)))
+    if [ $((now - grew)) -gt 30 ]; then
+      : # it may have just died; at 60 s the time starts again
+    # What arrives proves one direction, a handshake both. One may take two
+    # minutes: after a short break WireGuard goes on with the old session.
+    elif [ $((now - steady)) -ge "$steady_for" ] && [ "$handshake" -gt "$since" ]; then
       go_direct "it has worked for $((now - steady)) s"
-    elif [ $((now - answered)) -ge "$split_after" ]; then
+    elif [ "$silent" -ge "$split_after" ]; then # nothing to lose, so no handshake is asked for
       go_direct "it works, and there is no answer through $via"
     fi
   else

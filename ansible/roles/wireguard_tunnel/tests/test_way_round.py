@@ -156,12 +156,9 @@ class World:
             self.reached.append((self.now - START, self.works()))
 
     def line(self, up, ends=(HOME, AWAY)):
+        """No handshake comes with it: a session under two minutes old goes on."""
         for name in ends:
             self.to[name] = up
-        if not up and len(ends) == 2:
-            return
-        if all(self.to.values()):
-            self.shaken = self.now + 1  # both have been trying
 
     def way(self):
         return "".join("round " if e.round(o) else "direct " for e, o in
@@ -260,6 +257,7 @@ def far_end_without(w, check):
     w.line(False)
     w.go(120)
     check("the far end cannot go round: this one tries", w.way() == "round direct" and not w.works())
+    w.shaken = w.now - 70  # a break so short that the session goes on
     w.line(True)
     w.go(20)
     check("and is back at once when the tunnel is", w.way() == "direct direct" and w.works())
