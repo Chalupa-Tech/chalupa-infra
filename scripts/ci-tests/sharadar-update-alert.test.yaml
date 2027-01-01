@@ -114,7 +114,7 @@ tests:
         alertname: SharadarUpdateMissing30Days
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
-  - name: another CronJob that has not succeeded, or never did, is not the update's
+  - name: another CronJob that has not succeeded, or never did, is not the update's, nor is an update of another namespace
     interval: 5m
     input_series:
       - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
@@ -125,6 +125,10 @@ tests:
         values: '21600x9000'
       - series: 'kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}'
         values: '21600x9000'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="elsewhere",cronjob="update"}'
+        values: '21600x9000'
+      - series: 'kube_cronjob_created{namespace="other",cronjob="update"}'
+        values: '21600x9000'
     alert_rule_test:
       - {eval_time: 728h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
   # Nobody knows then how long it has been: SharadarUpdateMissing is the one that says the CronJob is gone.
@@ -132,9 +136,10 @@ tests:
     interval: 5m
     input_series:
       - series: 'up'
-        values: '1x864'
+        values: '1x9000'
     alert_rule_test:
       - {eval_time: 26h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+      - {eval_time: 745h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
   # SharadarWeeklyCheckNotPassed: 50 hours without a success, never one, or no CronJob.
   - name: the weekly check passed two days ago is quiet
     interval: 5m
