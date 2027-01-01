@@ -10,7 +10,7 @@ The measurements and the claims behind each row are in `REPORT.md`; each column 
 | [corporate_actions](timescaledb/corporate_actions.yaml) | adjusting unadjusted bars for splits, and valuing a delisted pick. | 33 |
 | [finra_short_interest](timescaledb/finra_short_interest.yaml) | short-interest inputs, the round after the price-only model; nothing reads it yet. | - |
 | [listing_snapshot_runs](timescaledb/listing_snapshot_runs.yaml) | saying which day's listing snapshot is whole and when it became known. | 44 |
-| [listing_snapshots](timescaledb/listing_snapshots.yaml) | which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources. | ~486,184 |
+| [listing_snapshots](timescaledb/listing_snapshots.yaml) | which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources. | - |
 | [price_daily](timescaledb/price_daily.yaml) | the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe. | ~24,548,657 |
 | [price_fetch_fingerprints](timescaledb/price_fetch_fingerprints.yaml) | proving that a price fetch still holds the rows a pin names, without reading them. | 17,514 |
 | [price_fetches](timescaledb/price_fetches.yaml) | saying which delivered version of a symbol's prices is whole and when it became known. | 35,045 |
