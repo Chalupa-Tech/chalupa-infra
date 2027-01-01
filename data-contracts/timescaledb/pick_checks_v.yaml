@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.pick_checks_v
+name: pick_checks_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Whether the data behind each pick of a month was checked, and what was found: one row per month and stock, of the month's newest check."
+  usage: "The monthly page, beside each pick. It changes no pick and is no forecast."
+  limitations: "A stock without a row was not checked. Only the newest check of a month is shown; derived.pick_checks keeps them all."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: pick_checks_v
+    physicalName: public.pick_checks_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: period, physicalType: text, description: "the month of the ranking, YYYY-MM" }
+      - { name: symbol, physicalType: text, description: "the stock" }
+      - { name: checked, physicalType: bool, description: "whether every part of the check could be made; what it found is in found" }
+      - { name: taken_over, physicalType: bool, description: "whether a reader of its headlines said that it has agreed to be bought" }
+      - { name: found, physicalType: text, description: "what is wrong or worth knowing, in plain words; NULL when nothing was found" }
+      - { name: still_open, physicalType: text, description: "what could not be settled, in plain words; NULL when nothing is open" }
+      - { name: checked_at, physicalType: timestamptz, description: "when that check was stored" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its table }
+customProperties:
+  - property: replaceability
+    value: derived # from derived.pick_checks
+  - property: replay
+    value: "none (holds no rows of its own: it follows derived.pick_checks)"
+  - property: producer
+    value: none # a view (migrations/082_pick_checks_page.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "period", receipt: "checked_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/082_pick_checks_page.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its table" }]
+  - property: quality
+    value: { completeness: "the newest check of each month, all its stocks", timeliness: none, uniqueness: "(period, symbol)", validity: "a view over an insert-only table (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.pick_checks_v }

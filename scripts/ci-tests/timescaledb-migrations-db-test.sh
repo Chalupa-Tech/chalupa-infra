@@ -2578,8 +2578,8 @@ g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|line
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
 # 067 and 068 give the history of a fifth and the monthly page's picks to neither.
-m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
-g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|pick_checks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|pick_checks_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.
@@ -3272,7 +3272,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_chance_v:SELECT public.forward_log_final_test_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_page_against_list_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_chance_v:SELECT public.forward_log_final_test_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_page_against_list_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.pick_checks_v:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 # The Job that writes the dashboards first asks whether the login reads what they read: all of the page's views, and nothing it has no right to.
 boards028="$chart/../../../platform/observability"
@@ -5623,6 +5623,31 @@ if out="$( (
   echo "ROLLBACK;"
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role with rights of its own"; fi
 grep -q 'rights that are not this file' <<<"$out" || fail "081: with a role that has rights of its own: $out"
+
+echo "== the monthly page shows the newest check of each month, and what is open (082)"
+check082() { # run's last digits, period, checked_at, symbol, second_source, being_bought, found, still_open
+  sql "INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version, checked_at)
+    VALUES ('00000000-0000-0000-0000-0000000000$1', '$2', '2027-01-29', '2027-01-30 02:00+00', '$4', $5, $6, '$7', '$8', 0, 0, 'unknown', '$3')"
+}
+check082 01 2027-02 '2027-01-30 03:00+00' AAA "'differs'" false '{old}' '{}'
+check082 01 2027-02 '2027-01-30 03:00+00' GONE "'agrees'" false '{}' '{}'
+check082 02 2027-02 '2027-01-30 04:00+00' AAA "'agrees'" false '{}' '{}'
+check082 02 2027-02 '2027-01-30 04:00+00' BBB NULL true '{one,two}' '{not compared,three}'
+check082 03 2027-01 '2027-01-31 04:00+00' AAA "'agrees'" false '{late}' '{}'
+[ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT string_agg(concat_ws('/', period, symbol, checked, taken_over, coalesce(found, '-'), coalesce(still_open, '-')), ' | ' ORDER BY period, symbol) FROM public.pick_checks_v")" = \
+  "2027-01/AAA/t/f/late/- | 2027-02/AAA/t/f/-/- | 2027-02/BBB/f/t/one; two/not compared; three" ] || fail "082: what the page is shown"
+if sql "SET ROLE grafana_schwab_ddowell; SELECT 1 FROM derived.pick_checks" >/dev/null 2>&1; then fail "082: the page's login reads every check"; fi
+for r in marketstore grafana; do
+  [ "$(sql "SELECT has_any_column_privilege('$r', 'public.pick_checks_v', 'SELECT')")" = f ] || fail "082: $r reads the check"
+done
+sql "DELETE FROM derived.pick_checks; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '082'"
+out="$(migrate 2>&1)" || fail "082 re-run: $out"
+if out="$( (
+  echo "BEGIN; ALTER VIEW public.pick_checks_v OWNER TO pg_monitor;"
+  cat "$chart/migrations/082_pick_checks_page.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "082: took over another role's view"; fi
+grep -q '082: refusing to adopt' <<<"$out" || fail "082: with another role's view: $out"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

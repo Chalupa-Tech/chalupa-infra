@@ -410,6 +410,10 @@
       "name": "public.orders"
     },
     {
+      "kind": "view",
+      "name": "public.pick_checks_v"
+    },
+    {
       "kind": "hypertable",
       "name": "public.position_snapshots"
     },

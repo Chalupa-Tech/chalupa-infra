@@ -197,7 +197,100 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons.",
+      "description": "Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          },
+          "noValue": "None that we know of. Where the tables below say \"Not checked yet\", nobody has looked."
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Company"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Models"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stock"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "id": 124,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT p.symbol AS \"Stock\", coalesce(max(p.company), '') AS \"Company\", count(DISTINCT p.number) AS \"Models\", max(k.found) AS \"What was found\" FROM forward_log_picks_v p JOIN pick_checks_v k ON k.period = p.period AND k.symbol = p.symbol AND k.taken_over WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol ORDER BY p.symbol",
+          "refId": "A"
+        }
+      ],
+      "title": "Already being taken over",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. Checked is about the data behind a pick: its prices, who the company is, and its headlines. It says nothing of whether the price will rise.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -208,6 +301,25 @@
           "noValue": "No stock was picked by two models or more, or nothing was recorded: Details says which."
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Checked"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -347,14 +459,14 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 25
       },
       "id": 122,
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT CASE WHEN count(DISTINCT p.number) \u003e= (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') THEN array_agg(p.symbol) END AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b WHERE t.n \u003e 1 ORDER BY t.n DESC, t.rank, t.symbol",
+          "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\", CASE WHEN k.symbol IS NULL THEN 'Not checked yet' ELSE concat_ws('. ', CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END, 'Found: ' || k.found, 'Still open: ' || k.still_open) END AS \"Checked\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT CASE WHEN count(DISTINCT p.number) \u003e= (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') THEN array_agg(p.symbol) END AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b LEFT JOIN pick_checks_v k ON k.period = '$period' AND k.symbol = t.symbol WHERE t.n \u003e 1 ORDER BY t.n DESC, t.rank, t.symbol",
           "refId": "A"
         }
       ],
@@ -368,7 +480,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 34
       },
       "id": 901,
       "panels": [
@@ -387,6 +499,25 @@
               "noValue": "none"
             },
             "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Checked"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 420
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
               {
                 "matcher": {
                   "id": "byName",
@@ -526,14 +657,14 @@
             "h": 18,
             "w": 24,
             "x": 0,
-            "y": 30
+            "y": 35
           },
           "id": 123,
           "repeatDirection": "h",
           "targets": [
             {
               "format": "table",
-              "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT CASE WHEN count(DISTINCT p.number) \u003e= (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') THEN array_agg(p.symbol) END AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b WHERE t.n = 1 ORDER BY t.n DESC, t.rank, t.symbol",
+              "rawSql": "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\", coalesce(t.counted_against, '') AS \"Main reason against it\", CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\", CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\", CASE WHEN k.symbol IS NULL THEN 'Not checked yet' ELSE concat_ws('. ', CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END, 'Found: ' || k.found, 'Still open: ' || k.still_open) END AS \"Checked\" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank, count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') AS models FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t CROSS JOIN (SELECT CASE WHEN count(DISTINCT p.number) \u003e= (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') THEN array_agg(p.symbol) END AS symbols FROM forward_log_picks_v p WHERE p.period = to_char(to_date('$period', 'YYYY-MM') - INTERVAL '1 month', 'YYYY-MM') AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix') b LEFT JOIN pick_checks_v k ON k.period = '$period' AND k.symbol = t.symbol WHERE t.n = 1 ORDER BY t.n DESC, t.rank, t.symbol",
               "refId": "A"
             }
           ],
@@ -551,7 +682,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 35
       },
       "id": 900,
       "panels": [
@@ -560,7 +691,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 31
+            "y": 36
           },
           "id": 6,
           "options": {
@@ -577,7 +708,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 43
+            "y": 48
           },
           "id": 7,
           "options": {
@@ -710,7 +841,7 @@
             "h": 18,
             "w": 24,
             "x": 0,
-            "y": 52
+            "y": 57
           },
           "id": 112,
           "repeatDirection": "h",
@@ -764,7 +895,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 75
           },
           "id": 113,
           "repeatDirection": "h",
@@ -784,7 +915,7 @@
             "h": 3,
             "w": 24,
             "x": 0,
-            "y": 77
+            "y": 82
           },
           "id": 5,
           "options": {
@@ -834,7 +965,7 @@
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 80
+            "y": 85
           },
           "id": 121,
           "repeatDirection": "h",
@@ -854,7 +985,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 86
+            "y": 91
           },
           "id": 4,
           "options": {
@@ -887,7 +1018,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 90
+            "y": 95
           },
           "id": 131,
           "repeatDirection": "h",
@@ -907,7 +1038,7 @@
             "h": 5,
             "w": 24,
             "x": 0,
-            "y": 98
+            "y": 103
           },
           "id": 8,
           "options": {
@@ -995,7 +1126,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 103
+            "y": 108
           },
           "id": 101,
           "repeatDirection": "h",
@@ -1213,7 +1344,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 112
+            "y": 117
           },
           "id": 151,
           "repeatDirection": "h",
@@ -1431,7 +1562,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 128
+            "y": 133
           },
           "id": 152,
           "repeatDirection": "h",
@@ -1500,7 +1631,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 144
+            "y": 149
           },
           "id": 201,
           "repeatDirection": "h",
@@ -1580,7 +1711,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 160
+            "y": 165
           },
           "id": 202,
           "repeatDirection": "h",
@@ -1685,7 +1816,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 176
+            "y": 181
           },
           "id": 301,
           "repeatDirection": "h",
@@ -1719,7 +1850,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 188
+            "y": 193
           },
           "id": 401,
           "repeatDirection": "h",

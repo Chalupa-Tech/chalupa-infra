@@ -46,7 +46,8 @@ customProperties:
   - property: transport
     value: direct
   - property: readers
-    value: none # the monthly page is to read it (data-estate phase 33)
+    value:
+      - the view pick_checks_v, for the private Grafana organization's Monthly Ranking dashboard
   - property: clock
     value: { event: "ranked_on, the session the ranking stands on", receipt: "checked_at, the insert's transaction time" }
   - property: policy
