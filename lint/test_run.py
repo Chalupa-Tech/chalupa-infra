@@ -409,6 +409,68 @@ class Shell(Repo):
         self.fails("read no file", "shell")
 
 
+class Layout(Repo):
+    """Python, shell and Go, by the repository's own ruff.toml and .editorconfig."""
+
+    KINDS = {
+        "a.py": ("x = 1\n", "x  =  1\n"),
+        "lint/b.py": (f"x = [{', '.join(['1'] * 30)}]\n", "x  =  1\n"),  # 97 characters: not by lint/ruff.toml
+        "tool": ("#!/usr/bin/env python3\nx = 1\n", "#!/usr/bin/env python3\nx  =  1\n"),
+        "a.sh": ("#!/bin/sh\nif :; then\n  echo a\nfi\n", "#!/bin/sh\nif :; then\n      echo a\nfi\n"),
+        "hook": ("#!/bin/bash\nif :; then\n  echo a\nfi\n", "#!/bin/bash\nif :; then\n\techo a\nfi\n"),
+        "a.go": ("package a\n", "package  a\n"),
+    }
+
+    def setUp(self):
+        super().setUp()
+        for name in ("ruff.toml", ".editorconfig", "lint/ruff.toml"):
+            self.write(name, (LINT.parent / name).read_text())
+        for name, (good, _) in self.KINDS.items():
+            self.write(name, good)
+
+    def test_a_fault_fails_in_each_kind_of_file_and_fix_mends_it(self):
+        self.passes("layout")
+        for name, (_, bad) in self.KINDS.items():
+            with self.subTest(name):
+                self.write(name, bad)
+                self.assertRegex(self.fails("lint/run.py fix", "layout"), rf"(?m)^{re.escape(name)}(:|$)")
+                self.assertEqual((self.root / name).read_text(), bad, "`layout` changes nothing")
+                self.lint("fix")  # fails here: there is no YAML, SQL or Ansible to read
+                laid = (self.root / name).read_text()
+                self.assertNotEqual(laid, bad)
+                self.passes("layout")
+                self.lint("fix")
+                self.assertEqual((self.root / name).read_text(), laid, "a second run changes nothing")
+
+    def test_what_is_deployed_is_left_alone_and_counted(self):
+        for name in ("k8s/apps/x/files/a.sh", "ansible/a.sh", "k8s/a.py", "ansible/a.py"):
+            self.write(name, self.KINDS[Path(name).name][1])
+        out = self.passes("layout")
+        self.assertIn("layout of python: read 3 of 5 files", out)
+        self.assertIn("layout of shell: read 2 of 4 files", out)
+
+    def test_a_folder_left_out_without_a_reason_fails(self):
+        self.write("scripts/a.sh", "#!/bin/sh\n")
+        with open(self.root / ".editorconfig", "a") as f:
+            f.write("\n[scripts/**]\nignore = true\n")
+        self.left_out("scripts/a.sh", "layout")
+
+    def test_a_file_that_does_not_parse_fails(self):
+        for name, text in (("a.py", "def f(:\n"), ("a.sh", "#!/bin/sh\nif :; then\n"), ("a.go", "package a\nfunc {\n")):
+            with self.subTest(name):
+                self.write(name, text)
+                self.assertEqual(self.lint("layout")[0], 1)
+                self.write(name, self.KINDS[name][0])
+
+    def test_fix_makes_only_the_fixes_ruff_calls_safe(self):
+        """B905 is left: `strict=` is a decision. RUF100 is only a comment."""
+        self.write("a.py", "a = list(zip([1], [2]))\nb = 1  # noqa: E722 - none here\n")
+        code, out = self.lint("fix")
+        self.assertEqual(code, 1)
+        self.assertIn("B905", out)
+        self.assertEqual((self.root / "a.py").read_text(), "a = list(zip([1], [2]))\nb = 1\n")
+
+
 class Python(Repo):
     BAD = "try:\n    a = 1\nexcept:\n    a = 2\n"
 
