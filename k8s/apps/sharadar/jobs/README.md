@@ -180,7 +180,7 @@ The schedule fires twice on each of the first three mornings of a month, and the
 A run prints one line: `recorded`, `held` (this very list was there), `not_due`, or `failed` with the kind of error and counts, and `CronJobFailed` fires on the last.
 A month not recorded by then cannot be made up.
 
-`rehearse-list` does everything but write, for the last month that has closed, and is given no login that could write:
+`rehearse-list` does everything but write, for the last month that has closed: it reads the month's closes and the ids, and asks the rig's gate, as the recording does. It is given no login that could write:
 
 ```bash
 sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-list rehearse-list-1

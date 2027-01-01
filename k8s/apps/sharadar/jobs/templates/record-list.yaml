@@ -119,7 +119,6 @@ spec:
                     secretKeyRef:
                       name: sharadar-rig-market-db
                       key: password
-                {{- if $records }}
                 - name: PGHOST
                   value: {{ $m.host }}
                 - name: PGDATABASE
@@ -133,6 +132,7 @@ spec:
                     secretKeyRef:
                       name: sharadar-rig-market-db
                       key: password
+                {{- if $records }}
                 - name: RIG_LOG_PGUSER
                   value: {{ $l.writer.user }}
                 - name: RIG_LOG_PGPASSWORD
