@@ -1,0 +1,78 @@
+{{- if and .Values.rowCheck.enabled (semverCompare ">=0.35.0-0" .Values.image.tag) }}
+{{- /* Only beside an image that holds ./row-check, v0.35.0 or later: left out and
+not refused, so that a rollback of the service still renders. */}}
+{{- if not (kindIs "bool" .Values.rowCheck.suspend) }}
+{{- fail (printf "rowCheck.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.rowCheck.suspend)) }}
+{{- end }}
+# Compares the last 24 hours of stored rows with the messages of SCHWAB_MARKET
+# and EVENTS they came from. It writes nothing: a read-only session on the
+# database's replica, and consumers of its own that it deletes. It fails when a
+# row is missing, doubled or wrong, and CronJobFailed then alerts; the pod's log
+# names the table and column, and no account's values.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-market-store-row-check
+  labels:
+    app: go-market-store-row-check
+spec:
+  schedule: {{ .Values.rowCheck.schedule | quote }}
+  timeZone: {{ .Values.rowCheck.timeZone | quote }}
+  suspend: {{ .Values.rowCheck.suspend }}
+  startingDeadlineSeconds: 3600
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 259200 # 3 days: a finished pod keeps its image on the node; the log is in VictoriaLogs
+      # Exit 2, it could not compare, is tried again. Exit 1 is an answer: a
+      # second run would say the same.
+      backoffLimit: 2
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: row-check
+              operator: In
+              values: [1]
+      activeDeadlineSeconds: {{ .Values.rowCheck.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app: go-market-store-row-check
+        spec:
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: row-check
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              command: ["./row-check", "live"]
+              env:
+                - name: NATS_URL
+                  value: {{ .Values.nats.url | quote }}
+                # pgx reads the PG* variables, so the password is never part of a URL.
+                - name: PGHOST
+                  value: {{ .Values.rowCheck.databaseHost | quote }}
+                - name: PGPORT
+                  value: {{ .Values.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.database.name | quote }}
+                - name: PGUSER
+                  value: {{ .Values.database.user | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: timescaledb-secrets
+                      key: APP_PASSWORD
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml .Values.rowCheck.resources | nindent 16 }}
+{{- end }}
