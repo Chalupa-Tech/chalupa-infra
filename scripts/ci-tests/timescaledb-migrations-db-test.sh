@@ -5087,7 +5087,7 @@ got="$(sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_
   SELECT 'days ' || concat_ws(' ', now()::date - earnings_at::date, now()::date - sales_at::date, now()::date - row_at::date) FROM earnings_forecast_age; ROLLBACK" | grep '^days ')"
 [ "$got" = "days 5 3 1" ] || fail "077: the newest of each: $got"
 
-echo "== listing_snapshots becomes a compressed hypertable: rows, rights, triggers and view as before, and a store transaction that holds the runs is waited for (079)"
+echo "== listing_snapshots becomes a compressed hypertable: rows, rights, triggers and view as before, and a batch of the store that holds the runs does not stop it (079)"
 t=listing_snapshots
 shape079() {
   [ "$(hyper071 $t)" = 1 ] && [ "$(policy $t)" = "7 days" ] && [ "$(segmentby $t)" = "run_id,source" ] && [ "$(orderby $t)" = "symbol:true,snapshot_date:true" ] \
@@ -5146,30 +5146,48 @@ refused079 "a guard that is off" "it has the trigger ${t}_guard"
 sql "ALTER TABLE $t ENABLE TRIGGER ${t}_guard; CREATE VIEW public.other079 AS SELECT symbol FROM $t"
 refused079 "a second view" "more than its view hangs on it: .*other079"
 sql "DROP VIEW public.other079"
-# The store writes a run's status, then its rows, in one transaction. One that has done the first when the file starts
-# must be able to do the second: the file holds neither table while it waits. Then a writer queues behind the copy.
+# While the file waits for an older transaction, its copy made, a batch of the store comes: it reads the run's status,
+# writes the run and then its rows, in one transaction, so it holds the runs while it queues for the table. The file must
+# still get its change of names, and the batch must land in the new table.
 rm -f "$work/fifo079"; mkfifo "$work/fifo079"
-psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo079" >"$work/store079" 2>&1 &
-store=$!
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo079" >"$work/old079" 2>&1 &
+older=$!
 exec 9>"$work/fifo079"
-echo "SET ROLE marketstore; BEGIN; INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$(run079 14)', '2095-03-10', 'loading');" >&9
-printf '%s\n' '\echo begun' >&9
-for _ in $(seq 50); do grep -q begun "$work/store079" && break; sleep 0.2; done
-grep -q begun "$work/store079" || fail "079: the store's transaction did not begin: $(cat "$work/store079")"
+echo "BEGIN;" >&9; printf '%s\n' '\echo begun' >&9
+for _ in $(seq 50); do grep -q begun "$work/old079" && break; sleep 0.2; done
+grep -q begun "$work/old079" || fail "079: the older transaction did not begin: $(cat "$work/old079")"
+sleep 6   # the file waits for a transaction open for 5 seconds
 again079 >"$work/mig079" 2>&1 &
 moving=$!
 waiting=""
-for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.1; done
-[ -n "$waiting" ] || fail "079: the file did not wait for the store's transaction: $(cat "$work/mig079")"
-echo "$(rows079 14 2095-03-10 3); COMMIT;" >&9
+for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'public.$t'::regclass AND l.mode = 'ShareRowExclusiveLock' AND l.granted AND a.wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.2; done
+[ -n "$waiting" ] || fail "079: the file did not wait with its copy made: $(cat "$work/mig079")"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/store079" 2>&1 <<SQL &
+SET ROLE marketstore;
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('$(run079 14)', 0));
+SELECT status FROM listing_snapshot_runs WHERE run_id = '$(run079 14)';
+INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$(run079 14)', '2095-03-10', 'loading');
+$(rows079 14 2095-03-10 3);
+COMMIT;
+SQL
+store=$!
+queued=""
+for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_locks w JOIN pg_locks r USING (pid) WHERE w.relation = 'public.$t'::regclass AND NOT w.granted AND r.relation = 'public.listing_snapshot_runs'::regclass AND r.mode = 'RowExclusiveLock' AND r.granted")" = 1 ] && queued=1 && break; sleep 0.1; done
+[ -n "$queued" ] || fail "079: no batch that holds the runs was queued for the table, so the case was not tried: $(cat "$work/store079")"
+echo "SELECT 'rows ' || count(*) FROM ${t}_latest; COMMIT;" >&9
 exec 9>&-
-wait "$store" || fail "079: the store's transaction failed: $(cat "$work/store079")"
-wait "$moving" || fail "079 over a table with rows: $(cat "$work/mig079")"
+wait "$older" || fail "079: the older transaction failed: $(cat "$work/old079")"
+grep -qx "rows ${latest% *}" "$work/old079" || fail "079: the older transaction read $(cat "$work/old079")"
+wait "$moving" || fail "079 with a batch of the store queued: $(cat "$work/mig079")"
+wait "$store" || fail "079: the queued batch failed: $(cat "$work/store079")"
+[ "$(sql "SELECT count(*) FROM $t WHERE run_id = '$(run079 14)'")" = 6 ] || fail "079: the queued batch is not in the new table"
 before="$(sum071 "migrations.${t}_before_079")"
-[ "${before% *}" = 740 ] || fail "079: the old table holds $before, not the 734 rows and the store's 6"
+[ "${before% *}" = 734 ] || fail "079: the old table holds $before, not the 734 rows"
 grep -q "copied and compared, rows and hash $before" "$work/mig079" || fail "079: did not say what it copied: $(cat "$work/mig079")"
 shape079 "over a table with rows"
-[ "$(sum071 $t)" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: the rows differ after the change"
+[ "$(sum071 "(SELECT * FROM $t WHERE run_id <> '$(run079 14)')")" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: the rows differ after the change"
+before="$(sum071 $t)"   # with the queued batch, for what follows
 [ -z "$(rights071 "migrations.${t}_before_079")" ] || fail "079: the old copy can be read"
 [ "$(rights071 ${t}_latest)" = "$view079" ] && [ "$(comments071 ${t}_latest)" = "$viewcomments079" ] && [ "$(comments071 $t)" = "$comments079" ] || fail "079: the view's rights, or a comment, differ"
 [ "$(sql "SELECT md5(string_agg(conname || pg_get_constraintdef(oid), ' ' ORDER BY conname)) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'c'")" = "$checks079" ] || fail "079: a check differs"

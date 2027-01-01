@@ -10,8 +10,9 @@
 --
 -- The procedure is 071's: a new table filled beside the old, writers waiting and readers not, refused unless rows and
 -- a sum of a hash of every row agree, then a change of names. What differs:
---   listing_snapshot_runs is locked with it from the start, because the view reads both and is locked at the end: a
---   writer that had written a run's status and waited for this file would otherwise keep the view from it.
+--   The view is locked by a change of it that changes nothing, not by LOCK TABLE, which would lock listing_snapshot_runs
+--   as well: the store reads and writes the runs before the rows, in one transaction, so a batch that waits for this
+--   file holds the runs, and the change of names could never have had them.
 --   Its two triggers are made on the new table, after the copy: the guard refuses rows of a run that is complete.
 --   The index listing_snapshots_by_date is not made again: a chunk is a week, and the key finds a run in it.
 --
@@ -126,11 +127,11 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables
                   WHERE hypertable_schema = 'public' AND hypertable_name = 'listing_snapshots') THEN
-    -- Writers wait from here to the end; readers do not. Both tables at once or neither: the store takes them in either
-    -- order, so waiting for one while holding the other could stop both sides (as in 041).
+    -- Writers wait from here to the end; readers do not. Asked for without waiting: two batches of one run wait for each
+    -- other's advisory lock, and one of them queued behind a waiting request of this file would close a circle.
     FOR i IN 1..60 LOOP
       BEGIN
-        LOCK TABLE public.listing_snapshot_runs, public.listing_snapshots IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+        LOCK TABLE public.listing_snapshots IN SHARE ROW EXCLUSIVE MODE NOWAIT;
         held := true;
         EXIT;
       EXCEPTION WHEN lock_not_available THEN
@@ -138,7 +139,7 @@ BEGIN
       END;
     END LOOP;
     IF NOT held THEN
-      RAISE EXCEPTION '079: the listing tables were being written for a minute: run the migration again';
+      RAISE EXCEPTION '079: public.listing_snapshots could not be locked for a minute: run the migration again';
     END IF;
 
     problem := migrations.not_carried_079();
@@ -184,7 +185,9 @@ BEGIN
       IF problem IS NULL THEN
         BEGIN
           SET LOCAL lock_timeout = '500ms';
-          LOCK TABLE public.listing_snapshots, public.listing_snapshots_latest IN ACCESS EXCLUSIVE MODE;
+          -- The view first: who reads it holds it, and goes on to the table, which is still free to read.
+          ALTER VIEW public.listing_snapshots_latest RESET (security_barrier);
+          LOCK TABLE public.listing_snapshots IN ACCESS EXCLUSIVE MODE;
           problem := migrations.waits_for_079(copied);
           IF problem IS NOT NULL THEN
             RAISE lock_not_available;
