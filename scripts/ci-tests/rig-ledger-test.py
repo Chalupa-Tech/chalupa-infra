@@ -37,8 +37,8 @@ RELEASES = {"ranking-rig": "ranking-rig", "sharadar": "sharadar-jobs"}
 CLAIMS = {"ranking-rig": "ranking-rig-data", "sharadar": "sharadar-rig"}
 SOURCE = {"repoURL": "https://github.com/Chalupa-Tech/chalupa-infra.git", "targetRevision": "HEAD", "path": "{{path}}"}
 ROLE = "CHALUPA_RIG_LEDGER"
-# The daily and weekly checks read the database only and mount no volume.
-DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
+# The daily and weekly checks and the nightly rehearsal read the database only and mount no volume.
+DATABASE_ONLY = {("CronJob", n) for n in ("rig-verify-log", "rig-verify-prices", "rig-rehearse")}
 ROOTS = ("CHALUPA_RIG_EVAL_DIR", "CHALUPA_RIG_CACHE", "CHALUPA_RIG_STATE", "CHALUPA_RIG_FILES")
 # Each root's own directory and a chain's number, written out: Kubernetes would expand a $(NAME).
 PLACES = {
@@ -124,7 +124,9 @@ def ledgers(docs, claim):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
             if not all(PLACES[root].fullmatch(str(values[root])) for root in ROOTS):
                 raise ValueError(f"{where}: a root is not its own directory in plain text")
-            if where in DATABASE_ONLY:
+            # A month recorded by an approved plan keeps its storage in /tmp (data-estate phase 30).
+            by_plan = where == ("CronJob", "rig-monthly") and any(e["name"] == "RIG_PLAN" for e in env)
+            if where in DATABASE_ONLY or by_plan:
                 if any("persistentVolumeClaim" in v for v in pod.get("volumes") or []):
                     raise ValueError(f"{where}: it is listed as reading the database only, and has a claim")
             elif not on_a_volume(pod, container, values, claim):

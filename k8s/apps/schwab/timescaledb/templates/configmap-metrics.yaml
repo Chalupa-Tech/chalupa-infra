@@ -10,8 +10,8 @@
 # security_id_jobs: how long a listing date has waited for each of the two jobs that give stocks their ids
 #   (SecurityIdsNotRead). The view and its grant are migration 064's.
 # earnings_forecast: the age of the older of the newest earnings and the newest sales forecast (EarningsForecastsStopped). Migration 077's view.
-# monthly_plan: the plan the last live rehearsal ran, when it last passed and whether it is stopped. No alert reads
-#   it yet: they come with the nightly rehearsal's CronJob. No row before the first one. Migration 080's view.
+# monthly_plan: the plan the last live rehearsal ran, when it last passed and whether it is stopped
+#   (MonthlyPlanNotRehearsed, MonthlyPlanNotReady, MonthlyPlanInUse). No row before the first one. Migration 080's view.
 # price_gaps: the stocks a price load did not get, for three hours after the gap opens and again a week later
 #   (PriceGapsOpened, PriceGapsStillOpen); 0 when there is none. Migration 078's view.
 apiVersion: v1

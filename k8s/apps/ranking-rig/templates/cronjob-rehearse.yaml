@@ -1,0 +1,39 @@
+{{- /*
+The nightly rehearsal of the month's recording, `rig rehearse --live` (data-estate phase 30): the
+plan in monthly.plan, on the image that will record it, as far as the insert. It has no login that
+may write the forward log, and the rehearsal asks the database whether that is so.
+Rendered only with a plan: without one there is nothing to rehearse.
+It is told by the alerts MonthlyPlanNotRehearsed and MonthlyPlanNotReady, which read what it stored
+(k8s/platform/observability/templates/alert-rules.yaml), and not by CronJobFailed: a night that
+fails is tried again at the second slot, and a slot after a pass does nothing.
+*/ -}}
+{{- $image := include "ranking-rig.monthlyImage" . }}
+{{- if .Values.monthly.plan }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-rehearse
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.rehearse.schedule | quote }}
+  timeZone: {{ .Values.rehearse.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.rehearse.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      {{- $spec := include "ranking-rig.planSpec" . | fromYaml }}
+      {{- $_ := set $spec "activeDeadlineSeconds" .Values.rehearse.activeDeadlineSeconds }}
+      {{- $rig := index $spec.template.spec.containers 0 }}
+      {{- $_ := set $rig "args" (list "rehearse" "--live") }}
+      {{- $env := list }}
+      {{- range $rig.env }}{{ if not (has .name (list "RIG_LOG_PGUSER" "RIG_LOG_PGPASSWORD")) }}{{ $env = append $env . }}{{ end }}{{ end }}
+      {{- $env = append $env (dict "name" "RIG_REHEARSAL_PGUSER" "value" .Values.database.rehearsalWriter.user) }}
+      {{- /* Optional, so a missing Secret is the rig's refusal at once and not a pod that never starts. */}}
+      {{- $env = append $env (dict "name" "RIG_REHEARSAL_PGPASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" "monthly-rehearsal-writer-db" "key" "password" "optional" true))) }}
+      {{- $_ := set $rig "env" $env }}
+      {{- toYaml $spec | nindent 6 }}
+{{- end }}

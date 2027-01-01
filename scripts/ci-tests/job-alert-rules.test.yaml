@@ -291,6 +291,22 @@ tests:
               job_name: rig-verify-log-29965875
               severity: error
 
+  - name: 'a night of the monthly rehearsal fails: no message here, since a second run follows (MonthlyPlanNotRehearsed)'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-rehearse-29965875", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-rehearse-29965875"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-rehearse-29965875"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-rehearse-29965875", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
   - name: 'a forward log check started by hand fails: none'
     interval: 1m
     input_series:

@@ -14,8 +14,9 @@ values switch off is not seen.
 
 One chart, LIVE_RANKING, holds some of its CronJobs on a version of their own,
 monthly.version: the live monthly ranking moves after a rehearsal, not with a
-release. rig-monthly and the fetch of its image on each of imageFetch.nodes may
-run the release image on that version. Nothing else may.
+release. rig-monthly, its nightly rehearsal and the fetch of its image on each of
+imageFetch.nodes may run the release image on that version, by monthly.digest when
+that is set. Nothing else may.
 
 A base image (a directory of base-images/, such as cnpg-timescaledb, the
 database's) is not a release image: no release moves it, and a chart pins it by
@@ -72,8 +73,10 @@ def live_ranking(chart):
     with open(os.path.join(chart, "values.yaml")) as f:
         values = yaml.safe_load(f)
     image = values["image"]
-    names = {"rig-monthly", *(f"rig-image-fetch-{node}" for node in values["imageFetch"]["nodes"])}
-    return names, f"{image['registry']}/{image['repository']}:{values['monthly']['version']}"
+    names = {"rig-monthly", "rig-rehearse", *(f"rig-image-fetch-{node}" for node in values["imageFetch"]["nodes"])}
+    digest = values["monthly"].get("digest")
+    held = f"{image['registry']}/{image['repository']}:{values['monthly']['version']}"
+    return names, f"{held}@{digest}" if digest else held
 
 
 def own_images(chart, held=(), held_image=None):

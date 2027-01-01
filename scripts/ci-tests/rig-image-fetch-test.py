@@ -79,31 +79,43 @@ print("PASS: rig-monthly's image is pulled on each of its three nodes the day be
 
 
 def without_image(spec):
-    """The CronJob with its image taken out, and the image."""
+    """The CronJob with its image taken out, and the image's version, with its digest when it has one."""
     spec = json.loads(json.dumps(spec))
     (box,) = spec["jobTemplate"]["spec"]["template"]["spec"]["containers"]
-    return spec, box.pop("image").rpartition(":")[2]
+    image = box.pop("image")
+    for env in box.get("env") or []:
+        if env["name"] == "RIG_IMAGE":  # what the program compares with its plan: always the image that runs
+            assert env.pop("value") == image, env
+    return spec, image.partition(":")[2]
 
 
-LIVE = {"rig-monthly", *fetches}
+# With a plan approved the same holds of its rehearsal, and the digest stays through a change of either version.
+DIGEST = "sha256:" + "ab" * 32
+PLANNED = ("monthly.version=v0.29.0", "monthly.plan=" + "cd" * 32, "monthly.digest=" + DIGEST)
 values = yaml.safe_load((CHART / "values.yaml").read_text())
-here = {"image.tag": values["image"]["tag"], "monthly.version": values["monthly"]["version"]}
-for setting, moved in (("image.tag", set(jobs) - LIVE), ("monthly.version", LIVE)):
-    after = cronjobs(f"{setting}=v99.0.0")
-    assert set(after) == set(jobs), setting
-    for name, spec in jobs.items():
-        was, old = without_image(spec)
-        now, new = without_image(after[name])
-        assert now == was, (setting, name, "changed more than its image")
-        assert old == here["monthly.version" if name in LIVE else "image.tag"], (name, old)
-        assert new == ("v99.0.0" if name in moved else old), (setting, name, new)
+for settings, version, digest in (
+    (("monthly.plan=", "monthly.digest="), values["monthly"]["version"], ""),
+    (PLANNED, "v0.29.0", "@" + DIGEST),
+):
+    before = cronjobs(*settings)
+    live = {"rig-monthly", *fetches} | ({"rig-rehearse"} if digest else set())
+    assert live <= set(before) and ("rig-rehearse" in before) == bool(digest), sorted(before)
+    for setting, moved in (("image.tag", set(before) - live), ("monthly.version", live)):
+        after = cronjobs(*settings, f"{setting}=v99.0.0")
+        assert set(after) == set(before), setting
+        for name, spec in before.items():
+            was, old = without_image(spec)
+            now, new = without_image(after[name])
+            assert now == was, (setting, name, "changed more than its image")
+            assert old == (version + digest if name in live else values["image"]["tag"]), (name, old)
+            assert new == ("v99.0.0" + (digest if name in live else "") if name in moved else old), (setting, name, new)
 # Left out or no release's name, it is refused: image.tag would not stand in for it unseen.
 for wrong in ("null", "", "latest", "0.25.0", "v0.25"):
     out = render(f"monthly.version={wrong}")
     assert out.returncode and "monthly.version is the release that records the month" in out.stderr, (wrong, out.stderr)
 # What is run on the release's image takes it from a Job that has it (scripts/fw1/run.py).
 image_of = re.search(r'^IMAGE_OF = "([a-z0-9-]+)"', (ROOT / "scripts/fw1/run.py").read_text(), re.M)[1]
-assert image_of in set(jobs) - LIVE, image_of
+assert image_of in set(jobs) - {"rig-monthly", "rig-rehearse", *fetches}, image_of
 # The release's deploy step (release-reusable.yml) refuses a values file with two of these lines.
 lines = [line for line in (CHART / "values.yaml").read_text().splitlines() if line.startswith("  tag:")]
 assert len(lines) == 1, lines
