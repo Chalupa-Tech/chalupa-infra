@@ -154,6 +154,14 @@ def problems(docs):
     for inc in ("auth.conf", "cluster.conf"):
         if f"/etc/nats-auth/{inc}" not in containers["reloader"]["args"]:
             out.append(f"the reloader does not watch {inc}")
+    # A new server may word its refusals differently: take the lines in
+    # nats-refusal-lines-test.sh again from go-platform's natsconn tests.
+    image = containers["nats"]["image"]
+    if not re.search(r":(2\.12\.15|2\.14\.11)(-|$)", image):
+        out.append(f"the server is {image}: nats-refusal-lines-test.sh holds the lines of 2.12.15 and 2.14.11")
+    # Without it NatsServerUnhealthy has no series.
+    if "-healthz" not in containers["prom-exporter"]["args"]:
+        out.append("the exporter does not read /healthz")
     return out
 
 
@@ -176,6 +184,8 @@ def main():
         for what, flag in {
             "an accounts block in the values": ["--set-json", 'nats.config.merge.accounts={"OTHER":{"jetstream":"enabled"}}'],
             "the chart's own route list": ["--set-json", "nats.config.cluster.patch=[]"],
+            "another server": ["--set-json", 'nats.container.image={"tag":"2.15.0-alpine"}'],
+            "an exporter without -healthz": ["--set-json", "nats.promExporter.patch=[]"],
         }.items():
             if problems(render(chart, *flag)):
                 print("ok   refuses", what)

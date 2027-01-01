@@ -22,6 +22,12 @@ python3 "$ROOT/scripts/nats-upgrade-rehearsal/render.py" "$WORK/charts/from/k8s/
 python3 "$ROOT/scripts/nats-upgrade-rehearsal/render.py" "$WORK/charts/to" "$WORK/to"
 
 WHAT=${2:-worst}
+LEADERS=worst
+case "$WHAT" in
+  worst | restart | restart-new) ;;
+  best) LEADERS=best ;;
+  *) echo "FAIL: $WHAT is not worst, best, restart or restart-new" >&2; exit 1 ;;
+esac
 if [[ "$WHAT" == restart ]]; then
   rm -rf "$WORK/to" && cp -R "$WORK/from" "$WORK/to"
 elif [[ "$WHAT" == restart-new ]]; then
@@ -33,4 +39,4 @@ fi
 for side in from to; do docker pull -q "$(cat "$WORK/$side/image")"; done
 cd "$ROOT/scripts/nats-upgrade-rehearsal"
 go build -o "$WORK/rehearsal" .
-"$WORK/rehearsal" -work "$WORK" -streams streams.json -leaders "$WHAT"
+"$WORK/rehearsal" -work "$WORK" -streams streams.json -leaders "$LEADERS"

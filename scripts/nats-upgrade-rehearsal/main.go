@@ -87,6 +87,10 @@ func main() {
 	file := flag.String("streams", "streams.json", "stream and consumer definitions")
 	leaders := flag.String("leaders", "worst", "who leads the work queues between two moves: worst or best")
 	flag.Parse()
+	if *leaders != "worst" && *leaders != "best" {
+		fmt.Printf("FAIL: -leaders is worst or best, not %q\n", *leaders)
+		os.Exit(1)
+	}
 	// The names are fixed and the run ends by removing them, so the network, which
 	// only one run can create, comes first.
 	if _, err := docker("network", "create", prefix); err != nil {
@@ -117,7 +121,8 @@ type rehearsal struct {
 	load []*traffic
 	logs map[string]int
 
-	again int // restarts for handled messages that stayed
+	stayed bool // handled messages were seen to stay
+	again  int  // restarts for handled messages that stayed
 }
 
 func (r *rehearsal) run(file string) error {
@@ -236,6 +241,9 @@ func (r *rehearsal) run(file string) error {
 		}
 	}
 	stop()
+	if !r.best && r.changes() && !r.stayed {
+		return errors.New("no handled message stayed while two versions ran: this run did not rehearse what -leaders worst is for")
+	}
 	return r.control(ctx, before)
 }
 
@@ -284,7 +292,8 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 		}
 		if handled > 0 {
 			fmt.Printf("     %s: %d handled messages not deleted yet\n", t.stream, handled)
-			if !strings.Contains(out, "BAD  "+t.stream+":") {
+			r.stayed = true
+			if len(holders(out, t.stream)) == 0 {
 				problems = append(problems, fmt.Sprintf("queues.py check does not see %s's handled messages:\n%s", t.stream, out))
 			}
 		}
@@ -416,8 +425,9 @@ func (r *rehearsal) stop(i int) error {
 	if err != nil {
 		return err
 	}
-	if c := strings.TrimSpace(code); strings.HasPrefix(c, "137") || strings.HasSuffix(c, "true") {
-		return fmt.Errorf("%s was killed: exit code and out-of-memory %s", container(i), c)
+	if c := strings.TrimSpace(code); c != "0 false" {
+		r.readLog(i)
+		return fmt.Errorf("%s did not stop as it should: exit code and out-of-memory %s, not 0 false", container(i), c)
 	}
 	r.readLog(i)
 	_, err = docker("rm", container(i))
@@ -670,6 +680,9 @@ func (r *rehearsal) dump(ctx context.Context) {
 	}
 }
 
+// changes: the two sides are different servers, not a restart on one.
+func (r *rehearsal) changes() bool { return r.image("from") != r.image("to") }
+
 func (r *rehearsal) mixed() bool { return r.side[0] != r.side[1] || r.side[1] != r.side[2] }
 
 func (r *rehearsal) workQueue(stream string) bool {
@@ -725,6 +738,18 @@ func (r *rehearsal) check() (clean bool, out string, err error) {
 	return err == nil, out, err
 }
 
+// holders are the members that check says hold handled messages of a queue, or
+// with no name of any queue.
+func holders(out, queue string) []string {
+	var on []string
+	for line := range strings.Lines(out) {
+		if _, members, ok := strings.Cut(strings.TrimSpace(line), "handled messages not deleted on "); ok && strings.HasPrefix(line, "BAD  "+queue) {
+			on = append(on, strings.Split(members, ", ")...)
+		}
+	}
+	return on
+}
+
 // restartHolders restarts, on the version it has, each member that check says
 // still holds handled messages: a 2.14 server deletes them when it starts. why is
 // what is wrong; without such messages it stays wrong.
@@ -737,11 +762,7 @@ func (r *rehearsal) restartHolders(ctx context.Context, why error) error {
 		return why
 	}
 	for i := range members {
-		holds := slices.ContainsFunc(strings.Split(out, "\n"), func(line string) bool {
-			_, on, ok := strings.Cut(line, "not deleted on ")
-			return ok && strings.Contains(on, "nats-"+strconv.Itoa(i))
-		})
-		if !holds {
+		if !slices.Contains(holders(out, ""), "nats-"+strconv.Itoa(i)) {
 			continue
 		}
 		fmt.Printf("\nnats-%d still holds handled messages: restarting it\n", i)
@@ -783,6 +804,15 @@ func (r *rehearsal) everyCopy(ctx context.Context, now *state) ([]string, error)
 		own, err := r.snapshot(ctx)
 		if err != nil {
 			return nil, err
+		}
+		for _, d := range r.defs {
+			s, err := r.js.Stream(ctx, d.stream.Name)
+			if err != nil {
+				return nil, err
+			}
+			if l := s.CachedInfo().Cluster.Leader; l != member {
+				return nil, fmt.Errorf("%s is led by %s after its copy on %s was read", d.stream.Name, l, member)
+			}
 		}
 		for _, p := range now.compare(own, nil, false) {
 			out = append(out, member+"'s own copy: "+p)
@@ -882,16 +912,17 @@ func (r *rehearsal) snapshot(ctx context.Context) (*state, error) {
 				st.consumers[key] = "missing"
 				continue
 			}
-			if busy[name].consumer == c.Durable {
-				st.consumers[key] = "busy"
-				continue
-			}
 			cons, err := s.Consumer(ctx, c.Durable)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", key, err)
 			}
 			i := cons.CachedInfo()
-			st.consumers[key] = fmt.Sprintf("delivered %d/%d, acknowledged to %d/%d, unacknowledged %d, pending %d",
+			made := i.Created.UTC().Format(time.RFC3339Nano) // another time: lost, and declared again
+			if busy[name].consumer == c.Durable {
+				st.consumers[key] = "busy, made " + made
+				continue
+			}
+			st.consumers[key] = "made " + made + ", " + fmt.Sprintf("delivered %d/%d, acknowledged to %d/%d, unacknowledged %d, pending %d",
 				i.Delivered.Consumer, i.Delivered.Stream, i.AckFloor.Consumer, i.AckFloor.Stream, i.NumAckPending, i.NumPending)
 		}
 		if err := st.read(ctx, r.nc, name, copies[name]); err != nil {
@@ -992,27 +1023,43 @@ func (st *state) compare(now *state, sent map[string]uint64, mixed bool) []strin
 	return out
 }
 
-// declareAgain does what each service does when it starts.
+// declareAgain does what each service does when it starts. It reads each
+// definition first, because declaring would put a changed one right.
 func (r *rehearsal) declareAgain(ctx context.Context) []string {
 	var out []string
+	same := func(name string, want, have any) {
+		if was, is := plain(want), plain(have); was != is {
+			out = append(out, fmt.Sprintf("%s: definition changed from %s to %s", name, was, is))
+		}
+	}
 	for _, d := range r.defs {
-		s, err := r.js.CreateOrUpdateStream(ctx, d.stream)
+		s, err := r.js.Stream(ctx, d.stream.Name)
+		if err != nil {
+			out = append(out, fmt.Sprintf("reading %s: %v", d.stream.Name, err))
+			continue
+		}
+		same(d.stream.Name, d.stream, s.CachedInfo().Config)
+		for _, c := range d.consumers {
+			have, err := s.Consumer(ctx, c.Durable)
+			if err != nil {
+				out = append(out, fmt.Sprintf("reading %s/%s: %v", d.stream.Name, c.Durable, err))
+				continue
+			}
+			same(d.stream.Name+"/"+c.Durable, c, have.CachedInfo().Config)
+		}
+		s, err = r.js.CreateOrUpdateStream(ctx, d.stream)
 		if err != nil {
 			out = append(out, fmt.Sprintf("declaring %s again: %v", d.stream.Name, err))
 			continue
 		}
-		if was, is := plain(d.stream), plain(s.CachedInfo().Config); was != is {
-			out = append(out, fmt.Sprintf("%s: definition changed from %s to %s", d.stream.Name, was, is))
-		}
+		same(d.stream.Name, d.stream, s.CachedInfo().Config)
 		for _, c := range d.consumers {
 			got, err := s.CreateOrUpdateConsumer(ctx, c)
 			if err != nil {
 				out = append(out, fmt.Sprintf("declaring %s/%s again: %v", d.stream.Name, c.Durable, err))
 				continue
 			}
-			if was, is := plain(c), plain(got.CachedInfo().Config); was != is {
-				out = append(out, fmt.Sprintf("%s/%s: definition changed from %s to %s", d.stream.Name, c.Durable, was, is))
-			}
+			same(d.stream.Name+"/"+c.Durable, c, got.CachedInfo().Config)
 		}
 	}
 	return out

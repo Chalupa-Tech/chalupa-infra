@@ -34,7 +34,7 @@ def run(args, n, command, stdin=None):
 
 
 def read(args):
-    """{queue: {leader, consumer, consumer_leader, floor, consumers, copies: {member: state}}}"""
+    """{queue: {copies: {member: state}, leaders: who leads, by any member's view, floors and consumer_leader: {consumer: ...}}}"""
     queues = {}
     for n in range(3):
         out = json.loads(run(args, n, ["wget", "-qO-", "http://127.0.0.1:8222/jsz?accounts=true&streams=true&consumers=true&config=true"]))
@@ -42,9 +42,9 @@ def read(args):
             for s in account.get("stream_detail", []):
                 if s["config"]["retention"] != "workqueue":
                     continue
-                q = queues.setdefault(s["name"], {"copies": {}, "floors": {}, "consumer_leader": {}})
+                q = queues.setdefault(s["name"], {"copies": {}, "leaders": set(), "floors": {}, "consumer_leader": {}})
                 q["copies"][f"nats-{n}"] = tuple(s["state"][k] for k in ("messages", "first_seq", "last_seq"))
-                q["leader"] = s["cluster"].get("leader", "")
+                q["leaders"].add(s["cluster"].get("leader") or "nobody")
                 for c in s.get("consumer_detail", []):
                     q["floors"][c["name"]] = max(c["ack_floor"]["stream_seq"], q["floors"].get(c["name"], 0))
                     q["consumer_leader"][c["name"]] = c["cluster"].get("leader", "")
@@ -64,6 +64,8 @@ def problem(q):
         return f"handled messages not deleted on {', '.join(sorted(held))}"
     if len(set(q["copies"].values())) != 1:
         return "the copies differ"
+    if len(q["leaders"]) != 1 or "nobody" in q["leaders"]:
+        return "the members do not agree on a leader"
     return None
 
 
@@ -77,7 +79,7 @@ def check(args, tries=5):
     for name, q in sorted(queues.items()):
         copies = ", ".join(f"{m} {c[0]}" for m, c in sorted(q["copies"].items()))
         consumers = ", ".join(f"{c} led by {m}, floor {q['floors'][c]}" for c, m in sorted(q["consumer_leader"].items()))
-        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {q['leader']}; {consumers or 'no consumer'}; messages: {copies}"
+        print(f"{'BAD ' if name in bad else 'ok  '} {name}: led by {' or '.join(sorted(q['leaders']))}; {consumers or 'no consumer'}; messages: {copies}"
               + (f"; {bad[name]}" if name in bad else ""))
     return queues, bad
 
@@ -101,7 +103,7 @@ def steer(args):
     if tuple(int(x) for x in version.split(".")[:2]) < (2, 14):
         raise Failed(f"{want} runs {version}: a stream led by it is what leaves messages behind")
     for left in reversed(range(11)):
-        todo = [name for name, q in read(args).items() if q["leader"] != want]
+        todo = [name for name, q in read(args).items() if q["leaders"] != {want}]
         if not todo:
             print(f"{want} ({version}) leads every work queue")
             return

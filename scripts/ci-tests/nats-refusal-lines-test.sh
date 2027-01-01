@@ -2,8 +2,8 @@
 # Feeds Vector's NATS refusal counter the lines nats-server wrote in go-platform's
 # natsconn tests, through the rendered Vector config and `vector test`. 2.12.15
 # (data-boundaries phase 3a) and 2.14.11 (platform phase 180) word them the same.
-# A chart that runs another server version fails here until the lines are taken
-# again.
+# nats-config-test.py, in the same CI job, fails when the chart runs another
+# server version: then take the lines again.
 #
 # Usage: scripts/ci-tests/nats-refusal-lines-test.sh [<dir with the chart's dependencies>]
 # Needs: helm, python3 with PyYAML, and Vector on PATH (or VECTOR=/path), else
@@ -33,18 +33,6 @@ config = next(yaml.safe_load(d["data"]["vector.yaml"]) for d in docs
 image = next(c["image"] for d in docs if d["kind"] == "DaemonSet"
              for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "vector")
 open(f"{work}/image", "w").write(image)
-
-# A new server may word its refusals differently. Take the lines again from
-# go-platform's natsconn tests at that version, then change this.
-nats = f'{os.environ["ROOT"]}/k8s/platform/nats'
-chart = next(d for d in yaml.safe_load(open(f"{nats}/Chart.yaml"))["dependencies"] if d["name"] == "nats")
-# The chart's version is its server's, unless the values name an image.
-override = yaml.safe_load(open(f"{nats}/values.yaml"))["nats"]["container"].get("image", {})
-if set(override) - {"tag", "pullPolicy"}:
-    raise SystemExit(f"FAIL: the values set the server's image by {sorted(override)}: this test reads `tag` alone")
-tag = str(override.get("tag", chart["version"]))
-if tag.split("-")[0] not in ("2.12.15", "2.14.11"):
-    raise SystemExit(f"FAIL: the lines below are from nats-server 2.12.15 and 2.14.11, and the chart runs {tag}")
 
 # What the exporter carries but the scrape drops never reaches an alert.
 keep = next(r["regex"] for d in docs if d["kind"] == "VMPodScrape"
