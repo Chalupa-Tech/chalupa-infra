@@ -1923,16 +1923,22 @@ tests:
         alertname: SecurityIdsNotRead
         exp_alerts: []
 
-  - name: 'EarningsForecastsStopped: an age over seven days, and quiet once it falls'
+  - name: 'EarningsForecastsStopped: an age over seven days, through a gap in the metric, and quiet once it falls'
     interval: 5m
     input_series:
       - series: 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
-        values: '597600+300x72 0x12'  # from 6 days 22 hours
+        values: '597600+300x48 _x24 0x12'  # from 6 days 22 hours; no samples from 4h05m to 6h
     alert_rule_test:
       - eval_time: 2h55m
         alertname: EarningsForecastsStopped
         exp_alerts: []
       - eval_time: 3h20m
+        alertname: EarningsForecastsStopped
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 5h50m
         alertname: EarningsForecastsStopped
         exp_alerts:
           - exp_labels:

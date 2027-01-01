@@ -1497,14 +1497,16 @@ spec:
         # Finnhub's free calendar can lose its forecast fields without a failed
         # request, so EventFeedPollerStale would stay quiet. The longest time
         # without one was 3 days 5 hours in December 2026, over a holiday.
+        # last_over_time: a metrics gap of less than a day must not say that it
+        # has ended; AlertRuleHasNoSeries tells a longer one.
         - alert: EarningsForecastsStopped
-          expr: max by (namespace) (cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}) > 7 * 86400
+          expr: max by (namespace) (last_over_time(cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}[1d])) > 7 * 86400
           for: 1h
           labels:
             severity: warning
           annotations:
             summary: "No new or changed calendar row from Finnhub has held an earnings forecast, or none a sales forecast, for {{ "{{" }} $value | humanizeDuration {{ "}}" }}"
-            description: "The age counts to 14 days at most. Which of the two stopped: SELECT max(received_at) AS any_row, max(received_at) FILTER (WHERE jsonb_typeof(payload -> 'epsEstimate') = 'number') AS earnings, max(received_at) FILTER (WHERE jsonb_typeof(payload -> 'revenueEstimate') = 'number') AS sales FROM events WHERE source = 'finnhub' AND event_type = 'earnings_scheduled' AND received_at > now() - INTERVAL '30 days' (database market). Rows still come: ask Finnhub's /calendar/earnings for the coming weeks; companies we know to be followed, without a number there, can mean that our plan lost the field. No rows: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events. It ends when both have come again."
+            description: "The age counts to 14 days at most. Which of the two stopped: SELECT * FROM earnings_forecast_age (database market) shows when the newest of each came, and the newest calendar row (row_at); empty means none in 14 days. Rows still come: ask Finnhub's /calendar/earnings for the coming weeks; companies we know to be followed, without a number there, can mean that our plan lost the field. No rows: go-event-feed's earnings_calendar poller and its log, then the consumer market-store-events. It ends when both have come again, and also when the metric itself has been gone for a day: then look at the view."
 
     # The 3:45 PM New York option run (market-data phase 46): about 500 chains
     # that cannot be fetched again for that time. It fires from 4:10 PM to

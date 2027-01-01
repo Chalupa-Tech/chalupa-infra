@@ -4170,6 +4170,11 @@ is077 1.00 "a loss and no sales are forecasts too" "$(row077 5 "$both"); $(row07
 other077="$(row077 1 "$both")"
 is077 5.00 "another source's row" "$(row077 5 "$both"); ${other077/finnhub/t077}"
 is077 5.00 "another type of row" "$(row077 5 "$both"); ${other077/earnings_scheduled/t077}"
+is077 5.00 "a row that is none of the calendar's" "$(row077 5 "$both"); ${other077/earnings:T077/t077:T077}"
+is077 5.00 "a row whose id comes before the calendar's" "$(row077 5 "$both"); ${other077/earnings:T077/a:T077}"
+got="$(sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_id LIKE 'earnings:%'; $(row077 5 '{"epsEstimate": 1.5}'); $(row077 3 '{"revenueEstimate": 7}'); $(row077 1 '{}');
+  SELECT 'days ' || concat_ws(' ', now()::date - earnings_at::date, now()::date - sales_at::date, now()::date - row_at::date) FROM earnings_forecast_age; ROLLBACK" | grep '^days ')"
+[ "$got" = "days 5 3 1" ] || fail "077: the newest of each: $got"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do

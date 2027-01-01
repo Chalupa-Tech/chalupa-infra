@@ -61,13 +61,16 @@ END $$;
 -- whichever is longer ago. The FILTER keeps the read on (source, source_event_id): written as a WHERE, max() walks back
 -- through 14 days of all events until it meets a forecast, seconds of reading at each scrape once they have stopped.
 CREATE OR REPLACE VIEW public.earnings_forecast_age AS
-SELECT extract(epoch FROM now() - least(
-         coalesce(max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'epsEstimate') = 'number'), now() - INTERVAL '14 days'),
-         coalesce(max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'revenueEstimate') = 'number'), now() - INTERVAL '14 days')))::float AS age_seconds
-  FROM public.events e
- WHERE e.source = 'finnhub' AND e.event_type = 'earnings_scheduled'
-   AND e.source_event_id >= 'earnings:' AND e.source_event_id < 'earnings;'
-   AND e.received_at > now() - INTERVAL '14 days';
+SELECT extract(epoch FROM now() - least(coalesce(f.earnings_at, now() - INTERVAL '14 days'),
+                                         coalesce(f.sales_at, now() - INTERVAL '14 days')))::float AS age_seconds,
+       f.earnings_at, f.sales_at, f.row_at
+  FROM (SELECT max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'epsEstimate') = 'number') AS earnings_at,
+               max(e.received_at) FILTER (WHERE jsonb_typeof(e.payload -> 'revenueEstimate') = 'number') AS sales_at,
+               max(e.received_at) AS row_at
+          FROM public.events e
+         WHERE e.source = 'finnhub' AND e.event_type = 'earnings_scheduled'
+           AND e.source_event_id >= 'earnings:' AND e.source_event_id < 'earnings;'
+           AND e.received_at > now() - INTERVAL '14 days') f;
 
 -- A view of this name made before by a role that may create here would have kept that owner.
 DO $$
@@ -80,6 +83,9 @@ END $$;
 COMMENT ON VIEW public.earnings_forecast_age IS
 'Used for: the alert EarningsForecastsStopped: how long since a new or changed row of Finnhub''s calendar held an earnings forecast, or a sales forecast, whichever is longer ago (the forecast in it need not have changed: the question is whether Finnhub still gives it; one only inside payload.rows is not seen); 14 days when there was none in 14 days.';
 COMMENT ON COLUMN public.earnings_forecast_age.age_seconds IS 'seconds since the older of the two; at most 14 days';
+COMMENT ON COLUMN public.earnings_forecast_age.earnings_at IS 'when the newest row with an earnings forecast came; null when none did in 14 days';
+COMMENT ON COLUMN public.earnings_forecast_age.sales_at IS 'when the newest row with a sales forecast came; null when none did in 14 days';
+COMMENT ON COLUMN public.earnings_forecast_age.row_at IS 'when the newest calendar row came, with a forecast or without; null when none did in 14 days';
 
 REVOKE INSERT, UPDATE, DELETE ON public.earnings_forecast_age FROM marketstore;
 GRANT SELECT ON public.earnings_forecast_age TO pg_monitor;
