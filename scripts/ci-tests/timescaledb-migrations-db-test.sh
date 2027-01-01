@@ -95,7 +95,10 @@ plan() {
   local dir="$plan_here/timescaledb-migrations" name path said
   local numbered='^([0-9]{3})(-[0-9]{3})*-[a-z][a-z0-9-]*$'
   for name in "${plan_first[@]}"; do plan_parts+=("$dir/$name.sh"); done
-  for path in "$dir"/*.sh; do
+  # Nothing in the folder is passed over: a file that is not run must be seen.
+  for path in "$dir"/* "$dir"/.[!.]*; do
+    [ -e "$path" ] && [ "${path##*/}" != README.md ] || continue
+    [[ "$path" == *.sh ]] || plan_fail "timescaledb-migrations/${path##*/} is no test file and would not run: name it <number>-<name>.sh"
     name="${path##*/}" name="${name%.sh}"
     [[ " ${plan_first[*]} ${plan_last[*]} " != *" $name "* ]] || continue
     [[ "$name" =~ $numbered ]] || plan_fail "$name.sh is not named <number>-<name>.sh, after its migration"
@@ -105,6 +108,7 @@ plan() {
   for name in "${plan_last[@]}"; do plan_parts+=("$dir/$name.sh"); done
   for path in "${plan_parts[@]}"; do
     [ -s "$path" ] || plan_fail "timescaledb-migrations/${path##*/} is gone or empty: its checks no longer run"
+    [ -z "$(tail -c 1 "$path")" ] || plan_fail "timescaledb-migrations/${path##*/} does not end with a newline: --script would join its last line to the next file's first"
   done
   # One pass over the files and the migrations' names.
   said="$(printf '%s\n' "$plan_here"/../../k8s/apps/schwab/timescaledb/migrations/*.sql |
@@ -118,6 +122,9 @@ plan() {
       FILENAME == "-" { m = base($0); migration[substr(m, 1, 3)] = m; next }
       FNR == 1 { if (file) ended(); file = base(FILENAME); sections = tests = 0; named[file] = 1 }
       /^echo "== / { sections++ }
+      tolower($0) ~ /^[[:blank:]]*#+[[:blank:]]*tests?[[:blank:]]*:/ && !/^# Tests: (none|[0-9][0-9][0-9]( [0-9][0-9][0-9])*)$/ {
+        bad(file ": a line this script does not read (timescaledb-migrations/README.md): " $0)
+      }
       /^# Tests: / && /^# Tests: (none|[0-9][0-9][0-9]( [0-9][0-9][0-9])*)$/ { tests++; for (i = 3; i <= NF; i++) if ($i != "none") { about[$i] = file; says[file, $i] = 1 } }
       # Whatever looks like one must be one, wherever it stands: loses() and gains() read the exact form alone.
       tolower($0) ~ /^[[:blank:]]*#+[[:blank:]]*rights?([^a-z]|$)|#[[:blank:]]*rights?[[:blank:]]*:/ {
@@ -190,13 +197,17 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE $db TEMPL
 roles_made=0
 # The restricted-schema section's own roles (migration 021's fixture).
 rt_roles="rt_reader, rt_writer, rt_outsider, rtest_owner, rtest2_owner, rt_ref_ra, rt_ref_rw, rt_grp, rtest3_owner, rtest4_owner, rt_outw"
+# A file that calls `exit 0` would end the run with the later files never run, and pass.
+plan_ended=""
 cleanup() {
+  local status=$?
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
   if [ "$roles_made" = 1 ]; then
     psql --no-psqlrc -q -d postgres -c "DROP ROLE IF EXISTS marketstore, grafana, papertrader" >/dev/null 2>&1 || true
     psql --no-psqlrc -q -d postgres -c "DROP ROLE IF EXISTS $rt_roles" >/dev/null 2>&1 || true
   fi
   rm -rf "$work"
+  [ "$status" != 0 ] || [ -n "$plan_ended" ] || plan_fail "${plan_part##*/} ended the run: the files after it did not run"
 }
 trap cleanup EXIT
 
@@ -211,5 +222,6 @@ for plan_part in "${plan_parts[@]}"; do
   # shellcheck source=/dev/null
   source "$plan_part"
 done
+plan_ended=yes
 
 echo "ok"

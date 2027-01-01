@@ -70,6 +70,15 @@ section 077 >"$dir/077-more.sh"
 refused "a second file for an old migration" "a new one is numbered higher"
 section 901 >"$dir/probe.sh"
 refused "a file without a number" "is not named <number>-<name>.sh"
+for name in 078-more.bash 078-more.SH .078-more.sh 078-more; do
+  section 078 >"$dir/$name"
+  case "$name" in
+    .078-more.sh) refused "the hidden file $name" "$name is not named <number>-<name>.sh" ;;
+    *) refused "the file $name" "$name is no test file and would not run" ;;
+  esac
+done
+printf '%s' "echo last" >>"$dir/078-price-gaps.sh"
+refused "a file without a last newline" "078-price-gaps.sh does not end with a newline"
 sed -i.bak 's/^echo "== /echo "/' "$dir/078-price-gaps.sh" && rm "$dir/078-price-gaps.sh.bak"
 refused "a file without a section" "has no section"
 sed -i.bak '/^# Tests: /d' "$dir/078-price-gaps.sh" && rm "$dir/078-price-gaps.sh.bak"
@@ -80,6 +89,20 @@ for line in "# Rights: marketstore loses UPDATE on" "# Rights: marketstore loose
   printf '%s\n' "$line" >>"$dir/078-price-gaps.sh"
   refused "the line \"$line\"" "a line this script does not read"
 done
+for line in "# Tests: 555 " $'# Tests: 555\r' " # Tests: 555" "# tests: 555" "#Tests: 555" "# Test: 555" "# Tests: 55"; do
+  printf '%s\n' "$line" >>"$dir/078-price-gaps.sh"
+  refused "the line \"$line\"" "a line this script does not read"
+done
+
+# A file that ends the run itself: the runner's own trap and loop, with a psql that answers nothing.
+mkdir "$work/bin"
+printf '#!/bin/sh\necho 0\n' >"$work/bin/psql" && chmod +x "$work/bin/psql"
+for path in "$dir"/*.sh; do printf '%s\n' "$(grep -m 1 '^# Tests: ' "$path")" 'echo "== a probe"' >"$path"; done
+PATH="$work/bin:$PATH" "$copy/$runner" >"$work/whole" 2>&1 || fail "files that only say their names do not run: $(tail -n 5 "$work/whole")"
+[ "$(grep -c '^== a probe$' "$work/whole")" = "$count" ] && [ "$(tail -n 1 "$work/whole")" = ok ] || fail "not every file ran: $(tail -n 5 "$work/whole")"
+echo 'exit 0' >>"$dir/060-kalshi-books.sh"
+if out="$(PATH="$work/bin:$PATH" "$copy/$runner" 2>&1)"; then fail "a file that calls exit 0 passed"; fi
+grep -qF "060-kalshi-books.sh ended the run" <<<"$out" || fail "a file that calls exit 0 was refused for another reason: $(tail -n 5 <<<"$out")"
 
 wait "$lint" || fail "the files, joined, are not clean: $(cat "$work/lint")"
 echo "timescaledb-migrations files: $count files, every migration has one"
