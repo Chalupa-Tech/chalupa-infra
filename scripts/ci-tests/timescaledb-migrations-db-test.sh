@@ -1607,7 +1607,7 @@ done
 staged="$(dentry)"
 fw_refused "${staged/untested/paper}; $dline; $drank" "075: a list of another stage" "forward_log_entries_derived"
 # The book is the ranking's first names, each with its line or said to have no price. Two held, of three ranked.
-two075="${dpanels/\"book_names\": \"1\"/\"book_names\": \"2\"}" half="0.5"
+two075="${dpanels/\"book_names\": \"1\"/\"book_names\": \"2\"}"
 book075() {  # names without a price, then lines "rank symbol weight"; the ranking is AAA, BBB, CCC
   local said="${two075/\"unpriced\": []/\"unpriced\": [$1]}" l; shift
   panels="$said" dentry
