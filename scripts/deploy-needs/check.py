@@ -29,6 +29,7 @@ does not install PyYAML. So the file is read by the rules in `read_needs`, a
 small part of YAML in which every accepted file means the same to Helm, whose
 templates read it too. Anything else is refused, not guessed at.
 """
+
 import os
 import re
 import sys
@@ -88,6 +89,7 @@ def read_needs(text):
 
 def find(root):
     """Every needs file under root/k8s, and every name that looks like one."""
+
     def stop(error):
         raise error
 
@@ -154,8 +156,10 @@ def brought(problems, root, base):
     before = {p for found in check(base)[:2] for p in found}
 
     def untouched(chart):
-        return all(content(os.path.join(root, chart, f)) == content(os.path.join(base, chart, f))
-                   for f in ("values.yaml", FILE))
+        return all(
+            content(os.path.join(root, chart, f)) == content(os.path.join(base, chart, f))
+            for f in ("values.yaml", FILE)
+        )
 
     return [p for p in problems if p not in before or not untouched(p[0])]
 

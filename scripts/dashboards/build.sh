@@ -27,6 +27,6 @@ for entry in "${RENDERS[@]}"; do
   rel="${entry#*:}"
   out="${REPO_ROOT}/${rel}"
   echo "render ${bin} -> ${rel}"
-  go run "./cmd/${bin}" > "${out}.tmp"
+  go run "./cmd/${bin}" >"${out}.tmp"
   mv "${out}.tmp" "${out}"
 done

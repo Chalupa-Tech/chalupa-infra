@@ -9,6 +9,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: statements-live
+  annotations:
+    chalupatech.com/version-check: "none: it has no metric that shows its work, and can have none to do for days"
   labels:
     app: statements-live
 spec:

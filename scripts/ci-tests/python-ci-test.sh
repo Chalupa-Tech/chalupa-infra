@@ -23,7 +23,9 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/python-ci-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 for tool in ruff semgrep; do
-  command -v "$tool" >/dev/null || { echo "python-ci-test: $tool is not on PATH" >&2; exit 2; }
+  command -v "$tool" >/dev/null || {
+    echo "python-ci-test: $tool is not on PATH" >&2; exit 2
+  }
 done
 
 PASS=0
@@ -41,7 +43,7 @@ new_case() {
 # case's repository; sets RC.
 run_job() {
   local job="$1" inputs="$2"; shift 2
-  cat > "$CASE_DIR/ctx.json" <<EOF
+  cat >"$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
  "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"action": "${ACTION:-synchronize}", "label": {"name": "${LABEL:-}"}, "pull_request": {"labels": ${LABELS:-[]}}}},
  "matrix": {"part": "${PART:-1}"},
@@ -51,7 +53,7 @@ run_job() {
 EOF
   set +e
   (cd "$CASE_DIR/repo" && JOB_OUTPUTS="$CASE_DIR/outputs" RUNNER_TEMP="$CASE_DIR/runner" GITHUB_PATH="$CASE_DIR/github-path" \
-    python3 "$RUNNER" "$WF" "$job" "$CASE_DIR/ctx.json" "$@") > "$CASE_DIR/log" 2>&1
+    python3 "$RUNNER" "$WF" "$job" "$CASE_DIR/ctx.json" "$@") >"$CASE_DIR/log" 2>&1
   RC=$?
   set -e
 }
@@ -61,8 +63,8 @@ tests_case() {
   new_case "$1"
   git init -q "$CASE_DIR/repo"
   git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
-  if [ -n "${SEED_MAP:-}" ]; then echo '{}' > "$CASE_DIR/runner/test-map.json"; fi
-  run_job "${JOB:-tests}" "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}, \"test_parts\": ${PARTS:-1}}"
+  if [ -n "${SEED_MAP:-}" ]; then echo '{}' >"$CASE_DIR/runner/test-map.json"; fi
+  run_job "${JOB:-tests}" "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}, \"fixed_release\": ${FIXED:-false}, \"test_parts\": ${PARTS:-1}}"
 }
 
 # lint_case <name> <python_version>: the case's
@@ -74,7 +76,7 @@ lint_case() {
   # Where the shared-rules checkout puts lint/.
   mkdir -p "$CASE_DIR/repo/.shared-rules"
   cp -R "$ROOT/lint" "$CASE_DIR/repo/.shared-rules/lint"
-  run_job lint "{\"python_version\": $(json "$2")}" \
+  run_job lint "{\"python_version\": $(json "$2"), \"fixed_release\": false}" \
     --skip "Install ruff and Semgrep" --skip "The shared rules' checkout directory is not the caller's"
 }
 
@@ -82,7 +84,7 @@ lint_case() {
 # job's checks before it starts anything (the rest needs docker).
 db_case() {
   new_case "$1"
-  run_job db-tests "{\"python_version\": \"3.13\", \"timescaledb_image\": $(json "$2"), \"db_test_command\": $(json "$3")}" \
+  run_job db-tests "{\"python_version\": \"3.13\", \"timescaledb_image\": $(json "$2"), \"db_test_command\": $(json "$3"), \"fixed_release\": false}" \
     --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
 }
 
@@ -96,21 +98,22 @@ spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
 wj = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wj)
 job = yaml.safe_load(open(sys.argv[2]))["jobs"][sys.argv[3]]
-print("true" if wj.Ctx({"inputs": {"test_map": False, **json.loads(sys.argv[4])}, "github": {"head_ref": "feat/x", "run_attempt": "1", "event": {"label": {"name": ""}}}}).condition(job.get("if")) else "false")
+print("true" if wj.Ctx({"inputs": {"test_map": False, "fixed_release": False, **json.loads(sys.argv[4])}, "github": {"head_ref": "feat/x", "run_attempt": "1", "event": {"label": {"name": ""}}}}).condition(job.get("if")) else "false")
 PY
 }
 
 check() {
   local desc="$1"; shift
   if "$@"; then PASS=$((PASS + 1)); else
-    FAIL=$((FAIL + 1)); echo "FAIL [$(basename "$CASE_DIR")] $desc"
+    FAIL=$((FAIL + 1))
+    echo "FAIL [$(basename "$CASE_DIR")] $desc"
     sed 's/^/    /' "$CASE_DIR/log"
   fi
 }
 has() { grep -qF -- "$1" "$CASE_DIR/log"; }
 # has_word <text>: in the log with its line breaks and spaces removed, for
 # Semgrep's report, which wraps a long rule id over lines by terminal width.
-has_word() { tr -d ' \n' < "$CASE_DIR/log" | grep -qF -- "$1"; }
+has_word() { tr -d ' \n' <"$CASE_DIR/log" | grep -F -- "$1" >/dev/null; }
 lacks() { ! has "$1"; }
 rc_is() { [ "$RC" -eq "$1" ]; }
 
@@ -169,7 +172,7 @@ check "nor is full with anything after it" lacks "::notice title=ci-tested-tree"
 TEST_MAP=true tests_case map-own-output "echo full=true >> \"\$GITHUB_OUTPUT\"; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
 check "a command's own output is not the verdict" lacks "::notice title=ci-tested-tree"
 check "  and it may write one" rc_is 0
-TEST_MAP=true CONFIG= tests_case map-no-config "$SAY" ''
+TEST_MAP=true CONFIG='' tests_case map-no-config "$SAY" ''
 check "without Change Scope's configuration everything runs" has "select=0"
 MOVES='git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m second; echo x > f; git add f; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm third'
 tests_case tree-before "$MOVES" ''
@@ -218,13 +221,40 @@ for action in labeled unlabeled; do
 done
 TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 ATTEMPT=2 tests_case map-promote-rerun "$SAY" ''
 check "  and so does a re-run" has "select=0"
+# A release of one commit: tested when it is opened, on the commit it releases.
+fixed_case() {
+  new_case "$1"
+  mkdir -p "$CASE_DIR/repo"
+  git init -q "$CASE_DIR/repo"
+  local g=(git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
+  echo released >"$CASE_DIR/repo/which"
+  "${g[@]}" add which
+  "${g[@]}" commit -q -m released
+  mkdir "$CASE_DIR/repo/changes"
+  echo x >"$CASE_DIR/repo/CHANGELOG.md"
+  "${g[@]}" add .
+  if [ -n "${BESIDES:-}" ]; then echo besides >"$CASE_DIR/repo/which"; fi
+  "${g[@]}" commit -qa -m notes -m "Release-Commit: ${NAMES:-$("${g[@]}" rev-parse HEAD)}"
+  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json 'echo "on=$(cat which)$(ls CHANGELOG.md 2>/dev/null) select=$CI_TEST_SELECT"; echo full > "$CI_TEST_RAN"'), \"check_command\": \"\", \"test_map\": true, \"fixed_release\": $2, \"test_parts\": 1}"
+}
+HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-release true
+check "a release of one commit is tested when it is opened, on that commit, whole" has "on=released select=0"
+check "  and it is recorded" has "ci-tested-tree::tests tree=$(git -C "$CASE_DIR/repo" rev-parse 'HEAD^{tree}')"
+HEAD_REF=feat/x ACTION=opened fixed_case fixed-other-branch true
+check "  and another pull request of that caller is tested as it is" has "on=releasedCHANGELOG.md select=1"
+HEAD_REF=ci/promote-v1.2.3 ACTION=labeled LABEL=full-tests fixed_case fixed-off false
+check "  and so is the release of a caller without it" has "on=releasedCHANGELOG.md select=0"
+BESIDES=1 HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-with-code true
+check "a branch named as a release that changes code is refused, not tested without it" rc_is 1
+check "  and no test runs" lacks "on="
+NAMES=$(printf 'a%.0s' {1..40}) HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-rebased true
+check "  and so is a release moved onto another commit" rc_is 1
 HEAD_REF=ci/promote-v1.2.3 tests_case no-map-promote 'echo command-ran' ''
 check "a caller without test_map tests its release pull requests as before" has "command-ran"
 TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
 check "  another branch that names one selects" has "select=1"
 TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
 check "a map another run left on the runner is not read" has "no-map"
-
 
 # The tests in parts (test_parts): what a part is told, and what Tests makes of the parts.
 # Two steps: bash 5 refuses ${X##*/} of an unset X under set -u, and the Mac's bash 3.2 does not.
@@ -278,14 +308,17 @@ call_name() {
   new_case "$1"
   git init -q "$CASE_DIR/repo"
   git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
-  PARTS_RESULT=success run_job "$2" "{\"python_version\": \"$3\", \"test_command\": \"true\", \"check_command\": \"\", \"test_map\": false, \"test_parts\": 2}"
+  PARTS_RESULT=success run_job "$2" "{\"python_version\": \"$3\", \"test_command\": \"true\", \"check_command\": \"\", \"test_map\": false, \"fixed_release\": false, \"test_parts\": 2}"
   NAME=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["call"]["outputs"]["id"])' "$CASE_DIR/outputs")
 }
-call_name call-part test-part 3.13; ONE=$NAME
-call_name call-join tests 3.13; TWO=$NAME
-call_name call-other tests 3.12; OTHER=$NAME
+call_name call-part test-part 3.13
+ONE=$NAME
+call_name call-join tests 3.13
+TWO=$NAME
+call_name call-other tests 3.12
+OTHER=$NAME
 check "a part and Tests name their call alike" test "$ONE" = "$TWO"
-check "  by a hash" grep -qE '^[0-9a-f]{16}$' <<< "$ONE"
+check "  by a hash" grep -qE '^[0-9a-f]{16}$' <<<"$ONE"
 check "  and a call with other inputs otherwise" test "$ONE" != "$OTHER"
 
 new_case parts-matrix
@@ -302,7 +335,7 @@ PY
 full_case() {
   new_case "$1"
   TESTS_RESULT="$2" FULL="$([ "$3" != full ] || echo true)" RAN="$3" run_job full-suite \
-    "{\"test_map\": true, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
+    "{\"test_map\": true, \"fixed_release\": false, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
 }
 full_case full-suite-no-db success full
 check "Full Test Suite needs no Database Tests from a caller without them" rc_is 0
@@ -376,7 +409,7 @@ check "both inputs given: the checks before the database pass" rc_is 0
 
 new_case db-migrations-dir
 mkdir -p "$CASE_DIR/repo/.infra-migrations"
-run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true"}' \
+run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true", "fixed_release": false}' \
   --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
 check "a caller with its own .infra-migrations is refused" rc_is 1
 check "  with a message naming the directory" has ".infra-migrations exists"
@@ -385,19 +418,22 @@ check "  with a message naming the directory" has ".infra-migrations exists"
 
 clean_py() {
   mkdir -p "$CASE_DIR/repo/pkg"
-  cat > "$CASE_DIR/repo/pkg/ok.py" <<'EOF'
+  cat >"$CASE_DIR/repo/pkg/ok.py" <<'EOF'
 def pairs(a, b):
     return list(zip(a, b, strict=True))
 EOF
 }
 
-new_case lint-clean; clean_py; lint_case lint-clean 3.13
+new_case lint-clean
+clean_py
+lint_case lint-clean 3.13
 check "clean code passes Lint" rc_is 0
 check "  ruff ran" has "--- run: ruff"
 check "  Semgrep ran" has "--- run: Semgrep (shared rules)"
 
-new_case bare-except; clean_py
-cat > "$CASE_DIR/repo/pkg/bad.py" <<'EOF'
+new_case bare-except
+clean_py
+cat >"$CASE_DIR/repo/pkg/bad.py" <<'EOF'
 def f():
     try:
         return 1
@@ -413,42 +449,46 @@ check "  and Semgrep still runs after the ruff failure" has "--- run: Semgrep (s
 # 3.9 case passing is what shows python_version reaches ruff.
 new_case zip-old-target
 mkdir -p "$CASE_DIR/repo/pkg"
-printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
+printf 'def pairs(a, b):\n    return list(zip(a, b))\n' >"$CASE_DIR/repo/pkg/z.py"
 lint_case zip-old-target 3.9
 check "python_version reaches ruff: B905 is not reported at 3.9" rc_is 0
 
 new_case zip-strict
 mkdir -p "$CASE_DIR/repo/pkg"
-printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
+printf 'def pairs(a, b):\n    return list(zip(a, b))\n' >"$CASE_DIR/repo/pkg/z.py"
 lint_case zip-strict 3.13
 check "zip() without strict= fails Lint at 3.13" rc_is 1
 check "  reported as B905" has "B905"
 
 new_case patch-version
 mkdir -p "$CASE_DIR/repo/pkg"
-printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
+printf 'def pairs(a, b):\n    return list(zip(a, b))\n' >"$CASE_DIR/repo/pkg/z.py"
 lint_case patch-version 3.13.1
 check "a 3.N.M python_version reaches ruff as py3N" has "B905"
 
-new_case bad-version; clean_py; lint_case bad-version 'pypy3.10'
+new_case bad-version
+clean_py
+lint_case bad-version 'pypy3.10'
 check "a python_version ruff cannot target fails Lint" rc_is 1
 check "  with a message naming the input" has "python_version 'pypy3.10'"
 
 # The repository's own ruff.toml selecting nothing does not turn the shared
 # selection off.
-new_case own-config; clean_py
-printf '[lint]\nselect = []\nignore = ["E722"]\n' > "$CASE_DIR/repo/ruff.toml"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/bad.py"
+new_case own-config
+clean_py
+printf '[lint]\nselect = []\nignore = ["E722"]\n' >"$CASE_DIR/repo/ruff.toml"
+printf 'try:\n    pass\nexcept:\n    pass\n' >"$CASE_DIR/repo/pkg/bad.py"
 lint_case own-config 3.13
 check "the repository's own ruff.toml is not read" rc_is 1
 check "  E722 reported despite it" has "E722"
 
 # What ruff skips is lint/ruff.toml's alone: any directory named tests.
-new_case exclude; clean_py
+new_case exclude
+clean_py
 mkdir -p "$CASE_DIR/repo/tests" "$CASE_DIR/repo/pkg/tests" "$CASE_DIR/repo/scripts"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/tests/t.py"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/tests/t.py"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/scripts/s.py"
+printf 'try:\n    pass\nexcept:\n    pass\n' >"$CASE_DIR/repo/tests/t.py"
+printf 'try:\n    pass\nexcept:\n    pass\n' >"$CASE_DIR/repo/pkg/tests/t.py"
+printf 'try:\n    pass\nexcept:\n    pass\n' >"$CASE_DIR/repo/scripts/s.py"
 lint_case exclude 3.13
 check "code outside tests/ is checked" rc_is 1
 check "  the script is reported" has "scripts/s.py"
@@ -458,14 +498,15 @@ check "  tests/ is not" lacks "tests/t.py"
 # is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
 # which narrowed the scan; ruff_version, which pip could resolve to a project
 # in the caller's checkout. test_map lets a run test less, and adds the check
-# Full Test Suite, which fails until everything has run on the commit; test_parts
+# Full Test Suite, which fails until everything has run on the commit; fixed_release
+# tests a release pull request on the commit it releases, sooner and not less; test_parts
 # runs the same tests in several jobs, and Tests fails unless they add up.)
 new_case inputs-exact
 check "the workflow's inputs are exactly the known ones" python3 -I - "$WF" <<'PY'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map", "test_parts"} else 1)
+                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map", "fixed_release", "test_parts"} else 1)
 PY
 
 new_case no-exclude-input
@@ -475,8 +516,9 @@ inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(1 if any("exclude" in k for k in inputs) else 0)
 PY
 
-new_case semgrep-error; clean_py
-printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/counts.py"
+new_case semgrep-error
+clean_py
+printf 'def count(d, k):\n    return d.get(k, 0)\n' >"$CASE_DIR/repo/pkg/counts.py"
 lint_case semgrep-error 3.13
 check "a shared Semgrep ERROR rule fails Lint" rc_is 1
 check "  ruff passed first" has "--- run: Semgrep (shared rules)"
@@ -484,22 +526,26 @@ check "  reported by the rule" has_word "dict-get-zero-default"
 
 # The shared rules' own test cases are moved out of the workspace before
 # either tool scans it: lint/semgrep/rules.py has a finding on every rule.
-new_case rules-moved; clean_py; lint_case rules-moved 3.13
+new_case rules-moved
+clean_py
+lint_case rules-moved 3.13
 check "the shared rules' test cases are not scanned" rc_is 0
 check "  and are gone from the workspace" test ! -e "$CASE_DIR/repo/.shared-rules"
 
 # A caller's own .shared-rules would be replaced by the checkout.
-new_case shared-rules-dir; clean_py
+new_case shared-rules-dir
+clean_py
 mkdir -p "$CASE_DIR/repo/.shared-rules"
 run_job lint '{"python_version": "3.13"}' --skip "Install ruff and Semgrep"
 check "a caller with its own .shared-rules is refused" rc_is 1
 check "  with a message naming the directory" has ".shared-rules exists"
 
 # A tracked file that .gitignore names is still checked, by both tools.
-new_case gitignored; clean_py
-printf 'pkg/ignored.py\npkg/ignored_sg.py\n' > "$CASE_DIR/repo/.gitignore"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/ignored.py"
-printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/ignored_sg.py"
+new_case gitignored
+clean_py
+printf 'pkg/ignored.py\npkg/ignored_sg.py\n' >"$CASE_DIR/repo/.gitignore"
+printf 'try:\n    pass\nexcept:\n    pass\n' >"$CASE_DIR/repo/pkg/ignored.py"
+printf 'def count(d, k):\n    return d.get(k, 0)\n' >"$CASE_DIR/repo/pkg/ignored_sg.py"
 git -C "$CASE_DIR/repo" init -q && git -C "$CASE_DIR/repo" add -f . >/dev/null
 lint_case gitignored 3.13
 check "ruff checks a file .gitignore names" rc_is 1
@@ -507,8 +553,13 @@ check "  reported" has "pkg/ignored.py"
 check "Semgrep scans a tracked file .gitignore names" has_word "pkg/ignored_sg.py"
 
 # Semgrep's default skips files over 1 MB without failing.
-new_case large-file; clean_py
-{ printf 'def count(d, k):\n    return d.get(k, 0)\n'; head -c 1100000 /dev/zero | tr '\0' '#'; printf '\n'; } > "$CASE_DIR/repo/pkg/big.py"
+new_case large-file
+clean_py
+{
+  printf 'def count(d, k):\n    return d.get(k, 0)\n'
+  head -c 1100000 /dev/zero | tr '\0' '#'
+  printf '\n'
+} >"$CASE_DIR/repo/pkg/big.py"
 lint_case large-file 3.13
 check "a Python file over 1 MB is still scanned by Semgrep" rc_is 1
 check "  reported by the rule" has_word "dict-get-zero-default"
@@ -538,7 +589,7 @@ PY
 # --- The harness's status functions ------------------------------------------
 
 new_case harness
-cat > "$CASE_DIR/wf.yml" <<'YML'
+cat >"$CASE_DIR/wf.yml" <<'YML'
 jobs:
   j:
     steps:
@@ -556,8 +607,11 @@ jobs:
       - name: plain
         run: echo plain-ran
 YML
-printf '{}' > "$CASE_DIR/ctx.json"
-set +e; python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+printf '{}' >"$CASE_DIR/ctx.json"
+set +e
+python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: the failed step fails the job" rc_is 1
 check "harness: a status function named in a string is not a call" lacks "quoted-ran"
 check "harness: function names are case-insensitive" has "upper-ran"
@@ -565,9 +619,12 @@ check "harness: a step with no condition is skipped after a failure" lacks "plai
 check "harness: a call may have spaces inside its parentheses" has "spaced-ran"
 
 new_case harness-coe
-printf 'jobs:\n  j:\n    steps:\n      - name: t\n        continue-on-error: true\n        run: exit 1\n' > "$CASE_DIR/wf.yml"
-printf '{}' > "$CASE_DIR/ctx.json"
-set +e; python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+printf 'jobs:\n  j:\n    steps:\n      - name: t\n        continue-on-error: true\n        run: exit 1\n' >"$CASE_DIR/wf.yml"
+printf '{}' >"$CASE_DIR/ctx.json"
+set +e
+python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: continue-on-error is refused as a harness error" rc_is 2
 
 # `!` binds tighter than `==` on GitHub: !'' == true is (!'') == true, true.
@@ -584,16 +641,28 @@ PY
 new_case harness-not
 check "harness: ! binds tighter than ==" test "$(harness_eval '!inputs.a == true' 2>&1)" = true
 new_case harness-syntax
-set +e; harness_eval 'success() failure()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+set +e
+harness_eval 'success() failure()' >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: an expression that does not parse is a harness error (2), not a step failure" rc_is 2
 new_case harness-chained
-set +e; harness_eval 'false == false == true' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+set +e
+harness_eval 'false == false == true' >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: a chained comparison (Python chains, GitHub does not) is a harness error" rc_is 2
 new_case harness-empty-group
-set +e; harness_eval 'success() && ()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+set +e
+harness_eval 'success() && ()' >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: empty parentheses are a harness error" rc_is 2
 new_case harness-adjacent
-set +e; harness_eval 'always() || (false)(true)' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+set +e
+harness_eval 'always() || (false)(true)' >"$CASE_DIR/log" 2>&1
+RC=$?
+set -e
 check "harness: adjacent groups are a harness error, even in a branch Python would short-circuit" rc_is 2
 new_case harness-grouped
 check "harness: a grouped comparison compared again is fine" test "$(harness_eval "(inputs.a == '') == true" 2>&1)" = true

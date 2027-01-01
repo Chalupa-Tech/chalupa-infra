@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.volatility_fifth_history_v
+name: volatility_fifth_history_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How the stocks of each fifth of volatility turned out over 12 and 36 months, of the newest result: what the monthly page shows of volatility_fifth_outcomes."
+  usage: "The monthly page's risk note, and beside each pick under Details. History of a group, never an input."
+  limitations: "Empty until the rig has copied a result."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: volatility_fifth_history_v
+    physicalName: public.volatility_fifth_history_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: fifth, physicalType: int2, description: "1 the calmest, 5 the most volatile" }
+      - { name: months, physicalType: int2, description: "12 or 36" }
+      - { name: doubled, physicalType: numeric, description: "share that doubled or more, 0 to 1" }
+      - { name: lost_half, physicalType: numeric, description: "share that lost half or more, 0 to 1" }
+      - { name: middle, physicalType: numeric, description: "return of the middle stocks" }
+      - { name: average, physicalType: numeric, description: "average return" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from volatility_fifth_outcomes
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows volatility_fifth_outcomes)"
+  - property: producer
+    value: none # a view (migrations/068_monthly_page_picks.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "none", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/068_monthly_page_picks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "ten rows, or none", timeliness: none, uniqueness: "(fifth, months)", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.volatility_fifth_history_v }

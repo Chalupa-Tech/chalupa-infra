@@ -11,7 +11,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 chart="$root/k8s/apps/sharadar/db"
 market="$root/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-db-test.XXXXXX")"
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 db="sharadartest_$$_$(date +%s)"
 roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_rig, sharadar_owner, sharadar_findings_owner, sharadar_figures, sharadar_figures_owner, st_outsider"
 roles_made=0
@@ -24,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "$1"; }
 as() { sql "SET ROLE $1; $2"; }
-refused() {  # role, statement: fails for want of a privilege, and for no other reason
+refused() { # role, statement: fails for want of a privilege, and for no other reason
   local out
   if out="$(as "$1" "$2" 2>&1)"; then fail "$1 could: $2"; fi
   grep -Eq 'permission denied|must be owner' <<<"$out" || fail "$1: $2 failed for another reason: $out"
@@ -37,8 +39,8 @@ for f in restricted-grants.sh restricted-grants.sql; do
   cmp "$chart/files/$f" "$market/checks/$f" || fail "files/$f differs from the market chart's"
 done
 [ -n "$(fn "$chart/migrations/001_restricted_schema_function.sql")" ] || fail "001 holds no function"
-[ "$(fn "$chart/migrations/001_restricted_schema_function.sql")" = "$(fn "$market/migrations/021_restricted_schema_function.sql")" ] \
-  || fail "001's function differs from the market database's 021"
+[ "$(fn "$chart/migrations/001_restricted_schema_function.sql")" = "$(fn "$market/migrations/021_restricted_schema_function.sql")" ] ||
+  fail "001's function differs from the market database's 021"
 
 if [ -n "${RENDER:-}" ]; then cp "$RENDER" "$work/render.yaml"; else helm template t "$chart" >"$work/render.yaml"; fi
 RENDER="$work/render.yaml" CHART="$chart" MARKET="$market" OUT="$work" python3 -I - <<'PY' || fail "rendered chart"
@@ -130,24 +132,31 @@ assert pod["securityContext"]["runAsNonRoot"] and pod["securityContext"]["seccom
 assert pod["containers"][0]["securityContext"] == {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
 PY
 
-[ "$(psql --no-psqlrc -Atq -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname = ANY (string_to_array('$roles', ', '))")" = 0 ] \
-  || fail "this server already has the sharadar roles; use a disposable instance"
+[ "$(psql --no-psqlrc -Atq -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname = ANY (string_to_array('$roles', ', '))")" = 0 ] ||
+  fail "this server already has the sharadar roles; use a disposable instance"
 roles_made=1
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE $db TEMPLATE template0"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -f "$work/server.sql" || fail "server bootstrap"
 sed "s/ON DATABASE sharadar /ON DATABASE $db /" "$work/boot.sql" | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f - >/dev/null || fail "bootstrap"
 
 echo "== the migration Job refuses a partial, changed or larger set"
-mkdir "$work/m"; cp "$chart"/migrations/*.sql "$work/m/"
+mkdir "$work/m"
+cp "$chart"/migrations/*.sql "$work/m/"
 cp "$chart/files/migrate.sh" "$work/migrate.sh"
-sed -i.bak "s#/scripts/migrate.sh#$work/migrate.sh#" "$work/job.sh"; grep -q "$work/migrate.sh" "$work/job.sh" || fail "the Job does not use the mounted script"
+sed -i.bak "s#/scripts/migrate.sh#$work/migrate.sh#" "$work/job.sh"
+grep -q "$work/migrate.sh" "$work/job.sh" || fail "the Job does not use the mounted script"
 # The Job's own script, the runner included, against this test's database. Refused before it connects.
 job() { MIGRATIONS_DIR="$work/m" MIGRATIONS_SHA256="$(cat "$work/sums")" PGDATABASE="$db" CONNECT_WAIT=30 bash -euc "$(cat "$work/job.sh")" 2>&1; }
-echo "# other" >>"$work/migrate.sh"; if job >/dev/null; then fail "a changed runner passed"; fi
+echo "# other" >>"$work/migrate.sh"
+if job >/dev/null; then fail "a changed runner passed"; fi
 cp "$chart/files/migrate.sh" "$work/migrate.sh"
-mv "$work/m/002_sharadar_tables.sql" "$work/away"; if job >/dev/null; then fail "a missing file passed"; fi
-echo "-- other" | cat "$work/away" - >"$work/m/002_sharadar_tables.sql"; if job >/dev/null; then fail "a changed file passed"; fi
-cp "$work/away" "$work/m/002_sharadar_tables.sql"; touch "$work/m/003_more.sql"; if job >/dev/null; then fail "an unlisted file passed"; fi
+mv "$work/m/002_sharadar_tables.sql" "$work/away"
+if job >/dev/null; then fail "a missing file passed"; fi
+echo "-- other" | cat "$work/away" - >"$work/m/002_sharadar_tables.sql"
+if job >/dev/null; then fail "a changed file passed"; fi
+cp "$work/away" "$work/m/002_sharadar_tables.sql"
+touch "$work/m/003_more.sql"
+if job >/dev/null; then fail "an unlisted file passed"; fi
 rm "$work/m/003_more.sql"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE nspname = 'migrations'")" = 0 ] || fail "a refused set reached the database"
 
@@ -184,7 +193,10 @@ done
 refused sharadar_loader "UPDATE sharadar.stocks SET close = 1"
 refused sharadar_loader "UPDATE sharadar.pulls SET received_at = now()"
 refused sharadar_loader "UPDATE sharadar.pulls SET verified_at = NULL"
-closed() { if as sharadar_loader "$1" >/dev/null 2>"$work/err"; then fail "a closed pull was changed: $1"; fi; grep -q "$2" "$work/err" || fail "another reason: $(cat "$work/err")"; }
+closed() {
+  if as sharadar_loader "$1" >/dev/null 2>"$work/err"; then fail "a closed pull was changed: $1"; fi
+  grep -q "$2" "$work/err" || fail "another reason: $(cat "$work/err")"
+}
 load() { echo "INSERT INTO sharadar.pull_tables VALUES ($1, '$2', '${3:-x}', 1, 1, 0, 0)"; }
 pull() { echo "INSERT INTO sharadar.pulls VALUES ($1, 'p$1', now(), 'p$1', 'x', 'x', '{\"stocks\": \"x\", \"funds\": \"x\"}'${2:-})"; }
 as sharadar_loader "$(load 1 stocks)"
@@ -194,13 +206,19 @@ closed "SELECT sharadar.verify_pull(1)" "the pull is not complete"
 closed "$(pull 2)" "the last pull is not verified"
 # A table being loaded holds the pull open: closing it waits for that commit.
 mkfifo "$work/hold"
-psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/hold" >"$work/held" 2>&1 & holder=$!
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/hold" >"$work/held" 2>&1 &
+holder=$!
 exec 7>"$work/hold"
 echo "BEGIN; SET ROLE sharadar_loader; $(load 1 funds); SELECT 'loading';" >&7
-for _ in $(seq 1 50); do grep -q loading "$work/held" && break; sleep 0.2; done
+for _ in $(seq 1 50); do
+  grep -q loading "$work/held" && break
+  sleep 0.2
+done
 grep -q loading "$work/held" || fail "the open load did not start: $(cat "$work/held")"
 closed "SET lock_timeout = '500ms'; SELECT sharadar.verify_pull(1)" "lock timeout"
-echo "COMMIT;" >&7; exec 7>&-; wait "$holder" || fail "the open load: $(cat "$work/held")"
+echo "COMMIT;" >&7
+exec 7>&-
+wait "$holder" || fail "the open load: $(cat "$work/held")"
 as sharadar_loader "SELECT sharadar.verify_pull(1); SELECT sharadar.verify_pull(1)" >/dev/null
 [ "$(sql "SELECT count(verified_at) FROM sharadar.pulls")" = 1 ] || fail "the pull was not marked"
 closed "$(load 1 funds)" "the pull is closed"
@@ -217,8 +235,8 @@ as sharadar_loader "SELECT sharadar.drop_unloaded_pull('p2')" >/dev/null
 as sharadar_loader "$(pull 2)"
 # Every function that runs with its owner's rights is the loader's and its owner's to call: no reader, not PUBLIC.
 [ "$(sql "SELECT count(*) FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-          WHERE p.pronamespace = 'sharadar'::regnamespace AND p.prosecdef AND a.grantee NOT IN (p.proowner, 'sharadar_loader'::regrole)")" = 0 ] \
-  || fail "a security definer function is open to more than the loader"
+          WHERE p.pronamespace = 'sharadar'::regnamespace AND p.prosecdef AND a.grantee NOT IN (p.proowner, 'sharadar_loader'::regrole)")" = 0 ] ||
+  fail "a security definer function is open to more than the loader"
 # A table a later migration adds is append-only too.
 sql "BEGIN; SET LOCAL ROLE sharadar_owner; CREATE TABLE sharadar.later (x int); COMMIT"
 as sharadar_loader "INSERT INTO sharadar.later VALUES (1)"
@@ -274,7 +292,8 @@ states() { sql "SELECT string_agg(c.status::text, ',' ORDER BY c.status) FROM _t
 [ "$(states)" = "0,1,1,9" ] || fail "not one plain, two compressed and one partly compressed chunk: $(states)"
 rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
 size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
-before="$(rows)"; big="$(size)"
+before="$(rows)"
+big="$(size)"
 out="$(job)" || fail "004 over compressed rows: $out"
 [ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "004 was not run again: $out"
 [ "$(rows)" = "$before" ] || fail "004 changed the rows of metrics"
@@ -293,8 +312,8 @@ finding="INSERT INTO sharadar_findings.check_findings (run_id, check_name, findi
 as sharadar_checks "$finding"
 [ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "sharadar_checks cannot read its findings"
 for s in "UPDATE sharadar_findings.check_findings SET symbol = 'T2'" "DELETE FROM sharadar_findings.check_findings" \
-         "TRUNCATE sharadar_findings.check_findings" "CREATE TABLE sharadar_findings.copy (x int)" \
-         "INSERT INTO sharadar.tickers SELECT * FROM sharadar.tickers"; do
+  "TRUNCATE sharadar_findings.check_findings" "CREATE TABLE sharadar_findings.copy (x int)" \
+  "INSERT INTO sharadar.tickers SELECT * FROM sharadar.tickers"; do
   refused sharadar_checks "$s"
 done
 for r in sharadar_loader sharadar_derived sharadar_rig st_outsider; do
@@ -325,7 +344,7 @@ for t in $(sql "SELECT relname FROM pg_class WHERE relnamespace = 'sharadar_figu
 done
 [ "$(sql "SELECT count(*) FROM pg_class WHERE relnamespace = 'sharadar_figures'::regnamespace AND relkind = 'r' AND relpersistence <> 'u'")" = 0 ] || fail "one table of the kept figures is logged: a crash would empty the others alone"
 for s in "UPDATE sharadar_figures.sets SET kind = 'endings'" "UPDATE sharadar_figures.lookups SET body = '{}'" "CREATE TABLE sharadar_figures.copy (x int)" "CREATE TEMPORARY TABLE c (x int)" \
-         "SELECT * FROM sharadar.stocks" "SELECT * FROM sharadar_findings.check_findings" "SELECT lo_create(0)" "SELECT sharadar.drop_unloaded_pull('p2')"; do
+  "SELECT * FROM sharadar.stocks" "SELECT * FROM sharadar_findings.check_findings" "SELECT lo_create(0)" "SELECT sharadar.drop_unloaded_pull('p2')"; do
   refused sharadar_figures "$s"
 done
 for other in postgres template1; do
@@ -361,8 +380,8 @@ out="$(incluster)" || fail "the Job's check: $out"
 printf '#!/bin/sh\ncat >%s\necho "restricted-grants-complete | %s | "\n' "$work/sent.sql" "$db" >"$work/bin/record"
 chmod +x "$work/bin/record"
 out="$(PSQL="$work/bin/record" incluster)" || fail "the recorded run: $out"
-[ "$(head -n 1 "$work/sent.sql")" = "BEGIN READ ONLY;" ] && [ "$(tail -n 1 "$work/sent.sql")" = "ROLLBACK;" ] \
-  || fail "the check is not run read-only and rolled back"
+[ "$(head -n 1 "$work/sent.sql")" = "BEGIN READ ONLY;" ] && [ "$(tail -n 1 "$work/sent.sql")" = "ROLLBACK;" ] ||
+  fail "the check is not run read-only and rolled back"
 if out="$(PSQL=false incluster)"; then fail "the Job's check passed without a database"; fi
 # A write after the check's own SQL must be refused: nothing in that SQL may have left the transaction.
 cp -R "$work/grants" "$work/probe"

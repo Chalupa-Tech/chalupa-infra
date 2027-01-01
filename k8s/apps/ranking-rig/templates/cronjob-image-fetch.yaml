@@ -1,5 +1,5 @@
 {{- /*
-Fetches the rig's image before the month's first days (values.yaml,
+Fetches the monthly ranking's image (monthly.version) before the month's first days (values.yaml,
 imageFetch). One CronJob for each node, so a node that did not get the image is
 a failed Job of its own: PodImagePullBackOff after 10 minutes of failed pulls,
 CronJobFailed at the deadline, also when the node is away or cordoned.
@@ -43,7 +43,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: fetch
-              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ include "ranking-rig.monthlyVersion" $ }}"
               imagePullPolicy: Always
               command: ["python", "-c", ""]
               securityContext:

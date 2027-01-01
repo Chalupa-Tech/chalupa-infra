@@ -10,7 +10,9 @@
 # The list is from a private repository and this log is public: it prints differing dates and counts only.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 usage="usage: nyse-closures-match.sh fetch <out> | compare <file>"
 
 fetch() {
@@ -37,9 +39,9 @@ compare() {
   sort -u "$work/lines" >"$work/feed"
   [ -s "$work/feed" ] || fail "go-schwab-feed's list has no dates"
 
-  # The table is what the migrations that name it build, in order. They grant to and revoke from these roles.
-  files="$(grep -il nyse_closures "$migrations"/*.sql || true)"
-  [ -n "$files" ] || fail "no migration names nyse_closures"
+  # The table is what the migrations that make or change it build, in order; others only read it. They grant to and revoke from these roles.
+  files="$(grep -ilE '(TABLE( IF (NOT )?EXISTS)?|INSERT INTO|DELETE FROM|MERGE INTO|UPDATE|TRUNCATE|COPY)[[:space:]]+(ONLY[[:space:]]+)?(public\.)?nyse_closures' "$migrations"/*.sql || true)"
+  [ -n "$files" ] || fail "no migration makes nyse_closures"
   sql -c "CREATE ROLE notify NOLOGIN" -c "CREATE ROLE monthly_report NOLOGIN" -c "CREATE ROLE marketstore NOLOGIN" ||
     fail "the roles were not created"
   while IFS= read -r f; do

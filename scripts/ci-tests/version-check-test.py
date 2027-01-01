@@ -3,7 +3,7 @@
 
 Renders the charts, fills in the shared AnalysisTemplate the way the Argo
 Rollouts controller does, and checks:
-  1. every Rollout under k8s/apps/schwab runs it as a step, with its own work,
+  1. every Rollout under k8s/apps runs it as a step, with its own work,
      and holds a release for at most 15 minutes when every query is
      answered;
   2. it always ends in a pass or a failure. In v1.9.0 a step's metric with no
@@ -12,11 +12,15 @@ Rollouts controller does, and checks:
   3. the query, run by promtool on made-up series, passes a version that works
      and fails one that is up but does nothing or only other work (a retry, another
      kind of message), one that restarted or is down after its work, one whose
-     predecessor alone did the work, and one with a metric missing.
+     predecessor alone did the work, and one with a metric missing;
+  4. a workload whose annotation names the alert VersionDoesNoWork is one whose
+     pods that alert reads, and the other way round. That each workload has the
+     annotation is lint/kyverno/policies/require-version-check.yaml's to check.
 
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
 """
+
 import json
 import os
 import pathlib
@@ -27,7 +31,6 @@ import tempfile
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CHARTS = ROOT / "k8s/apps/schwab"
 PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 MOST_MINUTES = 15
 # The series each Rollout's work is read from: labels as the service sets them.
@@ -36,12 +39,14 @@ WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="quote",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="refresh",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="written"}',
+    "go-market-store": 'marketstore_records_written_total{%s,type="quote"}',
 }
 
 OTHER_WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="orders",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="access",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify",outcome="written"}',
+    "go-market-store": 'marketstore_records_written_total{%s,type="orders"}',
 }
 
 
@@ -64,9 +69,16 @@ def passes(condition, value):
     return {">": value > n, ">=": value >= n, "<": value < n, "<=": value <= n, "==": value == n, "!=": value != n}[op]
 
 
-rollouts, templates = {}, {}
-for chart in sorted(p.parent for p in CHARTS.glob("*/Chart.yaml")):
+rollouts, templates, told, others = {}, {}, set(), set()
+for chart in sorted(p.parent for p in (ROOT / "k8s/apps").rglob("Chart.yaml")):
     for d in render(chart):
+        if d["kind"] in ("Deployment", "DaemonSet", "StatefulSet"):
+            pod = (
+                d["metadata"]["name"]
+                + {"Deployment": "-7b4dfbb8bc-x2x4z", "DaemonSet": "-x2x4z", "StatefulSet": "-0"}[d["kind"]]
+            )
+            declared = (d["metadata"].get("annotations") or {}).get("chalupatech.com/version-check")
+            (told if declared == "alert VersionDoesNoWork" else others).add(pod)
         if d["kind"] == "Rollout":
             rollouts[d["metadata"]["name"]] = d
         if d["kind"] == "AnalysisTemplate":
@@ -74,6 +86,7 @@ for chart in sorted(p.parent for p in CHARTS.glob("*/Chart.yaml")):
 assert set(rollouts) == set(WORK), "give each Rollout a working series in WORK: %s" % sorted(set(rollouts) ^ set(WORK))
 assert set(templates) == {"work-check"}, sorted(templates)
 template = templates["work-check"]["spec"]
+assert "dryRun" not in template, "a dry run keeps every version"
 defaults = {a["name"]: a["value"] for a in template["args"]}
 
 tests, wanted = [], {}
@@ -121,17 +134,33 @@ for name, rollout in rollouts.items():
         # Each reading is decided: exactly one of the two conditions holds.
         assert passes(m["successCondition"], value) is good, (name, case)
         assert passes(m["failureCondition"], value) is not good, (name, case)
-        tests.append({
-            "name": "%s %s" % (name, case),
-            "interval": "1m",
-            # A scrape a minute, or only one at the start of the three readings.
-            "input_series": [{"series": s, "values": ("%d" if case == "was seen once" else "%dx5") % v} for s, v in series.items()],
-            "promql_expr_test": [{"expr": m["provider"]["prometheus"]["query"], "eval_time": "3m",
-                                  "exp_samples": [{"labels": "{}", "value": value}]}],
-        })
+        tests.append(
+            {
+                "name": "%s %s" % (name, case),
+                "interval": "1m",
+                # A scrape a minute, or only one at the start of the three readings.
+                "input_series": [
+                    {"series": s, "values": ("%d" if case == "was seen once" else "%dx5") % v}
+                    for s, v in series.items()
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": m["provider"]["prometheus"]["query"],
+                        "eval_time": "3m",
+                        "exp_samples": [{"labels": "{}", "value": value}],
+                    }
+                ],
+            }
+        )
+
+rules = (ROOT / "k8s/platform/observability/templates/alert-rules.yaml").read_text()
+[reads] = re.findall(r'alert: VersionDoesNoWork\n.*?kube_pod_created\{pod=~"([^"]+)"', rules, re.S)
+assert told, "no workload names the alert"
+assert all(re.fullmatch(reads, pod) for pod in told), ("the alert does not read", told, reads)
+assert not [pod for pod in others if re.fullmatch(reads, pod)], ("the alert reads one that does not name it", others)
 
 with tempfile.TemporaryDirectory() as work:
     path = pathlib.Path(work, "test.yaml")
     path.write_text(yaml.safe_dump({"rule_files": [], "evaluation_interval": "1m", "tests": tests}, width=1000))
     subprocess.run([PROMTOOL, "test", "rules", str(path)], check=True)
-print("PASS: %d readings of %d Rollouts" % (len(tests), len(rollouts)))
+print("PASS: %d readings of %d Rollouts, %d workloads on the alert" % (len(tests), len(rollouts), len(told)))

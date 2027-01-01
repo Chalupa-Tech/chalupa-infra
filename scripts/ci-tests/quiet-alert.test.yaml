@@ -1,0 +1,65 @@
+# promtool unit tests for ArgoCDOutOfSync and NodeCPUPressure (alert-triage
+# phase-32), run by longhorn-backup-alert-test.sh with the rules it writes.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  # As on 2026-12-19: out of sync, in sync for a few minutes, out of sync again.
+  - name: an app whose syncs come and go is one alert
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="OutOfSync", phase="Succeeded", pod="p"}'
+        values: '1x30 _x10 1x20 _x100'
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="Synced", phase="Succeeded", pod="p"}'
+        values: '_x31 1x9 _x20 1x100'
+    alert_rule_test:
+      - {eval_time: 14m, alertname: ArgoCDOutOfSync, exp_alerts: []}
+      - eval_time: 20m
+        alertname: ArgoCDOutOfSync
+        exp_alerts: &a [{exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Succeeded}, exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Succeeded"}}]
+      - {eval_time: 38m, alertname: ArgoCDOutOfSync, exp_alerts: *a}
+      - {eval_time: 85m, alertname: ArgoCDOutOfSync, exp_alerts: *a}
+      - {eval_time: 100m, alertname: ArgoCDOutOfSync, exp_alerts: []}
+
+  - name: a sync that fails is an alert of its own beside the one that stands
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="OutOfSync", phase="Succeeded", pod="p"}'
+        values: '1x20 _x60'
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="OutOfSync", phase="Failed", pod="p"}'
+        values: '_x21 1x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ArgoCDOutOfSync
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Succeeded}
+            exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Succeeded"}
+          - exp_labels: {severity: warning, namespace: argocd, name: a, sync_status: OutOfSync, phase: Failed}
+            exp_annotations: {summary: "ArgoCD app a is OutOfSync, last sync Failed"}
+
+  - name: a new controller pod keeps the timer
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="OutOfSync", phase="Succeeded", pod="old"}'
+        values: '1x10 _x30'
+      - series: 'argocd_app_info{namespace="argocd", name="a", sync_status="OutOfSync", phase="Succeeded", pod="new"}'
+        values: '_x10 1x30'
+    alert_rule_test:
+      - {eval_time: 17m, alertname: ArgoCDOutOfSync, exp_alerts: *a}
+
+  # Node a has been busy throughout, node b for 90 minutes.
+  - name: a node that is busy for 2 hours fires, one busy for less does not
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="a", cpu="0", mode="idle"}'
+        values: '0+3x200'
+      - series: 'node_cpu_seconds_total{instance="b", cpu="0", mode="idle"}'
+        values: '0+3x90 270+54x110'
+    alert_rule_test:
+      - {eval_time: 89m, alertname: NodeCPUPressure, exp_alerts: []}
+      - eval_time: 130m
+        alertname: NodeCPUPressure
+        exp_alerts: [{exp_labels: {severity: warning, instance: a}}]

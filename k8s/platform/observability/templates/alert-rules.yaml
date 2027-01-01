@@ -447,13 +447,15 @@ spec:
             summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} memory > 80%"
             description: "Memory usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}%."
 
+        # 2h: in the two weeks to 2027-01-01 it was true for 40 minutes at the longest,
+        # 10 times over 10 minutes, and nobody had to act (alert-triage phase-32).
         - alert: NodeCPUPressure
           expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
-          for: 10m
+          for: 2h
           labels:
             severity: warning
           annotations:
-            summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} CPU > 80%"
+            summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} CPU > 80% for 2 hours"
             description: "CPU usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}%."
 
         - alert: NodeDiskPressure
@@ -465,13 +467,20 @@ spec:
             summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} disk > 85%"
             description: "Filesystem {{ "{{" }} $labels.mountpoint {{ "}}" }} is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% full."
 
+        # By app, its sync status and the last sync's phase: a sync that fails is
+        # told beside one that is only behind, and a new controller pod is not a
+        # new alert. keep_firing_for: on 2026-12-19 two faults made five
+        # alerts, as syncs came and went within minutes (alert-triage
+        # phase-32). Kept short: a new fault of the same kind that starts
+        # within it is not told at once.
         - alert: ArgoCDOutOfSync
-          expr: argocd_app_info{sync_status!="Synced"} == 1
+          expr: max by (namespace, name, sync_status, phase) (argocd_app_info{sync_status!="Synced"}) == 1
           for: 15m
+          keep_firing_for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} is {{ "{{" }} $labels.sync_status {{ "}}" }}"
+            summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} is {{ "{{" }} $labels.sync_status {{ "}}" }}{{ "{{" }} if $labels.phase {{ "}}" }}, last sync {{ "{{" }} $labels.phase {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
             description: "App has been out of sync for 15 minutes."
 
         # A paused app (docs/runbooks/argocd-pause-app.md) stays paused: the
@@ -490,6 +499,9 @@ spec:
             summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} has had auto-sync paused for 24h"
             description: "Resume it when the incident is over: docs/runbooks/argocd-pause-app.md in chalupa-infra."
 
+        # Not for a CronJob whose last run failed: ArgoCD is told to leave those
+        # alone (ansible/roles/argocd_setup), since CronJobFailed or a rule of
+        # the Job's own tells of the run.
         - alert: ArgoCDUnhealthy
           expr: argocd_app_info{health_status!~"Healthy|Progressing"} == 1
           for: 15m
@@ -865,6 +877,10 @@ spec:
         # leadership returning within 10m to the same set of leaders, which now
         # reports another sequence, reads as advancing and delays the alert;
         # and a window with at most one sample per series reads as stalled.
+        # row-check-<22 characters>_<n> is a reader of go-market-store's
+        # row-check: it reads a span once and deletes its consumer, but one
+        # scrape of it would stand for 10 minutes. No other name is left out,
+        # and this one only on the two streams it reads.
         - alert: NatsConsumerNotPulling
           expr: |
             (
@@ -874,6 +890,8 @@ spec:
                 max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])
                 - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])
               ) == 0
+              unless
+              max by (stream_name, consumer_name) (max_over_time(nats_consumer_num_waiting{stream_name=~"SCHWAB_MARKET|EVENTS",consumer_name=~"row-check-[0-9A-Za-z]{22}_[0-9]+"}[10m]))
             )
             or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS",consumer_name="go-notify",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store",is_consumer_leader="true"}[10m])
@@ -1274,6 +1292,30 @@ spec:
             summary: "go-market-store dropped price rows ({{ "{{" }} $labels.reason {{ "}}" }})"
             description: "Price rows or messages were dropped instead of stored. reason fetch_closed: rows arrived after their fetch was closed, as when a load is stopped part way (61,009 on 2026-12-17, all fetched again later). Check that each symbol concerned has a later complete row in price_fetches; do not read price_daily across all symbols, which has run the database out of memory."
 
+        # A stock a load did not get does not fail the load (market-data phase
+        # 68). The database shows each gap for 3 hours when it opens and for 3
+        # more a week later, so each is one message: a warning that stands is
+        # repeated every 4 hours. One load's gaps are one series; when one of
+        # them ends within the 3 hours, the rest are a new one, told again. The last
+        # value stands in through a gap in the metric, for 30 minutes.
+        - alert: PriceGapsOpened
+          expr: |
+            max by (namespace, symbols) (last_over_time(cnpg_price_gaps_gaps{namespace="schwab-ddowell",stage="opened"}[30m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "No prices from Schwab for {{ "{{" }} $labels.symbols {{ "}}" }}"
+            description: "The last price load asked for these listed stocks twice and got nothing it could store; it took the others, and asks for these again at each load while they are on the list of stocks we load. A stock listed in the last days may have no prices yet, or Schwab may know it under another name. You are told once more if it lasts 7 days. SELECT * FROM price_gaps_open (database market) gives each one's reason and the last day we have."
+
+        - alert: PriceGapsStillOpen
+          expr: |
+            max by (namespace, symbols) (last_over_time(cnpg_price_gaps_gaps{namespace="schwab-ddowell",stage="week"}[30m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Still no prices from Schwab after 7 days for {{ "{{" }} $labels.symbols {{ "}}" }}"
+            description: "These stocks are still listed and no load has got their prices since. This is the last message about them. Ask Schwab for the name it uses (a dry run of `feed prices` with PRICES_SYMBOLS), or accept the gap: it ends by itself when a load gets them or they leave the exchanges' lists. SELECT * FROM price_gaps_open (database market) lists all that stand."
+
         # CronJobFailed leaves these Jobs to this rule, so a failure is told
         # once. Only a CronJob's own run counts, as in that rule.
         - alert: PriceLoadFailed
@@ -1383,7 +1425,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped FINRA rows ({{ "{{" }} $labels.reason {{ "}}" }})"
+            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped FINRA rows{{ "{{" }} with $labels.dataset {{ "}}" }} of {{ "{{" }} . {{ "}}" }}{{ "{{" }} end {{ "}}" }} ({{ "{{" }} $labels.reason {{ "}}" }})"
             description: "FINRA rows were dropped instead of stored. From go-event-feed, dataset finra_short_volume: the date stays unrecorded and is pulled again every day. Otherwise (finra_short_interest, or any drop by go-market-store) nothing repeats it: fix the cause, then have go-event-feed pull the date again by deleting its key from bucket FINRA_STATE, while FINRA still serves it."
 
         # Recomputes the hash chain over forward_log_entries, _lines,
@@ -1487,7 +1529,7 @@ spec:
             severity: error
           annotations:
             summary: "No ranking is recorded for {{ "{{" }} $labels.period {{ "}}" }}"
-            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob."
+            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob. rig-monthly runs monthly.version of the ranking-rig chart: a fix released since is not in it until that names the release."
 
         - alert: MonthlyRankingCheckMissing
           expr: absent(max(cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"}))
@@ -1734,10 +1776,13 @@ spec:
               "cnpg_pg_replication_lag"
               "cnpg_pg_replication_slots_pg_wal_lsn_diff"
               "cnpg_pg_replication_streaming_replicas"
+              "cnpg_price_gaps_gaps"
               "cnpg_replica_slot_lost"
               "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"
               "container_memory_working_set_bytes"
+              "eventfeed_events_published_total"
+              "eventfeed_events_unchanged_total"
               "eventfeed_feature_up"
               "eventfeed_last_success_timestamp_seconds"
               "eventfeed_listing_runs_total"
@@ -1746,6 +1791,7 @@ spec:
               "go_notify_orders_told_through_timestamp_seconds"
               "go_notify_orders_unsent"
               "headline_tagger_lag_seconds"
+              "headline_tagger_names_loaded"
               "k3s_etcd_snapshot_save_s3_duration_seconds_count"
               "kube_cronjob_created"
               "kube_cronjob_next_schedule_time"
@@ -1767,6 +1813,7 @@ spec:
               "kube_pod_container_resource_limits"
               "kube_pod_container_status_restarts_total"
               "kube_pod_created"
+              "kube_pod_status_phase"
               "kube_statefulset_replicas"
               "kube_statefulset_status_current_revision"
               "kube_statefulset_status_replicas_updated"
@@ -1782,8 +1829,8 @@ spec:
               "longhorn_cr_replica_info"
               "longhorn_node_storage_capacity_bytes"
               "longhorn_volume_actual_size_bytes"
-              "longhorn_volume_state"
               "longhorn_volume_robustness"
+              "longhorn_volume_state"
               "marketstore_event_last_collision_timestamp_seconds"
               "marketstore_last_event_timestamp"
               "marketstore_listing_last_complete_run_timestamp_seconds"
@@ -1809,6 +1856,7 @@ spec:
               "node_uname_info"
               "paper_held_fills"
               "paper_order_rejects_total"
+              "paper_reconcile_healthy_sweeps_total"
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
               "process_start_time_seconds"
@@ -1878,6 +1926,38 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version was rolled back, the old one runs"
             description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} describe rollout {{ "{{" }} $labels.name {{ "}}" }}` says which. See docs/version-checks.md."
+
+        # Services that must never run twice, and a DaemonSet, cannot be Rollouts:
+        # nothing takes their new version back, so a person is told (platform
+        # phase 118). By the slowest of their starts in 14 days, 2 minutes, 10 are
+        # plenty. Each metric is 0 until a first piece of work is done; the
+        # tagger's is its list of names, since a headline can be hours away and
+        # HeadlineTaggerLagging tells of one that stops reading. Two do not fit: go-event-feed and go-paper-trader set their "last success" to their
+        # start time, and prober_probe_total is the kubelet's, for every pod.
+        # statements-live has no metric that shows its work.
+        - alert: VersionDoesNoWork
+          expr: >-
+            (
+              time() - max by (namespace, pod) (kube_pod_created{pod=~"(go-event-feed|headline-tagger|go-paper-trader)-[0-9a-f]+-[0-9a-z]{5}|telemetry-mesh-[0-9a-z]{5}"}) > 600
+              and on (namespace, pod)
+              min_over_time(kube_pod_status_phase{phase="Running"}[10m]) == 1
+            )
+            unless on (namespace, pod) (
+              max by (namespace, pod) (last_over_time(eventfeed_events_published_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(eventfeed_events_unchanged_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(headline_tagger_names_loaded[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(paper_reconcile_healthy_sweeps_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(telemetry_mesh_probe_total{result="success"}[10m])) > 0
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} runs but has done no work"
+            description: "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
 
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:
@@ -2072,7 +2152,7 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} is faulted"
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} or $labels.pvc $labels.volume {{ "}}" }} is faulted"
             description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no healthy replica, so its data is unavailable. Do not delete replicas or the volume. `kubectl -n longhorn-system get volumes.longhorn.io {{ "{{" }} $labels.volume {{ "}}" }}` and `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }}`; see reference_longhorn_operations in the brain memory."
 
         # Replaces LonghornVolumeHealth (degraded for 10m, which also covered
@@ -2087,7 +2167,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} degraded for 30m"
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} or $labels.pvc $labels.volume {{ "}}" }} degraded for 30m"
             description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
 
         # Each volume Longhorn should back up daily (platform phase-98,
@@ -2260,6 +2340,9 @@ spec:
         # others had 32 and 37 at a 25% reserve, and the volumes other than
         # the databases' and vmsingle's are 5 to 10. 30m rides out a replica
         # move, which counts on both disks.
+        # keep_firing_for, here and in the next rule: each deploy of the exporter
+        # leaves 1 to 3 minutes without its series, which ended the alert and
+        # sent it again half an hour later, and a disk stays near its limit for hours.
         # cause no-data: a node whose longhorn-manager reports a disk, but which
         # lacks any of the longhorn_cr_* series this rule and the next one
         # read (k8s/platform/longhorn/templates/state-metrics.yaml).
@@ -2289,6 +2372,7 @@ spec:
               ),
               "cause", "no-data", "", "")
           for: 30m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
@@ -2306,6 +2390,7 @@ spec:
               100 * (1 - max by (node, disk) (longhorn_cr_disk_available_bytes) / (max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0))
             ) > 65
           for: 30m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:

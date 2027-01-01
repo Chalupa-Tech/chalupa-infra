@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_notify_monthly
+name: KV_NOTIFY_MONTHLY
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The key-value bucket NOTIFY_MONTHLY, in which go-notify records which months' ranking message it has sent (data-estate phase 3zza)."
+  usage: "Read and written by go-notify's monthly run: one key a month, YYYY-MM, value sending, sent or failed."
+  limitations: "sending, left behind, means that nobody knows whether Discord took the message: look there, and delete the key to send the month again."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_NOTIFY_MONTHLY
+schema:
+  - name: <month>
+    physicalName: "*"
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.NOTIFY_MONTHLY.<key>
+    description: "One key per month, with where its message stands."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; one short key a month" }
+customProperties:
+  - property: replaceability
+    value: operational # lost, a month already sent could be sent again until the 7th
+  - property: replay
+    value: "none (a key-value bucket, not a log: a lost or expired key is not put back)"
+  - property: producer
+    value: "go-notify RUN_MODE=monthly, MonthlyRecord (internal/nats/monthly.go)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "go-notify RUN_MODE=monthly, MonthlyRecord.Claim (internal/nats/monthly.go)"
+  - property: clock
+    value: { event: "the month, in the key", receipt: "the entry's own time" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_STREAM_REPLICAS (go-notify internal/nats/monthly.go)", live: "none" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "never deleted" }]
+  - property: quality
+    value: { completeness: "a month is written before its message is sent and again after Discord's answer", timeliness: none, uniqueness: "one value per key", validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: none, alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_NOTIFY_MONTHLY }
