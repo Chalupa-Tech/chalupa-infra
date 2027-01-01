@@ -158,7 +158,8 @@ jobs:
               # Reads every rule's metrics, and the controller scrapes (k8s/** below).
               - 'scripts/ci-tests/alert-series*'
               - 'scripts/ci-tests/alert-link-test.sh'
-              - 'scripts/ci-tests/alertmanager-discord-test.sh'
+              - 'scripts/ci-tests/alertmanager-*-test.*'
+              - 'scripts/ci-tests/quiet-alert*'
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
@@ -270,8 +271,6 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
-              - 'scripts/ci-tests/filing-text-pack-test.sh'
-              - 'k8s/apps/schwab/filing-text/**'
               - 'ansible/roles/k3s_hardening/defaults/main.yml'
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -312,10 +311,6 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
-
-      # The same job once more: the annual reports' texts (data-estate phase 5d).
-      - name: Pack made-up reports with the filing-text chart's script
-        run: RCLONE_IMAGE=1 scripts/ci-tests/filing-text-pack-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -634,6 +629,10 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/alertmanager-discord-test.sh
+
+      # The image the cluster runs, and a stand-in for Discord: alert-triage phase-32.
+      - name: Test what Alertmanager sends, and how often
+        run: python3 scripts/ci-tests/alertmanager-sends-test.py
 
       - name: Test the nats-consumers alert rules
         run: |

@@ -66,6 +66,8 @@ The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved
 
 ### When a space alert fires
 
+`LonghornRoomLow` and `LonghornDiskFilling` stay up for an hour after the cause is gone, and nothing is sent when they end.
+
 - **`LonghornRoomLow`, cause `low-room`**: under 15 GiB left to promise on the node's disk.
   Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
   A trim changes nothing here.
@@ -113,7 +115,6 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
 | `ranking-rig/ranking-rig-data` | `backup-14d-detached` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's uncounted ledger, and its closed counted chains |
-| `schwab-ddowell/filing-text` | `backup-14d-detached` | git: filing-text values, `storage.backupGroup`: annual reports from the SEC, kept until the conditions at the top of those values are met (data-estate phase 5d); `LonghornBackupMissing` does not watch it |
 | `sharadar/sharadar-db-1` | `trim-only` | git: sharadar db chart, `inheritedMetadata` on the Cluster; the CronJob `sharadar/db-backup` dumps it, encrypted, every day |
 | `schwab-ddowell/timescaledb-1`, `-2` | `trim-only` | git: timescaledb chart, `inheritedMetadata` on the Cluster |
 | `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |

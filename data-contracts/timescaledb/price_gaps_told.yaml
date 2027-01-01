@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_gaps_told
+name: price_gaps_told
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The stocks whose gap was first stored in the last three hours, and those whose gap was first stored seven days before that and still stands."
+  usage: "The exporter reads it as pg_monitor. Each stage is shown for three hours, so that it is one message. The hours count from when the gap was stored."
+  limitations: "Names at most 20 stocks of a run. When one of them gets its prices within the three hours, the others are told again, without it. An exporter that is down for all of the three hours loses the message; the gap stays in price_gaps_open."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_gaps_told
+    physicalName: public.price_gaps_told
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/078_price_gaps.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows price_gaps_open)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "CloudNativePG's exporter: cnpg_price_gaps_gaps (templates/configmap-metrics.yaml)"
+  - property: clock
+    value: { event: none, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "one row per stage and run", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: none }
+  - property: alerts
+    value: ["PriceGapsOpened, PriceGapsStillOpen (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.price_gaps_told }

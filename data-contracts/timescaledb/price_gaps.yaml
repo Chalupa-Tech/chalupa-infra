@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_gaps
+name: price_gaps
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The listed stocks a price load asked Schwab for, twice, and did not get (market-data phase 68): one row per stock per run."
+  usage: "Written by go-market-store from one message a run, only ever added to. go-schwab-feed's feed prices reads its own run back before it ends well. Whether a gap still stands is price_gaps_open's answer."
+  limitations: "Created by migration 078_price_gaps.sql. A run without gaps writes nothing, so no row does not say that a load ran. Stocks left out because a run reached PRICES_MAX_FULL_REFETCH are not in it: that run fails. A series Schwab still answers for without new bars is no gap: price_series_stopped."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_gaps
+    physicalName: public.price_gaps
+    physicalType: table # plain table: a few rows a load
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "the run of the load; its gaps came in one message" }
+      - { name: source, physicalType: text, required: true, description: "whose prices: schwab" }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "spelled as in listing_snapshots (BRK.B)" }
+      - { name: outcome, physicalType: text, required: true, description: "why it was not taken, in the loader's words: no_history, no_response, failed, short_refetch, refetch_disagrees and others" }
+      - { name: last_date, physicalType: date, description: "the last day its stored prices hold; null when it has none" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when the run ended asking, by the loader's clock" }
+      - { name: stored_at, physicalType: timestamptz, required: true, description: "when the database took it" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 078 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # which load missed which stock is known only when it runs
+  - property: replay
+    value: "none (stream PRICES is a work queue: an acknowledged message is deleted)"
+  - property: producer
+    value: go-market-store, Store.InsertPriceGaps (internal/store/price_gaps.go) from the market-store-prices consumer (internal/consumer/prices.go); originates in go-schwab-feed (internal/feed/prices_gaps.go)
+  - property: transport
+    value: NATS stream PRICES, subject prices.gaps, durable market-store-prices
+  - property: readers
+    value:
+      - "go-schwab-feed feed prices, as pricereader (internal/feed/prices_gaps.go)"
+      - "price_gaps_open and, through it, price_gaps_told and price_series_stopped (migration 078)"
+  - property: clock
+    value: { event: "recorded_at, go-schwab-feed's clock", receipt: "stored_at, the database's clock" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/078_price_gaps.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "the load waits until every gap of its run is stored", timeliness: "none", uniqueness: "the primary key; a message delivered twice adds nothing", validity: "check constraints, and a message with a bad gap is terminated whole" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the load reads its gaps back and fails without them; marketstore_price_messages_skipped_total", alert: "PriceLoadFailed, PriceRowsSkipped" }
+  - property: alerts
+    value: ["PriceGapsOpened, PriceGapsStillOpen: what the rows say (alert-rules.yaml)", "PriceRowsSkipped: a message the store could not take (alert-rules.yaml)", "PriceLoadFailed: a load whose gaps could not be recorded (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.price_gaps, timeColumn: recorded_at }
