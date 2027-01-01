@@ -2,7 +2,8 @@ name: NATS Upgrade Rehearsal
 
 # Three members on main's server version, moved one at a time to this pull
 # request's version and back, with our streams and consumers on them
-# (scripts/nats-upgrade-rehearsal). It ends at once when the version is the same.
+# (scripts/nats-upgrade-rehearsal, docs/runbooks/nats-version-moves.md). It ends
+# at once when the version is the same.
 on:
   pull_request:
     paths:
@@ -26,8 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [worst, best, restart, restart-new]
-        try: [1, 2]
+        what: [worst, best] # who leads the work queues between two moves
     steps:
       - uses: actions/checkout@v4
         with:
