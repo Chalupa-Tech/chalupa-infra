@@ -561,6 +561,10 @@ Retention, compression and refresh the repository's SQL declares, and retention 
 - public.paper_equity: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_positions: a live compression job (compress_after 7 days), and the repository's SQL declares none
 
+## Seen with no contract
+
+- table or view picks_check.events (the chart creates it: data-contracts/schema-catalog.json)
+
 ## Datasets
 
 ### EDGAR
