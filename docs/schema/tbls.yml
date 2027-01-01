@@ -14,7 +14,7 @@ requiredVersion: '>= 1.97.0, < 2'
 
 # The tables with a page: these, which the model's login rig_reader does not read itself, and everything it may
 # read, which the test takes from its grants. So a new grant brings its page and its comments with it, and no
-# line here. The pages must be exactly those.
+# line here. The pages must be exactly those. Run by hand with this file alone, tbls knows only the three.
 include:
   - public.finra_short_interest_latest
   - public.listing_snapshot_runs

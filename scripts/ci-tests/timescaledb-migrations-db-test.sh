@@ -354,19 +354,10 @@ print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$roo
 }
 # The tables tbls is asked for: those its configuration names, and all that rig_reader reads. Not those with a
 # page: a page that is gone, or left over, must differ from what this run writes.
-python3 -I -c '
-import sys, yaml
-class Once(yaml.SafeLoader):  # tbls refuses a key that is there twice, and never sees this file
-    def construct_mapping(self, node, deep=False):
-        keys = [k.value for k, _ in node.value]
-        assert len(keys) == len(set(keys)), f"docs/schema/tbls.yml has a key twice: {keys}"
-        return super().construct_mapping(node, deep)
-config, read = yaml.load(open(sys.argv[1]), Once), set(sys.argv[2].split())
-assert len(config["include"]) == len(set(config["include"])), "docs/schema/tbls.yml names a table twice"
-both = read & set(config["include"])
-assert not both, "rig_reader reads these, so docs/schema/tbls.yml need not name them: " + " ".join(sorted(both))
-config["include"] = sorted(read | set(config["include"]))
-yaml.safe_dump(config, open(sys.argv[3], "w"))' "$root/docs/schema/tbls.yml" "$(rig_reads)" "$work/tbls.yml"
+# They are added to the file's own text, so tbls still judges every line of it: a key that is there twice, say.
+awk -v read="$(rig_reads)" '{ print } $0 == "include:" { lists++; n = split(read, t, " "); for (i = 1; i <= n; i++) print "  - " t[i] }
+  END { exit !(lists == 1 && n > 0) }' "$root/docs/schema/tbls.yml" >"$work/tbls.yml" ||
+  fail "docs/schema/tbls.yml has no line 'include:', or more than one, or no grants were read"
 tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # The pages Git keeps, and what this run says they are.
 kept_pages() { diff -rq -x README.md -x schema.json "$1" "$root/docs/schema/market"; }
@@ -386,8 +377,28 @@ python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.pop(
 # One page a relation: a hypertable gets one, its chunks and the extension's own tables none, a view gets one.
 want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$work/tbls.yml")"
 have_pages="$(cd "$work/pages" && find . -name '*.md' ! -name README.md | sed 's|^\./||' | LC_ALL=C sort)"
-[ "$have_pages" = "$want_pages" ] || fail "tbls wrote other pages than the configuration lists: $(tr '\n' ' ' <<<"$have_pages")"
+[ "$have_pages" = "$want_pages" ] || fail "tbls wrote other pages than the configuration lists (a table is listed once, and one that rig_reader reads not at all): $(tr '\n' ' ' <<<"$have_pages")"
 kept_pages "$work/pages" >/dev/null || stale_pages "docs/schema/market is stale"
+# The register takes what a table is for from its page: the page must say it as the comment does.
+said_as_written() { # <pages dir>
+  python3 -I -c '
+import json, pathlib, sys
+pages = pathlib.Path(sys.argv[1])
+tables = json.load(open(pages / "schema.json"))["tables"]
+assert tables, "no tables"
+for t in tables:
+    page = (pages / (t["name"] + ".md")).read_bytes().decode()
+    got = page.split("\n\n## Description\n\n", 1)[1].split("\n", 1)[0].strip()
+    if got != t["comment"].split("\n", 1)[0].strip():
+        sys.exit("the page of %s says %r, its comment %r" % (t["name"], got, t["comment"]))' "$1"
+}
+said_as_written "$work/pages" || fail "a page does not say what its table is for as the comment does"
+held="$(sql "SELECT quote_literal(obj_description('public.price_daily'::regclass))")"
+sql "COMMENT ON TABLE public.price_daily IS E'Used for: one\\rtwo.'"
+tbls_in "$work/pages-cut" doc >/dev/null || fail "tbls doc failed on a comment with a carriage return"
+if out="$(said_as_written "$work/pages-cut" 2>&1)"; then fail "a comment the page cuts short passes"; fi
+grep -q 'the page of public.price_daily says' <<<"$out" || fail "a comment the page cuts short: refused for another reason: $out"
+sql "COMMENT ON TABLE public.price_daily IS $held"
 # Each check fires: a page edited by hand, a column and a table that lose their comment.
 cp -R "$work/pages" "$work/pages-edited"
 python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); assert "closing price" in s; open(p, "w").write(s.replace("closing price", "opening price", 1))' "$work/pages-edited/public.price_daily.md"

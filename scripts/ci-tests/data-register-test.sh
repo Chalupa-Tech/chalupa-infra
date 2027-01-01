@@ -117,6 +117,12 @@ sed -i.bak 's#target: observability/observability-grafana#target: observability/
 probe "a measure target changed without a new collection" "contract now says"
 
 (cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
+# pages: both pages as they are now, in one sum.
+pages() { cat "$report" "$inventory" | cksum; }
+before="$(pages)"
+rm "$report" "$inventory"
+(cd "$copy" && "$work/data-register" -root . report >/dev/null 2>&1) || fail "report failed on a relative root"
+[ "$before" = "$(pages)" ] || fail "report writes other pages a second time, or on a relative root"
 
 keep "$copy/data-contracts/measured.json"
 echo '{}' >"$copy/data-contracts/measured.json"
@@ -200,17 +206,23 @@ keep "$snap"
 printf -- '---\nservers:\n  - server: nats\n' >>"$snap"
 probe "a second document in a wanted file" "more than one YAML document"
 
+# renders NAME: after the change, report writes a new REPORT.md that says something else. Keeps the one before.
+renders() {
+  mv "$report" "$work/kept-report"
+  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "$1: report failed"
+  [ -s "$report" ] || fail "$1: report wrote no REPORT.md"
+  ! cmp -s "$report" "$work/kept-report" || fail "$1: REPORT.md does not follow"
+}
 # stays NAME: the check must still pass (the entry is not held), then restore.
 # The entry's words are in REPORT.md, so the report is regenerated for the
 # probe and put back after it.
 stays() {
-  local out rep="$copy/data-contracts/REPORT.md"
+  local out
   ! cmp -s "$kept" "$work/kept" || fail "$1: the probe changed nothing"
-  cp "$rep" "$work/kept-report"
-  "$work/data-register" -root "$copy" report 2>/dev/null || true
+  renders "$1"
   out="$(reg 2>&1)" || fail "$1: check failed: $out"
   restore
-  cp "$work/kept-report" "$rep"
+  cp "$work/kept-report" "$report"
   reg >/dev/null 2>&1 || fail "$1: the copy does not pass after the probe was undone"
 }
 # A metric prefix is not a table, and a SQL table is not a subject.
@@ -228,21 +240,28 @@ declare_subject() { # adds a subject object to the copy's EVENTS contract
 import sys
 p, subj = sys.argv[1], sys.argv[2]
 s = open(p).read()
+assert "schema:\n" in s, "nothing to plant it in"
 s = s.replace("schema:\n", "schema:\n  - name: " + subj + "\n    physicalName: " + subj + "\n    physicalType: subject\n    description: probe\n", 1)
 open(p, "w").write(s)
 PY
 }
 
+# refuses NAME REASON: report must say REASON and write neither page: it would omit a held dataset or list it as
+# wanted, and the last pages stay.
+refuses() {
+  local before out
+  before="$(pages)"
+  if out="$("$work/data-register" -root "$copy" report 2>&1)"; then fail "$1: report wrote its pages"; fi
+  grep -qF -- "$2" <<<"$out" || fail "$1: report failed without saying \"$2\": $out"
+  [ "$before" = "$(pages)" ] || fail "$1: report changed a page"
+}
 # The wanted entry with the two listing patterns, unchanged, against a four-token subject and a
 # three-token one declared by the collected EVENTS contract.
 for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all events.nasdaq_trader.snapshot.\>; do
   declare_subject "$subj"
   if out="$(reg 2>&1)"; then fail "the wanted entry with listing patterns against $subj: check passed"; fi
   grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the wanted entry with listing patterns against $subj: failed without saying so: $out"
-  # report must refuse and leave the last REPORT.md as it was.
-  before="$(cksum <"$copy/data-contracts/REPORT.md")"
-  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "report wrote over REPORT.md while $subj promotes an entry"; fi
-  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "report changed REPORT.md while $subj promotes an entry"
+  refuses "$subj promotes an entry" "now exists as subject $subj"
   cp "$work/kept-nats" "$nats"
 done
 reg >/dev/null 2>&1 || fail "the copy does not pass after the pattern probes"
@@ -251,34 +270,25 @@ reg >/dev/null 2>&1 || fail "the copy does not pass after the pattern probes"
 # arrived: declaring events.> in EVENTS leaves the entry wanted. The report
 # changes with the contract, so it is regenerated for the probe and put back.
 declare_subject 'events.>'
-cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
-"$work/data-register" -root "$copy" report 2>/dev/null || true
+renders "a collected routing wildcard"
 out="$(reg 2>&1)" || fail "a collected routing wildcard promoted a wanted entry: $out"
 cp "$work/kept-nats" "$nats"
 cp "$work/kept-report" "$copy/data-contracts/REPORT.md"
 reg >/dev/null 2>&1 || fail "the copy does not pass after the routing-wildcard probe was undone"
 
-# report writes nothing when a contract or a wanted entry did not load: it would
-# omit a held dataset or list it as wanted, and the last REPORT.md stays.
-refuses() {
-  local before
-  before="$(cksum <"$copy/data-contracts/REPORT.md")"
-  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "$1: report wrote REPORT.md"; fi
-  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "$1: report changed REPORT.md"
-}
 keep "$copy/data-contracts/nats/events.yaml"
 sed -i.bak 's/^status: active/statuz: active/' "$copy/data-contracts/nats/events.yaml" && rm -f "$copy/data-contracts/nats/events.yaml.bak"
-refuses "a collected contract that does not load"
+refuses "a collected contract that does not load" "statuz"
 probe "a collected contract with an unknown key" "statuz"
 keep "$snap"
 printf 'statuz: x\n' >>"$snap"
-refuses "a wanted entry that does not load"
+refuses "a wanted entry that does not load" "statuz"
 probe "a wanted entry with an unknown key" "statuz"
 
 # A malformed name in a wanted entry would match nothing, so it is refused.
 keep "$snap"
 sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"
-refuses "a wanted entry that does not validate"
+refuses "a wanted entry that does not validate" "appearsAs.streams"
 probe "a wanted stream name with a trailing space" "appearsAs.streams"
 
 # A second document or value in a repository file would be read by nothing.
@@ -297,13 +307,14 @@ python3 -I - "$candles" <<'PY'
 import sys
 p = sys.argv[1]
 s = open(p).read()
+assert "schema:\n" in s, "nothing to plant it in"
 s = s.replace("schema:\n", "schema:\n  - name: zz_index\n    physicalName: public.zz_index\n    physicalType: index\n    description: probe\n", 1)
 open(p, "w").write(s)
 PY
 keep "$snap"
 sed -i.bak 's/tables: \[\]/tables: ["public.zz_index"]/' "$snap" && rm -f "$snap.bak"
-cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
-"$work/data-register" -root "$copy" report 2>/dev/null || true
+! cmp -s "$kept" "$work/kept" || fail "a wanted table named like an index object: the probe changed nothing"
+renders "a wanted table named like an index object"
 out="$(reg 2>&1)" || fail "a wanted table named like an index object: check failed: $out"
 restore
 cp "$work/kept-candles" "$candles"

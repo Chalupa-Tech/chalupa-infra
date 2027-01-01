@@ -44,10 +44,6 @@ func Purposes(root string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// one in a comment would cut its purpose short without a word
-		if bytes.ContainsRune(b, '\r') {
-			return nil, fmt.Errorf("%s/%s has a carriage return: tbls writes pages without one", PagesDir, f.Name())
-		}
 		head, text, ok := strings.Cut(string(b), "\n\n## Description\n\n")
 		if !ok || head != "# "+name {
 			return nil, fmt.Errorf("%s/%s is not the page of %s as tbls writes it", PagesDir, f.Name(), name)
