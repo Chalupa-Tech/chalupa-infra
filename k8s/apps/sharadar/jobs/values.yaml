@@ -156,7 +156,7 @@ reconcile:
 # The check of each month's picks (data-estate phase 33). Off until the operator turns it on: it needs
 # migration 081, the login's password in OpenBao, and the first release that has scripts/picks/month.py.
 picksCheck:
-  tag: v0.28.0
+  tag: v0.29.0
   # The first start is after the latest that the nightly update can end by its own limits (12:00 UTC, 8:00 AM here in summer)
   # and before the market opens. A start with nothing to do reads a few rows and ends.
   schedule: "30 8,12,17,20 * * *"
