@@ -954,3 +954,33 @@ tests:
       - eval_time: 50m
         alertname: NatsRefused
         exp_alerts: []
+
+  # go-market-store's row-check read EVENTS once (2027-01-01): never caught
+  # waiting, a few samples, then gone. Its own name keeps it quiet; a reader of
+  # another name with the same samples still fires.
+  - name: a one-time read by row-check stays quiet, one by anything else fires
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true"}'
+        values: '1x60'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true"}'
+        values: '1x60'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true"}'
+        values: '1x60'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true"}'
+        values: '1x60'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true"}'
+        values: '1x60'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="row-check-0aWDAda3yGYJLlBn5eAJRc_1", is_consumer_leader="true"}'
+        values: '0x3 stale'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="row-check-0aWDAda3yGYJLlBn5eAJRc_1", is_consumer_leader="true"}'
+        values: '39644x3 stale'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="0aWDAda3yGYJLlBn5eAJRc_1", is_consumer_leader="true"}'
+        values: '0x3 stale'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="0aWDAda3yGYJLlBn5eAJRc_1", is_consumer_leader="true"}'
+        values: '39644x3 stale'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels: {stream_name: EVENTS, consumer_name: 0aWDAda3yGYJLlBn5eAJRc_1, severity: warning}
