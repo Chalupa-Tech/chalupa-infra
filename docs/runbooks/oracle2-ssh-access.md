@@ -43,11 +43,12 @@ Nothing on the machine refuses SSH, so that one rule is enough.
    Never `0.0.0.0/0`.
 6. `ssh ddowell@<public address>`. The address is on the instance's page, and changes if the machine is made again.
 
-Close it again in the same sitting, as soon as a private way works:
+Close it again before the end of the sitting, whether or not a private way works by then; opening it again takes a minute:
 
-1. Delete that rule from `oracle2-ssh`. Leave the group attached, and read on the website that it has no rules.
-2. From the address the rule named, and not over Tailscale, check that it no longer answers: `nc -vz -w 5 <public address> 22` must time out.
-   From any other address it would time out with the rule still there.
+1. From the address the rule names, and not over Tailscale, `nc -vz -w 5 <public address> 22` must succeed.
+   Otherwise the same command after step 2 proves nothing.
+2. Delete that rule from `oracle2-ssh`. Leave the group attached, and read on the website that it has no rules.
+3. Run the command of step 1 again from the same place: now it must time out.
    An open SSH session goes on after the rule is gone, so this check is the proof, not the session.
 
 If SSH still does not answer with the rule in place, read the rules again before anything else:
@@ -87,7 +88,8 @@ Keep one SSH session to `oracle2` open throughout.
    ```
 
    On `oracle1`, watch the tunnel: `sudo tcpdump -ni wg0 -c 5 "tcp port 22 and host <private>"`.
-   On `dpi2`, `ip route get <private>` must say `dev wg0`; then log in from there.
+   On `dpi2`, `ip route get <private>` must say `dev wg0`.
+   Then log in with the very command of "The two private ways", `dpi2`'s home address in it.
    The capture must show the login. Without it, the login may have gone another way.
 
 3. Reboot `oracle2`, and repeat both logins.
@@ -101,3 +103,10 @@ Oracle lets a packet in when **any** rule of the subnet's security list **or** o
 - `oracle1`'s public rule, for its tunnels, is in a group attached to `oracle1` alone.
 - `oracle2` accepts the private networks: its own subnet, the tunnel network and the two homes.
 - `oracle2-ssh` is empty.
+
+Check it after every change to these rules, and after a machine is made again:
+
+1. Read every ingress rule that reaches `oracle2`, IPv4 and IPv6: the subnet's security lists, and each group on its network interface.
+   Any public source other than the ICMP one is a mistake.
+2. Scan it from a machine outside all our networks and not on Tailscale: `nmap -Pn -p- <public address>` must show no open port, and the same with `-sU -p 41641,51820,51821` (it needs `sudo`) none that is `open`.
+   `open|filtered` for UDP means no answer.

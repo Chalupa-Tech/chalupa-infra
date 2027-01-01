@@ -87,13 +87,14 @@ Two checks first:
 Then, with the public address while there is no other (`-e ansible_host=<public>`), from `ansible/`:
 
 1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, and Oracle's own REJECT rules out of the host firewall.
-2. From oracle2, `ping -c 3 192.168.2.24` and `curl -sk -m 5 https://192.168.2.24:6443/ping` (any answer means the path works). Do not go on before both answer.
+2. From oracle2, one address behind each tunnel and in each network must answer: `for a in 10.100.0.3 10.100.0.1 192.168.2.24 192.168.2.250 192.168.2.6 192.168.1.125; do ping -c 2 -W 3 $a >/dev/null && echo "$a ok" || echo "$a FAILS"; done`.
+   Do not go on while one fails. This is the path of pods and nodes; the join itself goes over Tailscale, and the next step checks that before it installs K3s.
 3. `ansible-playbook playbooks/bootstrap.yml --limit oracle2`: the hostname, the users, Tailscale, then K3s.
 4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.
 5. Close public SSH: prove both private ways in, a reboot between them included, then take the rule out of `oracle2-ssh` and check from that address that port 22 no longer answers.
-   `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, leave the rule and stop.
+   `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, leave the rule, which admits your address alone, and stop.
 6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
-   `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`.
+   `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
 7. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
    That run is the first login by CI itself. If it fails on oracle2 the other nodes are still done, but docker1 is skipped: mend it and run the workflow again.
 

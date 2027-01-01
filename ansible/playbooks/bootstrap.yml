@@ -162,6 +162,14 @@
     # not leave a machine with no login but the image's own.
     - user_setup
     - tailscale_install
+  post_tasks:
+    # The address the agent joins by, before anything of K3s is installed.
+    - name: Reach the cluster by the name K3s will use
+      ansible.builtin.wait_for:
+        host: chalupa-k3s.tailbecff0.ts.net
+        port: 6443
+        connect_timeout: 5
+        timeout: 60
 
 - name: Provision K3s Agents
   hosts: k3s_agents
