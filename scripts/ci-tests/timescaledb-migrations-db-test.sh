@@ -5614,7 +5614,7 @@ is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 
 got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
   SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || (q.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
 [ "$got" = "${other080:0:12} 2027-03 true true" ] || fail "080: the exporter's row of the second plan: $got"
-for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}'; do
+for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}' '{"entries": {"book": "contribution", "id": "m"}}' '{"entries": [[{"book": "contribution", "id": "m"}]]}'; do
   bad080 "a pass that names no entry, $entries" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
     INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '$entries')"
 done

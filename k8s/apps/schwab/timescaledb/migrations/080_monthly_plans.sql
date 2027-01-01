@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_rehearsal_results (
   ended_at timestamptz NOT NULL DEFAULT now(),
   -- A pass says of which session, as of when, and at least one entry that it would have written.
   CONSTRAINT monthly_rehearsal_results_ranked CHECK (outcome <> 'passed' OR session IS NOT NULL AND as_of IS NOT NULL
-    AND jsonb_path_exists(document, '$.entries[*] ? (@.book.type() == "string" && @.id.type() == "string")'))
+    AND coalesce(jsonb_path_exists(document, 'strict $.entries[*] ? (@.book.type() == "string" && @.id.type() == "string")', '{}', true), false))
 );
 
 CREATE OR REPLACE FUNCTION public.monthly_plan_own_time() RETURNS trigger
