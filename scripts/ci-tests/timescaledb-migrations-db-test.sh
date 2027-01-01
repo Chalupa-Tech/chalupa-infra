@@ -1181,7 +1181,7 @@ entry() {  # id period book model horizon comparator prev hash [tags] [model, co
   if [ "$3" = comparator ]; then sha=NULL; else said="'elastic_net', false, ARRAY['split_special'], 1"; fi
   if [[ "${10:-}" == "'equal_weight_mix'"* ]]; then sha=NULL; fi
   echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place, criteria_sha)
-        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said}, $sha)"
+        VALUES ('$1', '$2', '$3', $4, $5, $6, ${code:-'c0de'}, '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said}, $sha)"
 }
 line() {  # entry rank symbol ref_close ref_date
   echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1391,12 +1391,12 @@ reads() {  # role privilege
           AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
           AND has_table_privilege('$1', c.oid, '$2')"
 }
-fl="forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings kalshi_trade_log"
+fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
-[ "$(reads forward_log_writer SELECT)" = "$fl security_id_runs security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
-[ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
+[ "$(reads forward_log_writer SELECT)" = "$fl nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+[ "$(reads forward_log_writer INSERT)" = "$fl volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
-[ "$(reads monthly_report SELECT)" = "monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
+[ "$(reads monthly_report SELECT)" = "monthly_message_v monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
 [ "$(reads monthly_report 'INSERT, UPDATE, DELETE, TRUNCATE')" = "" ] || fail "monthly_report can write"
 for role in forward_log_writer monthly_report; do
   [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('$role', oid, 'CREATE')")" = 0 ] || fail "$role can create in a schema"
@@ -1426,6 +1426,104 @@ out="$(migrate)" || fail "018 and 035 re-run: $out"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
 
+echo "== why each name is where it is (066): after the entry, whole, once, and only with parts that add up to its score"
+# Of E1 (AAA alone, score 0.5), and of an entry of three names made here.
+E66=20000000-0000-0000-0000-000000000066
+head66="decode('$(sql "SELECT encode(entry_hash, 'hex') FROM forward_log_entries e WHERE NOT EXISTS (SELECT 1 FROM forward_log_entries n WHERE n.prev_hash = e.entry_hash)")', 'hex')"
+of66() { echo "INSERT INTO forward_log_reasons (entry_id, inputs, base, why_none, code_sha) VALUES ('$1', $2, $3, $4, 'c0de')"; }
+name66() { echo "INSERT INTO forward_log_reason_names (entry_id, symbol, fifth, parts, standings, in_favour, against) VALUES ('$1', '$2', $3)"; }
+two="ARRAY['return_1m', 'volatility_1m']"
+good="5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['a phrase'], 'another'"
+# The entry of three is rolled back with what is tried on it, so the log after this section is the log before it.
+three66="$(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx c6)"); $(line "$E66" 1 AAA 10 "$r0"); $(ranking "$E66" AAA 1); $(ranking "$E66" BBB 2); $(ranking "$E66" CCC 3)"
+before="$(snapshot)"
+bad66() {  # what, expected error text, statements
+  fw_refused "BEGIN; $3; COMMIT" "066: $1" "$2"
+  [ "$(sql "SELECT count(*) FROM forward_log_reasons")" = 0 ] || fail "066: $1 left a row"
+}
+bad66 "parts that miss the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.20000002], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "parts that pass the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.19999998], ARRAY[0.9, 0.1], '{}', NULL")"
+fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.200000005], ARRAY[0.9, 0.1], '{}', NULL"); ROLLBACK"   # what rounding leaves is taken
+# The kind sharadar_<name> is kept for such lists from 075 on, so that check, where it is there, is off for this transaction alone.
+if out="$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; ALTER TABLE forward_log_entries DISABLE TRIGGER USER;
+  UPDATE forward_log_entries SET model = 'sharadar_ideas' WHERE entry_id = '$E1'; SET LOCAL ROLE forward_log_writer; $(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL"); ROLLBACK" 2>&1)"; then
+  fail "066: reasons of a list made of licensed data were accepted"; fi
+grep -q "a list made of licensed data has no reasons" <<<"$out" || fail "066: reasons of a list made of licensed data: wrong failure: $out"
+bad66 "a standing missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9], '{}', NULL")"
+bad66 "a standing that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, NULL], '{}', NULL")"
+bad66 "a standing below 0" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, -0.1], '{}', NULL")"
+bad66 "a reason for that is null" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY[NULL]::text[], NULL")"
+bad66 "an input that is null" "check constraint" "$(of66 "$E1" "ARRAY['return_1m', NULL]" 0.1 NULL)"
+for base66 in NaN Infinity -Infinity; do bad66 "a base of $base66" "forward_log_reasons_base_check" "$(of66 "$E1" "$two" "'$base66'" NULL)"; done
+bad66 "a blank word on two inputs apart" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); INSERT INTO forward_log_reason_names (entry_id, symbol, fifth, parts, standings, in_favour, against, apart) VALUES ('$E1', 'AAA', $good, ' ')"
+bad66 "two inputs apart without a split" "its fifth alone" "$(of66 "$E1" "'{}'" NULL "'why'"); INSERT INTO forward_log_reason_names (entry_id, symbol, apart) VALUES ('$E1', 'AAA', 'x')"
+bad66 "a fifth of 0" "forward_log_reason_names_fifth_check" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "0, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a time to come" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() + INTERVAL '1 day'); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL")"
+bad66 "a blank commit" "check constraint" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha) VALUES ('$E1', '{}', 'why', ' ')"
+bad66 "a part that is not a number" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, 'NaN'], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a part missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "a part that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.4, NULL], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "no words said of a split" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], NULL, NULL")"
+bad66 "a standing above 1" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[1.1, 0.1], '{}', NULL")"
+bad66 "a sixth fifth" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "6, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL")"
+bad66 "four reasons" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['a', 'b', 'c', 'd'], NULL")"
+bad66 "a blank reason for" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY[''], NULL")"
+bad66 "a blank reason against" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', ' '")"
+bad66 "an input without a name" "check constraint" "$(of66 "$E1" "ARRAY['return_1m', '']" 0.1 NULL)"
+bad66 "a blank reason why there is none" "check constraint" "$(of66 "$E1" "'{}'" NULL "E'\\n'")"
+bad66 "a name that was not ranked" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); $(name66 "$E1" BBB "$good")"
+bad66 "a name not ranked, without a split" "foreign key" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E1" BBB "5, NULL, NULL, NULL, NULL")"
+for one66 in "ARRAY[0.6, -0.2], NULL, NULL, NULL" "NULL, ARRAY[0.9, 0.1], NULL, NULL" "NULL, NULL, '{}', NULL" "NULL, NULL, NULL, 'another'"; do
+  bad66 "without a split, $one66" "its fifth alone" "$(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, $one66")"
+done
+bad66 "a split with a reason why there is none" "forward_log_reasons_split" "$(of66 "$E1" "$two" 0.1 "'why'")"
+bad66 "neither a split nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" NULL NULL)"
+bad66 "inputs with neither a base nor a reason" "forward_log_reasons_split" "$(of66 "$E1" "$two" NULL NULL)"
+bad66 "a split of no inputs" "forward_log_reasons_split" "$(of66 "$E1" "'{}'" 0.5 NULL)"
+bad66 "a set without its names" "of every name a model ranked" "$(of66 "$E1" "$two" 0.1 NULL)"
+bad66 "reasons in their entry's own transaction" "after their entry's own transaction" "$three66; $(of66 "$E66" "'{}'" NULL "'why'")"
+bad66 "reasons in their entry's own statement" "after their entry's own transaction" "WITH e AS ($(entry "$E66" 2099-09 contribution "'m66'" 12 NULL "$head66" "$(hx c6)")) $(of66 "$E66" "'{}'" NULL "'why'")"
+bad66 "reasons of no entry" "after their entry's own transaction" "$(of66 "$E66" "'{}'" NULL "'why'")"
+# Two names of three: as the owner and without that guard, since the entry of three is never committed here.
+if out="$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(of66 "$E66" "'{}'" NULL "'why'"); $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "1, NULL, NULL, NULL, NULL"); COMMIT" 2>&1)"; then fail "066: two names of three"; fi
+grep -q "of every name a model ranked" <<<"$out" || fail "066: two names of three: wrong failure: $out"
+bad66 "a fund's reasons" "of every name a model ranked" "$(of66 "$E2" "'{}'" NULL "'why'")"
+bad66 "a time of its own" "own time" "INSERT INTO forward_log_reasons (entry_id, inputs, why_none, code_sha, recorded_at) VALUES ('$E1', '{}', 'why', 'c', now() - INTERVAL '1 day')"
+# A whole set that the log's writer could store, so only the role is what is refused.
+if out="$(sql "BEGIN; SET LOCAL ROLE marketstore; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); COMMIT" 2>&1)"; then fail "066: the store writes reasons"; fi
+grep -q 'permission denied for table forward_log_reasons' <<<"$out" || fail "066: the store was refused for another reason: $out"
+# One set with a split, one without, each after its entry; then nothing more of either.
+fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "$good"); COMMIT"
+fw "BEGIN; $(of66 "$E3" "'{}'" NULL "'why'"); $(name66 "$E3" BBB "NULL, NULL, NULL, NULL, NULL"); COMMIT"
+[ "$(sql "SELECT string_agg(concat_ws('|', n.symbol, n.fifth, n.parts, n.in_favour, n.against, r.why_none), ',' ORDER BY n.symbol) FROM forward_log_reason_names n JOIN forward_log_reasons r USING (entry_id)")" \
+  = 'AAA|5|{0.6,-0.2}|{"a phrase"}|another,BBB|why' ] || fail "066: stored: $(sql "SELECT * FROM forward_log_reason_names")"
+fw_refused "$(of66 "$E1" "'{}'" NULL "'why'")" "066: a second set for an entry" "duplicate key"
+fw_refused "$(name66 "$E1" AAA "$good")" "066: a name added to a set" "in the transaction that inserted it"
+for change in "UPDATE forward_log_reasons SET why_none = 'x'" "DELETE FROM forward_log_reason_names" "TRUNCATE forward_log_reasons CASCADE"; do
+  fw_refused "$change" "066: $change by the writer" "permission denied"
+  if out="$(sql "$change" 2>&1)"; then fail "066: the owner ran $change"; fi
+  grep -q "insert-only" <<<"$out" || fail "066: $change failed otherwise: $out"
+done
+[ "$(snapshot)" = "$before" ] || fail "066: the reasons changed the forward log"
+for role in grafana marketstore grafana_schwab_ddowell monthly_report rig_reader; do
+  for t in forward_log_reasons forward_log_reason_names; do
+    [ "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "066: $role has a right on $t"
+  done
+done
+# One of these names under another owner is not taken for this file's. It is asked of locked tables, after everything is made and
+# before anything is bound or granted: another session's change between two statements cannot be tried here, so the order is read.
+[ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt|CREATE TRIGGER a_writer" \
+  "$chart/migrations/066_forward_log_reasons.sql" | uniq | paste -sd ',' -)" \
+  = "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER a_writer,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT" ] \
+  || fail "066: ownership is not asked between making the objects and using them"
+for theirs in "TABLE public.forward_log_reason_names" "FUNCTION public.forward_log_reasons_whole()"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/066_forward_log_reasons.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "066: adopted $theirs"; fi
+  grep -q '066: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "066: $theirs: $out"
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '066'"
+out="$(migrate 2>&1)" || fail "066 re-run: $out"
+[ "$(sql "SELECT count(*) FROM forward_log_reason_names")" = 2 ] || fail "066: the re-run changed the reasons"
+
 echo "== the monthly page (052): the private Grafana's login reads the month and the record, the main one's nothing of the forward log"
 page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -c "$1"; }
 [ "$(page "SELECT string_agg(concat_ws('|', book, name, stage, names_shown, picks, ranked), ',' ORDER BY book, number) FROM forward_log_models_v WHERE period = '2099-04'")" \
@@ -1443,13 +1541,165 @@ page() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR
       SET ROLE grafana_schwab_ddowell;
       SELECT (SELECT string_agg(names_shown::text || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
       ROLLBACK")" = "false1 0" ] || fail "052: a licensed entry's names reached the page"
+# 075: a list made of Sharadar's data is taken with names and places alone. Every statement is rolled back.
+dtags="ARRAY['derived:sharadar', 'free:rig', 'free:schwab']" dsaid="'sharadar_ideas', false, ARRAY['not_named'], 101"
+# As py-ranking-rig's forwardlog.places_entry writes it (tests/test_forwardlog_places.py holds it to the same words).
+hex64="$(printf 'b%.0s' $(seq 64))"
+dpanels='[{"mode": "production", "derived_from": "sharadar", "version": "v1", "inputs_sha": "'"$hex64"'", "book_names": "1", "made_of": ["sec"], "unpriced": []}, {"prices_as_of": "2099-04-30T22:00:00+00:00"}]'
+may99="timestamptz '2099-05-15 12:00-04'"
+dentry() { panels="${panels:-$dpanels}" code="${code:-repeat('c', 40)}" criteria="${criteria:-repeat('a', 64)}" entry "$E5" 2099-05 "${1:-contribution}" "${2:-'sharadar-ideas'}" "${3:-12}" NULL "$(hx 99)" "$(hx ab)" "${4:-$dtags}" "${5:-$dsaid}"; }
+dline_of() { echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id)
+       VALUES ('$E5', $1, 'AAA', $2, 10, $r0, '00000000-0000-0000-0000-0000000000ff')"; }
+dline="$(dline_of 1 1)"
+drank="INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 2)"
+[ "$(sql "BEGIN; SET ROLE forward_log_writer; $(dentry); $dline; $drank; SET CONSTRAINTS ALL IMMEDIATE;
+      SET ROLE grafana_schwab_ddowell;
+      SELECT (SELECT string_agg(names_shown::text || picks || ranked, ',') FROM forward_log_models_v WHERE period = '2099-05') || ' ' || (SELECT count(*) FROM forward_log_ranking_v WHERE period = '2099-05');
+      SET ROLE monthly_report;
+      SELECT string_agg(section || ':' || status || ':' || coalesce(symbol, '-'), ',') FROM monthly_report_v WHERE label = 'sharadar-ideas' OR period = '2099-05';
+      SET ROLE pg_monitor; ${month_query//now()/$may99};
+      ROLLBACK" | sed -E 's/^2099-05\|.*\|([0-9]+)$/count \1/' | paste -sd ' ' -)" = "false12 0 entry:withheld:- count 0" ] \
+  || fail "075: a derived list is not recorded, names a stock on the page or in the report, or counts as the month's ranking"
+fw_refused "$(dentry); $dline; $(ranking "$E5" AAA 1)" "075: a derived ranking with a score" "written without scores"
+fw_refused "$(dentry); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a derived line with a score" "written without scores"
+fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $drank" "075: a free ranking without its scores" "written with its scores"
+# Under a name and a kind of our own models, which the check of a list's shape lets by: only the tags can refuse these.
+ours="'elastic_net', false, ARRAY['split'], 5"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:sharadar', 'licensed:sharadar']" "$ours"); $dline; $drank" "075: a licensed tag beside the derived one" "forward_log_entries_free"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:other', 'free:schwab']" "$ours"); $dline; $drank" "075: a list derived from another vendor" "forward_log_entries_free"
+fw_refused "$(dentry roth_monthly); $dline; $drank" "075: a derived Roth book" "forward_log_entries_derived"
+fw_refused "$(dentry); $(dline_of 1 0.6137); $drank" "075: a weight that is not one over the names held" "at one weight"
+fw_refused "$(dentry); $(dline_of 2 1); $drank" "075: a line past the names held" "at one weight"
+fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 48213)" "075: a figure for a place" "by its places"
+fw_refused "$(dentry); $dline; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 2)" "075: places that do not start at 1" "by its places"
+fw_refused "$(dentry contribution "'three-ideas'"); $dline; $drank" "075: a list under a name like our own models'" "forward_log_entries_derived"
+# As the login itself (038's way): what it had refused, at once or at commit, reaches the server's log without the names.
+sql "ALTER ROLE forward_log_writer LOGIN PASSWORD 'writer-test'"
+as075() { PGPASSWORD=writer-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U forward_log_writer -d "$db" -c "$1"; }
+[ "$(as075 "SHOW log_min_messages")" = "panic" ] || fail "075: a refused row's names would reach the server's log"
+if out="$(as075 "SET log_min_messages = 'warning'" 2>&1)"; then fail "075: the writer can turn its logging back on"; fi
+marked() { echo "$(panels="${dpanels/\"unpriced\": []/\"unpriced\": [\"$1\"]}" dentry contribution "" 12 "$dtags" "'sharadar_ideas', false, ARRAY['not_named'], $2"); $dline; $drank"; }
+if docker inspect pg >/dev/null 2>&1; then
+  fw_refused "$(marked MARK075OWNER 5)" "075: a marked list, by the owner's session" "forward_log_entries_derived"
+  if out="$(as075 "$(marked MARK075NOW 5)" 2>&1)"; then fail "075: a marked list at place 5 was accepted"; fi
+  grep -q "forward_log_entries_derived" <<<"$out" || fail "075: the login's list: wrong failure at once: $out"
+  if out="$(as075 "$(marked MARK075LATE 101)" 2>&1)"; then fail "075: a marked list with a name past its book was accepted"; fi
+  grep -q "is its first names, each with a line" <<<"$out" || fail "075: the login's list: wrong failure at commit: $out"
+  sleep 1; log="$(docker logs pg 2>&1)"
+  grep -q MARK075OWNER <<<"$log" || fail "075: the server's log does not hold a refused list, so this shows nothing"
+  if grep -qE 'MARK075(NOW|LATE)' <<<"$log"; then fail "075: a name of a list the writer had refused is in the server's log"; fi
+elif [ -n "${CI:-}" ]; then
+  fail "075: no container pg to read the server's log from"
+fi
+sql "ALTER ROLE forward_log_writer NOLOGIN PASSWORD NULL"
+for at in 0001-01-01T00:00:00 2099-04-20T22:00:00 2099-05-20T22:00:00 9999-12-31T23:59:59.482130; do
+  fw_refused "$(panels="${dpanels/2099-04-30T22:00:00/$at}" dentry); $dline; $drank" "075: a figure as the time of the prices: $at" "of the days around its first open"
+done
+fw_refused "$(panels="${dpanels/2099-04-30T22/2099-04-31T22}" dentry); $dline; $drank" "075: a day that does not exist" "out of range"
+fw_refused "$(dentry); $dline; $drank; $(msg "$E5" ranked 48213 AAA)" "075: a derived list with a message line" "has no message line"
+fw_refused "$(dentry contribution "'m9'" 12 "ARRAY['derived:sharadar', 'free:roe=0.31']" "$ours"); $dline; $drank" "075: a figure for a source" "forward_log_entries_free"
+fw_refused "$(dentry contribution "" 12 "$dtags" "'elastic_net', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a list under a kind of our own models" "forward_log_entries_derived"
+fw_refused "$(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "" "'sharadar_ideas', false, ARRAY['split'], 5"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's kind, which the alert's count leaves out" "forward_log_entries_derived"
+fw_refused "$(entry "$E5" 2099-05 contribution "'sharadar-ideas'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 10 "$r0"); $(ranking "$E5" AAA 1)" "075: a model of ours under a list's name" "forward_log_entries_derived"
+for at in 5 100 10000 48213; do
+  fw_refused "$(dentry contribution "" 12 "$dtags" "'sharadar_ideas', false, ARRAY['not_named'], $at"); $dline; $drank" "075: a list at place $at" "forward_log_entries_derived"
+done
+staged="$(dentry)"
+fw_refused "${staged/untested/paper}; $dline; $drank" "075: a list of another stage" "forward_log_entries_derived"
+# The book is the ranking's first names, each with its line or said to have no price. Two held, of three ranked.
+two075="${dpanels/\"book_names\": \"1\"/\"book_names\": \"2\"}" half="0.5"
+book075() {  # names without a price, then lines "rank symbol weight"; the ranking is AAA, BBB, CCC
+  local said="${two075/\"unpriced\": []/\"unpriced\": [$1]}" l; shift
+  panels="$said" dentry
+  echo "; INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1), ('$E5', 'BBB', 2), ('$E5', 'CCC', 3)"
+  for l in "$@"; do
+    set -- $l
+    echo "; INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', $1, '$2', $3, 10, $r0, '00000000-0000-0000-0000-0000000000ff')"
+  done
+}
+for good in '|1 AAA 0.5|2 BBB 0.5' '"BBB"|1 AAA 0.5'; do
+  IFS='|' read -r -a parts <<<"$good"
+  fw "BEGIN; $(book075 "${parts[@]}"); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "075: a whole book is refused: $good"
+done
+for bad in '|1 AAA 0.5' '|2 BBB 0.5' '|1 AAA 0.5|2 CCC 0.5' '|1 BBB 0.5|2 AAA 0.5' '"CCC"|1 AAA 0.5' '"BBB", "CCC"|1 AAA 0.5' '"BBB", "BBB"|1 AAA 0.5'; do
+  IFS='|' read -r -a parts <<<"$bad"
+  fw_refused "BEGIN; $(book075 "${parts[@]}"); COMMIT" "075: a book that is not the ranking's first names: $bad" "is its first names, each with a line"
+done
+fw_refused "BEGIN; $(book075 '"BBB"' '1 AAA 0.5' '2 BBB 0.5'); COMMIT" "075: a line of a name said to have no price" "first names that have a price"
+fw_refused "$(panels="$two075" dentry); INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', 1, 'AAA', 0.5, 10, $r0, '00000000-0000-0000-0000-0000000000ff'), ('$E5', 2, 'BBB', 0.5, 10, $r0, '00000000-0000-0000-0000-0000000000ff'); INSERT INTO forward_log_rankings (entry_id, symbol, rank) VALUES ('$E5', 'AAA', 1)" "075: more held than ranked" "is its first names, each with a line"
+# Each other shape of what the list says of itself, a figure written as text among them.
+derived_panels() { sql "SELECT public.forward_log_derived_panels($1)"; }
+[ "$(derived_panels "'$dpanels'")" = t ] || fail "075: the shape the rig writes is refused"
+[ "$(derived_panels "jsonb_set('$dpanels', '{0,unpriced}', '[\"BRK.B\", \"AAA\"]')")" = t ] || fail "075: names without a price are refused"
+[ "$(derived_panels "jsonb_set('$dpanels', '{1,prices_as_of}', '\"2099-04-30T22:00:00.123456+00:00\"')")" = t ] || fail "075: a time with its fraction is refused"
+while IFS='|' read -r at value; do
+  [ "$(derived_panels "jsonb_set('$dpanels', '{$at}', '$value')")" = f ] || fail "075: panels with $value at $at are taken"
+done <<'BAD'
+0,score|"0.5"
+0,score|0.5
+0,version|"0.5"
+0,version|"roe0-31"
+0,version|0.5
+0,version|null
+0,mode|"0.5"
+0,derived_from|"norgate"
+0,inputs_sha|"0.5"
+0,book_names|"0"
+0,book_names|"1000"
+0,book_names|"1.5"
+0,book_names|1
+0,made_of|"sec"
+0,made_of|["roe=0.31"]
+0,made_of|["roe31"]
+0,made_of|["___"]
+0,made_of|[0.31]
+0,unpriced|"AAA"
+0,unpriced|["0.5"]
+0,unpriced|[0.5]
+0,unpriced|["AAA", null]
+0,unpriced|[["AAA"]]
+1,prices_as_of|"0.5"
+1,prices_as_of|null
+1,roe|"0.31"
+0|"AAA"
+1|7
+2|{"roe": "0.31"}
+BAD
+for bad in "NULL" "'null'" "'{}'" "'[]'" "'7'" "'\"0.5\"'" "'[{}, {}]'" "'$dpanels'::jsonb - 1" "'$dpanels'::jsonb #- '{0,book_names}'"; do
+  [ "$(derived_panels "$bad")" = f ] || fail "075: panels $bad are taken"
+done
+fw_refused "$(panels='[{"score": "0.5"}]' dentry); $dline; $drank" "075: a figure as text in what a derived list says of itself" "forward_log_entries_derived"
+fw_refused "$(dentry contribution "'0.5'"); $dline; $drank" "075: a figure for a derived list's model" "forward_log_entries_derived"
+fw_refused "$(code="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's code" "forward_log_entries_derived"
+fw_refused "$(criteria="'0.5'" dentry); $dline; $drank" "075: a figure for a derived list's definition" "forward_log_entries_derived"
+fw_refused "$(panels="$mixdef" dentry contribution "$mix" NULL "$dtags" "'equal_weight_mix', false, ARRAY['not_named'], 101"); $dline; $drank" "075: a derived mix, which breaks several parts of the shape" "forward_log_entries_derived"
+# 075 again, as after a lost ledger, changes nothing; and a function of its names that an application role owns is not adopted.
+rules() { sql "SELECT md5(string_agg(d, '|' ORDER BY d)) FROM (
+  SELECT conname || pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid::regclass::text LIKE 'forward_log%'
+  UNION ALL SELECT tgrelid::regclass::text || pg_get_triggerdef(oid) || tgenabled::text FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'forward_log%' AND NOT tgisinternal
+  UNION ALL SELECT pg_get_functiondef(oid) || coalesce(proacl::text, '') FROM pg_proc WHERE proname LIKE 'forward_log%' AND prokind = 'f'
+  UNION ALL SELECT attrelid::regclass::text || attname || attnotnull::text FROM pg_attribute WHERE attrelid::regclass::text LIKE 'forward_log%' AND attnum > 0) x"; }
+before="$(snapshot) $(rules)"
+again075() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '075'"; migrate 2>&1; }
+out="$(again075)" || fail "075 re-run: $out"
+[ "$(snapshot) $(rules)" = "$before" ] || fail "the re-run of 075 changed the forward log or a rule of it"
+for f in "forward_log_tags_derived(text[], text[])" "forward_log_derived_panels(jsonb)" "forward_log_score_guard()" "forward_log_derived_whole()"; do
+  sql "ALTER FUNCTION $f OWNER TO marketstore"
+  if out="$(again075)"; then fail "075 adopted $f, which marketstore owns"; fi
+  grep -q "refusing to replace functions not owned by" <<<"$out" || fail "075: wrong refusal of marketstore's function: $out"
+  sql "ALTER FUNCTION $f OWNER TO CURRENT_USER"
+done
+out="$(again075)" || fail "075 re-run: $out"
+if out="$(sql "BEGIN; ALTER TABLE forward_log_entries DISABLE TRIGGER USER; UPDATE forward_log_entries SET subscription_ids = ARRAY['sharadar/x'], vendor_tags = $dtags WHERE entry_id = '$E1'; ROLLBACK" 2>&1)"; then fail "075: a derived entry names a subscription"; fi
+grep -q forward_log_entries_free <<<"$out" || fail "075: a derived entry with a subscription: wrong failure: $out"
 # Every query of the page, as that login: a month with entries, and one with none.
 page_sql() {  # month
   DASH="$chart/../../../platform/observability/files/private-orgs/monthly-ranking.json" MONTH="$1" python3 -I - <<'PY'
 import json, os
 d = json.load(open(os.environ["DASH"]))
-queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in d["panels"] for t in p.get("targets", [])]
-assert len(queries) == 6, len(queries)
+panels = [q for p in d["panels"] for q in [p, *p.get("panels", [])]]   # those inside the closed row too
+queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in panels for t in p.get("targets", [])]
+assert len(queries) == 20, len(queries)
 for q in queries:
     q = q.replace("$period", os.environ["MONTH"])
     assert "$" not in q, q
@@ -1486,6 +1736,510 @@ for t in forward_log_entries forward_log_rankings forward_log_lines kalshi_trade
 done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '052'"
 out="$(migrate)" || fail "052 re-run: $out"
+
+echo "== how each fifth of volatility turned out (067): written whole and once by the log's writer, and never changed"
+[ "$(sql "SELECT count(*) FROM volatility_fifth_outcomes")" = 0 ] || fail "067: figures in the migration"
+out67() {  # fifth months figures [source] [day it was made]
+  echo "INSERT INTO volatility_fifth_outcomes (fifth, months, first_month, last_month, doubled, lost_half, middle, average, source, made_at) VALUES ($1, $2, '1998-03', '2016-12', $3, '${4:-a test}', TIMESTAMPTZ '2020-01-0${5:-1} 00:00:00+00')"
+}
+day67="TIMESTAMPTZ '2020-01-01 00:00:00+00'"
+set67() {  # [when it was made] [source]
+  echo "INSERT INTO volatility_fifth_outcomes (source, made_at, fifth, months, first_month, last_month, doubled, lost_half, middle, average)
+        SELECT '${2:-a result}', ${1:-$day67}, f, m, '1998-03', '2016-12', 0.1, 0.1, 0, 0 FROM generate_series(1, 5) f, unnest(ARRAY[12, 36]) m"
+}
+now67="SET CONSTRAINTS ALL IMMEDIATE"   # what a commit would check
+[ "$(fw "BEGIN; $(set67); $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 10 ] || fail "067: a whole result is refused"
+[ "$(fw "BEGIN; $(set67); $(set67 "$day67" another); $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 20 ] || fail "067: a second result is refused"
+# Each limit is itself allowed: all lost, none doubled, all doubled, and one month alone.
+[ "$(fw "BEGIN; INSERT INTO volatility_fifth_outcomes SELECT 'x', now(), f, m, '2016-12', '2016-12', d, 1 - d, -1, -1 FROM generate_series(1, 5) f, unnest(ARRAY[12, 36], ARRAY[0, 1]) u (m, d);
+  $now67; SELECT count(*) FROM volatility_fifth_outcomes; ROLLBACK")" = 10 ] || fail "067: figures at their limits are refused"
+fw_refused "BEGIN; $(set67) LIMIT 9; $now67; COMMIT" "067: nine rows of ten" "five fifths at 12 and at 36 months"
+fw_refused "BEGIN; $(set67 "$day67 + f * INTERVAL '1 day'"); $now67; COMMIT" "067: a result made at five times" "all made at one time"
+for ahead67 in "TIMESTAMPTZ 'infinity'" "now() + INTERVAL '1 second'"; do fw_refused "$(set67 "$ahead67")" "067: a result made at $ahead67" "check constraint"; done
+for i67 in 0 1 4 5 6 7 8 9; do   # every column but the two of the key that say which row
+  row67=("'x'" "$day67" 5 12 "'1998-03'" "'2016-12'" 0.1 0.1 0.1 0.1); row67[i67]=NULL
+  fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ($(IFS=,; echo "${row67[*]}"))" "067: a row without its value $i67" "not-null constraint"
+done
+fw_refused "BEGIN; $(set67); $(set67); COMMIT" "067: a result twice" "duplicate key"
+fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, now() - INTERVAL '1 day')" "067: an earlier time" "own time"
+fw_refused "INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, now() + INTERVAL '1 day')" "067: a time to come" "own time"
+for change in "UPDATE volatility_fifth_outcomes SET doubled = 0" "DELETE FROM volatility_fifth_outcomes" "TRUNCATE volatility_fifth_outcomes"; do
+  fw_refused "$change" "067: $change by the writer" "permission denied"
+  if out="$(sql "$change" 2>&1)"; then fail "067: the owner ran $change"; fi
+  grep -q "insert-only" <<<"$out" || fail "067: $change failed otherwise: $out"
+done
+if out="$(sql "BEGIN; GRANT INSERT ON volatility_fifth_outcomes TO marketstore; SET LOCAL ROLE marketstore; INSERT INTO volatility_fifth_outcomes VALUES ('x', '2020-01-01', 5, 12, '1998-03', '2016-12', 0, 0, 0, 0, '2020-01-02'); ROLLBACK" 2>&1)"; then fail "067: the store wrote the history"; fi
+grep -q "is written only by forward_log_writer" <<<"$out" || fail "067: the store was refused for another reason: $out"
+for bad in "0 12 0.1, 0.1, 0, 0" "5 12 0.1, 0.1, 'Infinity', 0" "5 12 0.1, 0.1, 0, 'Infinity'" "6 12 0.1, 0.1, 0, 0" "5 24 0.1, 0.1, 0, 0" "5 12 -0.1, 0.1, 0, 0" "5 12 0.1, -0.1, 0, 0" "5 12 0.6, 0.6, 0, 0" \
+           "5 12 0.1, 0.1, -1.1, 0" "5 12 0.1, 0.1, 0, -1.1" "5 12 0.1, 0.1, 'NaN', 0" "5 12 0.1, 0.1, 0, 'NaN'"; do
+  read -r f67 m67 rest67 <<<"$bad"
+  if out="$(sql "$(out67 "$f67" "$m67" "$rest67")" 2>&1)"; then fail "067: history of $bad"; fi
+  grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
+done
+for bad in "'1998-13', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-00', '2016-12', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-13', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016', 0.1, 0.1, 0, 0, 'a'" "'2016-12', '1998-03', 0.1, 0.1, 0, 0, 'a'" "'1998-03', '2016-12', 0.1, 0.1, 0, 0, ' '"; do
+  if out="$(sql "INSERT INTO volatility_fifth_outcomes (fifth, months, first_month, last_month, doubled, lost_half, middle, average, source, made_at) VALUES (5, 12, $bad, '2020-01-01')" 2>&1)"; then fail "067: history of $bad"; fi
+  grep -q "check constraint" <<<"$out" || fail "067: $bad failed otherwise: $out"
+done
+for role in marketstore grafana grafana_schwab_ddowell; do   # the page reads the view of 068
+  [ "$(sql "SELECT has_table_privilege('$role', 'volatility_fifth_outcomes', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "067: $role has a right on the history"
+done
+[ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE TRIGGER|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
+  "$chart/migrations/067_volatility_fifth_outcomes.sql" | uniq | paste -sd ',' -)" \
+  = "CREATE TABLE,CREATE OR REPLACE FUNCTION,LOCK TABLE,refusing to adopt,CREATE TRIGGER,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT" ] \
+  || fail "067: ownership is not asked between making the objects and using them"   # as 066's
+for theirs in "TABLE volatility_fifth_outcomes" "FUNCTION volatility_fifth_outcomes_guard()" "FUNCTION volatility_fifth_outcomes_whole()"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/067_volatility_fifth_outcomes.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "067: adopts the store's $theirs"; fi
+  grep -q '067: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "067: $theirs: $out"
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '067'"
+out="$(migrate 2>&1)" || fail "067 re-run: $out"
+
+echo "== the picks and why (068): in words, with the history of their fifth beside them"
+picks68="SELECT string_agg(concat_ws('|', name, rank, symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY book, number, rank) FROM forward_log_picks_v WHERE period ="
+is68() { [ "$2" = "$3" ] || fail "068: $1: $2"; }
+# E1 has a split, E3 a reason why there is none, and the entries of April were recorded without either.
+is68 "a split, and none" "$(page "$picks68 '2099-01'")" "1: 12m elastic net|1|AAA|a phrase|another|5|-,1: 1m elastic net|1|BBB|no reasons: why|-|-|no fifths recorded for this model"
+is68 "entries without reasons" "$(page "SELECT string_agg(DISTINCT concat_ws('|', counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',') FROM forward_log_picks_v WHERE period = '2099-04'")" "no reasons recorded|-|-|-"
+[ "$(page "SELECT count(*) FROM forward_log_picks_v")" = "$(sql "SELECT count(*) FROM forward_log_lines JOIN forward_log_entries USING (entry_id) WHERE book <> 'comparator'")" ] || fail "068: the view lost or doubled a pick"
+# Four names ranked and three held, so a pick's place is not its position among the picks and BBB is no pick. The set is of a
+# later day: small parts, two reasons for with none against, and a name without a fifth.
+is68 "held and ranked, small parts, no fifth, recorded later" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(ranking "$E66" DDD 4); $(line "$E66" 2 CCC 10 "$r0"); $(line "$E66" 3 DDD 10 "$r0");
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 23:00:00-04');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL"); $(name66 "$E66" BBB "2, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['not held'], NULL");
+  $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], NULL"); $(name66 "$E66" DDD "NULL, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
+  SET LOCAL ROLE grafana_schwab_ddowell; $picks68 '2099-09'; ROLLBACK")" \
+  "1: 12m elastic net|1|AAA|nothing stands out|-|5|reasons recorded later, on 2099-08-31,1: 12m elastic net|3|CCC|one; two|-|1|reasons recorded later, on 2099-08-31,1: 12m elastic net|4|DDD|one|two|-|reasons recorded later, on 2099-08-31; no fifth recorded for this stock"
+# A held name that its ranking lacks (018 does not ask for it) is shown, without a place, reasons or
+# a fifth, never as neutral, and without the day the others' reasons were recorded.
+is68 "a pick its ranking lacks" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 ZZZ 10 "$r0"); 
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-08-31 23:00:00-04');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], 'two'");
+  SELECT string_agg(concat_ws('|', coalesce(rank::text, '-'), symbol, counted_for, coalesce(counted_against, '-'), coalesce(fifth::text, '-'), coalesce(note, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" \
+  "1|AAA|one|two|5|reasons recorded later, on 2099-08-31,-|ZZZ|no reasons recorded|-|-|not in the recorded ranking"
+# Later is more than a day after the entry, or from the month's first open on: here an hour before it and at it, of an entry of that morning.
+# The first open is worked out in the view, so it is compared with 018's own for three years of months.
+[ "$(sql "SELECT count(*) FROM generate_series(DATE '2027-01-01', DATE '2029-12-01', INTERVAL '1 month') m, LATERAL (SELECT m::date AS first) f
+  WHERE (f.first + CASE extract(isodow FROM f.first) WHEN 6 THEN 2 WHEN 7 THEN 1 ELSE 0 END + TIME '09:30') AT TIME ZONE 'America/New_York' = forward_log_first_open(to_char(m, 'YYYY-MM'))")" = 36 ] || fail "068: the first open is not 018's"
+for h68 in "08:30 -" "09:30 2099-09-01"; do
+  is68 "recorded at ${h68% *} on the first weekday" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; SET LOCAL session_replication_role = replica;
+    UPDATE forward_log_entries SET recorded_at = TIMESTAMPTZ '2099-09-01 07:00:00-04' WHERE entry_id = '$E66'; SET LOCAL session_replication_role = origin;
+    INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 ${h68% *}:00-04');
+    $(name66 "$E66" AAA "$good"); SELECT coalesce(max(reasons_later)::text, '-') FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
+done
+for h68 in "23 0" "25 1"; do
+  is68 "recorded ${h68% *} hours after its entry" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
+    INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', now() + INTERVAL '${h68% *} hours');
+    $(name66 "$E66" AAA "$good"); SELECT count(note) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "${h68#* }"
+done
+# A late set that says why there are no reasons added none: neither the note nor the day says so.
+is68 "no reasons, said late" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66;
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, why_none, code_sha, recorded_at) VALUES ('$E66', '{}', NULL, 'why', 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+  $(name66 "$E66" AAA "4, NULL, NULL, NULL, NULL"); SELECT concat_ws('|', count(*), max(counted_for), count(note), count(reasons_later)) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "1|no reasons: why|0|0"
+# An entry with a tag that is not free gives no name here either.
+is68 "a licensed entry's names" "$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT forward_log_entries_free;
+  $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)" "ARRAY['sharadar:x']"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
+  SET LOCAL ROLE grafana_schwab_ddowell; SELECT count(*) FROM forward_log_picks_v WHERE period = '2099-05'; ROLLBACK")" 0
+# The page's own query puts each holding period's history beside its fifth, and leaves the columns empty without one.
+{ echo "BEGIN; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 5 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 12 "0.9, 0.05, 0.6, 0.7"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } >"$work/page068.sql"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails"
+grep -qxF '1: 12m elastic net|1|AAA||a phrase|another||5, most volatile|0.12|0.13|-0.01|0.14|0.36|0.37|-0.02|0.38|' "$work/page068" || fail "068: the page's picks: $(cat "$work/page068")"
+grep -qxF '1: 1m elastic net|1|BBB||no reasons: why||||||||||||no fifths recorded for this model' "$work/page068" || fail "068: the page's picks without a fifth: $(cat "$work/page068")"
+# Of two results the page shows the one made last, whichever its name and whichever was copied last; of two made at once always the same.
+for made68 in "1 2 b 0.2|0.2" "2 1 a 0.1|0.1" "1 1 b 0.2|0.2"; do
+  read -r a68 b68 which68 want68 <<<"$made68"
+  # The older result is copied a day after the newer one, so an order by the time of the copy would show it.
+  { echo "BEGIN; ALTER TABLE volatility_fifth_outcomes DISABLE TRIGGER USER;"
+    for m68 in 12 36; do out67 5 "$m68" "0.1, 0.1, 0.1, 0.1" a "$a68"; echo ";"; out67 5 "$m68" "0.2, 0.2, 0.2, 0.2" b "$b68"; echo ";"; done
+    echo "UPDATE volatility_fifth_outcomes SET recorded_at = recorded_at + INTERVAL '1 day' WHERE source <> '$which68';"
+    echo "SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } >"$work/page068.sql"
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails with two results"
+  [ "$(grep -F '|AAA||a phrase|' "$work/page068")" = "1: 12m elastic net|1|AAA||a phrase|another||5, most volatile|$want68|$want68|$want68|$want68|" ] || fail "068: not result $which68, made last: $(cat "$work/page068")"
+done
+# A mix has no split and still has its fifths, with their history beside them. The page puts them in order, whichever was stored first.
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $(out67 5 12 "0.12, 0.13, -0.01, 0.14"); $(out67 3 36 "0.36, 0.37, -0.02, 0.38"); $(out67 1 36 "0.46, 0.47, -0.03, 0.48"); $three66; $(ranking "$E66" DDD 4); $(line "$E66" 3 DDD 10 "$r0"); $(line "$E66" 2 CCC 10 "$r0"); $(of66 "$E66" "'{}'" NULL "'why'");
+  $(name66 "$E66" AAA "5, NULL, NULL, NULL, NULL"); $(name66 "$E66" BBB "2, NULL, NULL, NULL, NULL"); $(name66 "$E66" CCC "3, NULL, NULL, NULL, NULL"); $(name66 "$E66" DDD "1, NULL, NULL, NULL, NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } >"$work/page068.sql"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page068.sql" >"$work/page068" || fail "068: a query of the page fails for a mix"
+[ "$(grep '^1: .*|no reasons: why|' "$work/page068")" = '1: 12m elastic net|1|AAA||no reasons: why|||5, most volatile|0.12|0.13|-0.01|0.14|||||
+1: 12m elastic net|3|CCC||no reasons: why|||3|||||0.36|0.37|-0.02|0.38|
+1: 12m elastic net|4|DDD||no reasons: why|||1, calmest|||||0.46|0.47|-0.03|0.48|' ] || fail "068: the page's picks of a mix: $(cat "$work/page068")"
+# The company beside the symbol: the listing's name without the kind of share. A pick without a security id has none.
+while IFS='|' read -r listed68 want68; do
+  is68 "the company of '$listed68'" "$(sql "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; ALTER TABLE forward_log_lines DISABLE TRIGGER USER; $three66; $(line "$E66" 2 CCC 10 "$r0");
+    INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) VALUES ($listed68, 'common', '2099-08-01', gen_random_uuid(), 'new_symbol');
+    UPDATE forward_log_lines SET security_id = (SELECT max(security_id) FROM securities) WHERE entry_id = '$E66' AND symbol = 'AAA'; SET CONSTRAINTS ALL DEFERRED;
+    INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha) VALUES ('$E66', $two, 0.1, 'c0de');
+    INSERT INTO forward_log_reason_names (entry_id, symbol, fifth, parts, standings, in_favour, against, apart) VALUES ('$E66', 'AAA', $good, 'one; two');
+    SET LOCAL ROLE grafana_schwab_ddowell; SELECT string_agg(concat_ws('|', symbol, coalesce(company, '-'), coalesce(apart, '-')), ',' ORDER BY symbol) FROM forward_log_picks_v WHERE period = '2099-09'; ROLLBACK")" "AAA|$want68|one; two,CCC|-|-"
+done <<'NAMES'
+'Apple Inc. - Common Stock'|Apple Inc.
+'Agilent Technologies, Inc. Common Stock'|Agilent Technologies, Inc.
+'Alphabet Inc. - Class A Common Stock'|Alphabet Inc.
+'Berkshire Hathaway Inc. Class B Common Stock, $5 par'|Berkshire Hathaway Inc.
+'Baidu, Inc. - American Depositary Shares, each representing 8 ordinary shares'|Baidu, Inc.
+'Accenture plc Class A Ordinary Shares (Ireland)'|Accenture plc
+'Common Stock'|-
+'Classic Cars Series 7 Co.'|Classic Cars Series 7 Co.
+NULL|-
+NAMES
+for view68 in forward_log_picks_v volatility_fifth_history_v; do
+  for role in marketstore grafana forward_log_writer; do
+    [ "$(sql "SELECT has_table_privilege('$role', '$view68', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "068: $role has a right on $view68"
+  done
+  if out="$( (echo "BEGIN; ALTER VIEW $view68 OWNER TO marketstore;"; cat "$chart/migrations/068_monthly_page_picks.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "068: adopts the store's $view68"; fi
+  grep -q "068: refusing to adopt objects not owned by .*: $view68 owned by marketstore" <<<"$out" || fail "068: $view68: $out"
+done
+# Another session could make a view between a check and the CREATE, which cannot be tried here: the order is read.
+is68 "the order of the ownership check" "$(grep -oE "^(CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" "$chart/migrations/068_monthly_page_picks.sql" | uniq | paste -sd ',' -)" \
+  "CREATE OR REPLACE VIEW,refusing to adopt,REVOKE ALL,GRANT SELECT"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '068'"
+out="$(migrate 2>&1)" || fail "068 re-run: $out"
+
+echo "== the picks against the whole list (069): added once each by the log's writer, when they have come due, and averaged for the page"
+[ "$(sql "SELECT count(*) FROM forward_log_against_list")" = 0 ] || fail "069: figures in the migration"
+a69() {  # period model_id months models picks picks_stopped listed listed_stopped picks_return list_return [recorded_at]
+  echo "INSERT INTO forward_log_against_list (period, book, model_id, months, models, picks, picks_stopped, stopped, listed, listed_stopped, picks_return, list_return, code_sha, recorded_at)
+        VALUES ('$1', 'contribution', '$2', $3, $4, $5, $6, ${names69:-ARRAY(SELECT 'S' || i FROM generate_series(1, $6) i)}, $7, $8, $9, ${10}, 'c0de', ${11:-now()})"
+}
+view69="SELECT string_agg(concat_ws('|', model, coalesce(horizon_months::text, '-'), months_held, coalesce(round(picks_return, 4)::text, '-'), coalesce(round(list_return, 4)::text, '-'), coalesce(round(points, 2)::text, '-'), months_behind, picks_stopped, listed_stopped), ',' ORDER BY model, horizon_months, months_held) FROM forward_log_against_list_v"
+is69() { [ "$2" = "$3" ] || fail "069: $1: $2"; }
+is69 "before any result" "$(page "$view69")" "all|-|1|-|-|-|0|0|0,all|-|3|-|-|-|0|0|0,all|-|12|-|-|-|0|0|0,all|-|36|-|-|-|0|0|0,elastic_net|12|1|-|-|-|0|0|0,elastic_net|12|3|-|-|-|0|0|0,elastic_net|12|12|-|-|-|0|0|0,elastic_net|12|36|-|-|-|0|0|0,lightgbm|1|1|-|-|-|0|0|0,lightgbm|1|3|-|-|-|0|0|0,lightgbm|1|12|-|-|-|0|0|0,lightgbm|1|36|-|-|-|0|0|0"
+last69="$(sql "SELECT to_char(now() AT TIME ZONE 'America/New_York' - INTERVAL '1 month', 'YYYY-MM')")"
+this69="$(sql "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM')")"
+fw_refused "$(a69 2099-01 m1 1 1 1 0 1 0 0.1 0.1)" "069: a month still to come" "have not been held 1 months"
+fw_refused "$(a69 "$this69" all 2 1 1 0 1 0 0.1 0.1)" "069: two months of a month that has begun" "have not been held 2 months"
+fw_refused "$(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1)" "069: a month the log has no entry of" "the log has no entry of all"
+fw_refused "$(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1 "now() - INTERVAL '1 day'")" "069: an earlier time" "own time"
+# An entry of a month gone by cannot be made here through the log's own guards, so they are off for these transactions alone.
+gone69="ALTER TABLE forward_log_entries DISABLE TRIGGER USER; ALTER TABLE forward_log_lines DISABLE TRIGGER USER; $(entry "$E66" "$last69" contribution "'m69'" 12 NULL "$head66" "$(hx c6)"); $(line "$E66" 1 S1 10 "$r0"); $(line "$E66" 2 S2 10 "$r0"); SET LOCAL ROLE forward_log_writer"
+is69 "a month that has come due" "$(sql "BEGIN; $gone69; $(a69 "$last69" m69 1 1 1 0 2 1 -1 0.1); $(a69 "$last69" all 1 4 1 1 1 1 0.1 -1); SELECT count(*) FROM forward_log_against_list; ROLLBACK")" 2
+bad69() {  # what, expected error text, statements
+  if out="$(sql "BEGIN; $gone69; $3; ROLLBACK" 2>&1)"; then fail "069: $1 was accepted"; fi
+  grep -q "$2" <<<"$out" || fail "069: $1: wrong failure: $out"
+}
+bad69 "a model the month has no entry of" "the log has no entry of m70" "$(a69 "$last69" m70 1 1 1 0 1 0 0.1 0.1)"
+bad69 "a result twice" "duplicate key" "$(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1); $(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1)"
+bad69of="$(names69="ARRAY['S1', 'S2']"; a69 "$last69" all 1 1 5 1 5 1 0.1 0.1)"
+bad69 "two names for one that stopped" "check constraint" "$bad69of"
+bad69 "a name that is null" "named twice, or was not picked" "$(names69="ARRAY[NULL]::text[]"; a69 "$last69" all 1 1 5 1 5 1 0.1 0.1)"
+bad69 "a stopped pick named twice" "named twice, or was not picked" "$(names69="ARRAY['S1', 'S1']"; a69 "$last69" all 1 1 5 2 5 2 0.1 0.1)"
+bad69 "a stopped stock that was not picked" "named twice, or was not picked" "$(names69="ARRAY['S3']"; a69 "$last69" m69 1 1 5 1 5 1 0.1 0.1)"
+# A list made of licensed data beside the month's model: no result of its own, and its stocks are no picks of ours.
+apart69="ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; ${gone69%SET LOCAL ROLE forward_log_writer}"
+apart69+="$(entry 20000000-0000-0000-0000-000000000691 "$last69" contribution "'sharadar-ideas'" 12 NULL "$(hx c6)" "$(hx c7)" "" "'sharadar_ideas', false, ARRAY['split_special'], 101"); $(line 20000000-0000-0000-0000-000000000691 1 S9 10 "$r0"); SET LOCAL ROLE forward_log_writer"
+gone69="$apart69" bad69 "a result of a list made of licensed data" "the log has no entry of sharadar-ideas" "$(a69 "$last69" sharadar-ideas 1 1 1 0 1 0 0.1 0.1)"
+gone69="$apart69" bad69 "a stopped stock that such a list alone has" "named twice, or was not picked" "$(names69="ARRAY['S9']"; a69 "$last69" all 1 1 5 1 5 1 0.1 0.1)"
+# A month is over at the close of its last session, whatever weekend or closure follows it.
+is69 "last sessions" "$(fw "SELECT string_agg(forward_log_last_session(d)::text, ' ' ORDER BY d) FROM unnest(ARRAY['2024-03-05', '2026-12-31', '2027-01-01', '2027-05-31', '2028-02-10']::date[]) d")" "2024-03-28 2026-12-31 2027-01-29 2027-05-28 2028-02-29"
+ends69() { echo "CREATE OR REPLACE FUNCTION public.forward_log_last_session(of_day date) RETURNS date LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS 'SELECT CASE WHEN of_day = to_date(''$last69'', ''YYYY-MM'') THEN (now() AT TIME ZONE ''America/New_York'' - TIME ''16:00'')::date + $1 END'"; }
+is69 "a month whose last session has closed" "$(sql "BEGIN; $(ends69 0); $gone69; $(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1); SELECT count(*) FROM forward_log_against_list; ROLLBACK")" 1
+if out="$(sql "BEGIN; $(ends69 1); $gone69; $(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1); ROLLBACK" 2>&1)"; then fail "069: a month whose last session has not closed"; fi
+grep -q "have not been held 1 months" <<<"$out" || fail "069: a month not over failed otherwise: $out"
+bad69 "two models under one name" "check constraint" "$(a69 "$last69" m69 1 2 1 0 1 0 0.1 0.1)"
+for row69 in "1 0 0 1 0 0.1 0.1" "1 1 2 2 2 0.1 0.1" "1 2 0 1 0 0.1 0.1" "1 1 1 2 0 0.1 0.1" "1 1 0 2 3 0.1 0.1" "0 1 0 1 0 0.1 0.1" "1 1 0 1 0 -1.1 0.1" "1 1 0 1 0 0.1 -1.1" \
+             "1 1 0 1 0 'NaN' 0.1" "1 1 0 1 0 0.1 'NaN'" "1 1 0 1 0 'Infinity' 0.1" "1 1 0 1 0 0.1 'Infinity'"; do
+  read -r -a of69 <<<"$row69"
+  bad69 "a row of $row69" "check constraint" "$(a69 "$last69" all 1 "${of69[@]}")"
+done
+if out="$(sql "BEGIN; ALTER TABLE forward_log_against_list DISABLE TRIGGER guard; $(a69 2099-01 all 37 1 1 0 1 0 0.1 0.1); ROLLBACK" 2>&1)"; then fail "069: 37 months"; fi
+grep -q "check constraint" <<<"$out" || fail "069: 37 months failed otherwise: $out"
+if out="$(sql "BEGIN; GRANT INSERT ON forward_log_against_list TO marketstore; SET LOCAL ROLE marketstore; $(a69 "$last69" all 1 1 1 0 1 0 0.1 0.1); ROLLBACK" 2>&1)"; then fail "069: the store wrote a result"; fi
+grep -q "is written only by forward_log_writer" <<<"$out" || fail "069: the store was refused for another reason: $out"
+for change in "UPDATE forward_log_against_list SET picks_return = 0" "DELETE FROM forward_log_against_list" "TRUNCATE forward_log_against_list"; do
+  fw_refused "$change" "069: $change by the writer" "permission denied"
+  if out="$(sql "$change" 2>&1)"; then fail "069: the owner ran $change"; fi
+  grep -q "insert-only" <<<"$out" || fail "069: $change failed otherwise: $out"
+done
+act69() { echo "INSERT INTO corporate_actions (source, symbol, action, effective_date, amount, known_at, row_hash) VALUES ('manual', '$1', '$2', '$3', 1, now(), sha256('$1$2$3'))"; }
+# A month counts once; m3 took m1's place and goes on with its record; what is held two months has no line.
+some69="ALTER TABLE forward_log_against_list DISABLE TRIGGER guard; $(a69 2099-01 all 1 1 10 1 100 5 0.10 0.05); $(a69 2099-04 all 1 1 10 0 100 2 0.02 0.05); $(a69 2099-01 all 2 1 10 1 100 5 9 9);
+  $(a69 2099-01 m1 1 1 10 1 100 5 0.10 0.05); $(a69 2099-03 m3 1 1 10 2 100 5 0.30 0.05); $(a69 2099-01 m1 12 1 10 3 100 9 0.40 0.50); $(act69 S1 delisting 2099-01-20);
+  $(act69 S1 merger 2099-01-20); $(act69 S2 delisting 2099-04-10); $(act69 S3 merger 2100-02-01); $(act69 S3 merger 2098-12-24)"
+is69 "averages" "$(sql "BEGIN; $some69; SET LOCAL ROLE grafana_schwab_ddowell; $view69 WHERE months_behind > 0; ROLLBACK")" \
+  "all|-|1|0.0600|0.0500|1.00|2|1|7,elastic_net|12|1|0.2000|0.0500|15.00|2|3|10,elastic_net|12|12|0.4000|0.5000|-10.00|1|3|9"
+# How a stopped pick ended is the operator's last word on it, for a day while it was held: S1 was taken over in January and is not known of from March, S3's days are both outside.
+is69 "how the stopped picks ended" "$(sql "BEGIN; $some69; SET LOCAL ROLE grafana_schwab_ddowell; SELECT string_agg(concat_ws('|', model, months_held, picks, picks_stopped, picks_taken_over, picks_failed, listed, listed_stopped), ',' ORDER BY model, months_held)
+  FROM forward_log_against_list_v WHERE months_behind > 0; ROLLBACK")" "all|1|20|1|1|0|200|7,elastic_net|1|20|3|1|1|200|10,elastic_net|12|10|3|1|1|100|9"
+# The page's own queries: these averages, and a month of two models and the mix after a month of as many.
+F69=20000000-0000-0000-0000-000000000069 G69=20000000-0000-0000-0000-00000000006a H69=20000000-0000-0000-0000-00000000006b I69=20000000-0000-0000-0000-00000000006c
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $some69; $(out67 1 36 "0.11, 0.05, 0, 0"); $(out67 5 36 "0.15, 0.27, 0, 0"); $three66;
+    $(entry "$I69" 2099-09 contribution "'m68'" 1 NULL "$(hx c6)" "$(hx c7)" "" "'lightgbm', false, ARRAY['split_special'], 2"); $(line "$I69" 1 BBB 10 "$r0"); $(ranking "$I69" BBB 1);
+    $(entry "$F69" 2099-10 contribution "'m69'" 12 NULL "$(hx c7)" "$(hx d1)"); $(line "$F69" 1 AAA 10 "$r0"); $(line "$F69" 2 CCC 10 "$r0"); $(ranking "$F69" AAA 1); $(ranking "$F69" CCC 2);
+    $(entry "$G69" 2099-10 contribution "'m70'" 1 NULL "$(hx d1)" "$(hx d2)" "" "'lightgbm', false, ARRAY['split_special'], 2"); $(line "$G69" 1 AAA 10 "$r0"); $(ranking "$G69" AAA 1);
+    $(panels="$mixdef" entry "$H69" 2099-10 contribution "$mix" NULL NULL "$(hx d2)" "$(hx d3)" "" "'equal_weight_mix', false, ARRAY['split_special'], 3"); $(line "$H69" 1 DDD 10 "$r0"); $(ranking "$H69" DDD 1);
+    $(of66 "$F69" "$two" 0.1 NULL); $(name66 "$F69" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'x'"); $(name66 "$F69" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['three'], NULL");
+    SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-10; echo "ROLLBACK;"; } >"$work/page069.sql"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page069.sql" >"$work/page069" || fail "069: a query of the page fails"
+while IFS= read -r want69; do
+  [ "$(grep -cxF -- "$want69" "$work/page069")" = 1 ] || fail "069: the page does not say once: $want69: $(cat "$work/page069")"
+done <<'ROWS'
+1 stock
+Simple model, 1 year ahead|1 of its 2 mainly because: one
+Tree model, 1 month ahead|no reasons recorded
+AAA||2 of 2|one|x|bumpiest|
+CCC||1 of 2|three||calmest|new
+ROWS
+grep -qE '^Live\|1 month later\|0\.0600*\|0\.0500*\|1\.00*\|2\|1 of 20 picks; 7 of 200 on the list\|taken over: 1, failed: 0, not known: 0$' "$work/page069" || fail "069: the page's record: $(cat "$work/page069")"
+grep -qxF 'Live|3 years later||||0||' "$work/page069" || fail "069: an age nothing has reached: $(cat "$work/page069")"
+grep -qE '^Simple model, 1 year ahead\|Live\|1 month later\|0\.2000*\|0\.0500*\|15\.00*\|2\|3 of 20 picks; 10 of 200 on the list\|taken over: 1, failed: 1, not known: 1$' "$work/page069" || fail "069: a model's record: $(cat "$work/page069")"
+[ "$(grep -cE '^(Simple|Tree) model, 1 (year|month) ahead\|Live\|[13]+2? (month|months|year|years) later\|' "$work/page069")" = 8 ] || fail "069: two models at four ages each: $(cat "$work/page069")"
+grep -qE '^Among the calmest\|0\.110*\|0\.050*$' "$work/page069" || fail "069: the risk of the calmest: $(cat "$work/page069")"
+grep -qE '^All stocks\|0\.130*\|0\.160*$' "$work/page069" || fail "069: the risk of all stocks: $(cat "$work/page069")"
+{ echo "BEGIN; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 1999-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for an empty month"
+grep -qxF '0 stocks' "$work/page069" || fail "069: an empty month: $(cat "$work/page069")"
+if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without any history"; fi
+{ echo "BEGIN; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest|' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
+{ echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+    $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-09; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for late reasons"
+grep -qxF "**This month's reasons were added later,** on September 1, 2099, from the prices the ranking was made with. The picks did not change." "$work/page069" || fail "069: late reasons are not said to be: $(cat "$work/page069")"
+for role in marketstore grafana monthly_report rig_reader; do
+  for t in forward_log_against_list forward_log_against_list_v; do
+    is69 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
+  done
+done
+is69 "the page's login on the table" "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', 'forward_log_against_list', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
+is69 "the order of the ownership check" "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE TRIGGER|CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
+  "$chart/migrations/069_forward_log_against_list.sql" | uniq | paste -sd ',' -)" \
+  "CREATE TABLE,CREATE OR REPLACE FUNCTION,CREATE OR REPLACE VIEW,LOCK TABLE,refusing to adopt,CREATE TRIGGER,REVOKE ALL,GRANT SELECT"   # as 066's
+for theirs in "TABLE forward_log_against_list" "FUNCTION forward_log_against_list_guard()" "FUNCTION forward_log_last_session(date)" "VIEW forward_log_against_list_v"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/069_forward_log_against_list.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "069: adopts the store's $theirs"; fi
+  grep -q '069: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "069: $theirs: $out"
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '069'"
+out="$(migrate 2>&1)" || fail "069 re-run: $out"
+
+echo "== the past beside it, and where the final test stands (073): written by the log's writer, and no word of either in the migration"
+is73() { [ "$2" = "$3" ] || fail "073: $1: $2"; }
+is73 "figures in the migration" "$(sql "SELECT (SELECT count(*) FROM forward_log_past_against_list) + (SELECT count(*) FROM forward_log_final_test) + (SELECT count(*) FROM forward_log_chance)")" 0
+day73="TIMESTAMPTZ '2026-12-31 12:00:00+00'"
+set73() {  # [source] [when it was made] [the return of the picks]
+  echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed)
+        SELECT '${1:-a}', ${2:-$day73}, m, h, k, '2006-12', '2018-12', 145, ${3:-0.05}, 0.09, 0.2, 0.05, 0.5, 0.125 FROM (VALUES ('all', 0), ('elastic_net', 1), ('elastic_net', 12), ('lightgbm', 1), ('lightgbm', 12)) x (m, h), unnest(ARRAY[1, 3, 12, 36]) k"
+}
+now73="SET CONSTRAINTS ALL IMMEDIATE"
+is73 "a whole result" "$(fw "BEGIN; $(set73); $now73; SELECT count(*) FROM forward_log_past_against_list; ROLLBACK")" 20
+fw_refused "BEGIN; $(set73) LIMIT 19; $now73; COMMIT" "073: nineteen rows of twenty" "at 1, 3, 12 and 36 months"
+fw_refused "BEGIN; $(set73) WHERE m <> 'all'; $now73; COMMIT" "073: a result without all the models together" "at 1, 3, 12 and 36 months"
+fw_refused "BEGIN; $(set73) WHERE m = 'all'; $now73; COMMIT" "073: a result without any model by itself" "every model of the results before it"
+fw_refused "BEGIN; $(set73); $now73; $(set73 b) WHERE (m, h) <> ('lightgbm', 12); COMMIT" "073: a result that lost a model" "every model of the results before it"
+fw_refused "BEGIN; $(set73 a "$day73 - k * INTERVAL '1 day'"); $now73; COMMIT" "073: a result made at four times" "all made at one time"
+fw_refused "$(set73 a "now() + INTERVAL '1 second'")" "073: a result made later" "check constraint"
+fw_refused "$(set73 a "'infinity'")" "073: a result made at no time" "check constraint"
+fw_refused "BEGIN; $(set73); $(set73); COMMIT" "073: a result twice" "duplicate key"
+row73() { echo "INSERT INTO forward_log_past_against_list (source, made_at, model, horizon_months, months_held, first_month, last_month, months_behind, picks_return, list_return, picks_stopped, listed_stopped, picks_taken_over, picks_failed, recorded_at) VALUES ($1, ${2:-now()})"; }
+fw_refused "$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "now() - INTERVAL '1 day'")" "073: an earlier time" "own time"
+for bad73 in "' ', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 12, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'lightgbm', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 6, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2019-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-13', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 0, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, -1.1, 0.1, 0.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 'NaN', 0.2, 0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 1.2, 0.1, 0.5, 0.1" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, -0.1, 0.5, 0.1" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, NULL" \
+             "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.6, 0.5" "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 1.1"; do
+  fw_refused "$(row73 "$bad73")" "073: a row of $bad73" "check constraint"
+done
+# The page's table: the past alone, then beside the live months, until a live year is there; of two past results the one made last, whichever was copied last.
+page73="SELECT string_agg(concat_ws('|', part, months_held, round(picks_return, 2), round(points, 1), months_behind), ',' ORDER BY part DESC, months_held) FROM forward_log_page_against_list_v WHERE model = 'all'"
+is73 "nothing of either" "$(page "SELECT count(*) || '|' || string_agg(DISTINCT part, ',') || '|' || max(months_behind) FROM forward_log_page_against_list_v")" "12|live|0"
+is73 "the past alone, the one made last" "$(sql "BEGIN; $(set73 b "$day73 + INTERVAL '1 hour'" 0.07); $(set73 a); SET LOCAL ROLE grafana_schwab_ddowell; $page73; ROLLBACK")" "past|1|0.07|-2.0|145,past|3|0.07|-2.0|145,past|12|0.07|-2.0|145,past|36|0.07|-2.0|145"
+live73="ALTER TABLE forward_log_against_list DISABLE TRIGGER guard; $(a69 2099-01 all 1 1 10 1 100 5 0.10 0.05); $(a69 2099-01 m1 12 1 10 1 100 5 0.10 0.05)"
+is73 "the past beside a live month" "$(sql "BEGIN; $(set73); $live73; SET LOCAL ROLE grafana_schwab_ddowell; $page73; ROLLBACK")" "past|1|0.05|-4.0|145,past|3|0.05|-4.0|145,past|12|0.05|-4.0|145,past|36|0.05|-4.0|145,live|1|0.10|5.0|1"
+is73 "a live year" "$(sql "BEGIN; $(set73); $live73; $(a69 2099-01 all 12 1 10 1 100 5 0.10 0.05); SET LOCAL ROLE grafana_schwab_ddowell; $page73; ROLLBACK")" "live|1|0.10|5.0|1,live|3|0,live|12|0.10|5.0|1,live|36|0"
+{ echo "BEGIN; $(set73); $live73; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails"
+grep -qE '^Past, not live: 2006 to 2019\|1 year later\|0\.05\|0\.09\|-4\.00*\|145\|at least 20% of the picks; 5% of the list\|taken over: at least 50%, failed: at least 12%$' "$work/page073" || fail "073: the page's past line: $(cat "$work/page073")"
+grep -qE '^Past, not live: 2006 to 2021\|3 years later\|' "$work/page073" || fail "073: the years of a past line: $(cat "$work/page073")"
+grep -qE '^Live\|1 month later\|0\.100*\|0\.050*\|5\.00*\|1\|1 of 10 picks; 5 of 100 on the list\|' "$work/page073" || fail "073: the page's live line: $(cat "$work/page073")"
+if grep -qE '^Live\|3 months later' "$work/page073"; then fail "073: an empty live line beside the past"; fi
+for held73 in "NULL, NULL, NULL, NULL||" "0.2, 0.05, NULL, NULL|at least 20% of the picks; 5% of the list|too few to say" "0.2, NULL, NULL, NULL|at least 20% of the picks|too few to say" "0.2, 0.05, 0.9, 0|at least 20% of the picks; 5% of the list|taken over: at least 90%, failed: too few to say"; do
+  { echo "BEGIN; ALTER TABLE forward_log_past_against_list DISABLE TRIGGER whole; $(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.05, 0.09, ${held73%%|*}"); SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } \
+    | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails for $held73"
+  [ "$(grep '^Past' "$work/page073" | cut -d '|' -f 7-)" = "${held73#*|}" ] || fail "073: how the past picks ended, of $held73: $(cat "$work/page073")"
+done
+
+# The line on chance (made-up figures): once a result, there with the table's first figure, of the result made last.
+luck73() { echo "INSERT INTO forward_log_chance (source, made_at, stocks, first_month, until_month, ahead_month, tenth_month, ahead_year, tenth_year, tenth_12_month, tenth_12_year, tenth_12_year_kept) VALUES ('${1:-a}', ${2:-$day73}, 20, '${3:-1990-12}', '1999-12', 0.514, 0.0123, ${4:-0.505}, 0.1, 0.0045, 0.02, 0.0349)"; }
+page_luck73() { { echo "BEGIN; $1; SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql 2099-01; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: a query of the page fails beside chance"; }
+page_luck73 "$(luck73)"
+if grep -qi 'by chance' "$work/page073"; then fail "073: a line on chance under a table without a figure"; fi
+page_luck73 "$(set73); $(luck73 b "$day73 + INTERVAL '1 hour'"); $(luck73 a "" 1980-01 0.9)"
+while IFS= read -r want73; do
+  [ "$(grep -cxF -- "$want73" "$work/page073")" = 1 ] || fail "073: the page does not say once: $want73: $(cat "$work/page073")"
+done <<'ROWS'
+**How far chance alone can go:** from December 1990 to December 1999, before trading costs, 51 of 100 lists of 20 stocks picked by chance from our list did better than the whole list over a year, and the best tenth were ahead by about 10.0 points or more. So one good or bad year says little about skill. This is no test of our picks.
+How far chance alone can go. From December 1990 to December 1999, before trading costs, 51 of 100 lists of 20 stocks picked by chance from our list of each month did better than that whole list over a month. The best tenth were ahead by about 1.2 points or more. Over a year it was 51 of 100, and about 10.0 points.
+The average of 12 monthly lists strays less. Held a month each, the best tenth were ahead by about 0.5 points or more. Held a year each, it was about 2.0 points when every list had new names, and about 3.5 when many names stayed.
+This is no test of our picks: it shows only how far chance went in those years.
+ROWS
+fw_refused "BEGIN; $(luck73); $(luck73); COMMIT" "073: a result on chance twice" "duplicate key"
+fw_refused "$(luck73 a "now() + INTERVAL '1 second'")" "073: a result on chance made later" "check constraint"
+fw_refused "$(luck73 a "" 1999-12)" "073: a result on chance of no months" "check constraint"
+for bad73 in 1.1 "'NaN'" -0.1; do fw_refused "$(luck73 a "" "" "$bad73")" "073: a share of $bad73" "check constraint"; done
+
+# The final test: its looks in turn, of one model, none after one that was passed; and the top line that each makes, the same day.
+today73="(now() AT TIME ZONE 'America/New_York')::date"
+said73="$(sql "SELECT to_char($today73, 'FMMonth FMDD, YYYY')")"
+to73() { echo "(date_trunc('month', now() AT TIME ZONE 'America/New_York') - make_interval(months => $1) - INTERVAL '1 day')::date"; }   # the end of a month: 0 is last month's
+look73() {  # look passed [model] [day] [when it was added] [the month's end it read to: 72 months before the last at the opening]
+  echo "INSERT INTO forward_log_final_test (finding, look, found_on, model_id, passed, source, recorded_at, read_to) VALUES ('look', $1, ${4:-$today73}, '${3:-m1}', $2, 'a run', ${5:-now()}, ${6:-$(to73 "72 - 12 * coalesce($1, 0)")})"
+}
+year73() { echo "INSERT INTO forward_log_final_test (finding, found_on, model_id, passed, source, read_to) VALUES ('live_year', $today73, '${2:-m1}', $1, 'a run', $(to73 0))"; }
+log73() {  # how many months up to last month have an entry of m1
+  echo "ALTER TABLE forward_log_entries DISABLE TRIGGER USER;
+        INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place, criteria_sha)
+        SELECT gen_random_uuid(), to_char($(to73 0) - make_interval(months => i), 'YYYY-MM'), 'contribution', 'm1', 12, 'c0de', '[]', 'untested', ARRAY['free:schwab'], sha256(('p' || i)::bytea), sha256(('e' || i)::bytea), 'elastic_net', false, ARRAY['split_special'], 1, repeat('a', 40)
+          FROM generate_series(0, $1 - 1) i"
+}
+missed73="$(look73 0 false)"; for k in 1 2 3 4; do missed73+="; $(look73 "$k" false)"; done
+line73() {  # what, statements, the state, the top line, the sentence under it
+  { echo "BEGIN; $(log73 12); SET LOCAL ROLE forward_log_writer; $2; SET LOCAL ROLE grafana_schwab_ddowell; SELECT 'state ' || state || ' ' || looks || CASE WHEN opened <> (looks > 0) THEN ' wrong' ELSE '' END FROM forward_log_final_test_v;"; page_sql 2099-01; echo "ROLLBACK;"; } \
+    | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page073" || fail "073: $1: a query fails"
+  for want73 in "state $3" "$4" "$5"; do [ "$(grep -cxF -- "$want73" "$work/page073")" = 1 ] || fail "073: $1: not once: $want73: $(cat "$work/page073")"; done
+}
+line73 "before the opening" "SELECT" "not opened 0" "Not known yet. This page is not yet a reason to buy." "The final test, on years no model has seen, has not been opened yet."
+line73 "opened, not passed" "$(look73 0 false)" "missed 1" "The model did not pass the final test when it was opened on $said73. This page is not a reason to buy." \
+  "This is not the last word: the same test is looked at once a year for five years, and only the last look is final. Looks taken: 1 of 6."
+line73 "four yearly looks, none passed" "$missed73" "missed 5" "The model has not passed the final test, last looked at on $said73. This page is not a reason to buy." \
+  "This is not the last word: the same test is looked at once a year for five years, and only the last look is final. Looks taken: 5 of 6."
+line73 "passed at the opening" "$(look73 0 true)" "passed 1" "Not known yet, but the model passed the final test on $said73. This page is not yet a reason to buy." "Still missing: 12 months of live picks in the range the test predicts."
+line73 "passed, and a live year out of the range" "$(look73 0 true); $(year73 false)" "passed 1" "Not known yet, but the model passed the final test on $said73. This page is not yet a reason to buy." "Still missing: 12 months of live picks in the range the test predicts."
+line73 "passed at the last look, and a live year in the range" "$missed73; $(look73 5 true); $(year73 false); $(year73 true)" "yes 6" "Yes, so far. The model passed the final test on $said73, and its live picks do as the test predicts." "Yes is about the model: real money stays a decision of its own."
+line73 "not passed at any look" "$missed73; $(look73 5 false)" "no 6" "No. The model did not pass the final test at any of its six looks." "The last look was on $said73."
+fw_refused "$(look73 1 false)" "073: a yearly look before the opening" "taken in turn"
+fw_refused "BEGIN; $(look73 0 false); $(look73 2 false); COMMIT" "073: a look left out" "taken in turn"
+fw_refused "BEGIN; $(look73 0 false); $(look73 0 true); COMMIT" "073: the opening twice" "taken in turn"
+fw_refused "BEGIN; $(look73 0 true); $(look73 1 true); COMMIT" "073: a look after one that was passed" "taken in turn"
+fw_refused "BEGIN; $missed73; $(look73 5 false); $(look73 6 true); COMMIT" "073: a seventh look" "check constraint"
+fw_refused "BEGIN; $(look73 0 false); $(look73 1 true m2); COMMIT" "073: another model" "of one model"
+fw_refused "BEGIN; $(look73 0 false); $(look73 1 true m1 "$today73 - 1"); COMMIT" "073: a look before the last" "older than the last"
+fw_refused "$(look73 0 true m1 "" "" "$(to73 -2)")" "073: an opening that reads up to next month" "was not over"
+fw_refused "BEGIN; $(look73 0 false m1 "" "" "$(to73 10)"); $(look73 1 true m1 "" "" "$(to73 -2)"); COMMIT" "073: a yearly look before its year is over" "was not over"
+fw_refused "BEGIN; $(look73 0 false); $(look73 1 true m1 "" "" "$(to73 61)"); COMMIT" "073: a yearly look at eleven months" "reads up to 12 months after"
+fw_refused "BEGIN; $(look73 0 false); $(look73 1 false); $(look73 2 true m1 "" "" "$(to73 60)"); COMMIT" "073: a second look at the first's months" "reads up to 24 months after"
+fw_refused "$(look73 0 true m1 "" "" "$(to73 3) - 1")" "073: a look up to the middle of a month" "check constraint"
+fw_refused "$(look73 0 true m1 "$(to73 0) - 10" "" "$(to73 0)")" "073: a look found before its months were over" "was not over"
+if out="$(sql "BEGIN; $(log73 11); SET LOCAL ROLE forward_log_writer; $(look73 0 true); $(year73 true); ROLLBACK" 2>&1)"; then fail "073: a live year of eleven months"; fi
+grep -q "fewer than 12 months" <<<"$out" || fail "073: eleven live months failed otherwise: $out"
+fw_refused "$(look73 0 true m1 "$today73 + 1")" "073: a look of tomorrow" "a day to come"
+fw_refused "$(look73 0 true m1 "$today73" "now() - INTERVAL '1 day'")" "073: a look added at another time" "own time"
+fw_refused "$(year73 true)" "073: a live year before the test" "a test that was passed"
+fw_refused "BEGIN; $(look73 0 false); $(year73 true); COMMIT" "073: a live year of a test not passed" "a test that was passed"
+fw_refused "$(look73 NULL true)" "073: a look without its number" "check constraint"
+fw_refused "INSERT INTO forward_log_final_test (finding, look, found_on, model_id, passed, source, read_to) VALUES ('live_year', 0, $today73, 'm1', true, 'a run', $(to73 0))" "073: a live year with a look's number" "a test that was passed"
+for table73 in forward_log_past_against_list forward_log_final_test forward_log_chance; do
+  for change in "UPDATE $table73 SET source = 'x'" "DELETE FROM $table73" "TRUNCATE $table73"; do
+    fw_refused "$change" "073: $change by the writer" "permission denied"
+    if out="$(sql "$change" 2>&1)"; then fail "073: the owner ran $change"; fi
+    grep -q "insert-only" <<<"$out" || fail "073: $change failed otherwise: $out"
+  done
+done
+for into73 in "forward_log_past_against_list|$(row73 "'a', $day73, 'all', 0, 12, '2006-12', '2018-12', 145, 0.1, 0.1, 0.2, 0.1, 0.5, 0.1")" "forward_log_final_test|$(look73 0 true)" "forward_log_chance|$(luck73)"; do
+  if out="$(sql "BEGIN; GRANT SELECT, INSERT ON ${into73%%|*} TO marketstore; SET LOCAL ROLE marketstore; ${into73#*|}; ROLLBACK" 2>&1)"; then fail "073: the store wrote into ${into73%%|*}"; fi
+  grep -q "is written only by forward_log_writer" <<<"$out" || fail "073: the store was refused for another reason: $out"
+done
+for t in forward_log_past_against_list forward_log_final_test forward_log_chance forward_log_page_against_list_v forward_log_final_test_v forward_log_chance_v; do
+  for role in marketstore grafana monthly_report rig_reader; do
+    is73 "$role on $t" "$(sql "SELECT has_table_privilege('$role', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
+  done
+done
+for t in forward_log_past_against_list forward_log_final_test forward_log_chance; do is73 "the page's login on $t" "$(sql "SELECT has_table_privilege('grafana_schwab_ddowell', '$t', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f; done
+is73 "the order of the ownership check" "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE FUNCTION|LOCK TABLE|CREATE CONSTRAINT TRIGGER|CREATE OR REPLACE VIEW|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
+  "$chart/migrations/073_monthly_page_past_and_verdict.sql" | uniq | paste -sd ',' -)" \
+  "CREATE TABLE,CREATE OR REPLACE FUNCTION,CREATE OR REPLACE VIEW,LOCK TABLE,refusing to adopt,CREATE CONSTRAINT TRIGGER,REVOKE ALL,GRANT SELECT"   # as 066's
+for theirs in "TABLE forward_log_past_against_list" "TABLE forward_log_final_test" "TABLE forward_log_chance" "VIEW forward_log_chance_v" "FUNCTION forward_log_past_against_list_guard()" "FUNCTION forward_log_past_against_list_whole()" "FUNCTION forward_log_final_test_guard()" \
+              "VIEW forward_log_page_against_list_v" "VIEW forward_log_final_test_v"; do
+  if out="$( (echo "BEGIN; ALTER $theirs OWNER TO marketstore;"; cat "$chart/migrations/073_monthly_page_past_and_verdict.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "073: adopts the store's $theirs"; fi
+  grep -q '073: refusing to adopt objects not owned by .* owned by marketstore' <<<"$out" || fail "073: $theirs: $out"
+done
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '073'"
+out="$(migrate 2>&1)" || fail "073 re-run: $out"
+
+echo "== the monthly message (074): the month's picks for new money, a row a stock, and only names the gate let through"
+is74() { [ "$2" = "$3" ] || fail "074: $1: $2"; }
+said74="SELECT coalesce(string_agg(concat_ws('|', models, models_withheld, models_explained, coalesce(symbol, '-'), coalesce(company, '-'), coalesce(picked_by::text, '-'), coalesce(rank::text, '-'), coalesce(main_for, '-'), coalesce(main_against, '-'), coalesce(risk, '-'), coalesce(explained_later::text, '-'), coalesce(is_new::text, '-')), ',' ORDER BY symbol), 'no row') FROM monthly_message_v WHERE period ="
+is74 "a month of one model" "$(sql "SET ROLE monthly_report; $said74 '2099-01'")" "1|0|1|AAA|-|1|1|a phrase|another|bumpiest|-|-"
+is74 "a month that was not recorded" "$(sql "SET ROLE monthly_report; $said74 '2098-12'")" "no row"
+is74 "whether the final test was opened" "$(sql "SET ROLE monthly_report; SELECT opened FROM forward_log_final_test_v")" f
+for c in state looks opened_on last_look_on; do
+  if out="$(sql "SET ROLE monthly_report; SELECT $c FROM forward_log_final_test_v" 2>&1)"; then fail "074: the message can read $c of the final test"; fi
+  grep -q "permission denied" <<<"$out" || fail "074: reading $c of the final test failed otherwise: $out"
+done
+# September: a model with reasons; one without, which places CCC higher; one whose names were withheld; and the equal mix, which is no model.
+# October: AAA again and DDD, with a set that says why there are none, which is no explanation, and a pick with no message line, which is told nowhere; what is new is not known, since
+# September has a model withheld. November: AAA again, FFF, which October picked and did not tell, and GGG, which is new. December: nothing may be named.
+e74() { echo "20000000-0000-0000-0000-00000000074$1"; }
+mix74="'equal_weight_mix', false, ARRAY['split_special'], 4"
+months74="ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; $(line "$E66" 2 CCC 10 "$r0"); $(msg "$E66" ranked 1 AAA); $(msg "$E66" ranked 2 CCC);
+  $(entry "$(e74 1)" 2099-09 contribution "'m74a'" 1 NULL "$(hx c6)" "$(hx d1)"); $(line "$(e74 1)" 1 CCC 10 "$r0"); $(ranking "$(e74 1)" CCC 1); $(msg "$(e74 1)" ranked 1 CCC);
+  $(entry "$(e74 2)" 2099-09 contribution "'m74b'" 1 NULL "$(hx d1)" "$(hx d2)"); $(line "$(e74 2)" 1 BBB 10 "$r0"); $(ranking "$(e74 2)" BBB 1);
+  $(panels="$mixdef" entry "$(e74 3)" 2099-09 contribution "$mix" NULL NULL "$(hx d2)" "$(hx d3)" "" "$mix74"); $(line "$(e74 3)" 1 EEE 10 "$r0"); $(ranking "$(e74 3)" EEE 1); $(msg "$(e74 3)" ranked 1 EEE);
+  $(entry "$(e74 4)" 2099-10 contribution "'m66'" 12 NULL "$(hx d3)" "$(hx d4)"); $(line "$(e74 4)" 1 AAA 10 "$r0"); $(line "$(e74 4)" 2 DDD 10 "$r0"); $(line "$(e74 4)" 3 FFF 10 "$r0");
+  $(ranking "$(e74 4)" AAA 1); $(ranking "$(e74 4)" DDD 2); $(ranking "$(e74 4)" FFF 3); $(msg "$(e74 4)" ranked 1 AAA); $(msg "$(e74 4)" ranked 2 DDD);
+  $(entry "$(e74 5)" 2099-11 contribution "'m66'" 12 NULL "$(hx d4)" "$(hx d5)"); $(line "$(e74 5)" 1 AAA 10 "$r0"); $(line "$(e74 5)" 2 GGG 10 "$r0"); $(line "$(e74 5)" 3 FFF 10 "$r0"); $(ranking "$(e74 5)" FFF 3); $(msg "$(e74 5)" ranked 3 FFF);
+  $(ranking "$(e74 5)" AAA 1); $(ranking "$(e74 5)" GGG 2); $(msg "$(e74 5)" ranked 1 AAA); $(msg "$(e74 5)" ranked 2 GGG);
+  $(entry "$(e74 6)" 2099-12 contribution "'m66'" 12 NULL "$(hx d5)" "$(hx d6)"); $(line "$(e74 6)" 1 AAA 10 "$r0"); $(ranking "$(e74 6)" AAA 1);
+  INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
+  $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one', 'two'], 'three'"); $(name66 "$E66" CCC "1, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], '{}', NULL");
+  $(of66 "$(e74 4)" "'{}'" NULL "'why'"); $(name66 "$(e74 4)" AAA "4, NULL, NULL, NULL, NULL");"
+for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|bumpiest|2099-09-01|-,3|1|1|CCC|-|2|3|nothing stands out|-|calmest|2099-09-01|-" "2099-10 1|0|0|AAA|-|1|1|-|-|bumpy|-|-,1|0|0|DDD|-|1|2|-|-|-|-|-" \
+              "2099-11 1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|FFF|-|1|3|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-|-|-"; do
+  is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
+done
+# A list made of licensed data, in October and November, is no model: the months read as before, and it has no line beside the whole list.
+# Its kind is kept for such entries from 075 on, so that check, where it is there, is off for these transactions alone.
+apart74="ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; $months74"
+for at74 in "7 2099-10 d6 d7" "8 2099-11 d7 d8"; do
+  read -r n74 of74 before74 hash74 <<<"$at74"
+  apart74+=" $(entry "$(e74 "$n74")" "$of74" contribution "'sharadar-ideas'" 12 NULL "$(hx "$before74")" "$(hx "$hash74")" "" "'sharadar_ideas', false, ARRAY['split_special'], 101"); $(line "$(e74 "$n74")" 1 GGG 10 "$r0"); $(ranking "$(e74 "$n74")" GGG 1);"
+done
+is74 "a month with a list made of licensed data" "$(sql "BEGIN; $apart74 SET LOCAL ROLE monthly_report; $said74 '2099-11'; ROLLBACK")" "1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|FFF|-|1|3|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true"
+is74 "the kinds beside the whole list" "$(sql "BEGIN; $apart74 SELECT count(*) || ' of ' || (SELECT count(*) FROM forward_log_entries WHERE starts_with(model, 'sharadar_')) FROM forward_log_against_list_v WHERE starts_with(model, 'sharadar_'); ROLLBACK")" "0 of 2"
+# A second model in November and one in October: that second one may have picked a stock the month before, had it been there, so nothing is said to be new, however many stocks that month has.
+more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);
+  $(line "$(e74 7)" 2 GGG 10 "$r0"); $(ranking "$(e74 7)" GGG 3); $(msg "$(e74 7)" ranked 2 GGG);
+  $(line "$(e74 4)" 4 MMM 10 "$r0"); $(ranking "$(e74 4)" MMM 4); $(line "$(e74 4)" 5 NNN 10 "$r0"); $(ranking "$(e74 4)" NNN 5); $(msg "$(e74 4)" ranked 3 MMM); $(msg "$(e74 4)" ranked 4 NNN);"
+is74 "a month after one of fewer models" "$(sql "BEGIN; $months74 $more74 SET LOCAL ROLE monthly_report;
+  SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "2|AAA|1|-,2|BBB|1|-,2|FFF|1|-,2|GGG|2|-"
+# And a month of more models before it, none withheld, does say what is new, with fewer stocks too: HHH and JJJ, and not GGG, which the second model alone had picked.
+prior74="$(entry "$(e74 8)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 8)" 1 GGG 10 "$r0"); $(ranking "$(e74 8)" GGG 1); $(msg "$(e74 8)" ranked 1 GGG);
+  $(line "$(e74 5)" 4 HHH 10 "$r0"); $(ranking "$(e74 5)" HHH 4); $(msg "$(e74 5)" ranked 4 HHH);
+  $(line "$(e74 5)" 5 JJJ 10 "$r0"); $(ranking "$(e74 5)" JJJ 5); $(msg "$(e74 5)" ranked 5 JJJ);"
+is74 "a month after one of more models" "$(sql "BEGIN; $months74 $prior74 SET LOCAL ROLE monthly_report;
+  SELECT string_agg(concat_ws('|', models, symbol, coalesce(is_new::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" "1|AAA|false,1|FFF|false,1|GGG|false,1|HHH|true,1|JJJ|true"
+# Two models in both months: GGG is new and both pick it, one of them on two lines of its message, which is one model still. Only the second model's reasons came later,
+# and the message shows the first's for GGG. A Roth model of the same number picks AAA too, and is no second model for it.
+late74() { echo "INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$(e74 "$1")', $two, 0.1, 'c0de', TIMESTAMPTZ '$2 12:00:00-05')"; }   # entry day
+why74() { name66 "$(e74 "$1")" "$2" "4, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"; }   # entry symbol
+two74="$more74 $(msg "$(e74 7)" ranked 3 GGG); $(entry "$(e74 9)" 2099-10 contribution "'m74a'" 1 NULL "$(hx d7)" "$(hx d8)"); $(line "$(e74 9)" 1 BBB 10 "$r0"); $(ranking "$(e74 9)" BBB 1); $(msg "$(e74 9)" ranked 1 BBB);
+  $(entry "$(e74 a)" 2099-11 roth_monthly "'m2'" 1 NULL "$(hx d8)" "$(hx d9)"); $(line "$(e74 a)" 1 AAA 10 "$r0"); $(ranking "$(e74 a)" AAA 1);"
+first74="$(of66 "$(e74 5)" "$two" 0.1 NULL); $(why74 5 AAA); $(why74 5 GGG); $(late74 7 2099-11-03); $(why74 7 BBB); $(why74 7 GGG);"
+both74="$(late74 5 2099-11-04); $(why74 5 AAA); $(why74 5 GGG); $(late74 7 2099-11-03); $(why74 7 GGG);"
+for case74 in "$first74 - 2099-11-03 -" "$both74 2099-11-04 - 2099-11-04"; do   # the days for AAA, BBB and GGG, whose reasons shown are the first model's
+  late="${case74##*; }"; read -r aaa74 bbb74 ggg74 <<<"$late"
+  is74 "a new stock both models pick, its reasons later: $late" "$(sql "BEGIN; $months74 $two74 ${case74%; *}; SET LOCAL ROLE monthly_report;
+    SELECT string_agg(concat_ws('|', models, symbol, picked_by, coalesce(is_new::text, '-'), coalesce(explained_later::text, '-')), ',' ORDER BY symbol) FROM monthly_message_v WHERE period = '2099-11'; ROLLBACK")" \
+    "2|AAA|1|false|$aaa74,2|BBB|1|false|$bbb74,2|FFF|1|false|-,2|GGG|2|true|$ggg74"
+done
+page74() {  # month, more statements, each stock with what the page says of new: the table of shared picks first, then the one behind the click
+  { echo "BEGIN; $months74 $2 SET LOCAL ROLE grafana_schwab_ddowell;"; page_sql "$1"; echo "ROLLBACK;"; } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
+  [ "$(awk -F'|' 'NF == 7 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
+}
+page74 2099-11 "" "AAA:,GGG:new,FFF:"   # the page's tables say the same
+page74 2099-11 "$prior74" "AAA:,GGG:,FFF:,HHH:new,JJJ:new"
+page74 2099-11 "$more74" "GGG:,AAA:,BBB:,FFF:"
+grep -q '^GGG||2 of 2|' "$work/page074" || fail "074: a stock both models pick: $(cat "$work/page074")"
+page74 2099-11 "$two74 $both74" "GGG:new,AAA:,BBB:,FFF:"
+grep -q "^\*\*This month's reasons were added later,\*\* the last of them on November 4, 2099, " "$work/page074" || fail "074: reasons that all came later, on two days: $(cat "$work/page074")"
+page74 2099-11 "$two74 $first74" "GGG:new,AAA:,BBB:,FFF:"
+grep -q "^\*\*Some of this month's reasons were added later,\*\* on November 3, 2099, " "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
+page74 2099-09 "" "CCC:,AAA:,BBB:"
+grep -qxF 'CCC||2 of 3|nothing stands out||calmest|' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")"   # not the one that places it higher
+for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
+  is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
+done
+if out="$( (echo "BEGIN; ALTER VIEW monthly_message_v OWNER TO marketstore;"; cat "$chart/migrations/074_monthly_message.sql"; echo "ROLLBACK;") | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "074: adopts the store's view"; fi
+grep -q '074: refusing to adopt objects not owned by .*: monthly_message_v owned by marketstore' <<<"$out" || fail "074: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '074'"
+out="$(migrate 2>&1)" || fail "074 re-run: $out"
 
 echo "== early-close stamps (019): only full-fetch rows on early closes still at 16:00 move, to the close, compressed chunks too"
 # Fixture rows written past the guards (replica), as the store wrote them before phase 37.
@@ -1641,6 +2395,12 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|ranking|head|record)_v:' | paste -sd ' ' -)"
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v|record_v)|monthly_report_v):' | paste -sd ' ' -)"
+# 066 takes the reasons of a ranking away from the store and the main grafana, as 052 does the log.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^forward_log_reason(s|_names):' | paste -sd ' ' -)"
+# 067 and 068 give the history of a fifth and the monthly page's picks to neither.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_against_list|forward_log_against_list_v|forward_log_chance|forward_log_chance_v|forward_log_final_test|forward_log_final_test_v|forward_log_page_against_list_v|forward_log_past_against_list|forward_log_picks_v|monthly_message_v|volatility_fifth_history_v|volatility_fifth_outcomes):' | paste -sd ' ' -)"
 # 060 takes the Kalshi book tables away from the main grafana.
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^kalshi_book(s|_sweeps):' | paste -sd ' ' -)"
 # 061 leaves the main grafana every column of an event but its payload.
@@ -2323,8 +3083,16 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_against_list_v:SELECT public.forward_log_chance_v:SELECT public.forward_log_final_test_v:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_page_against_list_v:SELECT public.forward_log_picks_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT public.volatility_fifth_history_v:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
+# The Job that writes the dashboards first asks whether the login reads what they read: all of the page's views, and nothing it has no right to.
+boards028="$chart/../../../platform/observability"
+asked028=" $(sed -n '/name: DB_TABLES$/{n;s/.*value: "\(.*\)"$/\1/p;}' "$boards028/templates/grafana-private-org.yaml") "
+[ "$(wc -w <<<"$asked028")" -gt 10 ] || fail "028: the tables the dashboards' Job asks for: $asked028"
+for t in $asked028; do [[ " $want028 " == *" public.$t:SELECT "* ]] || fail "028: the dashboards' Job asks for $t, which the login may not read"; done
+for t in $(grep -oE '(forward_log|volatility_fifth)_[a-z_]+' "$boards028/files/private-orgs/monthly-ranking.json" | sort -u); do
+  [[ "$asked028" == *" $t "* ]] || fail "028: the monthly page reads $t, and the dashboards' Job does not ask for it"
+done
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \
   = "f f f f f default_transaction_read_only=on,statement_timeout=30s 0" ] || fail "028: the login's attributes"
