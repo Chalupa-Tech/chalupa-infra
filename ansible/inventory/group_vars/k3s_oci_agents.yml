@@ -12,5 +12,7 @@ k3s_node_taints:
 tailscale_auth_key: "{{ ts_authkey }}"
 tailscale_tags: "tag:k3-node"
 # The other way in is through oracle1's tunnel. A route accepted here from
-# another tailnet machine could carry it over Tailscale without anyone noticing.
+# another tailnet machine could carry it over Tailscale without anyone noticing. The cluster's join
+# address, a Tailscale Service, needs no accepted route since Tailscale 1.94
+# (tailscale.com/kb/1552/tailscale-services).
 tailscale_accept_routes: false

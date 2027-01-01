@@ -44,6 +44,17 @@
     - user_setup
     - tailscale_install
   post_tasks:
+    # A machine made again while its old entry is still in the tailnet becomes
+    # oracle2-1, and everything here goes on dialling the old one.
+    - name: Check that it has its own name in the tailnet
+      ansible.builtin.assert:
+        that:
+          - (ts_status_json.stdout | from_json).Self.DNSName == inventory_hostname ~ '.tailbecff0.ts.net.'
+        fail_msg: >-
+          The tailnet calls this machine {{ (ts_status_json.stdout | from_json).Self.DNSName }}.
+          Remove the old {{ inventory_hostname }} in Tailscale's admin console and rename this one.
+        quiet: true
+
     # The address the agent joins by, before anything of K3s is installed.
     - name: Reach the cluster by the name K3s will use
       ansible.builtin.wait_for:

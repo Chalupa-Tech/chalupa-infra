@@ -108,5 +108,6 @@ Check it after every change to these rules, and after a machine is made again:
 
 1. Read every ingress rule that reaches `oracle2`, IPv4 and IPv6: the subnet's security lists, and each group on its network interface.
    Any public source other than the ICMP one is a mistake.
-2. Scan it from a machine outside all our networks and not on Tailscale: `nmap -Pn -p- <public address>` must show no open port, and the same with `-sU -p 41641,51820,51821` (it needs `sudo`) none that is `open`.
-   `open|filtered` for UDP means no answer.
+   For UDP this reading is the only proof: WireGuard and Tailscale answer no stranger, so a scan cannot tell an open port from a closed one.
+2. Scan it from a machine outside all our networks and not on Tailscale: `nmap -Pn -p- <public address>` must show no open port, and the same with `-sU -p 111,41641,51820,51821` (it needs `sudo`) none that is `open`; `open|filtered` means no answer.
+   If the machine has a public IPv6 address, scan that too, with `-6`.
