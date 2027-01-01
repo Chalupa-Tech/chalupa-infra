@@ -174,19 +174,22 @@ def notes_of(changelog, version):
     return ""
 
 
-def released(path, rev):
-    """The version whose notes took this entry when it was last deleted, if
-    CHANGELOG.md at `rev` still has it there; else None. Not a search of the
-    whole file: another entry can say the same."""
-    last = git("log", "--full-history", "--format=%H", "--no-renames", "--diff-filter=D", "-n", "1", rev,
-               "--", path).decode().strip()  # fmt: skip
-    if not last:
-        return None
-    note = "\n" + text_at(f"{last}^", path).strip("\n") + "\n"
-    at_the_time = read_changelog(last)
-    version, _ = newest(at_the_time)
-    both = (at_the_time, read_changelog(rev))
-    return version if version and all(note in notes_of(text, version) + "\n" for text in both) else None
+def released(path, text, rev):
+    """The versions whose release took this entry, with this text, up to `rev`.
+    From the commits that deleted it, not from a search of CHANGELOG.md: another
+    entry can say the same, and a note can be reworded there."""
+    log = ("log", "--full-history", "--format=%H", "--no-renames", "--diff-filter=D", rev, "--", path)
+    out = set()
+    for commit in git(*log).decode().split():
+        version, _ = newest(after := read_changelog(commit))
+        if version and text_at(f"{commit}^", path) == text and block(text) in notes_of(after, version) + "\n":
+            out.add(version)
+    return out
+
+
+def block(text):
+    """An entry as whole lines, as they stand among a version's notes."""
+    return "\n" + text.strip("\n") + "\n"
 
 
 # --- the pull request's check ----------------------------------------------
@@ -209,7 +212,8 @@ def in_history(rev, what):
 def own_entry(branch, used):
     """The entry's path for a pull request of this branch: the branch's name, or
     for a later pull request of it the name with the first free number. Git
-    allows no '..' in a branch's name, so no other branch's entry has that one."""
+    allows no '..' in a branch's name, so no branch is called that itself. (`a/b`
+    and `a-b` give the same name: the second to merge is refused, or conflicts.)"""
     name = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}"
     path, n = f"{name}.md", 1
     while path in used:
@@ -288,9 +292,10 @@ def check(base, files, release_gate, labels, branch):
         version, notes = None, ""
 
     # A waiting entry leaves only for that version's notes.
-    lost = [
-        p for p in changed if p in before_there and p not in now_there and text_at(base, p).strip("\n") not in notes
-    ]
+    # Two that say the same need the text there twice.
+    gone = [p for p in changed if p in before_there and p not in now_there]
+    texts = [block(text_at(base, p)) for p in gone]
+    lost = [p for p, text in zip(gone, texts, strict=True) if f"\n{notes}\n".count(text) < texts.count(text)]
     if lost and WITHDRAWN not in labels:
         raise Bad(
             f"This PR deletes {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
@@ -304,17 +309,30 @@ def check(base, files, release_gate, labels, branch):
         used = before_there | in_history(base, "A")
         own = own_entry(branch, used)
         mine = own in entries
-        # Undoing a release puts its entries back: their text leaves CHANGELOG.md,
-        # where another entry can say the same.
-        back = {
-            p for p in entries if p not in before_there and before.count(t := entries[p].strip("\n")) > now.count(t)
-        }
+        # Undoing a release puts its entries back, and takes its version out.
+        undone = set(VERSION_RE.findall(before)) - set(VERSION_RE.findall(now))
+        back = {p for p in entries if undone and p not in before_there and released(p, entries[p], base) & undone}
         taken = [p for p in changed if p in used and p in entries and p not in back]
         if taken:
             raise Bad(
                 f"This PR writes in {', '.join(taken)}, which main has or had: an entry belongs to one PR, and a "
                 f"release deletes it. Put this PR's own note, a correction too, in {own}. Leave the other as main "
                 "has it now: unchanged, or deleted if main no longer has it."
+            )
+        # Another PR's entry, from a branch this one was cut from: once that PR
+        # is merged and released, this one would add the file again.
+        extra = [p for p in changed if p in entries and p not in used and p != own]
+        if extra:
+            raise Bad(
+                f"This PR adds {', '.join(extra)}: its one entry is {own}. Move this PR's own note there, and delete "
+                "the file of another PR from this branch."
+            )
+        # A merge would see the old file renamed, and conflict with a release that deletes it.
+        renamed = git("diff", "--name-only", "-M", "--diff-filter=R", "--no-ext-diff", base, "HEAD", "--", FOLDER)
+        if renamed:
+            raise Bad(
+                f"This PR withdraws an entry and adds one much like it, {renamed.decode().strip()}: Git takes that for "
+                "a rename, which conflicts with a release. Withdraw the one in a PR of its own."
             )
         if added:
             raise Bad(
@@ -372,9 +390,9 @@ def main(argv=None):
                 raise Bad(f"{CHANGELOG} or {FOLDER}/ has changes that are not committed.")
             entries = read_entries("HEAD")
             changelog = read_changelog("HEAD")
-            # The check keeps these out; a PR whose check ran before the other merged can bring one.
-            gone = in_history("HEAD", "D")
-            twice = [p for p in entries if p in gone and released(p, "HEAD")]
+            # The check keeps these out; a PR merged without its check can bring one.
+            gone, versions = in_history("HEAD", "D"), set(VERSION_RE.findall(changelog))
+            twice = [p for p in entries if p in gone and released(p, entries[p], "HEAD") & versions]
             if twice:
                 raise Bad(
                     f"{', '.join(twice)} came back after a release took it, and {CHANGELOG} has its text: the notes "

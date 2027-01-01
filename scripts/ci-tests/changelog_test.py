@@ -181,6 +181,16 @@ class Check(Case):
             tag="v0.2.0",
         )
 
+    def test_two_entries_that_say_the_same_under_a_version(self):
+        base = {"CHANGELOG.md": CUT, "changes/b.md": OTHER, "changes/c.md": OTHER}
+        for times in (1, 2):
+            change = {"CHANGELOG.md": CUT.replace("- second\n", "- second\n" + ("\n" + OTHER) * times)}
+            (self.fails if times == 1 else self.passes)(
+                *(["released without its note"] if times == 1 else []),
+                {**change, "changes/b.md": None, "changes/c.md": None},
+                base=base,
+            )
+
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
         self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
@@ -328,6 +338,9 @@ class Flow(Case):
             return cl.check(cl.base_of("main"), True, False, list(labels), name)
         except cl.Bad as e:
             return str(e)
+        except subprocess.CalledProcessError:
+            self.git("merge", "--abort")
+            raise
         finally:
             self.git("switch", "-q", "main")
 
@@ -439,6 +452,62 @@ class Flow(Case):
         self.squash("revert-1")
         self.assertEqual(self.release("0.3.0"), "")
         self.assertEqual(Path("CHANGELOG.md").read_text().count("- bump\n"), 2)
+
+    def test_a_release_undone_after_its_notes_were_reworded(self):
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.commit({"CHANGELOG.md": Path("CHANGELOG.md").read_text().replace("- one", "- One")})
+        self.branch("undo", {"CHANGELOG.md": BASE, "changes/s.md": "### Added\n\n- one\n"})
+        self.assertEqual(self.verdict("undo"), "Changelog: CHANGELOG.md.")
+        # Put back while the version stays, it would be named twice.
+        self.branch("back", {"changes/s.md": "### Added\n\n- one\n"})
+        self.assertIn("which main has or had", self.verdict("back"))
+
+    def test_a_branch_cut_from_another_open_pull_request(self):
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.git("switch", "-q", "s")
+        self.branch("t", {"two.py": "2\n", "changes/t.md": "### Added\n\n- two\n"})
+        self.assertIn("This PR adds changes/s.md: its one entry is changes/t.md.", self.verdict("t"))
+        self.branch("t", {"changes/s.md": None}, new=False)
+        self.merge("s")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.merge("t")
+        self.assertEqual(self.release("0.3.0"), "")
+        self.notes_hold_once("one", "two")
+
+    def test_a_correction_beside_the_entry_it_withdraws(self):
+        # Of several lines: Git compares by line, and one changed line in two is no rename.
+        wrong = "### Added\n\n- a note that is long enough\n- and has a second line\n- with one wrong wrod in it\n"
+        label = ("changelog-entry-withdrawn",)
+        self.branch("s", {"one.py": "1\n", "changes/s.md": wrong})
+        self.merge("s")
+        self.branch("fix", {"changes/s.md": None, "changes/fix.md": wrong.replace("wrod", "word")})
+        self.assertIn("Git takes that for a rename", self.verdict("fix", label))
+        self.branch("out", {"changes/s.md": None})
+        self.branch("in", {"changes/in.md": wrong.replace("wrod", "word")})
+        self.assertEqual(self.verdict("out", label), "Changelog: CHANGELOG.md.")
+        self.assertEqual(self.release("0.2.0"), "")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.verdict("fix", label)  # the conflict it is refused for
+        for name in ("out", "in"):
+            self.assertNotIn("PR", self.verdict(name, label))
+
+    def test_an_entry_that_comes_back_twice(self):
+        note = "### Added\n\n- one\n"
+        self.branch("s", {"one.py": "1\n", "changes/s.md": note})
+        self.merge("s")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.commit({"changes/t.md": "### Added\n\n- two\n"})
+        self.assertEqual(self.release("0.3.0"), "")
+        for _ in range(2):  # brought back, and withdrawn once in between
+            self.commit({"changes/s.md": note})
+            self.assertIn("came back after a release took it", self.release("0.4.0"))
+            self.commit({"changes/s.md": None})
+        # A name used again for something else, as before this rule, is released.
+        self.commit({"changes/s.md": "### Added\n\n- three\n"})
+        self.assertEqual(self.release("0.4.0"), "")
+        self.notes_hold_once("one", "two", "three")
 
     def test_part_of_the_history_is_not_enough(self):
         self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})

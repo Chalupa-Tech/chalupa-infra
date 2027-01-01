@@ -11,9 +11,11 @@ Two pull requests that each add a file never conflict; two that each add lines u
 An entry belongs to the pull request that adds it, and no other one writes in it (platform phase 212).
 A release deletes the file, so a branch that still writes in it is in conflict with `main` from then on: 18 of py-ranking-rig's 173 merge conflicts in the last week of 2026 were that.
 
-- **A second pull request from the same branch** names its entry `changes/<branch>..2.md`, the third `..3.md`, and so on: the first number that `main` does not have and never had. The check prints it. Git allows no `..` in a branch's name, so no other branch's entry can have that name.
+- **A second pull request from the same branch** names its entry `changes/<branch>..2.md`, the third `..3.md`, and so on: the first number that `main` does not have and never had. The check prints it. Git allows no `..` in a branch's name, so a branch called `<branch>-2` has another name than the second entry of `<branch>`.
+  Two branches that differ only in such a character (`a/b` and `a-b`) do share a name: the one that merges second is refused or in conflict, so do not name two that way.
+- **A pull request adds its own entry and no other.** One cut from another open pull request's branch deletes that one's file from its own branch.
 - **The check refuses a change to an entry that `main` has or had**, with any label. Leave that file as `main` has it: unchanged, or deleted if `main` no longer has it.
-- **A correction is a new entry**, also while the wrong one still waits. When the wrong text must not be released at all, delete its file in the same pull request and put the label `changelog-entry-withdrawn` on it.
+- **A correction is a new entry**, also while the wrong one still waits. When the wrong text must not be released at all, delete its file in a pull request of its own, with the label `changelog-entry-withdrawn`: beside a new entry much like it, Git takes the two for a rename, which conflicts with a release.
 - **"Merge main into the branch"**: the branch still has the first pull request's entry from before it was squashed into `main`. After a release the merge would add that file again, with no conflict, and its note would stand in two versions.
 - **Undoing a release** puts its entries back under their own names, which the check allows: their text leaves `CHANGELOG.md` in the same pull request. Lines that the release took from under `[Unreleased]` go into a file instead.
 
