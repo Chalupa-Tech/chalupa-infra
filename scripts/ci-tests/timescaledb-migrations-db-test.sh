@@ -5134,12 +5134,13 @@ rows079() { # run number, date, rows: both sources, a whole run
 done079() { echo "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
           VALUES ('$(run079 "$1")', '$2', '{\"nasdaqlisted\": $3, \"sec_company_tickers\": $3}', 'complete', now())"; }
 for i in $(seq 1 12); do day="$(sql "SELECT date '2095-01-01' + 5 * $i")"; sql "$(rows079 "$i" "$day" 30); $(done079 "$i" "$day" 30)"; done
-sql "$(rows079 13 2095-01-06 7)"   # an attempt that never completed is kept too
+sql "$(rows079 13 2095-01-06 7)"   # an attempt that never completed is kept too, here with the only row of the third source
+sql "INSERT INTO $t (run_id, snapshot_date, source, symbol, security_class, raw, received_at) VALUES ('$(run079 13)', '2095-01-06', 'otherlisted', 'OTHER', 'common', '{}', now())"
 day="$(sql "SELECT date '2095-01-01' + 60")"   # a second whole run on the last date: the view takes the later one
 sql "$(rows079 15 "$day" 20); $(done079 15 "$day" 20)"
 newest079() { sql "SELECT string_agg(DISTINCT run_id::text, ',') FROM ${t}_latest WHERE snapshot_date = '$day'"; }
 before="$(sum071 $t)" latest="$(sum071 ${t}_latest)"
-[ "${before% *}" = 774 ] && [ "${latest% *}" = 700 ] && [ "$(newest079)" = "$(run079 15)" ] || fail "079 fixture: $before rows, $latest in the view"
+[ "${before% *}" = 775 ] && [ "${latest% *}" = 700 ] && [ "$(newest079)" = "$(run079 15)" ] || fail "079 fixture: $before rows, $latest in the view"
 # Refused, and the table left as it was: a trigger of another name, one of its own that is off, a second view.
 refused079() { # what, the words of the refusal
   if out="$(again079)"; then fail "079: took $1"; fi
@@ -5153,6 +5154,25 @@ refused079 "a guard that is off" "it has the trigger ${t}_guard"
 sql "ALTER TABLE $t ENABLE TRIGGER ${t}_guard; CREATE VIEW public.other079 AS SELECT symbol FROM $t"
 refused079 "a second view" "more than its view hangs on it: .*other079"
 sql "DROP VIEW public.other079"
+# What the file waits for, asked of its own function: of two transactions under 5 seconds old and idle, the one that keeps its snapshot.
+sql "$(sed -n '/^CREATE FUNCTION migrations.waits_for_079/,/^\$f\$;/p' "$chart"/migrations/079_*.sql)"
+young079() { # isolation level: what the file says of such a transaction, and whether it was still young
+  rm -f "$work/fifo079" "$work/young079"; mkfifo "$work/fifo079"
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo079" >"$work/young079" 2>&1 &
+  local reader=$!
+  exec 9>"$work/fifo079"
+  echo "SET application_name = 'young079'; BEGIN ISOLATION LEVEL $1; SELECT count(*) FROM listing_snapshot_complete_runs;" >&9; printf '%s\n' '\echo begun' >&9
+  for _ in $(seq 50); do grep -q begun "$work/young079" && break; sleep 0.1; done
+  sql "SELECT coalesce(migrations.waits_for_079(pg_current_wal_lsn()), 'nothing') || ', ' ||
+         (SELECT state || ' ' || (clock_timestamp() - xact_start < interval '5 seconds') FROM pg_stat_activity WHERE application_name = 'young079')"
+  echo "COMMIT;" >&9; exec 9>&-
+  wait "$reader"
+}
+said="$(young079 'REPEATABLE READ')"
+[ "$said" = "a transaction that began before the change is still open, idle in transaction true" ] || fail "079: of a young reader that keeps its snapshot the file says: $said"
+said="$(young079 'READ COMMITTED')"
+[ "$said" = "nothing, idle in transaction true" ] || fail "079: of a young reader that keeps none the file says: $said"
+sql "DROP FUNCTION migrations.waits_for_079(pg_lsn)"
 # While the file waits for an older transaction, its copy made, a batch of the store comes: it reads the run's status,
 # writes the run and then its rows, in one transaction, so it holds the runs while it queues for the table. The file must
 # still get its change of names, and the batch must land in the new table.
@@ -5217,7 +5237,7 @@ wait "$store" || fail "079: the queued batch failed: $(cat "$work/store079")"
 wait "$second" || fail "079: the second batch failed: $(cat "$work/second079")"
 [ "$(sql "SELECT count(*) FROM $t WHERE run_id = '$(run079 14)'")" = 6 ] || fail "079: the queued batch is not in the new table"
 before="$(sum071 "migrations.${t}_before_079")"
-[ "${before% *}" = 775 ] || fail "079: the old table holds $before, not the 774 rows and the first writer's"
+[ "${before% *}" = 776 ] || fail "079: the old table holds $before, not the 775 rows and the first writer's"
 [ "$(newest079)" = "$(run079 15)" ] || fail "079: the view takes another run of a date with two: $(newest079)"
 grep -q "copied and compared, rows and hash $before" "$work/mig079" || fail "079: did not say what it copied: $(cat "$work/mig079")"
 shape079 "over a table with rows"
@@ -5252,6 +5272,9 @@ sql "SELECT remove_compression_policy('public.$t')" >/dev/null
 out="$(migrate 2>&1)" || fail "079: did not put its policy back: $out"
 # A purge under Nasdaq's terms is one DELETE on each table.
 sec079() { sum071 "(SELECT * FROM $1 WHERE source = 'sec_company_tickers')"; }
+for of in "$t" "migrations.${t}_before_079"; do
+  [ "$(sql "SELECT string_agg(DISTINCT source, ' ' ORDER BY source) FROM $of")" = "nasdaqlisted otherlisted sec_company_tickers" ] || fail "079: $of does not hold every source, so the purge proves nothing"
+done
 kept="$(sec079 "$t") and $(sec079 "migrations.${t}_before_079")"
 sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
 sql "DELETE FROM $t WHERE source IN ('nasdaqlisted', 'otherlisted'); DELETE FROM migrations.${t}_before_079 WHERE source IN ('nasdaqlisted', 'otherlisted')"
