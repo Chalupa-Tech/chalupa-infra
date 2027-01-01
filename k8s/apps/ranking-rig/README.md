@@ -67,6 +67,7 @@ A fix reaches the month's recording only when `monthly.version` names a release 
 
 The rest of the chart is shared, and `preview` rehearses `image.tag` alone.
 So after a change to a setting, to the database or to a login, move `monthly.version` to the release that was rehearsed with it.
+`preview` does not have the forward log's login. After a change to that one, start a Job from `rig-verify-log`, which reads the log with it; that it may still write shows only when a month is recorded.
 
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
