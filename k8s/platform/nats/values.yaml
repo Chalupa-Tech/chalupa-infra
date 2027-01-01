@@ -75,7 +75,8 @@ nats:
     # step: the last step's pod is Ready on the StatefulSet's
     # status.updateRevision, and then every stream shows three current replicas.
     # Streams alone also look healthy before Argo CD has applied the last step.
-    # 0 rolls all three in one go.
+    # 0 rolls all three in one go. Between 2.12 and 2.14 the work queues need a
+    # step of their own: docs/runbooks/nats-version-moves.md.
     merge:
       spec:
         updateStrategy:

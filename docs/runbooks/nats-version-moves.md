@@ -1,0 +1,41 @@
+# Moving the NATS servers to another version
+
+The three members move one at a time, each by a merge that lowers `partition` in `k8s/platform/nats/values.yaml`: 2 moves `nats-2`, 1 moves `nats-1`, 0 moves `nats-0`.
+Do it outside market hours with no large load running, and move all three in one sitting.
+
+## Rehearse first
+
+A pull request that changes the chart runs the "NATS Upgrade Rehearsal" check: three real members with our configuration, our streams and a load on them, moved to the new version and back.
+By hand, on a machine with docker: `scripts/nats-upgrade-rehearsal/run.sh origin/main best`.
+
+## What 2.12 to 2.14 does to the work queues
+
+An acknowledged message of a work queue is deleted when one member proposes it.
+Up to 2.12 that is the leader of the consumer, from 2.14 the leader of the stream.
+While a 2.12 member leads the stream and a 2.14 member the consumer, nobody proposes it, and messages that were handled stay.
+No message is lost, but a queue counts them against its limits, and refuses new ones when it is full.
+Some can stay on one member's copy after all three run 2.14.
+
+`scripts/nats-upgrade-rehearsal/queues.py` deals with it, and the rehearsal runs the same script:
+
+| Command | What it does |
+|---|---|
+| `queues.py check` | read-only: each queue's leaders and copies; exits 1 when handled messages are left |
+| `queues.py steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
+| `queues.py purge` | deletes what a queue's only consumer has acknowledged, and nothing else |
+
+## The steps
+
+1. `queues.py check` says `ok` for every queue, and every stream has three current replicas.
+2. Merge the change that moves `nats-2`. Wait until it is Ready on the new version and every stream has three current replicas again.
+3. `queues.py steer nats-2`, then `queues.py check`.
+4. The same for `nats-1`, then `nats-0`. Before each merge, run `queues.py check`; after it, `steer nats-2` again if `nats-2` no longer leads.
+5. `queues.py check` once more. If it names a queue, `queues.py purge`.
+
+A member that is not back, or a stream without three current replicas, after ten minutes: stop, and do not move the next one.
+
+## The way back
+
+Put the old version back in the chart with `partition: 2`: that moves `nats-2` alone back, whatever the others run.
+Before it, and again after each move, `steer` the lowest-numbered member still on the new version: it is the last to leave it.
+Then 1 and 0 as above, and `queues.py check` at the end.
