@@ -91,7 +91,7 @@ Neither mounts the rig's volume, so no other Job can keep them waiting for it.
 
 | Alert | It means |
 |---|---|
-| `MonthlyPlanNotRehearsed` | no pass for 34 hours, or a fault of the plan stands |
+| `MonthlyPlanNotRehearsed` | no pass for 34 hours, or a fault of the plan stands; or the month's first open cannot be read, so nothing says how near it is |
 | `MonthlyPlanNotReady` | the same in the last 8 days before the month's first open, or the plan is for a later month |
 | `MonthlyPlanInUse` | told once, 8 days before: which plan will record the month if nobody changes it |
 

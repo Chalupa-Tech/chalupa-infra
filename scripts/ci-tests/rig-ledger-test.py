@@ -188,6 +188,22 @@ class RigLedger(unittest.TestCase):
         ((_, _, values),) = ledgers(self.charts[COUNTS], CLAIMS[COUNTS])
         self.assertEqual([values[root] for root in ROOTS], ["/rig/eval", "/rig/cache", "/rig/state", "/rig/files"])
 
+    def test_a_month_recorded_by_plan_and_its_rehearsal_have_no_claim(self):
+        planned = ("monthly.version=v0.29.0", "monthly.plan=" + "cd" * 32, "monthly.digest=sha256:" + "ab" * 32)
+        docs = manifests("ranking-rig", *planned)
+        by_plan = ("rig-monthly", "rig-rehearse-" + "cd" * 6)
+        self.assertEqual({d["metadata"]["name"] for d in docs if d["metadata"]["name"] in by_plan}, set(by_plan))
+        self.assertEqual(counting({**self.charts, "ranking-rig": docs}), [COUNTS])
+        for name in by_plan:
+            changed = copy.deepcopy(docs)
+            (job,) = [d for d in changed if (d["kind"], d["metadata"]["name"]) == ("CronJob", name)]
+            pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            pod.setdefault("volumes", []).append(
+                {"name": "data", "persistentVolumeClaim": {"claimName": "ranking-rig-data"}}
+            )
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "has a claim"):
+                counting({**self.charts, "ranking-rig": changed})
+
     def test_argo_cd_deploys_the_charts_as_this_test_renders_them(self):
         """From this repository's main, with the chart's own values: nothing in an ApplicationSet that names one, in a
         generator's own template either, and no file in the chart, says otherwise."""

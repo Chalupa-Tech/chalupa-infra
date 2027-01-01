@@ -150,3 +150,43 @@ with tempfile.TemporaryDirectory() as folder:
         out = subprocess.run(["bash", "-c", verify], env=env, capture_output=True, text=True)
         assert (out.returncode == 0) == passes, (has, asked, status, out.stdout, out.stderr)
 print("PASS: monthly.digest is the registry's for monthly.version, or the gate is red")
+
+# And the step before it hands that one the digest, also when the digest alone has changed.
+(collect,) = [s["run"] for s in steps if s.get("id") == "collect"]
+collect = collect.replace("${{ github.base_ref }}", "main")
+collect = collect.replace("$(mktemp)", '$(mktemp "$TMPDIR/tuples.XXXXXX")')  # macOS: a bare one ignores TMPDIR
+assert "${{" not in collect, collect
+FILE = "k8s/apps/ranking-rig/values.yaml"
+with tempfile.TemporaryDirectory() as folder:
+    repo = pathlib.Path(folder, "repo")
+    (repo / FILE).parent.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"TMPDIR": folder, "GITHUB_OUTPUT": folder + "/output", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+    def git(*args):
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(["git", *who, *args], cwd=repo, env=env, check=True, capture_output=True)
+
+    def commit(version, plan, digest):
+        image = {"registry": "gitea.tailbecff0.ts.net", "repository": "o/rig", "tag": "v1.0.0"}
+        text = yaml.safe_dump({"image": image, "monthly": {"version": version, "plan": plan, "digest": digest}})
+        (repo / FILE).write_text(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+
+    git("init", "-q", "-b", "work")
+    commit("v1.0.0", "", "")
+    for version, digest, asked in (
+        ("v1.1.0", DIGEST, [f"{FILE}|gitea.tailbecff0.ts.net|o/rig|v1.1.0|{DIGEST}"]),
+        ("v1.1.0", "sha256:" + "cd" * 32, [f"{FILE}|gitea.tailbecff0.ts.net|o/rig|v1.1.0|sha256:{'cd' * 32}"]),
+        ("v1.1.0", "sha256:cd", None),
+    ):
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        commit(version, "cd" * 32, digest)
+        pathlib.Path(folder, "output").write_text("")
+        out = subprocess.run(["bash", "-c", collect], cwd=repo, env=env, capture_output=True, text=True)
+        assert (out.returncode == 0) == (asked is not None), (version, digest, out.stdout, out.stderr)
+        if asked is not None:
+            (path,) = re.findall(r"^tuples_file=(.+)$", pathlib.Path(folder, "output").read_text(), re.M)
+            assert pathlib.Path(path).read_text().splitlines() == asked, (version, digest, out.stdout)
+print("PASS: the gate asks for the digest whenever the version or the digest has changed")

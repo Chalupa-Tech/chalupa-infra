@@ -156,7 +156,7 @@ monthly:
 
 # The nightly rehearsal of monthly.plan (data-estate phase 30). 5:00 AM New York is after the night's prices
 # (00:05 to 02:15) and, in the last and first days of a month, after the 04:15 load; 1:00 PM is the second try,
-# and does nothing after a pass. The rig gives up after 50 minutes by itself (rig/rehearse.py, SECONDS). The
+# and does nothing after a pass. A run over 50 minutes is no pass (rig/rehearse.py, SECONDS), and nothing but the deadline ends one. The
 # deadline has to stay under 2 hours: after that a run with no result counts as killed and stops the recording.
 # 05:10 and 75 minutes is 06:25, before the recording's 06:30.
 rehearse:

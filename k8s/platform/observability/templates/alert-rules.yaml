@@ -1529,7 +1529,7 @@ spec:
             severity: error
           annotations:
             summary: "No ranking is recorded for {{ "{{" }} $labels.period {{ "}}" }}"
-            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob. rig-monthly runs monthly.version of the ranking-rig chart: a fix released since is not in it until that names the release. With a plan set it also waits for the plan's rehearsal: MonthlyPlanNotReady says when that is the reason."
+            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob. rig-monthly runs monthly.version of the ranking-rig chart: a fix released since is not in it until that names the release. With a plan set it also waits for the plan's rehearsal: MonthlyPlanNotReady says so up to the first open, and after it the last rig-monthly Job's log, 'refused', and SELECT * FROM monthly_plan_state (database market)."
 
         - alert: MonthlyRankingCheckMissing
           expr: absent(max(cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"}))
@@ -1544,7 +1544,7 @@ spec:
         # deployed, and since when, is said by its CronJob, rig-rehearse-<the first 12 characters of the plan>: what the
         # database knows is the plan rehearsed last (migration 080's view), and counts only when it is that one.
         # It runs at 5:00 AM New York and again at 1:00 PM, which does nothing after a pass. No pass for 34 hours: both
-        # tries of a day have failed, 50 minutes each at most. Stopped: a fault of the plan, or a run that was killed,
+        # tries of a day have failed, 75 minutes each at most. Stopped: a fault of the plan, or a run that was killed,
         # and the recording refuses until a pass. Two rules, one at a time: a warning while there is time, told once, and an
         # error in the last 8 days before the month's first open, which are five trading days or more in any week with
         # a holiday. Then a new plan has 3 hours for its first pass: who merges one so late rehearses it at once.
@@ -1593,8 +1593,8 @@ spec:
           labels:
             severity: error
           annotations:
-            summary: "The coming month cannot be recorded yet, or may not be: plan {{ "{{" }} $labels.plan {{ "}}" }} has no good rehearsal, or is for a later month"
-            description: "The month's first open is less than 8 days away, and nothing is recorded after it. The recording refuses while a fault of the plan stands, when its last pass is over 7 days old, and when the plan's first month is a later one. Which it is: SELECT * FROM monthly_plan_state (database market); no row, or another plan's: this one has not run since it was deployed. Then read why as MonthlyPlanNotRehearsed says (monthly_rehearsals and monthly_rehearsal_results, or the newest Job's log), repair it, and start a Job from the CronJob rig-rehearse-{{ "{{" }} $labels.plan {{ "}}" }} in ranking-rig. The way back is the plan before this one: revert the ranking-rig chart's monthly.version, plan and digest together, and rehearse that."
+            summary: "The coming month cannot be recorded yet, or may not be: plan {{ "{{" }} $labels.plan {{ "}}" }} has no good rehearsal, is for a later month, or nothing is known of it"
+            description: "The month's first open is less than 8 days away, and nothing is recorded after it. The recording refuses while a fault of the plan stands, when its last pass is over 7 days old, and when the plan's first month is a later one. Which it is: SELECT * FROM monthly_plan_state (database market); no row, or another plan's: this one has not run since it was deployed; a good row: the exporter does not give it (the query monthly_plan in ConfigMap timescaledb-metrics, and the postgres container's log). Then read why as MonthlyPlanNotRehearsed says (monthly_rehearsals and monthly_rehearsal_results, or the newest Job's log), repair it, and start a Job from the CronJob rig-rehearse-{{ "{{" }} $labels.plan {{ "}}" }} in ranking-rig. The way back is the plan before this one: revert the ranking-rig chart's monthly.version, plan and digest together, and rehearse that."
 
         # Told once, a day long: it says what will happen if nobody does anything.
         - alert: MonthlyPlanInUse

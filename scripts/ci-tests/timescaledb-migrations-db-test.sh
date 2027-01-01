@@ -5614,13 +5614,20 @@ is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $
   fail "080: the coming month's first open"
 # The plan that the newest live run is of: another plan, rehearsed later, takes the first one's place, its own state with it.
 later080="$(plan080 other)"
-as080 "$(store080 "${later080/2027-02/2027-03}" '' 2027-03)" >/dev/null
+as080 "$(store080 "${later080/2027-02/2099-12}" '' 2099-12)" >/dev/null
 other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$one080'")"
 second080="$(ran080 2 '3 hours' live)"
 is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
-got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
+# One plan is for a month far ahead and one for a month long past, so each answer of `holds` is asked for on any day.
+past080="$(plan080 past)"
+as080 "$(store080 "${past080/2027-02/2026-01}" '' 2026-01)" >/dev/null
+past080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE from_period = '2026-01'")"
+for asked in "$other080 2099-12 0" "$past080 2026-01 1"; do
+  read -r sha from holds <<<"$asked"
+  got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$sha}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
   SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || q.holds || ' ' || (o.period = v.coming_period AND o.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, ($open080) o, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
-[ "$got" = "${other080:0:12} 2027-03 true $(sql "SELECT (v.coming >= '2027-03')::int FROM ($open080) o(coming, first_open), LATERAL (SELECT o.coming) v") true" ] || fail "080: the exporter's row of the second plan: $got"
+  [ "$got" = "${sha:0:12} $from true $holds true" ] || fail "080: the exporter's row of the plan from $from: $got"
+done
 for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}' '{"entries": {"book": "contribution", "id": "m"}}' '{"entries": [[{"book": "contribution", "id": "m"}]]}'; do
   bad080 "a pass that names no entry, $entries" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
     INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '$entries')"
