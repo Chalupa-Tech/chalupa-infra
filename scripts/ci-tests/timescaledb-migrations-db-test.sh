@@ -327,6 +327,7 @@ fi
 echo "== every table and column the model reads has a comment, and docs/schema/market is what the migrations give (030)"
 # tbls reads this database (docs/schema/tbls.yml). SCHEMA_PAGES_OUT=<dir>: the pages as they should be are
 # written there when they differ, which is how they are made (CI uploads that directory from a failed run).
+# tbls also writes an index, README.md, and schema.json: every table is in both, so Git keeps neither.
 command -v tbls >/dev/null || fail "tbls is not installed: the schema pages are not checked (CI installs it; brew install k1LoW/tap/tbls)"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over this database and that directory
@@ -334,9 +335,9 @@ tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over t
   docs="$1"; shift
   python3 -I -c 'import sys, urllib.parse as u; print("postgres://%s:%s@%s:%s/%s?sslmode=disable" % (*(u.quote(x, safe="") for x in sys.argv[1:5]), sys.argv[5]))' \
     "${PGUSER:-postgres}" "${PGPASSWORD:-}" "${PGHOST:-localhost}" "${PGPORT:-5432}" "$db" >"$work/dsn"
-  TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c docs/schema/tbls.yml
+  TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c "$work/tbls.yml"
 )
-# Everything rig_reader may read is in the configuration: a relation it gains later is documented too.
+# Everything rig_reader may read has a page: a relation it gains later is documented too.
 # Read through any privilege on it, one column's included.
 rig_reads() {
   sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
@@ -347,31 +348,46 @@ rig_reads() {
 }
 undocumented() {
   python3 -I -c '
-import sys, yaml
-have, read = set(yaml.safe_load(open(sys.argv[1]))["include"]), set(sys.argv[2].split())
-print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/tbls.yml" "$(rig_reads)"
+import pathlib, sys
+have, read = {p.stem for p in pathlib.Path(sys.argv[1]).glob("*.md")} - {"README"}, set(sys.argv[2].split())
+print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/market" "$(rig_reads)"
 }
-[ -z "$(undocumented)" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $(undocumented)"
+# The tables tbls is asked for: those with a page, and those rig_reader reads, whose page this run then writes.
+python3 -I -c '
+import pathlib, sys, yaml
+config = yaml.safe_load(open(sys.argv[1]))
+assert "include" not in config, "docs/schema/tbls.yml lists tables: the pages are the list"
+config["include"] = sorted({p.stem for p in pathlib.Path(sys.argv[2]).glob("*.md")} - {"README"} | set(sys.argv[3].split()))
+yaml.safe_dump(config, open(sys.argv[4], "w"))' "$root/docs/schema/tbls.yml" "$root/docs/schema/market" "$(rig_reads)" "$work/tbls.yml"
+tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
+# The pages Git keeps, and what this run says they are.
+kept_pages() { diff -rq -x README.md -x schema.json "$1" "$root/docs/schema/market"; }
+stale_pages() { # what is wrong
+  if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then
+    mkdir -p "$SCHEMA_PAGES_OUT" && cp "$work"/pages/public.*.md "$SCHEMA_PAGES_OUT/"
+  fi
+  fail "$1: replace docs/schema/market with the pages of this run (artifact schema-pages): $(kept_pages "$work/pages" | head -c 2000)"
+}
+[ -z "$(undocumented)" ] || stale_pages "rig_reader reads relations without a page in docs/schema/market: $(undocumented)"
 sql "GRANT SELECT (symbol) ON public.movers TO rig_reader"
 [ "$(undocumented)" = public.movers ] || fail "a relation rig_reader reads without a page is not seen: '$(undocumented)'"
 sql "REVOKE SELECT (symbol) ON public.movers FROM rig_reader"
 out="$(tbls_in docs/schema/market lint 2>&1)" || fail "tbls lint: $out"
-tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # schema.json names the server's exact build, which a rebuilt image changes: left out, so only a schema change is drift.
 python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.pop("driver"); open(p, "w").write(json.dumps(d, indent=1) + "\n")' "$work/pages/schema.json"
 # One page a relation: a hypertable gets one, its chunks and the extension's own tables none, a view gets one.
-want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$root/docs/schema/tbls.yml")"
+want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$work/tbls.yml")"
 have_pages="$(cd "$work/pages" && find . -name '*.md' ! -name README.md | sed 's|^\./||' | LC_ALL=C sort)"
 [ "$have_pages" = "$want_pages" ] || fail "tbls wrote other pages than the configuration lists: $(tr '\n' ' ' <<<"$have_pages")"
-if ! out="$(tbls_in docs/schema/market diff 2>&1)" || ! diff -rq "$work/pages" "$root/docs/schema/market" >/dev/null 2>&1; then
-  if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then mkdir -p "$SCHEMA_PAGES_OUT" && cp -R "$work/pages/." "$SCHEMA_PAGES_OUT/"; fi
-  fail "docs/schema/market is stale: replace it with the pages of this run (artifact schema-pages): $(head -c 2000 <<<"$out")"
-fi
+kept_pages "$work/pages" >/dev/null || stale_pages "docs/schema/market is stale"
 # Each check fires: a page edited by hand, a column and a table that lose their comment.
 cp -R "$work/pages" "$work/pages-edited"
 python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); assert "closing price" in s; open(p, "w").write(s.replace("closing price", "opening price", 1))' "$work/pages-edited/public.price_daily.md"
 tbls_in "$work/pages" diff >/dev/null 2>&1 || fail "tbls diff fails on the pages it just wrote"
 if tbls_in "$work/pages-edited" diff >/dev/null 2>&1; then fail "tbls diff passes on a page edited by hand"; fi
+if kept_pages "$work/pages-edited" >/dev/null; then fail "the comparison passes on a page edited by hand"; fi
+rm "$work/pages-edited/public.price_daily.md"
+if kept_pages "$work/pages-edited" >/dev/null; then fail "the comparison passes without a page"; fi
 for what in "COLUMN public.price_daily.close" "TABLE public.price_daily" "COLUMN public.listing_snapshots_latest.cik"; do
   case "$what" in
     TABLE*) held="$(sql "SELECT quote_literal(obj_description('public.price_daily'::regclass))")" ;;
@@ -384,7 +400,7 @@ for what in "COLUMN public.price_daily.close" "TABLE public.price_daily" "COLUMN
   if tbls_in docs/schema/market lint >/dev/null 2>&1; then fail "tbls lint passes without the comment on $what"; fi
   sql "COMMENT ON $what IS $held"
 done
-tbls_in docs/schema/market diff >/dev/null 2>&1 || fail "the comments were not put back"
+tbls_in "$work/pages" diff >/dev/null 2>&1 || fail "the comments were not put back"
 
 echo "== fresh cluster: no retention job on quotes, movers, orders or transactions (017)"
 kept="'quotes', 'movers', 'orders', 'transactions'"

@@ -243,6 +243,8 @@ jobs:
               - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
+              # Each table's purpose is read from its page.
+              - 'docs/schema/market/**'
               - 'scripts/data-register/**'
               - 'scripts/ci-tests/data-register-test.sh'
               # Every application is rendered, for the alert rules in it.
@@ -790,8 +792,19 @@ jobs:
           go-version-file: scripts/data-register/go.mod
           cache-dependency-path: scripts/data-register/go.sum
 
-      - name: Every stream and table has a contract, and REPORT.md is current
+      - name: Every stream and table has a contract
+        env:
+          PAGES_OUT: ${{ runner.temp }}/data-register
         run: scripts/ci-tests/data-register-test.sh
+
+      # Git does not keep them (data-contracts/README.md): this is where to read a change's without Go.
+      - name: Keep the pages the register writes
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-register-pages
+          path: ${{ runner.temp }}/data-register
+          if-no-files-found: error
+          retention-days: 30
 
   # On the database's own images, built here from base-images/cnpg-timescaledb
   # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes

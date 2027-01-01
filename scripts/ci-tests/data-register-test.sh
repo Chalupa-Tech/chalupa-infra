@@ -2,7 +2,8 @@
 # Checks the dataset register in data-contracts/: the tool's own tests, every
 # contract valid, every stream and every relation the TimescaleDB chart
 # creates (data-contracts/schema-catalog.json, kept current by the TimescaleDB
-# migrations DB test) covered by a contract, and REPORT.md and INVENTORY.md current. Then
+# migrations DB test) covered by a contract. Writes the two pages a person reads,
+# REPORT.md and INVENTORY.md, which Git does not keep; PAGES_OUT=<dir> gets a copy. Then
 # proves the gate fires: on a copy of the repo, each probe must fail the check
 # for its own reason, and the copy must pass again once the probe is undone.
 # Needs Go; no cluster.
@@ -25,7 +26,7 @@ go build -o "$work/data-register" ./cmd/data-register
 copy="$work/repo"
 mkdir -p "$copy"
 cp -R "$root/data-contracts" "$copy/"
-# the table comments INVENTORY.md is made from
+# the table pages INVENTORY.md takes each purpose from
 mkdir -p "$copy/docs/schema" && cp -R "$root/docs/schema/market" "$copy/docs/schema/"
 # every application Argo CD deploys: the VMRules they render name streams, and
 # the cluster version they are rendered for (inventory.Rendered)
@@ -34,6 +35,14 @@ vars="ansible/inventory/group_vars/all/vars.yml"
 mkdir -p "$copy/$(dirname "$vars")" && cp "$root/$vars" "$copy/$vars"
 reg() { "$work/data-register" -root "$copy" check; }
 reg >/dev/null || fail "the unchanged copy does not pass"
+report="$copy/data-contracts/REPORT.md" inventory="$copy/data-contracts/INVENTORY.md"
+rm -f "$report" "$inventory"
+reg >/dev/null || fail "check asks for the pages that are not kept"
+"$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "report failed on the unchanged copy"
+for page in "$report" "$inventory"; do
+  [ -s "$page" ] || fail "report did not write $page"
+  if [ -n "${PAGES_OUT:-}" ]; then mkdir -p "$PAGES_OUT" && cp "$page" "$PAGES_OUT/"; fi
+done
 
 # probe NAME EXPECTED: the check must fail and print EXPECTED; then restore() runs
 # and the copy must pass again, so a probe cannot pass on a leftover failure.
@@ -51,6 +60,16 @@ keep() {
   kept="$1"
 }
 restore() { cp "$work/kept" "$kept"; }
+# reaches NAME PAGE TEXT yes|no: after the change, report writes a PAGE that has TEXT, or has it no more.
+reaches() {
+  local before=yes
+  [ "$4" = no ] || before=no
+  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "$1: report failed"
+  [ "$(grep -qF -- "$3" "$2" && echo yes || echo no)" = "$4" ] || fail "$1: $(basename "$2") does not follow"
+  restore
+  "$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "$1: report failed after the change was undone"
+  [ "$(grep -qF -- "$3" "$2" && echo yes || echo no)" = "$before" ] || fail "$1: $(basename "$2") was the same before"
+}
 
 cat_file="$copy/data-contracts/schema-catalog.json"
 keep "$cat_file"
@@ -145,16 +164,16 @@ probe "a wanted entry named like a collected contract" "now exists as contract E
 
 keep "$snap"
 sed -i.bak 's/^  purpose: "Earnings release/  purpose: "Changed: earnings release/' "$snap" && rm -f "$snap.bak"
-probe "a wanted entry changed without the report" "REPORT.md is stale"
+reaches "a wanted entry changed" "$report" "Changed: earnings release" yes
 
 keep "$snap"
 rm "$snap"
-probe "a wanted entry deleted without the report" "REPORT.md is stale"
+reaches "a wanted entry deleted" "$report" EDGAR_EARNINGS_DATES no
 
-schema="$copy/docs/schema/market/schema.json"
+schema="$copy/docs/schema/market/public.price_daily.md"
 keep "$schema"
 sed -i.bak 's/Used for: the model.s labels/Used for: other things/' "$schema" && rm -f "$schema.bak"
-probe "a table comment changed without the inventory" "INVENTORY.md is stale"
+reaches "a table comment changed" "$inventory" "other things" yes
 keep "$schema"
 sed -i.bak 's/Used for: the model.s labels/The labels/' "$schema" && rm -f "$schema.bak"
 probe "a table whose comment does not say what it is for" 'does not start with "Used for: "'
