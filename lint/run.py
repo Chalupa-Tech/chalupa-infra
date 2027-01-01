@@ -4,6 +4,7 @@
     python3 lint/run.py yaml|shell|ansible|python|sql
     python3 lint/run.py rendered <folder of `helm template` output>
     python3 lint/run.py policies <the same folder>
+    python3 lint/run.py policy-tests <folder of a kyverno-test.yaml>
 
 A linter that is pointed at nothing passes: from 2026-03-28 to 2026-12-31
 `ansible-lint --profile production .` read one file, and said "passed". So the
@@ -45,7 +46,6 @@ SKIPPED = {
     ],
     "rendered": [
         (r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$", "a one-time load, rendered only while earningsHistory.run is set"),
-        (r"^k8s/apps/schwab/go-market-store/templates/wait-for-migrations\.yaml$", "rendered only while the chart has a needs.yaml"),
     ],
     "sql": [
         (r"^k8s/apps/(schwab/timescaledb/checks|sharadar/db/files)/restricted-grants\.sql$", "written for psql, whose variables squawk cannot read; CI runs each on a real database"),
@@ -107,6 +107,8 @@ def fit(name: str, want: list[str]) -> bool:
 
 
 def reason(name: str, f: str, files: set[str]) -> str | None:
+    if name == "rendered" and f.endswith("/templates/wait-for-migrations.yaml") and f.replace("templates/wait-for-migrations", "needs") not in files:
+        return "rendered only while the chart has a needs.yaml"
     for pattern, why in SKIPPED.get(name, []):
         if pattern == HELM:
             chart, templates, _ = f.partition("/templates/")
@@ -218,12 +220,13 @@ def policies(folder: str) -> bool:
     hid every failure until platform phase 203."""
     import yaml as pyyaml
 
-    # With them, what Argo CD applies from k8s/apps without a chart.
+    # With them, every manifest of k8s/apps that no chart renders: what Argo CD
+    # applies as it is, and the Jobs a person applies from a chart's jobs/.
     files = tracked()
     charts = {str(PurePosixPath(f).parent) for f in files if PurePosixPath(f).name == "Chart.yaml"}
     plain = [f for f in files if f.startswith("k8s/apps/") and re.search(r"\.ya?ml$", f)
-             and not any(str(p) in charts for p in PurePosixPath(f).parents) and re.search(r"^kind:", Path(f).read_text(), re.M)]
-    print(f"policies: the rendered charts and {len(plain)} manifests outside a chart: {' '.join(plain)}")
+             and str(PurePosixPath(f).parent) not in charts and f.partition("/templates/")[0] not in charts and re.search(r"^kind:", Path(f).read_text(), re.M)]
+    print(f"policies: the rendered charts and {len(plain)} manifests no chart renders: {' '.join(plain)}")
     # File by file: after a folder, Kyverno ignores every other --resource and
     # says nothing. So what it says it read is compared with what it was given.
     given = [str(f) for f in rendered_files(folder)] + plain
@@ -239,6 +242,19 @@ def policies(folder: str) -> bool:
         print("::error::policies: no workload passed a policy, so none may have been read")
         return False
     return r.returncode == 0 and said[2] == said[3] == "0"
+
+
+def policy_tests(folder: str) -> bool:
+    """`kyverno test`, where a case its policy does not cover is a failure.
+    Kyverno calls that row "Excluded" and counts it as passed, whatever result
+    the case expects, so a policy could lose a kind and keep its tests green."""
+    r = run(["kyverno", "test", "--require-tests", folder])
+    show(r)
+    lost = [line for line in r.stdout.splitlines() if "Excluded" in line]
+    for line in lost:
+        print(f"::error::policy-tests: the policy does not cover this workload: {' '.join(line.replace('│', ' ').split())}")
+    said = re.search(r"(\d+) tests? passed and (\d+) tests? failed", r.stdout)
+    return r.returncode == 0 and not lost and said is not None and int(said[1]) > 0 and said[2] == "0"
 
 
 def has_containers(node: object) -> bool:
@@ -334,8 +350,9 @@ def sql() -> bool:
 
 def main(argv: list[str]) -> int:
     checks = {"yaml": yaml, "shell": shell, "ansible": ansible, "python": python, "sql": sql}
-    if len(argv) == 2 and argv[0] in ("rendered", "policies"):
-        return 0 if {"rendered": rendered, "policies": policies}[argv[0]](argv[1]) else 1
+    of_a_folder = {"rendered": rendered, "policies": policies, "policy-tests": policy_tests}
+    if len(argv) == 2 and argv[0] in of_a_folder:
+        return 0 if of_a_folder[argv[0]](argv[1]) else 1
     if len(argv) != 1 or argv[0] not in checks:
         print(__doc__, file=sys.stderr)
         return 2

@@ -195,6 +195,15 @@ class Rendered(Repo):
         lint = self.altered("yamllint-rendered.yml", "ignore: ['*.yml']\n")
         self.assertIn("read 1 of 2 files", self.left_out("out/b.yml", "rendered", "out", lint=lint))
 
+    def test_the_wait_for_migrations_is_excused_only_without_a_needs_file(self):
+        self.write("k8s/apps/x/Chart.yaml", "name: chart-x\n")
+        for n in ("on", "wait-for-migrations"):
+            self.write(f"k8s/apps/x/templates/{n}.yaml", "{{ x }}\n")
+        self.write("out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD)
+        self.passes("rendered", "out")
+        self.write("k8s/apps/x/needs.yaml", "a: 1\n")
+        self.left_out("k8s/apps/x/templates/wait-for-migrations.yaml", "rendered", "out")
+
     def test_an_app_template_its_values_switch_off_is_named(self):
         self.write("k8s/apps/x/Chart.yaml", "name: chart-x\n")
         for t in ("on", "off"):
@@ -235,11 +244,29 @@ class Policies(Repo):
     def test_a_manifest_outside_a_chart_is_given_to_kyverno(self):
         self.write("k8s/apps/x/Chart.yaml", "name: x\n")
         self.write("k8s/apps/x/values.yaml", "kind: no manifest\n")
+        self.write("k8s/apps/x/templates/a.yaml", "kind: {{ x }}\n")
+        self.write("k8s/apps/x/jobs/once.yaml", "kind: Job\n")
         self.write("k8s/apps/y/job.yaml", "kind: Job\n")
         self.write("k8s/apps/y/list.yaml", "- a\n")
         self.write("out/a.yaml", "kind: Pod\n")
-        self.stand_in("kyverno", "echo \"$@\"; echo 'to 2 resource(s)'; echo 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0'\n")
-        self.assertRegex(self.passes("policies", "out"), r"(?m)^apply \S+ --resource out/a.yaml --resource k8s/apps/y/job.yaml$")
+        self.stand_in("kyverno", "echo \"$@\"; echo 'to 3 resource(s)'; echo 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0'\n")
+        self.assertRegex(self.passes("policies", "out"), r"(?m)^apply \S+ --resource out/a.yaml --resource k8s/apps/x/jobs/once.yaml --resource k8s/apps/y/job.yaml$")
+
+    def test_a_case_its_policy_does_not_cover_fails(self):
+        row = "echo '│ 1 │ p │ │ batch/v1/Job/default/x │ Pass │ {} │'; echo 'Test Summary: {} tests passed and {} tests failed'; exit {}\n"
+        for answer, code in [(("Ok", 1, 0, 0), 0), (("Excluded", 1, 0, 0), 1), (("Ok", 1, 1, 1), 1), (("Ok", 1, 1, 0), 1), (("Ok", 0, 0, 0), 1)]:
+            with self.subTest(answer):
+                self.stand_in("kyverno", row.format(*answer))
+                self.assertEqual(self.lint("policy-tests", "x")[0], code)
+
+    def test_each_checked_kind_has_a_workload_that_fails_each_policy(self):
+        import yaml
+        cases = yaml.safe_load((LINT / "kyverno/tests/kyverno-test.yaml").read_text())["results"]
+        failing = {(c["policy"], c["kind"]) for c in cases if c["result"] == "fail"}
+        policies = {p.stem for p in (LINT / "kyverno/policies").iterdir()}
+        sys.path.insert(0, str(LINT))
+        import run
+        self.assertEqual({(p, kind) for p in policies for _, kind in run.CHECKED} - failing, set())
 
     def test_no_workflow_step_hides_a_failure_before_a_pipe(self):
         text = (LINT.parent / ".github/workflows/shared-rules.yml").read_text()

@@ -204,7 +204,7 @@ jobs:
 
       # Each policy says what it should of the cases in lint/kyverno/tests.
       - name: Policy tests
-        run: kyverno test --require-tests lint/kyverno/tests
+        run: python3 lint/run.py policy-tests lint/kyverno/tests
 
       - name: Render the app charts
         run: |

@@ -106,3 +106,35 @@ results:
     kind: Deployment
     resources: [empty-tag-short-digest]
     result: pass
+  - policy: require-requests-limits
+    kind: StatefulSet
+    resources: [statefulset-untagged-no-resources]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: StatefulSet
+    resources: [statefulset-untagged-no-resources]
+    result: fail
+  - policy: require-requests-limits
+    kind: DaemonSet
+    resources: [daemonset-untagged-no-resources]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: DaemonSet
+    resources: [daemonset-untagged-no-resources]
+    result: fail
+  - policy: require-requests-limits
+    kind: Job
+    resources: [job-untagged-no-resources]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Job
+    resources: [job-untagged-no-resources]
+    result: fail
+  - policy: require-requests-limits
+    kind: CronJob
+    resources: [cronjob-untagged-no-resources]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: CronJob
+    resources: [cronjob-untagged-no-resources]
+    result: fail
