@@ -12,9 +12,11 @@ tagged and built, never M, which holds the later merges too.
   release_fixed.py publish               hand on the version whose pull
                                          request is merged and not yet released
 
-`publish` runs on every push to main and looks back to the last release, not at
-the newest commit alone: GitHub keeps one waiting run of a group, so the run of
-M can be replaced by that of a later push.
+`publish` runs on every push to main and asks whether the newest version in
+main's CHANGELOG.md is released, not what the newest commit is: GitHub keeps one
+waiting run of a group, so the run of M can be replaced by that of a later push.
+Reverting M takes the version out of CHANGELOG.md, so a release that cannot be
+published is withdrawn that way, and another can be asked for.
 
 Design: chalupa-brain workstreams/platform/briefs/
 2027-01-rig-release-from-a-fixed-commit.md. Tests:
@@ -240,24 +242,31 @@ def released(repo, version):
     return True
 
 
+def brought(version, rev):
+    """The commit on main's own line that put `version` on top of CHANGELOG.md."""
+    for sha in text("log", "--first-parent", "--format=%H", rev, "--", changelog.CHANGELOG).split():
+        before = subprocess.run(["git", "show", f"{sha}^:{changelog.CHANGELOG}"], capture_output=True, text=True).stdout
+        if changelog.newest(before)[0] != version:
+            return sha
+    raise Bad(f"No commit on main brought v{version} into {changelog.CHANGELOG}.")
+
+
 def publish(repo, check, notes_path):
     main_line = line_of("HEAD")
     done = releases()
-    newest = last(done)
-    merged = None
-    # The tagged commit too: a tag set by hand on the merge, not on the commit
-    # it releases, would otherwise hide that merge.
-    for sha in [*text("rev-list", "--first-parent", f"{done[newest]}..HEAD").split(), done[newest]]:
-        if m := PROMOTE_RE.fullmatch(text("log", "-1", "--format=%s", sha)):
-            merged = (sha, m[1])
-            break
-    if merged is None:
-        say("No release", "A release is made when it is asked for: start the Release workflow by hand, on main.")
-        return output(skip="true")
-    sha, version = merged
+    last(done)
+    version, _ = changelog.newest(changelog.read_changelog("HEAD"))
+    if not version:
+        raise Bad(f"{changelog.CHANGELOG} on main names no version.")
     if version in done and released(repo, version):
-        say("No release", f"v{version} is released. The next one is made when it is asked for.")
+        say(
+            "No release",
+            f"v{version}, the newest in {changelog.CHANGELOG}, has its GitHub release. The next one is made when it is "
+            "asked for: start the Release workflow by hand, on main.",
+            f"If the image or the deploy of v{version} is missing, run the failed jobs of its own run again.",
+        )
         return output(skip="true")
+    sha = brought(version, "HEAD")
 
     pulls = [
         p for p in api(f"repos/{repo}/commits/{sha}/pulls")
@@ -265,7 +274,7 @@ def publish(repo, check, notes_path):
         and (p["head"].get("repo") or {}).get("full_name") == repo
     ]  # fmt: skip
     if len(pulls) != 1:
-        raise Bad(f"{sha[:12]} is worded as the release of v{version}, and {len(pulls)} release pull requests made it.")
+        raise Bad(f"{sha[:12]} put v{version} into {changelog.CHANGELOG}, and {len(pulls)} release pull requests made it.")
     head = pulls[0]["head"]["sha"]
     git("fetch", "--quiet", "origin", f"refs/pull/{pulls[0]['number']}/head")
     if text("rev-parse", "FETCH_HEAD") != head:

@@ -162,7 +162,7 @@ jobs:
       - name: Check the build context
         env:
           BUILD_CONTEXT: ${{ inputs.context }}
-        run: |
+        run: &check-context |
           set -euo pipefail
           # The context and its Dockerfile on disk, after checkout (the same block in
           # all three build workflows; image-check-inputs-test.sh keeps them identical):
@@ -218,6 +218,19 @@ jobs:
           else
             python3 -I .ci-tools/scripts/ci/release_fixed.py publish --check "$TESTS_CHECK" --notes "$RUNNER_TEMP/release-notes.md"
           fi
+
+      # What is built is the released commit, not this run's.
+      - name: Stand on the released commit
+        if: steps.fixed.outputs.skip == 'false'
+        env:
+          COMMIT: ${{ steps.fixed.outputs.commit }}
+        run: git checkout --quiet --detach "$COMMIT"
+
+      - name: Check the released commit's build context
+        if: steps.fixed.outputs.skip == 'false'
+        env:
+          BUILD_CONTEXT: ${{ inputs.context }}
+        run: *check-context
 
       - name: Auto-promote and detect version
         id: detect_version

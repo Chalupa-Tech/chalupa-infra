@@ -20,6 +20,7 @@ With `-f commit=<full id>` it releases that commit of `main` and not the newest 
 It opens `chore: promote Unreleased to vX.Y.Z`: one commit on top of the released one, which moves the entries in `changes/` under the version's heading and changes nothing else.
 The tests start when it opens and run on the released commit.
 Merges to `main` change neither the pull request nor its tests, and a push to `main` makes no release pull request.
+One kind of merge gets in its way: a change that rewords or withdraws a note the release took makes it conflict, and it is asked for again.
 
 The version comes from the pull request titles since the last release, as elsewhere; with no `feat:` among them it is a patch.
 
@@ -35,7 +36,8 @@ Nothing is tagged when:
 - its commit is not on `main`'s own line, or is not newer than the last release;
 - the version is tagged on another commit.
 
-The run says which. Once it is put right, run it again, or wait for the next push to `main`, which looks for a merged release that is not out yet.
+The run fails and says which. Once it is put right, run it again, or wait for the next push to `main`, which tries again while the newest version in `CHANGELOG.md` is not released.
+When the version is tagged and released but its image or deploy failed, run the failed jobs of that run again: a later push does not.
 
 ## When something changes while it waits
 
@@ -44,7 +46,10 @@ The run says which. Once it is put right, run it again, or wait for the next pus
 | Later work should go out too | Ask for a release again: the waiting pull request is closed and a new one opened. It needs a new yes. |
 | A test failed for a reason outside the code | Put the label `full-tests` on, or run the failed jobs again. The commit is the same, so a yes stands. |
 | A migration was merged since the tests ran | Run the tests again in the same way: the database tests take the migrations of chalupa-infra's `main`. |
-| The released commit has a fault | Merge the repair to `main` and ask again. To leave other work out, revert that work on `main` first: a fix made on a side branch is not on `main`'s line, and the next version would not count it. |
+| The released commit has a fault, and its pull request is not merged | Merge the repair to `main` and ask again. To leave other work out, revert that work on `main` first: a fix made on a side branch is not on `main`'s line, and the next version would not count it. |
+
+After the merge, a release that cannot be published (its tests are red for a real fault, say) blocks the next one.
+Revert that merge on `main`, which puts its notes back into `changes/`, then merge the repair and ask again.
 
 A commit from before the last release's pull request was merged is refused: its `changes/` still holds the notes that release took.
 

@@ -118,7 +118,7 @@ class Case(unittest.TestCase):
         return got
 
     def cut(self, commit="", **kw):
-        self.assertIn(self.workflow("cut", "--commit", commit, **kw).get("skip"), ("true", None))
+        self.assertEqual(self.workflow("cut", "--commit", commit, **kw), {"skip": "true"} if kw.get("ok", True) else {})
         return self.load()["prs"][-1] if self.load()["prs"] else None
 
     def publish(self, **kw):
@@ -335,11 +335,37 @@ class Refused(Case):
                 self.publish(ok=False)
                 self.assertIn("The release's commit" if files[0][0] == "one.py" else "is not what the entries give", self.log)
 
-    def test_a_commit_worded_as_a_release_that_no_release_made(self):
-        self.change("one")
-        self.change("two", "chore: promote Unreleased to v0.2.0 (#77)")
+    def test_a_version_that_no_release_pull_request_brought(self):
+        self.change("one", "chore: promote Unreleased to v0.2.0 (#77)")
+        self.assertEqual(self.publish(), {"skip": "true"}, "a title alone releases nothing")
+        log = (self.dev / "CHANGELOG.md").read_text()
+        (self.dev / "CHANGELOG.md").write_text(log.replace("## [0.1.0]", "## [0.2.0] - 2027-01-01\n\n- by hand\n\n## [0.1.0]"))
+        self.change("two")
         self.publish(ok=False)
         self.assertIn("0 release pull requests made it", self.log)
+
+    def test_a_merged_release_that_cannot_go_out_is_withdrawn_by_a_revert(self):
+        pr = self.waiting()
+        self.passed(pr, "failure")
+        self.merge(pr)
+        self.publish(ok=False)
+        self.cut(ok=False)
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.publish(), {"skip": "true"})
+        commit = self.change("repair", "fix: repair (#9)")
+        again = self.cut()
+        self.assertEqual(again["title"], pr["title"])
+        self.passed(again)
+        self.merge(again)
+        self.assertEqual(self.publish()["commit"], commit)
+
+    def test_a_merge_with_another_title_is_still_the_release(self):
+        commit = self.change("one")
+        pr = self.cut()
+        self.passed(pr)
+        self.merge({**pr, "title": "chore: out it goes"})
+        self.assertEqual(self.publish()["commit"], commit)
 
     def test_a_tag_that_stands_elsewhere(self):
         pr = self.waiting()
@@ -384,6 +410,16 @@ class TheWorkflows(unittest.TestCase):
         self.assertEqual(self.step(jobs["deploy"], "Checkout the released version")["with"]["ref"], "${{ needs.release.outputs.commit || github.sha }}")
         checkouts = [s for s in self.build["jobs"]["build-push"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
         self.assertEqual([s["with"]["ref"] for s in checkouts], ["${{ inputs.commit }}"])
+
+    def test_the_released_commits_own_context_is_checked_before_the_tag(self):
+        steps = self.release["jobs"]["release"]["steps"]
+        names = [s.get("name") for s in steps]
+        order = ["Release one commit of main", "Stand on the released commit", "Check the released commit's build context", "Create Tag"]
+        self.assertEqual(sorted(order, key=names.index), order)
+        mine, first = self.step({"steps": steps}, order[2]), self.step({"steps": steps}, "Check the build context")
+        self.assertEqual((mine["run"], mine["env"]), (first["run"], first["env"]))
+        for name in order[1:3]:
+            self.assertEqual(self.step({"steps": steps}, name)["if"], "steps.fixed.outputs.skip == 'false'")
 
     def args(self, args, commit, sha="b" * 40):
         step = self.step(self.release["jobs"]["release"], "Name the commit in the build arguments")

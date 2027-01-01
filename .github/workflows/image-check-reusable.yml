@@ -29,8 +29,10 @@ name: Reusable Image Check
 # is skipped when it already passed on the exact tree it would build, with
 # the same configuration (this file, the inputs, the runner label, whether
 # GH_PAT was given): the pull request's own tree, or the base's for a release
-# PR (as in go-ci-reusable.yml). The release builds the image again from main either
-# way. The caller grants `checks: read` (with `contents: read`); without it the
+# PR (as in go-ci-reusable.yml). The release builds the image again either way.
+# With fixed_release a release PR is never skipped: its image is built from the
+# commit it releases (docs/fixed-commit-release.md).
+# The caller grants `checks: read` (with `contents: read`); without it the
 # check always runs. When skipped, the outputs `built` and `tested` are empty.
 #
 # A job whose inputs hold the commit cannot reuse the base's pass: a build_args
