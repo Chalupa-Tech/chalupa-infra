@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LINT = Path(__file__).resolve().parent
 TASK = "- name: Show the hosts file\n  ansible.builtin.command: cat /etc/hosts\n  changed_when: false\n"
@@ -428,47 +429,109 @@ class Layout(Repo):
         for name, (good, _) in self.KINDS.items():
             self.write(name, good)
 
+    def others(self):
+        """What the other linters need to pass, so that `fix` can."""
+        for name, text in (("ansible/look.yml", PLAY), ("a.sql", "SELECT 1;\n")):
+            self.write(name, text)
+
+    def read(self, names):
+        return {name: (self.root / name).read_text() for name in names}
+
     def test_a_fault_fails_in_each_kind_of_file_and_fix_mends_it(self):
         self.passes("layout")
-        for name, (_, bad) in self.KINDS.items():
+        for name, (good, bad) in self.KINDS.items():
             with self.subTest(name):
                 self.write(name, bad)
                 self.assertRegex(self.fails("lint/run.py fix", "layout"), rf"(?m)^{re.escape(name)}(:|$)")
-                self.assertEqual((self.root / name).read_text(), bad, "`layout` changes nothing")
-                self.lint("fix")  # fails here: there is no YAML, SQL or Ansible to read
-                laid = (self.root / name).read_text()
-                self.assertNotEqual(laid, bad)
-                self.passes("layout")
-                self.lint("fix")
-                self.assertEqual((self.root / name).read_text(), laid, "a second run changes nothing")
+                self.assertEqual(self.read([name])[name], bad, "`layout` changes nothing")
+                self.write(name, good)
+        self.others()
+        for name, (_, bad) in self.KINDS.items():
+            self.write(name, bad)
+        self.passes("fix")
+        laid = self.read(self.KINDS)
+        for name, (_, bad) in self.KINDS.items():
+            self.assertNotEqual(laid[name], bad)
+        self.passes("layout")
+        self.passes("fix")
+        self.assertEqual(self.read(self.KINDS), laid, "a second run changes nothing")
 
     def test_what_is_deployed_is_left_alone_and_counted(self):
-        for name in ("k8s/apps/x/files/a.sh", "ansible/a.sh", "k8s/a.py", "ansible/a.py"):
-            self.write(name, self.KINDS[Path(name).name][1])
+        """By lint/run.py itself: the tools are not given these files."""
+        text = {
+            "a.py": "x  =  1  # noqa: E722 - none here\n",
+            "a.sh": self.KINDS["a.sh"][1],
+            "a.go": self.KINDS["a.go"][1],
+        }
+        names = [f"{d}/{n}" for d in ("k8s/apps/x/files", "ansible") for n in text]
+        for name in names:
+            self.write(name, text[Path(name).name])
+        self.write("k8s/.editorconfig", "root = true\n[[shell]]\nindent_style = tab\n")
+        before = self.read(names)
         out = self.passes("layout")
         self.assertIn("layout of python: read 3 of 5 files", out)
         self.assertIn("layout of shell: read 2 of 4 files", out)
+        self.assertIn("layout of go: read 1 of 3 files", out)
+        self.lint("fix")
+        self.assertEqual(self.read(names), before)
 
-    def test_a_folder_left_out_without_a_reason_fails(self):
-        self.write("scripts/a.sh", "#!/bin/sh\n")
+    def test_settings_that_leave_out_a_file_do_not_hide_it(self):
+        self.write("scripts/a.sh", self.KINDS["a.sh"][1])
         with open(self.root / ".editorconfig", "a") as f:
             f.write("\n[scripts/**]\nignore = true\n")
-        self.left_out("scripts/a.sh", "layout")
+        self.assertRegex(self.fails("lint/run.py fix", "layout"), r"(?m)^scripts/a\.sh$")
+        (self.root / "scripts/a.sh").unlink()
+        for option in ('[format]\nexclude = ["*.md"', 'extend-exclude = ["k8s"'):
+            with self.subTest(option):
+                config = (LINT.parent / "ruff.toml").read_text()
+                self.assertIn(option.split("\n")[-1], config)
+                self.write("ruff.toml", config.replace(option.split("\n")[-1], option.split("\n")[-1] + ', "a.py"'))
+                self.fails("ruff read 2 of the 3 files it was given", "layout")
+
+    def test_every_shell_is_laid_out(self):
+        """ShellCheck reads no zsh, and shfmt by itself passes over `deploy.prod`."""
+        bad = "if :; then\n      echo a\nfi\n"
+        for name, first in (("a.zsh", ""), ("b", "#!/bin/zsh\n"), ("c.mksh", ""), ("deploy.prod", "#!/bin/bash\n")):
+            with self.subTest(name):
+                self.write(name, first + bad)
+                self.assertRegex(self.fails("lint/run.py fix", "layout"), rf"(?m)^{re.escape(name)}$")
+                (self.root / name).unlink()
 
     def test_a_file_that_does_not_parse_fails(self):
         for name, text in (("a.py", "def f(:\n"), ("a.sh", "#!/bin/sh\nif :; then\n"), ("a.go", "package a\nfunc {\n")):
             with self.subTest(name):
                 self.write(name, text)
+                self.assertRegex(self.lint("layout")[1], rf"(?m)^(error: .*|)\b{re.escape(name)}:\d+:\d+")
                 self.assertEqual(self.lint("layout")[0], 1)
                 self.write(name, self.KINDS[name][0])
 
+    def test_a_file_behind_a_link_is_refused(self):
+        """gofmt would write to what is behind it."""
+        self.write(".git/b.go", self.KINDS["a.go"][1])
+        self.lint("layout")  # a.go is tracked as a file
+        (self.root / "a.go").unlink()
+        (self.root / "a.go").symlink_to(self.root / ".git/b.go")
+        self.assertIn("behind a link", self.lint("fix", add=False)[1])
+        self.assertEqual((self.root / ".git/b.go").read_text(), self.KINDS["a.go"][1])
+
+    def test_this_persons_own_shfmt_settings_do_not_count(self):
+        home = self.root / ".git/home"
+        for d in ("Library/Application Support", ".config"):
+            self.write(f".git/home/{d}/shfmt/editorconfig", "[*]\nminify = true\n")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.passes("layout")
+
     def test_fix_makes_only_the_fixes_ruff_calls_safe(self):
         """B905 is left: `strict=` is a decision. RUF100 is only a comment."""
+        self.others()
+        lint = self.altered("ruff.toml", "")
+        (lint / "ruff.toml").write_text("unsafe-fixes = true\n" + (LINT / "ruff.toml").read_text())
         self.write("a.py", "a = list(zip([1], [2]))\nb = 1  # noqa: E722 - none here\n")
-        code, out = self.lint("fix")
-        self.assertEqual(code, 1)
-        self.assertIn("B905", out)
+        out = self.fails("B905", "fix", lint=lint)
+        self.assertEqual(re.findall(r"(?m)^(\S+?):\d+:\d+", out), ["a.py"], out)
         self.assertEqual((self.root / "a.py").read_text(), "a = list(zip([1], [2]))\nb = 1\n")
+        self.write("a.py", "b = 1\n")
+        self.passes("fix")
 
 
 class Python(Repo):

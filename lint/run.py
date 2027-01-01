@@ -51,6 +51,7 @@ SKIPPED = {
         (r"^lint/semgrep/rules\.py$", "a case of a Semgrep rule is a comment and the line right under it"),
     ],
     "layout of shell": [(r"^(k8s|ansible)/", DEPLOYED)],
+    "layout of go": [(r"^(k8s|ansible)/", DEPLOYED)],
     "yaml": [
         (
             HELM,
@@ -124,6 +125,9 @@ def unfit(f: str) -> str:
     """Why no linter's answer about this file could be trusted, or ""."""
     if not NAME.fullmatch(f):
         return "its name could be taken for an option, a pattern or more than one path: rename it"
+    # A tool follows a link, and would write to what is behind it.
+    if Path(f).resolve() != Path.cwd().resolve() / f:
+        return "git tracks it as a file, and here it is behind a link"
     try:
         with open(f, "rb") as h:
             h.read(1)
@@ -333,44 +337,48 @@ def python_files(files: list[str]) -> list[str]:
     )
 
 
+def eligible(name: str, want: list[str]) -> list[str]:
+    """The files a formatter is given: SKIPPED decides, not the tool's settings."""
+    files = set(tracked())
+    return [f for f in want if reason(name, f, files) is None]
+
+
 def layout(write: bool = False) -> bool:
     """Whether each file is laid out as its formatter does it; `write` does it."""
     files = tracked()
+    zsh = {f for f in files if re.search(r"\.(zsh|mksh)$", f)} | set(with_shebang(files, "(?:z|mk)sh"))
     # --config, or ruff takes lint/ruff.toml for the files in lint/. shfmt takes
     # .editorconfig only while it is given no option about the layout.
-    settings = ["--no-cache", "--force-exclude", "--config", "ruff.toml"]
+    ruff = ["ruff", "format", "--no-cache", "--force-exclude", "--config", "ruff.toml"]
     tools = [
-        (
-            "layout of python",
-            python_files(files),
-            ["ruff", "check", *settings, "--show-files"],
-            ["ruff", "format", *settings, "--check", "--output-format", "concise"],
-            ["ruff", "format", *settings],
-        ),
-        (
-            "layout of shell",
-            shell_files(files),
-            ["shfmt", "--apply-ignore", "-f"],
-            ["shfmt", "--apply-ignore", "-l"],
-            ["shfmt", "--apply-ignore", "-w"],
-        ),
-        ("layout of go", [f for f in files if f.endswith(".go")], None, ["gofmt", "-l"], ["gofmt", "-w"]),
+        ("layout of python", python_files(files), [*ruff, "--check", "--output-format", "concise"], ruff),
+        ("layout of shell", sorted({*shell_files(files), *zsh}), ["shfmt", "-l"], ["shfmt", "-w"]),
+        ("layout of go", [f for f in files if f.endswith(".go")], ["gofmt", "-l"], ["gofmt", "-w"]),
     ]
+    # shfmt also reads a settings file in the home folder, root = true or not.
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CONFIG_HOME")}
     ok = True
-    for name, want, list_them, check, change in tools:
+    for name, want, check, change in tools:
         if not fit(name, want):
             ok = False
             continue
         if not want:
             continue  # a language this repository has no file of
-        listed = run([*list_them, *want]) if list_them else None
-        if listed and listed.returncode != 0:
-            show(listed)
-            ok = False
+        asked = eligible(name, want)
+        r = run([*(change if write else check), *asked], env=env if check[0] == "shfmt" else None) if asked else None
+        if r is None:
+            read = set()
+        elif check[0] == "ruff":
+            # Its settings can leave out a file it was given, and its count says so.
+            count = sum(int(n) for n in re.findall(r"(\d+) files? (?:already|left|would be|reformatted)", r.stdout))
+            read = set(asked) if count == len(asked) else set()
+            if count != len(asked) and r.returncode in (0, 1):
+                print(f"::error::{name}: ruff read {count} of the {len(asked)} files it was given")
+        else:
+            read = set(asked)  # both read every file they are given by name
+        ok = (account(name, want, read) if asked else True) and ok
+        if r is None:
             continue
-        read = {os.path.relpath(f) for f in listed.stdout.splitlines()} if listed else set(want)
-        ok = account(name, want, read) and ok
-        r = run([*(change if write else check), *want])
         show(r)
         # gofmt ends in 0 when it lists a file.
         if r.returncode != 0 or (check[0] == "gofmt" and r.stdout.strip()):
@@ -446,8 +454,10 @@ def python(write: bool = False) -> bool:
         show(listed)
         return False
     ok = account("python", want, {os.path.relpath(f) for f in listed.stdout.splitlines()})
-    # Only what ruff calls safe: --unsafe-fixes is a person's to ask for.
-    r = run([*args, "--output-format", "concise", *(["--fix"] if write else []), *want])
+    args += ["--output-format", "concise", "--no-unsafe-fixes", "--no-fix-only"]
+    if write and (mine := eligible("layout of python", want)):
+        run([*args, "--fix", *mine])  # what is left is said by the check below
+    r = run([*args, "--no-fix", *want])
     show(r)
     return ok and r.returncode == 0
 
