@@ -228,16 +228,23 @@ fixed_case() {
   git init -q "$CASE_DIR/repo"
   local g=(git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
   echo released >"$CASE_DIR/repo/which"; "${g[@]}" add which; "${g[@]}" commit -q -m released
-  echo notes >"$CASE_DIR/repo/which"; "${g[@]}" commit -qa -m notes
-  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json 'echo "on=$(cat which) select=$CI_TEST_SELECT"; echo full > "$CI_TEST_RAN"'), \"check_command\": \"\", \"test_map\": true, \"fixed_release\": $2, \"test_parts\": 1}"
+  mkdir "$CASE_DIR/repo/changes"; echo x >"$CASE_DIR/repo/CHANGELOG.md"; "${g[@]}" add .
+  if [ -n "${BESIDES:-}" ]; then echo besides >"$CASE_DIR/repo/which"; fi
+  "${g[@]}" commit -qa -m notes -m "Release-Commit: ${NAMES:-$("${g[@]}" rev-parse HEAD)}"
+  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json 'echo "on=$(cat which)$(ls CHANGELOG.md 2>/dev/null) select=$CI_TEST_SELECT"; echo full > "$CI_TEST_RAN"'), \"check_command\": \"\", \"test_map\": true, \"fixed_release\": $2, \"test_parts\": 1}"
 }
 HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-release true
 check "a release of one commit is tested when it is opened, on that commit, whole" has "on=released select=0"
 check "  and it is recorded" has "ci-tested-tree::tests tree=$(git -C "$CASE_DIR/repo" rev-parse 'HEAD^{tree}')"
 HEAD_REF=feat/x ACTION=opened fixed_case fixed-other-branch true
-check "  and another pull request of that caller is tested as it is" has "on=notes select=1"
+check "  and another pull request of that caller is tested as it is" has "on=releasedCHANGELOG.md select=1"
 HEAD_REF=ci/promote-v1.2.3 ACTION=labeled LABEL=full-tests fixed_case fixed-off false
-check "  and so is the release of a caller without it" has "on=notes select=0"
+check "  and so is the release of a caller without it" has "on=releasedCHANGELOG.md select=0"
+BESIDES=1 HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-with-code true
+check "a branch named as a release that changes code is refused, not tested without it" rc_is 1
+check "  and no test runs" lacks "on="
+NAMES=$(printf 'a%.0s' {1..40}) HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-rebased true
+check "  and so is a release moved onto another commit" rc_is 1
 HEAD_REF=ci/promote-v1.2.3 tests_case no-map-promote 'echo command-ran' ''
 check "a caller without test_map tests its release pull requests as before" has "command-ran"
 TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''

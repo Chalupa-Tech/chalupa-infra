@@ -43,7 +43,7 @@ on:
         type: string
         default: ''
       tests_check:
-        description: 'With fixed_commit: the check on the release pull request that says every test passed'
+        description: 'With fixed_commit: the checks on the release pull request that say every test passed, one a line'
         required: false
         type: string
         default: 'ci / Full Test Suite'
@@ -160,6 +160,7 @@ jobs:
       # context and a Dockerfile, inside the repository. A typo found only by
       # the build-push job would leave a tag and a release with no image.
       - name: Check the build context
+        if: ${{ !inputs.fixed_commit }}   # that one's is checked on its own commit, below
         env:
           BUILD_CONTEXT: ${{ inputs.context }}
         run: &check-context |
@@ -208,6 +209,9 @@ jobs:
         if: inputs.fixed_commit
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
+          # Reads what CI did: the caller grants checks: read, actions: read and
+          # pull-requests: read.
+          READ_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           COMMIT: ${{ inputs.commit }}
           TESTS_CHECK: ${{ inputs.tests_check }}

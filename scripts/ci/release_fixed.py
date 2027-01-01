@@ -30,16 +30,20 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import changelog  # noqa: E402 - beside this file, which python3 -I leaves off the path
-from changelog import Bad, git  # noqa: E402 - as above
+import changelog
+from changelog import Bad, git
 
 TAG_RE = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 ID_RE = re.compile(r"[0-9a-f]{40}")
 PROMOTE_RE = re.compile(r"chore: promote Unreleased to v([0-9]+\.[0-9]+\.[0-9]+)( \(#[0-9]+\))?")
 HEADING_RE = re.compile(r"^## \[Unreleased\]\n\n## \[([0-9]+\.[0-9]+\.[0-9]+)\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})$", re.M)
 BRANCH = "ci/promote-v"
+BRANCH_RE = re.compile(r"ci/promote-v[0-9]+\.[0-9]+\.[0-9]+")
+RUN_RE = re.compile(r"https://[^/]+/[^/]+/[^/]+/actions/runs/([0-9]+)/job/")
+MAIN = "refs/remotes/origin/main"
 # The types of change, as the workflow's own version step reads them.
 BREAKING_RE = re.compile(r"[a-z]+(\([^)]+\))?!:\s")
 FEATURE_RE = re.compile(r"feat(\([^)]+\))?:\s")
@@ -49,15 +53,24 @@ def text(*args):
     return git(*args).decode("utf-8", "replace").strip()
 
 
-def gh(*args):
-    p = subprocess.run(["gh", *args], capture_output=True, text=True)
+def gh(*args, token="GH_TOKEN"):
+    """`token`: the variable that holds the token to ask with. What CI did is
+    read with the job's own, whose permissions the caller's workflow names."""
+    env = {**os.environ, "GH_TOKEN": os.environ[token]}
+    p = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
     if p.returncode != 0:
         raise Bad(f"gh {' '.join(args[:3])}: {(p.stderr or p.stdout).strip()}")
     return p.stdout
 
 
-def api(path):
-    return json.loads(gh("api", path))
+def api(path, token="GH_TOKEN"):
+    return json.loads(gh("api", path, token=token))
+
+
+def refresh():
+    """main and the tags as they are now: a run that is repeated checks out the
+    commit it was first started for, and main may have withdrawn a release since."""
+    git("fetch", "--quiet", "--force", "--tags", "origin", f"+refs/heads/main:{MAIN}")
 
 
 def number(version):
@@ -107,16 +120,22 @@ def may_release(commit, main_line, previous, done):
 
 def notes_only(head):
     """(commit, version, notes) of a release's own commit H. Raises when it is
-    anything besides its parent and the notes."""
+    anything besides the commit it names and the notes."""
     parents = text("rev-list", "--parents", "-n", "1", head).split()[1:]
     if len(parents) != 1:
         raise Bad(f"The release's commit {head[:12]} has {len(parents)} parents, not one.")
     commit = parents[0]
+    # A rebase keeps the message and not the parent, so this is what was asked for.
+    named = text("log", "-1", "--format=%(trailers:key=Release-Commit,valueonly)", head)
+    if named != commit:
+        raise Bad(f"The release's commit {head[:12]} names {named[:12] or 'no commit'} and stands on {commit[:12]}.")
     entries = changelog.read_entries(commit)
-    names = git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", commit, head)
-    changed = sorted(p for p in names.decode("utf-8", "surrogateescape").split("\0") if p)
-    if changed != sorted([changelog.CHANGELOG, *entries]):
-        raise Bad(f"The release's commit {head[:12]} changes {', '.join(changed) or 'nothing'}, not the notes alone.")
+    fields = git("diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", commit, head)
+    fields = fields.decode("utf-8", "surrogateescape").split("\0")[:-1]
+    changed = sorted(zip(fields[1::2], fields[::2], strict=True))
+    if changed != sorted([(changelog.CHANGELOG, "M"), *((e, "D") for e in entries)]):
+        what = ", ".join(p for p, _ in changed) or "nothing"
+        raise Bad(f"The release's commit {head[:12]} does not move the notes and no more: it changes {what}.")
     after = changelog.read_changelog(head)
     cut = HEADING_RE.search(after)
     if not cut or after != changelog.join(changelog.read_changelog(commit), entries, *cut.groups()):
@@ -163,13 +182,16 @@ def open_releases(repo):
         gh("pr", "list", "-R", repo, "--base", "main", "--state", "open", "--limit", "1000",
            "--json", "number,url,headRefName,headRefOid,isCrossRepository")
     )  # fmt: skip
-    return [p for p in found if p["headRefName"].startswith(BRANCH) and not p["isCrossRepository"]]
+    return [p for p in found if BRANCH_RE.fullmatch(p["headRefName"]) and not p["isCrossRepository"]]
 
 
 def cut(repo, named):
     if os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise Bad("A release is asked for on main: start the workflow with main as its branch.")
-    main_line = line_of("HEAD")
+    if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+        raise Bad("This run is a repeat of an earlier request, which a newer one may have replaced: start a new one.")
+    refresh()
+    main_line = line_of(MAIN)
     commit = named or main_line[0]
     if not ID_RE.fullmatch(commit):
         raise Bad(f"{commit!r} is not a full commit id (40 characters).")
@@ -219,17 +241,40 @@ def cut(repo, named):
     return output(skip="true")
 
 
-def tests_passed(repo, head, name):
-    """Raises unless the newest run of the check `name` on `head` succeeded."""
-    found = api(f"repos/{repo}/commits/{head}/check-runs?check_name={name.replace(' ', '%20').replace('/', '%2F')}&per_page=100")
-    runs = [r for r in found["check_runs"] if r["name"] == name and (r.get("app") or {}).get("slug") == "github-actions"]
+def tests_passed(repo, number, branch, head, name):
+    """Raises unless the newest run of the check `name` on `head` succeeded, in
+    the CI run of that pull request: a check's name alone is no proof, since
+    another workflow can give a job the same one."""
+    query = urllib.parse.urlencode({"check_name": name, "per_page": 100})
+    found = api(f"repos/{repo}/commits/{head}/check-runs?{query}", "READ_TOKEN")
+    if found["total_count"] > len(found["check_runs"]):
+        raise Bad(f"'{name}' has more runs on the release's commit {head[:12]} than one page holds.")
+    runs, workflows = {}, set()
+    for check in found["check_runs"]:
+        m = RUN_RE.match(check.get("details_url") or "")
+        if check["name"] != name or (check.get("app") or {}).get("slug") != "github-actions" or not m:
+            continue
+        made = api(f"repos/{repo}/actions/runs/{m[1]}", "READ_TOKEN")
+        of_it = made["event"] == "pull_request" and made["head_sha"] == head and made["head_branch"] == branch
+        if of_it and (made.get("head_repository") or {}).get("full_name") == repo:
+            workflows.add(made["path"])
+            runs[check["id"]] = check
     if not runs:
-        raise Bad(f"'{name}' never ran on the release's commit {head[:12]}.")
-    if any(r["status"] != "completed" for r in runs):
+        raise Bad(f"'{name}' never ran for pull request #{number} on the release's commit {head[:12]}.")
+    if len(workflows) > 1:
+        raise Bad(f"'{name}' is a check of {' and of '.join(sorted(workflows))}: which one counts is not known.")
+    if any(r["status"] != "completed" for r in runs.values()):
         raise Bad(f"'{name}' still runs on the release's commit {head[:12]}. Run this again when it has ended.")
-    newest = max(runs, key=lambda r: r["id"])
+    newest = runs[max(runs)]
     if newest["conclusion"] != "success":
         raise Bad(f"'{name}' ended {newest['conclusion']} on the release's commit {head[:12]}.")
+
+
+def tag_run(version):
+    """The workflow run that set the tag, as Create Tag writes it there. None for
+    a tag set by hand."""
+    m = re.search(r"^release-run: ([0-9]+)$", text("tag", "-l", "--format=%(contents)", f"v{version}"), re.M)
+    return m[1] if m else None
 
 
 def released(repo, version):
@@ -251,14 +296,20 @@ def brought(version, rev):
     raise Bad(f"No commit on main brought v{version} into {changelog.CHANGELOG}.")
 
 
-def publish(repo, check, notes_path):
-    main_line = line_of("HEAD")
+def publish(repo, checks, notes_path):
+    if os.environ.get("GITHUB_REF") != "refs/heads/main":
+        raise Bad("A release is published by a push to main.")
+    refresh()
+    main_line = line_of(MAIN)
     done = releases()
     last(done)
-    version, _ = changelog.newest(changelog.read_changelog("HEAD"))
+    version, _ = changelog.newest(changelog.read_changelog(MAIN))
     if not version:
         raise Bad(f"{changelog.CHANGELOG} on main names no version.")
-    if version in done and released(repo, version):
+    # Its own run again: it may have stopped once GitHub had the release, and no
+    # other run builds the image then.
+    mine = version in done and tag_run(version) == os.environ["GITHUB_RUN_ID"]
+    if version in done and not mine and released(repo, version):
         say(
             "No release",
             f"v{version}, the newest in {changelog.CHANGELOG}, has its GitHub release. The next one is made when it is "
@@ -266,10 +317,10 @@ def publish(repo, check, notes_path):
             f"If the image or the deploy of v{version} is missing, run the failed jobs of its own run again.",
         )
         return output(skip="true")
-    sha = brought(version, "HEAD")
+    sha = brought(version, MAIN)
 
     pulls = [
-        p for p in api(f"repos/{repo}/commits/{sha}/pulls")
+        p for p in api(f"repos/{repo}/commits/{sha}/pulls?per_page=100")
         if p.get("merge_commit_sha") == sha and p["base"]["ref"] == "main" and p["head"]["ref"] == BRANCH + version
         and (p["head"].get("repo") or {}).get("full_name") == repo
     ]  # fmt: skip
@@ -286,12 +337,15 @@ def publish(repo, check, notes_path):
     may_release(commit, main_line, last(before), before)
     if number(version) <= number(last(before)):
         raise Bad(f"v{version} is not newer than v{last(before)}.")
-    tests_passed(repo, head, check)
+    for check in checks:
+        tests_passed(repo, pulls[0]["number"], BRANCH + version, head, check)
     if version in done and done[version] != commit:
         raise Bad(f"v{version} is tagged on {done[version][:12]}, and its pull request releases {commit[:12]}.")
+    if version in done and not tag_run(version):
+        raise Bad(f"v{version} was tagged by hand, so whoever did that finishes it: no run of this workflow does.")
     with open(notes_path, "w", encoding="utf-8") as f:
         f.write(notes + "\n")
-    say(f"Releasing v{version}", f"{commit} is tagged and built as v{version}.")
+    say(f"Releasing v{version}", f"Its tests passed, so {commit} is to be tagged and built as v{version}.")
     return output(skip="false", version=version, commit=commit, tagged=str(version in done).lower(), notes=notes_path)
 
 
@@ -300,7 +354,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("cut").add_argument("--commit", default="")
     p = sub.add_parser("publish")
-    p.add_argument("--check", required=True, help="the check that says every test passed")
+    p.add_argument("--check", required=True, help="the checks that say every test passed, one a line")
     p.add_argument("--notes", required=True, help="the file the release's notes are written to")
     args = ap.parse_args(argv)
     repo = os.environ["REPO"]
@@ -308,7 +362,10 @@ def main(argv=None):
         if args.command == "cut":
             cut(repo, args.commit.strip())
         else:
-            publish(repo, args.check, args.notes)
+            checks = [c.strip() for c in args.check.split("\n") if c.strip()]
+            if not checks:
+                raise Bad("No check is named that says the tests passed.")
+            publish(repo, checks, args.notes)
     except Bad as e:
         print(f"::error title=No release::{e}")
         return 1

@@ -6,6 +6,7 @@ The last class reads the workflows: what is tagged, built and deployed is the
 commit the script hands on, and a service that does not ask gets today's way.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import yaml
 
+sys.dont_write_bytecode = True  # a module loaded below is no file of this repository's
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/release_fixed.py"
 CHECK = "ci / Full Test Suite"
@@ -38,11 +40,13 @@ elif a[:2] == ["pr", "create"]:
     s["prs"].append({"number": n, "url": f"https://x/pull/{n}", "headRefName": opt("--head"), "headRefOid": sha, "isCrossRepository": False,
                      "state": "open", "title": opt("--title"), "body": opt("--body"), "merged": None})
     print(f"https://x/pull/{n}")
-elif a[0] == "api" and (m := re.fullmatch("repos/o/r/commits/([0-9a-f]+)/pulls", a[1])):
+elif a[0] == "api" and (m := re.fullmatch("repos/o/r/commits/([0-9a-f]+)/pulls[?]per_page=100", a[1])):
     print(json.dumps([{"number": q["number"], "merge_commit_sha": q["merged"], "base": {"ref": "main"},
                        "head": {"ref": q["headRefName"], "sha": q["headRefOid"], "repo": {"full_name": "o/r"}}} for q in s["prs"] if q["merged"] == m[1]]))
-elif a[0] == "api" and (m := re.match("repos/o/r/commits/([0-9a-f]+)/check-runs[?]check_name=ci%20%2F%20Full%20Test%20Suite&", a[1])):
-    print(json.dumps({"check_runs": s["checks"].get(m[1], [])}))
+elif a[0] == "api" and (m := re.match("repos/o/r/commits/([0-9a-f]+)/check-runs[?]check_name=ci[+]%2F[+]Full[+]Test[+]Suite&", a[1])):
+    got = s["checks"].get(m[1], []); print(json.dumps({"total_count": len(got) + s.get("more", 0), "check_runs": got}))
+elif a[0] == "api" and (m := re.fullmatch("repos/o/r/actions/runs/([0-9]+)", a[1])):
+    assert os.environ["GH_TOKEN"] == "job"; print(json.dumps(s["runs"][m[1]]))
 elif a[0] == "api" and (m := re.fullmatch("repos/o/r/releases/tags/(v.*)", a[1])):
     print("{}") if m[1] in s["releases"] else missing()
 else: sys.exit(f"stand-in gh: {a}")
@@ -67,7 +71,7 @@ class Case(unittest.TestCase):
         (self.tmp / "bin/gh").write_text(GH)
         (self.tmp / "bin/gh").chmod(0o755)
         self.state = self.tmp / "state.json"
-        self.save({"prs": [], "checks": {}, "releases": ["v0.1.0"]})
+        self.save({"prs": [], "checks": {}, "runs": {}, "releases": ["v0.1.0"]})
         run("git", "init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.tmp)
         run("git", "init", "-q", "-b", "main", str(self.dev), cwd=self.tmp)
         self.git("config", "user.email", "t@example.com")
@@ -76,7 +80,7 @@ class Case(unittest.TestCase):
         (self.dev / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-01\n\n- old\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "chore: promote Unreleased to v0.1.0 (#1)")
-        self.git("tag", "-a", "v0.1.0", "-m", "r")
+        self.git("tag", "-a", "v0.1.0", "-m", "r", "-m", "release-run: 1")
         self.git("push", "-q", "origin", "main", "v0.1.0")
 
     def git(self, *args):
@@ -100,14 +104,19 @@ class Case(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def workflow(self, *args, ok=True, **env):
-        """One run of the workflow's step; its outputs."""
+        """One run of the workflow's step; its outputs. `at`: the commit of an
+        earlier run that is repeated."""
         self.runs += 1
         here = self.tmp / f"run{self.runs}"
         run("git", "clone", "-q", str(self.origin), str(here), cwd=self.tmp)
+        if at := env.pop("at", None):
+            run("git", "update-ref", "refs/remotes/origin/main", at, cwd=here)
+            run("git", "reset", "-q", "--hard", at, cwd=here)
         out, summary = self.tmp / f"out{self.runs}", self.tmp / f"sum{self.runs}"
         out.touch()
         p = run(sys.executable, "-I", str(SCRIPT), *args, cwd=here, check=False, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary),
-                GITHUB_REF=env.pop("ref", "refs/heads/main"), REPO="o/r", GH_STATE=str(self.state), GH_ORIGIN=str(self.origin),
+                GITHUB_REF=env.pop("ref", "refs/heads/main"), REPO="o/r", GH_TOKEN="pat", READ_TOKEN="job",
+                GITHUB_RUN_ID=env.pop("run_id", "7"), GITHUB_RUN_ATTEMPT=env.pop("attempt", "1"), GH_STATE=str(self.state), GH_ORIGIN=str(self.origin),
                 PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}")  # fmt: skip
         self.log = p.stdout + p.stderr
         self.assertEqual(p.returncode, 0 if ok else 1, self.log)
@@ -124,10 +133,13 @@ class Case(unittest.TestCase):
     def publish(self, **kw):
         return self.workflow("publish", "--check", CHECK, "--notes", str(self.tmp / "notes.md"), **kw)
 
-    def passed(self, pr, conclusion="success", status="completed", n=1):
+    def passed(self, pr, conclusion="success", status="completed", n=1, **made):
         s = self.load()
+        s["runs"][str(n)] = {"event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
+                             "head_repository": {"full_name": "o/r"}, "path": ".github/workflows/ci.yml", **made}  # fmt: skip
         s["checks"].setdefault(pr["headRefOid"], []).append(
-            {"id": n, "name": CHECK, "status": status, "conclusion": conclusion, "app": {"slug": "github-actions"}}
+            {"id": n, "name": CHECK, "status": status, "conclusion": conclusion, "app": {"slug": "github-actions"},
+             "details_url": f"https://github.com/o/r/actions/runs/{n}/job/5"}
         )
         self.save(s)
 
@@ -145,7 +157,7 @@ class Case(unittest.TestCase):
     def release(self, got):
         """What the workflow's later steps do with the script's answer."""
         if got["tagged"] == "false":
-            self.git("tag", "-a", "v" + got["version"], "-m", "r", got["commit"])
+            self.git("tag", "-a", "v" + got["version"], "-m", "r", "-m", "release-run: 7", got["commit"])
             self.git("push", "-q", "origin", "v" + got["version"])
         s = self.load()
         s["releases"].append("v" + got["version"])
@@ -175,7 +187,7 @@ class TheWay(Case):
         self.release(got)
         # main keeps both changes and their entries, and the next release has each of them once.
         self.assertEqual(sorted(p.name for p in (self.dev / "changes").iterdir()), ["three.md", "two.md"])
-        self.assertEqual(self.publish(), {"skip": "true"})
+        self.assertEqual(self.publish(run_id="8"), {"skip": "true"})
         following = self.cut()
         self.git("fetch", "-q", "origin", following["headRefName"])
         self.assertEqual(
@@ -234,11 +246,25 @@ class TheWay(Case):
         self.passed(pr)
         self.merge(pr)
         self.publish()
-        self.git("tag", "-a", "v0.2.0", "-m", "r", commit)
+        self.git("tag", "-a", "v0.2.0", "-m", "r", "-m", "release-run: 7", commit)
         self.git("push", "-q", "origin", "v0.2.0")
         self.change("two")
-        got = self.publish()
-        self.assertEqual((got["version"], got["commit"], got["tagged"]), ("0.2.0", commit, "true"))
+        for run_id in ("7", "8"):
+            got = self.publish(run_id=run_id)
+            self.assertEqual((got["version"], got["commit"], got["tagged"]), ("0.2.0", commit, "true"))
+        # GitHub had the release when the run stopped: only that run goes on.
+        self.save({**self.load(), "releases": ["v0.1.0", "v0.2.0"]})
+        self.assertEqual(self.publish(run_id="8"), {"skip": "true"})
+        self.assertEqual(self.publish(run_id="7", attempt="2")["commit"], commit)
+
+    def test_a_branch_with_a_like_name_is_left_alone(self):
+        self.change("one")
+        s = self.load()
+        s["prs"].append({"number": 1, "url": "u", "headRefName": "ci/promote-vault", "headRefOid": self.git("rev-parse", "HEAD"),
+                         "isCrossRepository": False, "state": "open", "title": "t", "merged": None})  # fmt: skip
+        self.save(s)
+        self.cut()
+        self.assertEqual([p["state"] for p in self.load()["prs"]], ["open", "open"])
 
     def test_the_size_of_the_step(self):
         for title, want in (("fix: a (#9)", "0.1.1"), ("docs: a (#9)", "0.1.1"), ("feat(x): a (#9)", "0.2.0"), ("fix!: a (#9)", "1.0.0")):
@@ -302,6 +328,56 @@ class Refused(Case):
         self.publish(ok=False)
         self.assertIn("still runs", self.log)
 
+    def test_a_pass_that_is_not_this_pull_requests_ci(self):
+        pr = self.waiting()
+        self.merge(pr)
+        for made in ({"event": "push"}, {"head_branch": "x"}, {"head_sha": "0" * 40}, {"head_repository": {"full_name": "f/r"}}):
+            self.save({**self.load(), "checks": {}})
+            self.passed(pr, **made)
+            self.publish(ok=False)
+            self.assertIn("never ran for pull request", self.log)
+        self.passed(pr, "failure", n=2)
+        self.passed(pr, n=3, path=".github/workflows/other.yml")
+        self.publish(ok=False)
+        self.assertIn("which one counts is not known", self.log)
+        self.save({**self.load(), "checks": {}, "more": 1})
+        self.publish(ok=False)
+        self.assertIn("than one page holds", self.log)
+
+    def test_an_old_run_repeated_sees_main_as_it_is(self):
+        self.change("one")
+        pr = self.cut()
+        self.passed(pr, "failure")
+        merge = self.merge(pr)
+        self.publish(ok=False)
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("push", "-q", "origin", "main")
+        self.passed(pr, n=2)
+        self.assertEqual(self.publish(at=merge, attempt="2"), {"skip": "true"})
+        self.cut(ok=False, attempt="2")
+        self.assertIn("start a new one", self.log)
+
+    def test_a_release_moved_onto_another_commit(self):
+        pr = self.waiting()
+        self.change("two", entry=False)
+        self.git("fetch", "-q", "origin", pr["headRefName"])
+        self.git("switch", "-q", "--detach", "main")
+        self.git("cherry-pick", "FETCH_HEAD")
+        pr = self.in_place(pr)
+        self.passed(pr)
+        self.merge(pr)
+        self.publish(ok=False)
+        self.assertIn("and stands on", self.log)
+
+    def test_a_tag_set_by_hand(self):
+        pr = self.waiting()
+        self.passed(pr)
+        self.merge(pr)
+        self.git("tag", "-a", "v0.2.0", "-m", "mine", pr["headRefOid"] + "^")
+        self.git("push", "-q", "origin", "v0.2.0")
+        self.publish(ok=False)
+        self.assertIn("was tagged by hand", self.log)
+
     def test_a_pass_of_a_rerun_counts(self):
         pr = self.waiting()
         self.passed(pr, "failure", n=1)
@@ -314,9 +390,14 @@ class Refused(Case):
         self.git("fetch", "-q", "origin", pr["headRefName"])
         self.git("switch", "-q", "--detach", "FETCH_HEAD")
         for f, text in files:
+            (self.dev / f).parent.mkdir(exist_ok=True)
             (self.dev / f).write_text(text)
         self.git("add", "-A")
         self.git("commit", "-q", "--amend", "--no-edit")
+        return self.in_place(pr)
+
+    def in_place(self, pr):
+        """The checkout's commit becomes the pull request's head."""
         sha = self.git("rev-parse", "HEAD")
         self.git("push", "-q", "--force", "origin", f"HEAD:refs/heads/{pr['headRefName']}", f"HEAD:refs/pull/{pr['number']}/head")
         self.git("switch", "-q", "main")
@@ -326,14 +407,14 @@ class Refused(Case):
         return s["prs"][pr["number"] - 1]
 
     def test_anything_besides_the_notes(self):
-        for files in ((("one.py", "changed"),), (("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n- other\n"),)):
+        for files in ((("one.py", "changed"),), (("changes/one.md", "### Added\n\n- kept\n"),), (("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2027-01-01\n\n- other\n"),)):
             with self.subTest(files[0][0]):
                 self.setUp()
                 pr = self.pushed(self.waiting(), *files)
                 self.passed(pr)
                 self.merge(pr)
                 self.publish(ok=False)
-                self.assertIn("The release's commit" if files[0][0] == "one.py" else "is not what the entries give", self.log)
+                self.assertIn("is not what the entries give" if files[0][0] == "CHANGELOG.md" else "does not move the notes and no more", self.log)
 
     def test_a_version_that_no_release_pull_request_brought(self):
         self.change("one", "chore: promote Unreleased to v0.2.0 (#77)")
@@ -385,7 +466,7 @@ class Refused(Case):
 
 class TheWorkflows(unittest.TestCase):
     def setUp(self):
-        load = lambda name: yaml.safe_load((ROOT / f".github/workflows/{name}-reusable.yml").read_text())  # noqa: E731 - three short reads
+        load = lambda name: yaml.safe_load((ROOT / f".github/workflows/{name}-reusable.yml").read_text())
         self.release, self.build, self.ci, self.image = (load(n) for n in ("release", "build-push", "python-ci", "image-check"))
 
     def step(self, job, name):
@@ -436,15 +517,30 @@ class TheWorkflows(unittest.TestCase):
 
     def test_ci_judges_the_release_alone_and_tests_what_it_releases(self):
         mine = "inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')"
+        spec = importlib.util.spec_from_file_location("workflow_job", ROOT / "scripts/ci-tests/workflow-job.py")
+        wj = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wj)
+
+        def at(step, fixed, branch):
+            """The ref and depth checkout is given; '' is the merge with main, and 1 its own depth."""
+            ctx = wj.Ctx({"inputs": {"fixed_release": fixed}, "github": {"head_ref": branch, "event": {"pull_request": {"head": {"sha": "H"}}}}})
+            return ctx.render(step["with"]["ref"]), ctx.render(str(step["with"].get("fetch-depth", 1)))
+
+        stand = self.step(self.ci["jobs"]["tests"], "Stand on the released commit")["run"]
         ours = [(self.ci, n) for n in ("scope", "tests", "test-part", "db-tests", "lint")] + [(self.image, n) for n in ("scope", "image-check")]
         for wf, name in ours:
             steps = wf["jobs"][name]["steps"]
             i = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout"))
             self.assertEqual(steps[i]["with"]["ref"], "${{ " + mine + " && github.event.pull_request.head.sha || '' }}", name)
+            depth = at(steps[i], False, "feat/x")[1]
+            self.assertEqual(depth, {"scope": "0", "tests": "0", "test-part": "0"}.get(name, "1"), name)
+            for fixed, branch in ((False, "ci/promote-v1.2.3"), (True, "feat/x")):
+                self.assertEqual(at(steps[i], fixed, branch), ("", depth), name)
+            self.assertEqual(at(steps[i], True, "ci/promote-v1.2.3")[0], "H", name)
             if name not in ("scope", "lint"):
-                self.assertIn(steps[i]["with"]["fetch-depth"], (0, 2), name)
+                self.assertIn(at(steps[i], True, "ci/promote-v1.2.3")[1], ("0", "2"), name)
                 self.assertEqual(
-                    {k: v for k, v in steps[i + 1].items() if k != "name"}, {"if": mine, "run": "git checkout --quiet --detach HEAD^"}, name
+                    {k: v for k, v in steps[i + 1].items() if k != "name"}, {"if": mine, "run": stand}, name
                 )
 
 

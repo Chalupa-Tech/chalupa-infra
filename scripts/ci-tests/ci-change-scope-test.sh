@@ -248,7 +248,7 @@ for wf, (keys, always) in WORKFLOWS.items():
     if wf == "python-ci-reusable.yml":
         full = jobs.get("full-suite", {})
         if full.get("name") != "Full Test Suite" or full.get("needs") != ["tests", "db-tests"] \
-                or full.get("if") != "${{ !cancelled() && inputs.test_map }}":
+                or full.get("if") != "${{ !cancelled() && (inputs.test_map || inputs.fixed_release) }}":
             err(wf, "Full Test Suite does not follow the Tests job whatever its result")
         if jobs["tests"].get("outputs", {}).get("full") != \
                 "${{ steps.tests.outcome == 'skipped' && 'true' || steps.tests.outputs.full }}":
