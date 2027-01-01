@@ -2,7 +2,8 @@
 The nightly rehearsal of the month's recording, `rig rehearse --live` (data-estate phase 30): the
 plan in monthly.plan, on the image that will record it, as far as the insert. It has no login that
 may write the forward log, and the rehearsal asks the database whether that is so.
-Rendered only with a plan: without one there is nothing to rehearse.
+Rendered only with a plan: without one there is nothing to rehearse. Its name ends in the plan's first 12 characters:
+that is how the alerts know which plan is deployed and since when, and another plan is another CronJob.
 It is told by the alerts MonthlyPlanNotRehearsed and MonthlyPlanNotReady, which read what it stored
 (k8s/platform/observability/templates/alert-rules.yaml), and not by CronJobFailed: a night that
 fails is tried again at the second slot, and a slot after a pass does nothing.
@@ -13,7 +14,7 @@ fails is tried again at the second slot, and a slot after a pass does nothing.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: rig-rehearse
+  name: rig-rehearse-{{ .Values.monthly.plan | trunc 12 }}
   labels:
     {{- include "ranking-rig.labels" . | nindent 4 }}
 spec:

@@ -15,9 +15,11 @@ Needs helm and python3 with PyYAML. No cluster, no network.
 
 import datetime
 import json
+import os
 import pathlib
 import re
 import subprocess
+import tempfile
 
 import yaml
 
@@ -91,6 +93,7 @@ def without_image(spec):
 
 # With a plan approved the same holds of its rehearsal, and the digest stays through a change of either version.
 DIGEST = "sha256:" + "ab" * 32
+REHEARSAL = "rig-rehearse-" + "cd" * 6
 PLANNED = ("monthly.version=v0.29.0", "monthly.plan=" + "cd" * 32, "monthly.digest=" + DIGEST)
 values = yaml.safe_load((CHART / "values.yaml").read_text())
 for settings, version, digest in (
@@ -98,8 +101,8 @@ for settings, version, digest in (
     (PLANNED, "v0.29.0", "@" + DIGEST),
 ):
     before = cronjobs(*settings)
-    live = {"rig-monthly", *fetches} | ({"rig-rehearse"} if digest else set())
-    assert live <= set(before) and ("rig-rehearse" in before) == bool(digest), sorted(before)
+    live = {"rig-monthly", *fetches} | ({REHEARSAL} if digest else set())
+    assert live <= set(before) and any(n.startswith("rig-rehearse") for n in before) == bool(digest), sorted(before)
     for setting, moved in (("image.tag", set(before) - live), ("monthly.version", live)):
         after = cronjobs(*settings, f"{setting}=v99.0.0")
         assert set(after) == set(before), setting
@@ -115,8 +118,35 @@ for wrong in ("null", "", "latest", "0.25.0", "v0.25"):
     assert out.returncode and "monthly.version is the release that records the month" in out.stderr, (wrong, out.stderr)
 # What is run on the release's image takes it from a Job that has it (scripts/fw1/run.py).
 image_of = re.search(r'^IMAGE_OF = "([a-z0-9-]+)"', (ROOT / "scripts/fw1/run.py").read_text(), re.M)[1]
-assert image_of in set(jobs) - {"rig-monthly", "rig-rehearse", *fetches}, image_of
+assert image_of in set(jobs) - {"rig-monthly", *(n for n in jobs if n.startswith("rig-rehearse")), *fetches}, image_of
 # The release's deploy step (release-reusable.yml) refuses a values file with two of these lines.
 lines = [line for line in (CHART / "values.yaml").read_text().splitlines() if line.startswith("  tag:")]
 assert len(lines) == 1, lines
 print("PASS: a release moves every rig Job but the live ranking, which moves by monthly.version alone")
+
+
+# The registry gate takes a digest only when it is the one the registry has for that version (data-estate phase 30).
+gate = yaml.safe_load((ROOT / ".github/workflows/image-tag-existence-gate.yml").read_text())
+(steps,) = [j["steps"] for j in gate["jobs"].values()]
+(verify,) = [s["run"] for s in steps if s.get("name") == "Verify each tag exists in Gitea"]
+STUB = """#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = -D ] && printf 'HTTP/2 200\\r\\nDocker-Content-Digest: %s\\r\\n' "$HAS" >"$2"; shift; done
+printf %s "$STATUS"
+"""
+with tempfile.TemporaryDirectory() as folder:
+    stub = pathlib.Path(folder, "curl")
+    stub.write_text(STUB)
+    stub.chmod(0o755)
+    for has, asked, status, passes in (
+        (DIGEST, DIGEST, "200", True),
+        (DIGEST, "", "200", True),
+        ("sha256:" + "cd" * 32, DIGEST, "200", False),
+        ("", DIGEST, "200", False),
+        (DIGEST, DIGEST, "404", False),
+    ):
+        pathlib.Path(folder, "tuples").write_text(f"f|gitea.tailbecff0.ts.net|o/rig|v1.0.0|{asked}\n")
+        env = {**os.environ, "PATH": folder + ":" + os.environ["PATH"], "HAS": has, "STATUS": status, "TMPDIR": folder}
+        env |= {"GITEA_USER": "u", "GITEA_PASS": "p", "TUPLES_FILE": folder + "/tuples"}
+        out = subprocess.run(["bash", "-c", verify], env=env, capture_output=True, text=True)
+        assert (out.returncode == 0) == passes, (has, asked, status, out.stdout, out.stderr)
+print("PASS: monthly.digest is the registry's for monthly.version, or the gate is red")

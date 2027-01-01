@@ -5579,10 +5579,14 @@ ran080() {
     VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '$entry080', now() - interval '$2' + interval '30 minutes')"
 }
 # What the exporter runs, as the login it runs as.
-query080="$(RENDER="$work/render.yaml" python3 -I -c '
+exported080() {
+  RENDER="$work/render.yaml" QUERY="$1" python3 -I -c '
 import os, yaml
 cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
-print(yaml.safe_load(cm["data"]["queries"])["monthly_plan"]["query"])')"
+print(yaml.safe_load(cm["data"]["queries"])[os.environ["QUERY"]]["query"])'
+}
+query080="$(exported080 monthly_plan)"
+open080="$(exported080 monthly_open)"
 state080() { # rows: "passed-hours-ago stopped", rolled back
   sql "BEGIN; SET LOCAL session_replication_role = replica; $1; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
     SELECT 'got ' || CASE passed_at WHEN 0 THEN 'never' ELSE round(((extract(epoch FROM now()) - passed_at) / 3600)::numeric, 1)::text END || ' ' || stopped::boolean FROM ($query080) q; ROLLBACK" | sed -n 's/^got //p'
@@ -5615,8 +5619,8 @@ other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$on
 second080="$(ran080 2 '3 hours' live)"
 is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
 got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
-  SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || (q.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
-[ "$got" = "${other080:0:12} 2027-03 true true" ] || fail "080: the exporter's row of the second plan: $got"
+  SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || q.holds || ' ' || (o.period = v.coming_period AND o.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, ($open080) o, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
+[ "$got" = "${other080:0:12} 2027-03 true $(sql "SELECT (v.coming >= '2027-03')::int FROM ($open080) o(coming, first_open), LATERAL (SELECT o.coming) v") true" ] || fail "080: the exporter's row of the second plan: $got"
 for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}' '{"entries": {"book": "contribution", "id": "m"}}' '{"entries": [[{"book": "contribution", "id": "m"}]]}'; do
   bad080 "a pass that names no entry, $entries" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
     INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '$entries')"
@@ -5633,6 +5637,10 @@ coming080() { # the time, SQL
   sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || coming_period FROM (${view080//now()/$at}) v; ROLLBACK" | sed -n 's/^got //p'
 }
 view080="${view080%;}"
+# The month that is recorded next is known with no plan at all, and is the view's.
+open_at080() { sql "BEGIN; SET LOCAL ROLE pg_monitor; SELECT 'got ' || period || ' ' || (first_open = extract(epoch FROM forward_log_first_open(period))) FROM (${open080//now()/($1)}) o; ROLLBACK" | sed -n 's/^got //p'; }
+[ "$(open_at080 "forward_log_first_open('2027-01') - interval '1 minute'") $(open_at080 "forward_log_first_open('2027-01')") $(open_at080 "timestamptz '2027-01-31 23:30 America/New_York'")" = "2027-01 true 2027-02 true 2027-02 true" ] ||
+  fail "080: the exporter's coming month"
 [ "$(coming080 "forward_log_first_open('2027-01') - interval '1 minute'") $(coming080 "forward_log_first_open('2027-01')") $(coming080 "timestamptz '2027-01-31 23:30 America/New_York'")" = "2027-01 2027-02 2027-02" ] ||
   fail "080: the coming month around a first open and a month's last evening"
 for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM monthly_rehearsals" "TRUNCATE monthly_rehearsal_results"; do

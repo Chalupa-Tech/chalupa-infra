@@ -132,7 +132,7 @@ planned=(--set monthly.plan="$plan" --set monthly.digest="$digest")
 for tag in v0.26.0 v0.26.1 v1.0.0; do
   helm template rig "$root/k8s/apps/ranking-rig" "${none[@]}" --set monthly.enabled=false --set monthly.version="$tag" >"$work/rig-off.yaml" || fail "rig $tag refused without a plan"
   [ "$(suspended "$work/rig-off.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
-  [ "$(suspended "$work/rig-off.yaml" rig-rehearse)" = absent ] || fail "a rehearsal of no plan on rig $tag"
+  [ "$(suspended "$work/rig-off.yaml" "rig-rehearse-${plan:0:12}")" = absent ] || fail "a rehearsal of no plan on rig $tag"
 done
 # refuse TEXT SETTING...: the chart does not render with these, for this reason.
 refuse() {
@@ -150,7 +150,7 @@ refuse "needs rig v0.29.0 or later" --set monthly.version=v0.28.9 "${planned[@]}
 for tag in v0.29.0 v1.0.0; do
   for on in true false; do
     helm template rig "$root/k8s/apps/ranking-rig" "${planned[@]}" --set monthly.enabled=$on --set monthly.version="$tag" >"$work/rig-plan-$on.yaml" || fail "a plan refused on rig $tag"
-    [ "$(suspended "$work/rig-plan-$on.yaml" rig-rehearse)" = None ] || fail "the rehearsal is suspended on rig $tag"
+    [ "$(suspended "$work/rig-plan-$on.yaml" "rig-rehearse-${plan:0:12}")" = None ] || fail "the rehearsal is suspended on rig $tag"
   done
   [ "$(suspended "$work/rig-plan-true.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
   [ "$(suspended "$work/rig-plan-false.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
@@ -247,7 +247,7 @@ assert env["PRICES_MONTH_END"] == "true" and env["PRICES_IN_FLIGHT_FOR"] == "15m
 assert (load["schedule"], load["timeZone"]) == ("15 0,4 1-3,25-31 * *", "America/New_York"), load["schedule"]
 # The rehearsal is the recording but for its command and its login: what passes at night is what will run.
 by_plan = cronjobs("rig-plan-true.yaml")
-rehearse, record = by_plan["rig-rehearse"], by_plan["rig-monthly"]
+rehearse, record = by_plan["rig-rehearse-" + os.environ["PLAN"][:12]], by_plan["rig-monthly"]
 assert (rehearse["schedule"], rehearse["timeZone"]) == ("0 5,13 * * *", "America/New_York"), "MonthlyPlanNotRehearsed allows for these runs"
 assert rehearse["concurrencyPolicy"] == "Forbid"
 # Gone before the 06:30 recording, and before the rig takes a run with no result for a killed one (2 hours).
@@ -282,6 +282,8 @@ plans = yaml.safe_load(metrics["data"]["queries"])["monthly_plan"]
 own = {"cnpg_monthly_plan_" + k for m in plans["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}
 read = {m for r in rules for m in re.findall(r"cnpg_monthly_plan_\w+", r["expr"])}
 assert read == own and plans["primary"] is True and plans["target_databases"] == month["target_databases"], (read, own)
+coming = yaml.safe_load(metrics["data"]["queries"])["monthly_open"]
+assert coming["primary"] is True and coming["target_databases"] == month["target_databases"], coming
 forecast = yaml.safe_load(metrics["data"]["queries"])["earnings_forecast"]
 assert forecast["target_databases"] == month["target_databases"] and forecast["primary"] is True, forecast
 assert [(k, v["usage"]) for m in forecast["metrics"] for k, v in m.items()] == [("age_seconds", "GAUGE")], forecast["metrics"]

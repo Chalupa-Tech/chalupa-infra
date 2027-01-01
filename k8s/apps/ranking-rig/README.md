@@ -84,7 +84,7 @@ A plan names the models, the comparison funds and the image that record a month;
 It is stored in the market database (migration 080), and storing approves nothing: **merging `monthly.version`, `monthly.plan` and `monthly.digest` here is the approval.**
 It holds for its month and each one after it, until another is merged.
 
-`rig-rehearse` runs that plan every night at 5:00 AM New York, as far as the insert, on the image that will record, with the recording's own settings and without the forward log's login.
+`rig-rehearse-<the plan's first 12 characters>` runs that plan every night at 5:00 AM New York, as far as the insert, on the image that will record, with the recording's own settings and without the forward log's login.
 A second run at 1:00 PM does nothing after a pass.
 `rig-monthly` records only after a pass of the last 7 days with no fault of the plan since, and it starts by itself only with `monthly.enabled: true`, which the chart refuses without a plan.
 Neither mounts the rig's volume, so no other Job can keep them waiting for it.
@@ -92,14 +92,14 @@ Neither mounts the rig's volume, so no other Job can keep them waiting for it.
 | Alert | It means |
 |---|---|
 | `MonthlyPlanNotRehearsed` | no pass for 34 hours, or a fault of the plan stands |
-| `MonthlyPlanNotReady` | the same in the last 8 days before the month's first open |
+| `MonthlyPlanNotReady` | the same in the last 8 days before the month's first open, or the plan is for a later month |
 | `MonthlyPlanInUse` | told once, 8 days before: which plan will record the month if nobody changes it |
 
 To replace the plan, or to take a newer version:
 
 1. Store a plan made by the new version's own image (py-ranking-rig's README), and rehearse it there as a candidate.
 2. Open a pull request that sets the three values together, and say in it which models it holds and how its rehearsal ended.
-3. After the merge, start a Job from `rig-rehearse` at once rather than wait for the night.
+3. After the merge, start a Job from its `rig-rehearse-...` at once rather than wait for the night: in the last 8 days before a month an alert comes after 3 hours without a pass.
 
 The way back is a revert of that pull request and a rehearsal of the older plan.
 Do not change the plan while a month is recorded in part: the rig refuses to finish a month with another plan than the one that began it.

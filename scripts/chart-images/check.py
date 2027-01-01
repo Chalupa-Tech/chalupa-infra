@@ -73,7 +73,12 @@ def live_ranking(chart):
     with open(os.path.join(chart, "values.yaml")) as f:
         values = yaml.safe_load(f)
     image = values["image"]
-    names = {"rig-monthly", "rig-rehearse", *(f"rig-image-fetch-{node}" for node in values["imageFetch"]["nodes"])}
+    plan = str(values["monthly"].get("plan") or "")[:12]
+    names = {
+        "rig-monthly",
+        f"rig-rehearse-{plan}",
+        *(f"rig-image-fetch-{node}" for node in values["imageFetch"]["nodes"]),
+    }
     digest = values["monthly"].get("digest")
     held = f"{image['registry']}/{image['repository']}:{values['monthly']['version']}"
     return names, f"{held}@{digest}" if digest else held

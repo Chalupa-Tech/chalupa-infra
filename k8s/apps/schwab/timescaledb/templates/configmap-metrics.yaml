@@ -12,6 +12,7 @@
 # earnings_forecast: the age of the older of the newest earnings and the newest sales forecast (EarningsForecastsStopped). Migration 077's view.
 # monthly_plan: the plan the last live rehearsal ran, when it last passed and whether it is stopped
 #   (MonthlyPlanNotRehearsed, MonthlyPlanNotReady, MonthlyPlanInUse). No row before the first one. Migration 080's view.
+# monthly_open: the month those rules mean, and its first open. Always one row.
 # price_gaps: the stocks a price load did not get, for three hours after the gap opens and again a week later
 #   (PriceGapsOpened, PriceGapsStillOpen); 0 when there is none. Migration 078's view.
 apiVersion: v1
@@ -84,7 +85,7 @@ data:
     monthly_plan:
       primary: true
       target_databases: [{{ .Values.database.name | quote }}]
-      query: "SELECT left(plan_sha256, 12) AS plan, from_period, coming_period, COALESCE(EXTRACT(EPOCH FROM passed_at), 0)::float AS passed_at, stopped::int AS stopped, EXTRACT(EPOCH FROM first_open)::float AS first_open FROM public.monthly_plan_state"
+      query: "SELECT left(plan_sha256, 12) AS plan, from_period, coming_period, COALESCE(EXTRACT(EPOCH FROM passed_at), 0)::float AS passed_at, stopped::int AS stopped, (from_period <= coming_period)::int AS holds FROM public.monthly_plan_state"
       metrics:
         - plan:
             usage: "LABEL"
@@ -101,9 +102,20 @@ data:
         - stopped:
             usage: "GAUGE"
             description: "1 when a fault of the plan, or a run that was killed, stands since then: no month is recorded until it passes"
+        - holds:
+            usage: "GAUGE"
+            description: "1 when it holds for the coming month, 0 when its first month is a later one"
+    monthly_open:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT period, EXTRACT(EPOCH FROM first_open)::float AS first_open FROM (SELECT to_char(date_trunc('month', now() AT TIME ZONE 'America/New_York') + interval '1 month' * k, 'YYYY-MM') AS period FROM generate_series(0, 1) AS k) AS m CROSS JOIN LATERAL public.forward_log_first_open(m.period) AS o(first_open) WHERE first_open > now() ORDER BY period LIMIT 1"
+      metrics:
+        - period:
+            usage: "LABEL"
+            description: "The month that is recorded next, YYYY-MM"
         - first_open:
             usage: "GAUGE"
-            description: "The coming month's first open, after which nothing is recorded for it, Unix time"
+            description: "Its first open, after which nothing is recorded for it, Unix time: by the calendar alone, so also with no plan"
     price_gaps:
       primary: true
       target_databases: [{{ .Values.database.name | quote }}]
