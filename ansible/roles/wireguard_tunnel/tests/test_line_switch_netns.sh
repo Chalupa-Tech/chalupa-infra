@@ -317,7 +317,10 @@ cable_fails
 check "cable down: all four go round" "$(becomes "$round4" 30)" "$round4"
 check "away reaches one" "$(reach away one)" yes
 check "away reaches two" "$(reach away two)" yes
-check "the metric says so" "$(grep -c '^wireguard_peer_relayed{.*} 1$' "$work/metrics-away/wireguard.prom")" 2
+# A run writes its metrics last, after it has moved anything.
+told_round() { grep -c '^wireguard_peer_relayed{.*} 1$' "$work/metrics-away/wireguard.prom" || true; }
+for _ in $(seq 50); do [ "$(told_round)" != 2 ] || break; sleep 0.2; done
+check "the metric says so" "$(told_round)" 2
 in_ns away ping -i 0.2 -W 1 10.100.0.1 >"$work/ping" & local ping=$!
 sleep 5
 cable_returns
