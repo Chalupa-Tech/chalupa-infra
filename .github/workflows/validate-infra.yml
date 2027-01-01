@@ -172,6 +172,7 @@ jobs:
               - 'ansible/inventory/hosts.yml'
               - 'ansible/inventory/group_vars/site_*.yml'
               - 'ansible/inventory/host_vars/*/k3s.yml'
+              - 'ansible/inventory/host_vars/*/wireguard.yml'
               - 'scripts/ci-tests/wireguard-alert*'
               # The WireGuard alerts' test reads which metrics this writes.
               - 'ansible/roles/wireguard_tunnel/files/**'

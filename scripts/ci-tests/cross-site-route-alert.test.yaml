@@ -31,6 +31,8 @@ tests:
         values: '1x20'
       - series: 'kube_node_info{node="dpi2", internal_ip="192.168.2.24"}'
         values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="dpi2", instance="192.168.2.24:9100"}'
+        values: '1x20'
       - series: 'kube_node_info{node="oracle1", internal_ip="10.100.0.3"}'
         values: '1x20'
       - series: 'node_uname_info{job="node-exporter", nodename="oracle1", instance="10.100.0.3:9100"}'
