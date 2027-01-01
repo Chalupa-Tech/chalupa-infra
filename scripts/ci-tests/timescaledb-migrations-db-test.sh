@@ -5525,13 +5525,14 @@ sql "SET price.allow_delete = on; DELETE FROM price_gaps" >/dev/null
 echo "== a monthly plan is named by its hash, its rehearsals are kept as they ended, and nothing of either is changed (080)"
 mp="monthly_plans monthly_rehearsal_results monthly_rehearsals"
 [ "$(reads monthly_rehearsal_writer INSERT)" = "$mp" ] || fail "080: the rehearsal's login inserts into $(reads monthly_rehearsal_writer INSERT)"
-[ "$(reads monthly_rehearsal_writer SELECT)" = "forward_log_entries forward_log_events forward_log_lines forward_log_rankings $mp" ] ||
+[ "$(reads monthly_rehearsal_writer SELECT)" = "forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings $mp" ] ||
   fail "080: the rehearsal's login reads $(reads monthly_rehearsal_writer SELECT)"
 [ "$(reads monthly_rehearsal_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "080: the rehearsal's login can change something"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'monthly_rehearsal_writer'")" = 0 ] || fail "080: the rehearsal's login is a member of a role"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('monthly_rehearsal_writer', oid, 'CREATE')")" = 0 ] || fail "080: the rehearsal's login can create in a schema"
-who080="$(sql "SELECT string_agg(r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r WHERE NOT r.rolsuper AND NOT starts_with(r.rolname, 'pg_')
-  AND EXISTS (SELECT FROM unnest(ARRAY['monthly_plans', 'monthly_rehearsals', 'monthly_rehearsal_results']) t WHERE has_table_privilege(r.oid, t, 'SELECT, INSERT, UPDATE, DELETE'))")"
+# A right on one column counts too, and so do the server's own roles, the exporter's pg_monitor among them.
+who080="$(sql "SELECT string_agg(r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r WHERE NOT r.rolsuper AND r.rolname NOT IN ('pg_read_all_data', 'pg_write_all_data')
+  AND EXISTS (SELECT FROM unnest(ARRAY['monthly_plans', 'monthly_rehearsals', 'monthly_rehearsal_results']) t WHERE has_any_column_privilege(r.oid, t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r.oid, t, 'DELETE, TRUNCATE'))")"
 [ "$who080" = "forward_log_writer monthly_rehearsal_writer" ] || fail "080: the plans and rehearsals are reached by $who080"
 image080="rig@sha256:$(printf 'a%.0s' {1..64})"
 # plan080 MARK: a plan's text; store080 TEXT [NAME] [FROM] [IMAGE]
@@ -5551,10 +5552,15 @@ bad080 "a plan under another hash" monthly_plans_named_by_hash "$(store080 "$(pl
 bad080 "a plan whose month is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' 2027-03)"
 bad080 "a plan whose image is another" monthly_plans_as_written "$(store080 "$(plan080 two)" '' '' "rig@sha256:$(printf 'b%.0s' {1..64})")"
 bad080 "a text that is no plan" monthly_plans_as_written "$(store080 '{"from": "2027-02"}')"
-bad080 "an image by its tag" monthly_plans_image_check "$(tagged="$(plan080 two)"; store080 "${tagged/"$image080"/rig:v0.27.0}" '' '' rig:v0.27.0)"
+bad080 "an image by its tag" monthly_plans_image_check "$(
+  tagged="$(plan080 two)"
+  store080 "${tagged/"$image080"/rig:v0.27.0}" '' '' rig:v0.27.0
+)"
 bad080 "a plan stored at another time" "its transaction's own time" "INSERT INTO monthly_plans (plan_sha256, from_period, image, document, stored_at)
   SELECT encode(sha256(convert_to(d, 'UTF8')), 'hex'), '2027-02', '$image080', d, now() - interval '1 day' FROM (VALUES ('$(plan080 two)')) v(d)"
 one080="$(sql "SELECT plan_sha256 FROM monthly_plans")"
+bad080 "a rehearsal on another image than the plan's" monthly_rehearsals_of_plan "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role)
+  VALUES (gen_random_uuid(), '$one080', 'rig@sha256:$(printf 'b%.0s' {1..64})', 'live')"
 [ "$(sql "SELECT count(*) FROM monthly_plan_state")" = 0 ] || fail "080: a state before any live rehearsal"
 # ran080 N BEGAN-AGO ROLE [OUTCOME]: a rehearsal that began then and, with an outcome, ended 30 minutes later. replica: the guard of the times is off.
 ran080() {
@@ -5577,6 +5583,11 @@ is080 "4.5 false" "a pass" "$(ran080 1 '5 hours' live passed)"
 is080 "28.5 false" "a bad night after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live night)"
 is080 "28.5 true" "a fault of the plan after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live plan); $(ran080 3 '3 hours' live night)"
 is080 "2.5 false" "a pass after it" "$(ran080 1 '5 hours' live plan); $(ran080 2 '3 hours' live passed)"
+# ended080 N AGO OUTCOME: run N, which ran080 began without an end, ended then.
+ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '{}', now() - interval '$2')"; }
+is080 "3.0 false" "a pass that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live plan); $(ended080 1 '3 hours' passed)"
+is080 "4.5 true" "a fault that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live passed); $(ended080 1 '3 hours' plan)"
+is080 "4.0 true" "a fault and a pass that ended at the same moment" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live); $(ended080 1 '4 hours' plan); $(ended080 2 '4 hours' passed)"
 is080 "28.5 false" "a run that may still be running" "$(ran080 1 '29 hours' live passed); $(ran080 2 '1 hour' live)"
 is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $(ran080 2 '3 hours' live)"
 [ "$(sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || (first_open > now()) || ' ' || (first_open = forward_log_first_open(coming_period)) || ' ' || (first_open < now() + interval '35 days') FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true true" ] ||

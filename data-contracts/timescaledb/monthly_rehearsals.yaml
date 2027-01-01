@@ -23,7 +23,7 @@ schema:
     properties:
       - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "this rehearsal's id" }
       - { name: plan_sha256, physicalType: text, required: true, description: "the plan rehearsed" }
-      - { name: image, physicalType: text, required: true, description: "the image it ran on" }
+      - { name: image, physicalType: text, required: true, description: "the image it ran on: the plan's own" }
       - { name: role, physicalType: text, required: true, description: "live: the plan the chart had for the recording that night; candidate: another" }
       - { name: began_at, physicalType: timestamptz, required: true, description: "when it began" }
 slaProperties:

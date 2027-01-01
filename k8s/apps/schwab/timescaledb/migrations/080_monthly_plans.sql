@@ -49,15 +49,17 @@ CREATE TABLE IF NOT EXISTS public.monthly_plans (
   stored_at   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT monthly_plans_named_by_hash CHECK (plan_sha256 = encode(sha256(convert_to(document, 'UTF8')), 'hex')),
   CONSTRAINT monthly_plans_as_written CHECK (coalesce(document::jsonb ->> 'kind' = 'monthly_plan' AND document::jsonb ->> 'from' = from_period
-                                             AND document::jsonb ->> 'image' = image, false))
+                                             AND document::jsonb ->> 'image' = image, false)),
+  CONSTRAINT monthly_plans_image UNIQUE (plan_sha256, image)   -- what a rehearsal names
 );
 
 CREATE TABLE IF NOT EXISTS public.monthly_rehearsals (
   run_id      uuid        PRIMARY KEY,
-  plan_sha256 text        NOT NULL REFERENCES public.monthly_plans (plan_sha256),
+  plan_sha256 text        NOT NULL,
   image       text        NOT NULL,
   role        text        NOT NULL CHECK (role IN ('live', 'candidate')),
-  began_at    timestamptz NOT NULL DEFAULT now()
+  began_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT monthly_rehearsals_of_plan FOREIGN KEY (plan_sha256, image) REFERENCES public.monthly_plans (plan_sha256, image)
 );
 CREATE INDEX IF NOT EXISTS monthly_rehearsals_plan ON public.monthly_rehearsals (plan_sha256, began_at DESC);
 
@@ -94,22 +96,23 @@ BEGIN
   END LOOP;
 END $$;
 
--- The live plan is that of the newest live rehearsal. `stopped`: since its last pass it met a fault of the plan, or a run that
--- began over two hours ago and has no result. rig/plan.py (may_record) decides by the same rule; the rig's tests hold the two together.
+-- The live plan is that of the newest live rehearsal. `stopped`: since its last pass ended, a run of it ended with a fault of the plan,
+-- or one began that has no result after two hours; at the same moment the fault counts. rig/plan.py (may_record) decides by the
+-- same rule, and the rig's tests hold the two together.
 CREATE OR REPLACE VIEW public.monthly_plan_state WITH (security_barrier) AS
 WITH live AS (
-  SELECT r.plan_sha256 FROM public.monthly_rehearsals r WHERE r.role = 'live' ORDER BY r.began_at DESC LIMIT 1
+  SELECT r.plan_sha256 FROM public.monthly_rehearsals r WHERE r.role = 'live' ORDER BY r.began_at DESC, r.run_id LIMIT 1
 ), runs AS (
   SELECT r.began_at, x.outcome, x.ended_at FROM public.monthly_rehearsals r JOIN live USING (plan_sha256)
     LEFT JOIN public.monthly_rehearsal_results x USING (run_id)
 ), pass AS (
-  SELECT max(began_at) AS began_at, max(ended_at) AS ended_at FROM runs WHERE outcome = 'passed'
+  SELECT max(ended_at) AS ended_at FROM runs WHERE outcome = 'passed'
 ), month AS (
   SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS this,
          to_char(date_trunc('month', now() AT TIME ZONE 'America/New_York') + interval '1 month', 'YYYY-MM') AS next
 )
 SELECT p.plan_sha256, p.from_period, p.image, pass.ended_at AS passed_at,
-       EXISTS (SELECT FROM runs WHERE (runs.began_at > pass.began_at OR pass.began_at IS NULL)
+       EXISTS (SELECT FROM runs WHERE (coalesce(runs.ended_at, runs.began_at) >= pass.ended_at OR pass.ended_at IS NULL)
                  AND (runs.outcome = 'plan' OR runs.outcome IS NULL AND now() - runs.began_at >= interval '2 hours')) AS stopped,
        CASE WHEN now() < public.forward_log_first_open(month.this) THEN month.this ELSE month.next END AS coming_period,
        CASE WHEN now() < public.forward_log_first_open(month.this) THEN public.forward_log_first_open(month.this)
@@ -122,7 +125,8 @@ REVOKE ALL ON public.monthly_plans, public.monthly_rehearsals, public.monthly_re
 REVOKE ALL ON public.monthly_plans, public.monthly_rehearsals, public.monthly_rehearsal_results FROM grafana;
 GRANT USAGE ON SCHEMA public TO monthly_rehearsal_writer;
 GRANT SELECT, INSERT ON public.monthly_plans, public.monthly_rehearsals, public.monthly_rehearsal_results TO monthly_rehearsal_writer;
-GRANT SELECT ON public.forward_log_entries, public.forward_log_lines, public.forward_log_rankings, public.forward_log_events TO monthly_rehearsal_writer;
+-- message_lines: a rehearsal inserts into temporary copies of the log's tables, and copying one takes SELECT.
+GRANT SELECT ON public.forward_log_entries, public.forward_log_lines, public.forward_log_rankings, public.forward_log_message_lines, public.forward_log_events TO monthly_rehearsal_writer;
 GRANT SELECT ON public.monthly_plans, public.monthly_rehearsals, public.monthly_rehearsal_results TO forward_log_writer;
 GRANT SELECT ON public.monthly_plan_state TO pg_monitor;   -- CloudNativePG's exporter
 ALTER ROLE monthly_rehearsal_writer SET statement_timeout = '120s';
@@ -140,7 +144,7 @@ COMMENT ON TABLE public.monthly_rehearsals IS
 'Used for: whether a monthly plan works before a month rests on it. One row as each rehearsal begins; its end is in monthly_rehearsal_results, and one without an end was killed. Insert-only.';
 COMMENT ON COLUMN public.monthly_rehearsals.run_id IS 'this rehearsal''s id';
 COMMENT ON COLUMN public.monthly_rehearsals.plan_sha256 IS 'the plan rehearsed';
-COMMENT ON COLUMN public.monthly_rehearsals.image IS 'the image it ran on';
+COMMENT ON COLUMN public.monthly_rehearsals.image IS 'the image it ran on: the plan''s own';
 COMMENT ON COLUMN public.monthly_rehearsals.role IS 'live: the plan the chart had for the recording that night; candidate: another';
 COMMENT ON COLUMN public.monthly_rehearsals.began_at IS 'when it began';
 COMMENT ON TABLE public.monthly_rehearsal_results IS
