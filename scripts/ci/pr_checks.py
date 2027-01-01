@@ -21,6 +21,7 @@ Writes to $GITHUB_OUTPUT, for `title` and `changelog`:
 
 Environment: TITLE, and what changelog.py check reads.
 """
+
 import os
 import re
 import sys
@@ -47,10 +48,12 @@ MAX_WHY = 4000
 def title(env):
     got = env["TITLE"]
     if not (TITLE_RE.fullmatch(got) or RELEASE_RE.fullmatch(got)):
-        raise changelog.Bad("PR title must follow Conventional Commits: <type>[(scope)][!]: <subject>\n"
-                            f"Accepted types: {', '.join(TYPES)}\n"
-                            "or, for a manual release: release: vX.Y.Z\n"
-                            f"Got: {got}")
+        raise changelog.Bad(
+            "PR title must follow Conventional Commits: <type>[(scope)][!]: <subject>\n"
+            f"Accepted types: {', '.join(TYPES)}\n"
+            "or, for a manual release: release: vX.Y.Z\n"
+            f"Got: {got}"
+        )
     return f"PR title OK: {got}"
 
 

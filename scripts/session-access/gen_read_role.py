@@ -16,6 +16,7 @@ Only top-level resources are listed. A subresource (pods/log, pods/exec,
 pods/portforward, nodes/proxy, services/proxy, serviceaccounts/token) is
 never granted by a rule on its parent, so none of them is readable.
 """
+
 import argparse
 import json
 import os
@@ -32,8 +33,13 @@ READ = ["get", "list", "watch"]
 
 
 def discovery(path):
-    out = subprocess.run(["kubectl", "--request-timeout=30s", "get", "--raw", path], check=True,
-                         capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run(
+        ["kubectl", "--request-timeout=30s", "get", "--raw", path],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout
     return json.loads(out)
 
 

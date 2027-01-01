@@ -64,7 +64,9 @@ SNAPSHOT="${SNAPSHOT:-}"
 LABEL=app.kubernetes.io/part-of=openbao-rehearsal
 MEMBERS=("$RELEASE-0" "$RELEASE-1" "$RELEASE-2")
 
-die() { echo "rehearse: $*" >&2; exit 2; }
+die() {
+  echo "rehearse: $*" >&2; exit 2
+}
 
 # A tag is a version, optionally pinned: 2.7.3 or 2.7.3@sha256:<64 hex>.
 tag_ok() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(@sha256:[0-9a-f]{64})?$ ]]; }
@@ -78,8 +80,10 @@ member_ok() {
 addr_for() {
   case "$1" in
     service) echo "http://$RELEASE.$NS.svc.cluster.local:8200" ;;
-    *) member_ok "$1" || die "unknown target $1 (service, ${MEMBERS[*]})"
-       echo "http://$1.$RELEASE-internal.$NS.svc.cluster.local:8200" ;;
+    *)
+      member_ok "$1" || die "unknown target $1 (service, ${MEMBERS[*]})"
+      echo "http://$1.$RELEASE-internal.$NS.svc.cluster.local:8200"
+      ;;
   esac
 }
 
@@ -96,11 +100,13 @@ kget() {
 # a status it cannot read counts as not done yet, never as success.
 wait_job() {
   local ns="$1" job="$2" limit="$3" st
-  for _ in $(seq 1 $(( (limit + 4) / 5 ))); do
+  for _ in $(seq 1 $(((limit + 4) / 5))); do
     st=$(kubectl -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || true)
     case "$st" in
       [1-9]*/*) return 0 ;;
-      */[1-9]*) echo "job $ns/$job failed"; return 1 ;;
+      */[1-9]*)
+        echo "job $ns/$job failed"; return 1
+        ;;
     esac
     sleep 5
   done
@@ -144,12 +150,18 @@ members_healthy() {
   local states="$1" m line actives n=0
   while read -r m line; do
     n=$((n + 1))
-    [[ "$line" =~ $FULL_LINE ]] \
-      || { echo "$m is not read in full as initialized, unsealed, and active or standby"; return 1; }
+    [[ "$line" =~ $FULL_LINE ]] ||
+      {
+        echo "$m is not read in full as initialized, unsealed, and active or standby"; return 1
+      }
   done <<<"$states"
-  [[ $n -eq ${#MEMBERS[@]} ]] || { echo "$n members read, not ${#MEMBERS[@]}"; return 1; }
+  [[ $n -eq ${#MEMBERS[@]} ]] || {
+    echo "$n members read, not ${#MEMBERS[@]}"; return 1
+  }
   actives=$(grep -c 'active=True$' <<<"$states" || true)
-  [[ $actives -eq 1 ]] || { echo "$actives members are active, not one"; return 1; }
+  [[ $actives -eq 1 ]] || {
+    echo "$actives members are active, not one"; return 1
+  }
 }
 
 # One line per member: name, the image asked for, the digest running, then
@@ -270,10 +282,10 @@ phase_up() {
   # The paths are fixed now: the trap runs after this function's locals are gone.
   # shellcheck disable=SC2064
   trap "rm -f '$out' '$vals'" EXIT
-  values_yaml > "$vals"
+  values_yaml >"$vals"
   helm template "$RELEASE" openbao --repo "$CHART_REPO" --version "$CHART_VERSION" \
     -n "$NS" --skip-tests -f "$vals" \
-    --set-string "server.image.tag=$FROM_TAG" > "$out"
+    --set-string "server.image.tag=$FROM_TAG" >"$out"
   kubectl create namespace "$NS"
   kubectl label namespace "$NS" "$LABEL"
   kubectl create -n "$NS" -f "$out"
@@ -282,12 +294,14 @@ phase_up() {
   local running=0
   for _ in $(seq 1 60); do
     running=$(kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$RELEASE,component=server" \
-          --field-selector=status.phase=Running -o name | wc -l)
+      --field-selector=status.phase=Running -o name | wc -l)
     [[ $running -eq 3 ]] && break
     sleep 5
   done
   member_states
-  [[ $running -eq 3 ]] || { echo "up: FAILED: $running of 3 members Running after 5 minutes"; exit 1; }
+  [[ $running -eq 3 ]] || {
+    echo "up: FAILED: $running of 3 members Running after 5 minutes"; exit 1
+  }
   echo "up: three members Running on $FROM_TAG; restore checks openbao-rh-0 is uninitialized."
   echo "Next: restore."
 }
@@ -501,7 +515,9 @@ YAML
     echo "--- $c"
     kubectl -n "$LIVE_NS" logs "job/$job" -c "$c" 2>&1 || true
   done
-  [[ $rc -eq 0 ]] || { echo "restore: FAILED (job $LIVE_NS/$job)"; exit 1; }
+  [[ $rc -eq 0 ]] || {
+    echo "restore: FAILED (job $LIVE_NS/$job)"; exit 1
+  }
   echo "restore: done. Next: the operator runs unseal with production's key;"
   echo "that the production key unseals it, and checks pass, confirms the snapshot is production's."
 }
@@ -516,7 +532,10 @@ phase_checks() {
   # be whole before any object is made, and still whole before PASS.
   local states why
   states=$(member_states)
-  why=$(members_healthy "$states") || { echo "$states"; die "checks: $why: run unseal, or wait for the election, first"; }
+  why=$(members_healthy "$states") || {
+    echo "$states"
+    die "checks: $why: run unseal, or wait for the election, first"
+  }
   # Every object this run makes has a name of its own and is created, never
   # applied: a name already taken fails the run instead of being reused, and
   # an earlier run's SecretStore cannot deliver this run's marker.
@@ -760,8 +779,8 @@ YAML
   for _ in $(seq 1 30); do
     # Only a read and a decode that both succeed count.
     got=""
-    if enc=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null) \
-      && [[ -n "$enc" ]] && dec=$(printf '%s' "$enc" | base64 -d 2>/dev/null); then
+    if enc=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null) &&
+      [[ -n "$enc" ]] && dec=$(printf '%s' "$enc" | base64 -d 2>/dev/null); then
       got="$dec"
     fi
     [[ "$got" == "$marker" ]] && break
@@ -778,15 +797,20 @@ YAML
   echo "--- members"
   states=$(member_states)
   echo "$states"
-  why=$(members_healthy "$states") || { echo "members FAILED: $why"; rc=1; }
-  if [[ $rc -eq 0 ]]; then echo "checks ($target): PASS"; else echo "checks ($target): FAIL"; exit 1; fi
+  why=$(members_healthy "$states") || {
+    echo "members FAILED: $why"
+    rc=1
+  }
+  if [[ $rc -eq 0 ]]; then echo "checks ($target): PASS"; else
+    echo "checks ($target): FAIL"; exit 1
+  fi
 }
 
 phase_roll() {
   local member="${1:-}" tag="${2:-}" m line
   member_ok "$member" || die "usage: roll <${MEMBERS[*]// /|}> <version@sha256:digest>"
-  [[ "$tag" == *@sha256:* ]] && tag_ok "$tag" \
-    || die "the tag must be a version pinned by digest, like 2.7.3@sha256:<64 hex>"
+  [[ "$tag" == *@sha256:* ]] && tag_ok "$tag" ||
+    die "the tag must be a version pinned by digest, like 2.7.3@sha256:<64 hex>"
   require_own_ns
   local want="$IMAGE_REPO:$tag" version="${tag%%@*}" digest="${tag#*@}" states actives
   states=$(member_states)
@@ -800,8 +824,8 @@ phase_roll() {
     # have been asked for the image.
     while read -r m line; do
       [[ "$m" == "$member" ]] && continue
-      [[ "$line" == "$want digest=$digest version=$version "* ]] \
-        || die "$member is active and $m does not run $digest reporting $version yet: roll the standbys first"
+      [[ "$line" == "$want digest=$digest version=$version "* ]] ||
+        die "$member is active and $m does not run $digest reporting $version yet: roll the standbys first"
     done <<<"$states"
   fi
   local prev uid now
@@ -828,10 +852,14 @@ phase_roll() {
     [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] && break
     sleep 5
   done
-  [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] \
-    || { echo "roll: FAILED: no new $member Running after 5 minutes ($now)"; exit 1; }
+  [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] ||
+    {
+      echo "roll: FAILED: no new $member Running after 5 minutes ($now)"; exit 1
+    }
   now=$(running_digest "$member")
-  [[ "$now" == "$digest" ]] || { echo "roll: FAILED: $member runs '$now', not $digest"; exit 1; }
+  [[ "$now" == "$digest" ]] || {
+    echo "roll: FAILED: $member runs '$now', not $digest"; exit 1
+  }
   echo "roll: $member restarted on $want; a restarted member starts sealed. Next: unseal."
 }
 
@@ -840,7 +868,9 @@ phase_roll() {
 # status without both fields, prints "unread".
 seal_state() {
   local st
-  st=$(status_json "$1") || { echo unread; return; }
+  st=$(status_json "$1") || {
+    echo unread; return
+  }
   python3 -c '
 import json, sys
 s = json.loads(sys.argv[1])
@@ -855,26 +885,28 @@ unseal_member() {
   local m="$1" port="$2" pf ok=0
   # curl -q reads no ~/.curlrc, and --noproxy '*' keeps every request on
   # loopback whatever proxy the shell sets.
-  curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
-    && die "local port $port already answers: stop whatever holds it"
+  curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" &&
+    die "local port $port already answers: stop whatever holds it"
   # IPv4 only: a forward that cannot bind 127.0.0.1 exits, instead of living
   # on ::1 while another process answers on the IPv4 port.
-  kubectl -n "$NS" port-forward --address 127.0.0.1 "pod/$m" "$port:8200" > /dev/null 2>&1 &
+  kubectl -n "$NS" port-forward --address 127.0.0.1 "pod/$m" "$port:8200" >/dev/null 2>&1 &
   pf=$!
   for _ in $(seq 1 40); do
-    kill -0 "$pf" 2> /dev/null || break
-    curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && { ok=1; break; }
+    kill -0 "$pf" 2>/dev/null || break
+    curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && {
+      ok=1; break
+    }
     sleep 0.25
   done
   # The key goes only while this run's own port-forward is still alive.
-  if [[ $ok -eq 1 ]] && kill -0 "$pf" 2> /dev/null; then
-    printf '{"key":"%s"}' "$UNSEAL_KEY" \
-      | curl -q -sS --noproxy '*' -o /dev/null --fail-with-body --data @- "http://127.0.0.1:$port/v1/sys/unseal" || ok=0
+  if [[ $ok -eq 1 ]] && kill -0 "$pf" 2>/dev/null; then
+    printf '{"key":"%s"}' "$UNSEAL_KEY" |
+      curl -q -sS --noproxy '*' -o /dev/null --fail-with-body --data @- "http://127.0.0.1:$port/v1/sys/unseal" || ok=0
   else
     ok=0
   fi
-  kill "$pf" 2> /dev/null || true
-  wait "$pf" 2> /dev/null || true
+  kill "$pf" 2>/dev/null || true
+  wait "$pf" 2>/dev/null || true
   [[ $ok -eq 1 ]] || die "could not unseal $m through 127.0.0.1:$port"
   echo "unseal: key sent to $m"
 }
@@ -885,11 +917,12 @@ unseal_member() {
 # unsealed. Every member must then read initialized and unsealed.
 phase_unseal() {
   # Tracing would print the key: it stays off from here to the end.
-  { set +x; } 2> /dev/null
+  { set +x; } 2>/dev/null
   # Never exported, so no child (kubectl, curl, python3) sees it: cleared
   # before the first kubectl call, and allexport would export it on read.
   set +a
-  unset UNSEAL_KEY; declare +x UNSEAL_KEY
+  unset UNSEAL_KEY
+  declare +x UNSEAL_KEY
   require_own_ns
   local m st port=18210 leader="" all
   [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
@@ -899,7 +932,10 @@ phase_unseal() {
   for m in "${MEMBERS[@]}"; do
     st=$(seal_state "$m")
     case "$st" in
-      "initialized=True sealed=True") unseal_member "$m" "$port"; port=$((port + 1)) ;;
+      "initialized=True sealed=True")
+        unseal_member "$m" "$port"
+        port=$((port + 1))
+        ;;
       "initialized=True sealed=False") echo "unseal: $m is already unsealed" ;;
       "initialized=False sealed=True") ;;
       *) die "$m: status $st; fix it before unsealing" ;;
@@ -908,7 +944,9 @@ phase_unseal() {
   # A member to join: the first one that reads unsealed.
   for _ in $(seq 1 24); do
     for m in "${MEMBERS[@]}"; do
-      [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] && { leader="$m"; break 2; }
+      [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] && {
+        leader="$m"; break 2
+      }
     done
     sleep 5
   done
@@ -921,12 +959,14 @@ phase_unseal() {
     case "$st" in
       "initialized=True sealed=False") continue ;;
       "initialized=False sealed=True")
-        kubectl -n "$NS" exec "$m" -c openbao -- bao operator raft join "http://$leader.$RELEASE-internal:8200" \
-          || echo "unseal: $m did not take the join to $leader; unsealing it anyway" ;;
+        kubectl -n "$NS" exec "$m" -c openbao -- bao operator raft join "http://$leader.$RELEASE-internal:8200" ||
+          echo "unseal: $m did not take the join to $leader; unsealing it anyway"
+        ;;
       "initialized=True sealed=True") ;;
       *) die "$m: status $st; fix it before unsealing" ;;
     esac
-    unseal_member "$m" "$port"; port=$((port + 1))
+    unseal_member "$m" "$port"
+    port=$((port + 1))
   done
   UNSEAL_KEY=""
   # Joined members finish unsealing once their Raft state has caught up.
@@ -939,7 +979,9 @@ phase_unseal() {
     sleep 5
   done
   member_states
-  [[ $all -eq 1 ]] || { echo "unseal: FAILED: not every member reads initialized and unsealed"; exit 1; }
+  [[ $all -eq 1 ]] || {
+    echo "unseal: FAILED: not every member reads initialized and unsealed"; exit 1
+  }
   echo "unseal: all three members unsealed."
 }
 
@@ -985,8 +1027,8 @@ phase_down() {
 tag_ok "$FROM_TAG" || die "FROM_TAG must look like 2.3.1 or 2.3.1@sha256:<digest>"
 tag_ok "$CLIENT_TAG" || die "CLIENT_TAG must look like 2.3.1 or 2.3.1@sha256:<digest>"
 [[ "$SOURCE" == minio || "$SOURCE" == live ]] || die "SOURCE must be minio or live"
-[[ -z "$SNAPSHOT" || "$SNAPSHOT" =~ ^openbao-[0-9]{8}T[0-9]{6}Z\.snap$ ]] \
-  || die "SNAPSHOT must be an object name like openbao-20261216T033000Z.snap"
+[[ -z "$SNAPSHOT" || "$SNAPSHOT" =~ ^openbao-[0-9]{8}T[0-9]{6}Z\.snap$ ]] ||
+  die "SNAPSHOT must be an object name like openbao-20261216T033000Z.snap"
 
 case "${1:-}" in
   up) phase_up ;;
@@ -996,8 +1038,11 @@ case "${1:-}" in
   unseal) phase_unseal ;;
   status)
     # Exits 0 only when every member is read in full and one is active.
-    require_own_ns; s=$(member_states); echo "$s"
-    members_healthy "$s" || exit 1 ;;
+    require_own_ns
+    s=$(member_states)
+    echo "$s"
+    members_healthy "$s" || exit 1
+    ;;
   down) phase_down ;;
   *) die "usage: rehearse.sh up|restore|unseal|checks [service|member]|roll <member> <tag>|status|down" ;;
 esac

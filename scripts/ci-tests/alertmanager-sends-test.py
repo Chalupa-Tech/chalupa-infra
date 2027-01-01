@@ -8,6 +8,7 @@ time zone of the morning list: without it Alertmanager refuses the whole config.
 
 Needs helm, PyYAML and docker. ALERTMANAGER=/path runs a program instead.
 """
+
 import collections, datetime, http.server, json, os, pathlib, re, subprocess, sys, tempfile, threading, time
 import urllib.request
 
@@ -19,7 +20,7 @@ IMAGE = "prom/alertmanager:v0.28.1"
 PORT, HOOK = 19093, 19094
 # Every duration of the config, as the test runs it. One that is not here fails.
 SHORT = {"30s": "1s", "1m": "1s", "5m": "1s", "10m": "1s", "4h": "6s", "12h": "1h", "8760h": "1h"}
-REMINDED = 9     # seconds: past "4h", so a reminder has come
+REMINDED = 9  # seconds: past "4h", so a reminder has come
 
 
 def render(work, window):
@@ -38,6 +39,7 @@ def render(work, window):
                 route[k] = SHORT[route[k]]
         for r in route.get("routes", []):
             shorten(r)
+
     shorten(config["route"])
     for r in config["receivers"]:
         for c in r.get("discord_configs", []):
@@ -73,6 +75,7 @@ class Run:
 
             def log_message(self, *a):
                 pass
+
         self.hook = http.server.ThreadingHTTPServer(("127.0.0.1", HOOK), Hook)
         threading.Thread(target=self.hook.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
@@ -82,10 +85,24 @@ class Run:
         if os.environ.get("ALERTMANAGER"):
             cmd = [os.environ["ALERTMANAGER"], *flags, f"--storage.path={work}/data"]
         else:
-            subprocess.run(["docker", "rm", "-f", "am-sends-test"], capture_output=True)   # an aborted run's
-            cmd = ["docker", "run", "--rm", "--name", "am-sends-test", "--network", "host", "-v", f"{work}:{work}:ro",
-                   IMAGE, *flags, "--storage.path=/tmp/am"]
-        self.log = open(ROOT / "am-sends-test.log", "w+") if os.environ.get("KEEP_LOG") else tempfile.TemporaryFile("w+")
+            subprocess.run(["docker", "rm", "-f", "am-sends-test"], capture_output=True)  # an aborted run's
+            cmd = [
+                "docker",
+                "run",
+                "--rm",
+                "--name",
+                "am-sends-test",
+                "--network",
+                "host",
+                "-v",
+                f"{work}:{work}:ro",
+                IMAGE,
+                *flags,
+                "--storage.path=/tmp/am",
+            ]
+        self.log = (
+            open(ROOT / "am-sends-test.log", "w+") if os.environ.get("KEEP_LOG") else tempfile.TemporaryFile("w+")
+        )
         self.am = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(240):
             try:
@@ -108,12 +125,19 @@ class Run:
 
     def post(self, *alerts, end=False):
         now = datetime.datetime.now(datetime.timezone.utc)
-        body = [{"labels": a, "annotations": {"summary": a.get("summary", a["alertname"])},
-                 # Not earlier: an alert older than group_wait is sent without waiting for the rest of its group.
-                 "startsAt": now.isoformat(),
-                 "endsAt": (now if end else now + datetime.timedelta(hours=1)).isoformat()} for a in alerts]
-        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/v2/alerts", json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
+        body = [
+            {
+                "labels": a,
+                "annotations": {"summary": a.get("summary", a["alertname"])},
+                # Not earlier: an alert older than group_wait is sent without waiting for the rest of its group.
+                "startsAt": now.isoformat(),
+                "endsAt": (now if end else now + datetime.timedelta(hours=1)).isoformat(),
+            }
+            for a in alerts
+        ]
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{PORT}/api/v2/alerts", json.dumps(body).encode(), {"Content-Type": "application/json"}
+        )
         urllib.request.urlopen(req, timeout=5).read()
 
     def sent(self, receiver, name):
@@ -144,7 +168,7 @@ ALL = (W, JOB, BOARD, LOGIN, ERROR, CRITICAL, REFUSED, PAPER, PAPER_W)
 REPEATED = lambda g: g[0] >= 2 and g[1] == 0
 
 hour = datetime.datetime.now(datetime.timezone.utc).hour
-far = (hour - 7 + 12) % 24      # about 12 hours from now in Denver, in winter and summer
+far = (hour - 7 + 12) % 24  # about 12 hours from now in Denver, in winter and summer
 with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
     r.post(*ALL)
     time.sleep(REMINDED)
@@ -155,15 +179,21 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
     check("an error has reminders", r.sent("discord-error", "AnError"), REPEATED)
     check("a critical has reminders", r.sent("discord-critical", "ACritical"), REPEATED)
     check("a paper book's critical has reminders", r.sent("discord-critical", "PaperTraderReconcileStale"), REPEATED)
-    check("refused messages are told on both channels", [r.sent(c, "DiscordNotificationsFailing") for c in
-          ("discord-warning-repeated", "discord-critical")], lambda g: all(map(REPEATED, g)))
+    check(
+        "refused messages are told on both channels",
+        [r.sent(c, "DiscordNotificationsFailing") for c in ("discord-warning-repeated", "discord-critical")],
+        lambda g: all(map(REPEATED, g)),
+    )
     check("nobody is told of a busy node", [c for c in r.got if r.sent(c, "NodeSystemSaturation") != (0, 0)], [])
     check("no morning list outside its window", len(r.got["discord-morning-list"]), 0)
     r.post(*ALL, end=True)
     time.sleep(4)
     check("a warning that ends says nothing", r.sent("discord-warning", "AWarning"), (1, 0))
-    for c, n in (("discord-warning-repeated", "SchwabRefreshTokenExpiringSoon"), ("discord-error", "AnError"),
-                 ("discord-critical", "ACritical")):
+    for c, n in (
+        ("discord-warning-repeated", "SchwabRefreshTokenExpiringSoon"),
+        ("discord-error", "AnError"),
+        ("discord-critical", "ACritical"),
+    ):
         check(f"{n} says that it ended", r.sent(c, n)[1], 1)
     r.post(W)
     time.sleep(4)
@@ -180,7 +210,11 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
     time.sleep(3)
     r.post(NODE_W)
     time.sleep(4)
-    check("a warning that ended while its node was down is not told at once", r.sent("discord-warning", "NodeWarning"), (1, 0))
+    check(
+        "a warning that ended while its node was down is not told at once",
+        r.sent("discord-warning", "NodeWarning"),
+        (1, 0),
+    )
 
 with Run({"start_time": "00:00", "end_time": "24:00"}) as r:
     r.post(*ALL)
@@ -188,8 +222,11 @@ with Run({"start_time": "00:00", "end_time": "24:00"}) as r:
     check("one morning list", len(r.got["discord-morning-list"]), 1)
     (embed,) = r.got["discord-morning-list"][0]["embeds"]
     check("its title", embed["title"], ":sunrise: 3 warnings this morning")
-    check("what it lists", sorted(re.findall(r"- \*\*(\w+)\*\*, since \w+ \d+, \d+:\d\d [AP]M", embed["description"])),
-          ["AWarning", "PaperTraderFillsHeld", "SchwabRefreshTokenExpiringSoon"])
+    check(
+        "what it lists",
+        sorted(re.findall(r"- \*\*(\w+)\*\*, since \w+ \d+, \d+:\d\d [AP]M", embed["description"])),
+        ["AWarning", "PaperTraderFillsHeld", "SchwabRefreshTokenExpiringSoon"],
+    )
     check("the warning itself is told as well", r.sent("discord-warning", "AWarning"), (1, 0))
 
 with Run({"start_time": "00:00", "end_time": "24:00"}) as r:

@@ -13,7 +13,9 @@ amtool="${AMTOOL:-amtool}"
 promtool="${PROMTOOL:-promtool}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/discord.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 command -v "$amtool" >/dev/null || fail "amtool not found; set AMTOOL"
 command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
@@ -116,20 +118,20 @@ route() {
   got="$("$amtool" config routes test --config.file="$work/alertmanager.yaml" "$@")"
   [ "$got" = "$want" ] || fail "$* goes to $got, not $want"
 }
-route null            alertname=Watchdog severity=none
-route null            alertname=CPUThrottlingHigh severity=info
-route null            alertname=CronJobFailed severity=info
-route null            alertname=PaperTraderReconcileStale severity=info
+route null alertname=Watchdog severity=none
+route null alertname=CPUThrottlingHigh severity=info
+route null alertname=CronJobFailed severity=info
+route null alertname=PaperTraderReconcileStale severity=info
 # A warning goes out at once, and into the morning list while it stands.
 # How often each is sent: alertmanager-sends-test.py.
 route discord-morning-list,discord-warning alertname=KubePodCrashLooping severity=warning
 route discord-morning-list,discord-warning alertname=NoSeverityAtAll
 route discord-morning-list,discord-warning alertname=LonghornBackupMissing severity=warning
 route discord-morning-list,discord-warning-repeated alertname=SchwabRefreshTokenExpiringSoon severity=warning
-route null            alertname=NodeSystemSaturation severity=warning
-route null            alertname=NodeDiskIOSaturation severity=warning
-route null            alertname=WireGuardTunnelRepaired severity=warning
-route discord-error   alertname=Something severity=error
+route null alertname=NodeSystemSaturation severity=warning
+route null alertname=NodeDiskIOSaturation severity=warning
+route null alertname=WireGuardTunnelRepaired severity=warning
+route discord-error alertname=Something severity=error
 route discord-critical alertname=NodeDown severity=critical
 route discord-warning-repeated,discord-critical alertname=DiscordNotificationsFailing severity=critical
 route discord-morning-list,discord-warning alertname=PaperTraderFillsHeld severity=warning
@@ -138,7 +140,7 @@ route discord-warning alertname=CronJobFailed severity=warning
 route discord-morning-list,discord-warning alertname=CronJobNotStarted severity=warning
 route discord-morning-list,discord-warning alertname=VersionRolledBack severity=warning
 route discord-morning-list,discord-warning alertname=AlertRuleHasNoSeries severity=warning
-route discord-job-error   alertname=PriceLoadFailed severity=error
+route discord-job-error alertname=PriceLoadFailed severity=error
 
 # render <data file> <field>: the receivers' own string for that field.
 render() {

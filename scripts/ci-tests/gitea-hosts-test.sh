@@ -20,12 +20,14 @@ FAIL=0
 check() {
   local desc="$1"; shift
   if "$@"; then PASS=$((PASS + 1)); else
-    FAIL=$((FAIL + 1)); echo "FAIL [$CASE] $desc"; sed 's/^/    /' "$WORK/$CASE.log" 2>/dev/null || true
+    FAIL=$((FAIL + 1))
+    echo "FAIL [$CASE] $desc"
+    sed 's/^/    /' "$WORK/$CASE.log" 2>/dev/null || true
   fi
 }
 
 for WF in release-reusable build-push-reusable image-tag-existence-gate; do
-  python3 - "$ROOT/.github/workflows/$WF.yml" > "$WORK/$WF.sh" <<'PY'
+  python3 - "$ROOT/.github/workflows/$WF.yml" >"$WORK/$WF.sh" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
 start = text.index("          # gitea-hosts: begin")
@@ -35,19 +37,19 @@ PY
 done
 CASE=same
 { diff "$WORK/release-reusable.sh" "$WORK/build-push-reusable.sh" &&
-  diff "$WORK/release-reusable.sh" "$WORK/image-tag-existence-gate.sh"; } > "$WORK/$CASE.log" 2>&1 && RC=0 || RC=$?
+  diff "$WORK/release-reusable.sh" "$WORK/image-tag-existence-gate.sh"; } >"$WORK/$CASE.log" 2>&1 && RC=0 || RC=$?
 check "the three workflows add the hosts line with the same block" test "$RC" = 0
 
 mkdir -p "$WORK/bin"
 # TS_IP: what `tailscale ip` prints (empty: it fails); TS_JSON: the file
 # `tailscale status --json` prints. jq is the real one, so the peer
 # selection is what is tested.
-cat > "$WORK/bin/tailscale" <<'SH'
+cat >"$WORK/bin/tailscale" <<'SH'
 #!/bin/bash
 if [ "$1" = ip ]; then [ -n "${TS_IP:-}" ] && { echo "$TS_IP"; exit 0; }; exit 1; fi
 cat "$TS_JSON"
 SH
-printf '#!/bin/bash\n[ "$1" = tee ] && shift 2 && exec tee -a "$HOSTS_FILE"\nexit 1\n' > "$WORK/bin/sudo"
+printf '#!/bin/bash\n[ "$1" = tee ] && shift 2 && exec tee -a "$HOSTS_FILE"\nexit 1\n' >"$WORK/bin/sudo"
 chmod +x "$WORK/bin"/*
 
 # A peer whose OS hostname is gitea but whose MagicDNS name is not, and the
@@ -55,16 +57,16 @@ chmod +x "$WORK/bin"/*
 DECOY='"d": {"HostName": "gitea", "DNSName": "gitea-1.tailbecff0.ts.net.", "TailscaleIPs": ["100.64.0.11"]}'
 REAL='"r": {"HostName": "docker1", "DNSName": "gitea.tailbecff0.ts.net.", "TailscaleIPs": ["100.64.0.10", "fd7a::1"]}'
 NOIP='"r": {"HostName": "docker1", "DNSName": "gitea.tailbecff0.ts.net.", "TailscaleIPs": null}'
-printf '{"Peer": {%s, %s}}\n' "$DECOY" "$REAL" > "$WORK/both.json"
-printf '{"Peer": {%s}}\n' "$DECOY" > "$WORK/decoy.json"
-printf '{"Peer": {%s, %s}}\n' "$DECOY" "$NOIP" > "$WORK/noip.json"
+printf '{"Peer": {%s, %s}}\n' "$DECOY" "$REAL" >"$WORK/both.json"
+printf '{"Peer": {%s}}\n' "$DECOY" >"$WORK/decoy.json"
+printf '{"Peer": {%s, %s}}\n' "$DECOY" "$NOIP" >"$WORK/noip.json"
 
 run() { # run <case> <TS_IP> <status json>
   CASE=$1
-  : > "$WORK/$CASE.hosts"
+  : >"$WORK/$CASE.hosts"
   set +e
   TS_IP=$2 TS_JSON="$WORK/$3" HOSTS_FILE="$WORK/$CASE.hosts" PATH="$WORK/bin:$PATH" \
-    bash -e "$WORK/release-reusable.sh" > "$WORK/$CASE.log" 2>&1
+    bash -e "$WORK/release-reusable.sh" >"$WORK/$CASE.log" 2>&1
   RC=$?
   set -e
 }

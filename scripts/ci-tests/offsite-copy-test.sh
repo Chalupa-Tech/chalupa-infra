@@ -9,7 +9,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/offsite-copy.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 # The chart without its OpenBao dependency, which this template does not use.
 mkdir -p "$work/chart/templates"
@@ -85,13 +87,20 @@ chmod +x "$work/bin/rclone"
 export WORK="$work" REAL="$real"
 run() { PATH="$work/bin:$PATH" sh "$work/copy.sh" >"$work/out" 2>&1; }
 
-for b in openbao-snapshots etcd-snapshots cnpg-backups longhorn-backups sharadar-backup; do mkdir -p "$work/minio/$b"; echo "$b" >"$work/minio/$b/file"; done
-run || { cat "$work/out"; fail "the copy failed"; }
+for b in openbao-snapshots etcd-snapshots cnpg-backups longhorn-backups sharadar-backup; do
+  mkdir -p "$work/minio/$b"
+  echo "$b" >"$work/minio/$b/file"
+done
+run || {
+  cat "$work/out"
+  fail "the copy failed"
+}
 for b in openbao-snapshots etcd-snapshots cnpg-backups; do cmp "$work/minio/$b/file" "$work/offsite/$b/file"; done
 [ "$(find "$work/offsite" -type f | wc -l | tr -d ' ')" = 3 ] || fail "something else went off-site"
 
 # A bucket that cannot be read fails the job, and the others are still copied.
-rm -r "$work/minio/openbao-snapshots"; echo later >"$work/minio/cnpg-backups/later"
+rm -r "$work/minio/openbao-snapshots"
+echo later >"$work/minio/cnpg-backups/later"
 if run; then fail "passed with a bucket missing"; fi
 [ -f "$work/offsite/cnpg-backups/later" ] || fail "a missing bucket stopped the database copy"
 

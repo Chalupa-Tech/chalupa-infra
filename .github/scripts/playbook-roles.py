@@ -7,6 +7,7 @@ cannot resolve to exact role names, so a playbook or role rewritten into a
 form this does not read fails the deploy job instead of silently dropping a
 role from the trigger.
 """
+
 import os
 import re
 import sys
