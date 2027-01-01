@@ -77,6 +77,8 @@ func TestWording(t *testing.T) {
 		"the last of the six looks is not passed",
 		"The table at the top is of all four models and decides nothing.",
 		"Past, not live",
+		// the simple list is never read as one of the models' picks (data-estate phases 11 and 3zza)
+		"A simple list: not trained, not tested", "**Not trained, not tested.**", "It is not part of the picks above.", "so it is not in that record.",
 		// the operator's words on chance (data-estate phase 14)
 		"**How far chance alone can go:** from ", "So one good or bad year says little about skill. This is no test of our picks.",
 		"The average of 12 monthly lists strays less.", "This is no test of our picks: it shows only how far chance went in those years.",
@@ -112,10 +114,10 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.UID != "monthly-ranking" || len(page.Templating.List) != 6 || page.Templating.List[0].Name != "period" {
+	if page.UID != "monthly-ranking" || len(page.Templating.List) != 7 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true, "forward_log_chance_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true, "forward_log_chance_v": true, "simple_list_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
 	literal := regexp.MustCompile(`'[^']*'`) // the page's own words say "from our list"
 	var queries []string
@@ -132,7 +134,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 20 {
+	if len(queries) != 22 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
@@ -397,7 +399,7 @@ func TestTheOrderAccepted(t *testing.T) {
 			}
 		}
 	}
-	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 122 901 900] [123 6 7 112 113 5 121 4 131 8 101 151 152 201 202 301 401]"; got != want {
+	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 122 901 902 900] [123 9 124 6 7 112 113 5 121 4 131 8 101 151 152 201 202 301 401]"; got != want {
 		t.Errorf("the panels are %s, not %s", got, want)
 	}
 }

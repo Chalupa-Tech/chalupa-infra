@@ -547,6 +547,14 @@
     },
     {
       "kind": "table",
+      "name": "public.simple_list_names"
+    },
+    {
+      "kind": "view",
+      "name": "public.simple_list_v"
+    },
+    {
+      "kind": "table",
       "name": "public.statement_concepts"
     },
     {

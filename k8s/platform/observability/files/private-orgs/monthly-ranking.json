@@ -553,6 +553,130 @@
         "x": 0,
         "y": 30
       },
+      "id": 902,
+      "panels": [
+        {
+          "gridPos": {
+            "h": 5,
+            "w": 24,
+            "x": 0,
+            "y": 31
+          },
+          "id": 9,
+          "options": {
+            "content": "**Not trained, not tested.** Companies from the 1,000 largest, in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. No model was trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": "none"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Company"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 500
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Stock"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 18,
+            "w": 24,
+            "x": 0,
+            "y": 36
+          },
+          "id": 124,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place",
+              "refId": "A"
+            }
+          ],
+          "title": "",
+          "transparent": false,
+          "type": "table"
+        }
+      ],
+      "title": "A simple list: not trained, not tested",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
       "id": 900,
       "panels": [
         {
@@ -560,7 +684,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 31
+            "y": 32
           },
           "id": 6,
           "options": {
@@ -577,7 +701,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 43
+            "y": 44
           },
           "id": 7,
           "options": {
@@ -710,7 +834,7 @@
             "h": 18,
             "w": 24,
             "x": 0,
-            "y": 52
+            "y": 53
           },
           "id": 112,
           "repeatDirection": "h",
@@ -764,7 +888,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 71
           },
           "id": 113,
           "repeatDirection": "h",
@@ -784,7 +908,7 @@
             "h": 3,
             "w": 24,
             "x": 0,
-            "y": 77
+            "y": 78
           },
           "id": 5,
           "options": {
@@ -834,7 +958,7 @@
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 80
+            "y": 81
           },
           "id": 121,
           "repeatDirection": "h",
@@ -854,7 +978,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 86
+            "y": 87
           },
           "id": 4,
           "options": {
@@ -887,7 +1011,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 90
+            "y": 91
           },
           "id": 131,
           "repeatDirection": "h",
@@ -907,7 +1031,7 @@
             "h": 5,
             "w": 24,
             "x": 0,
-            "y": 98
+            "y": 99
           },
           "id": 8,
           "options": {
@@ -995,7 +1119,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 103
+            "y": 104
           },
           "id": 101,
           "repeatDirection": "h",
@@ -1213,7 +1337,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 112
+            "y": 113
           },
           "id": 151,
           "repeatDirection": "h",
@@ -1431,7 +1555,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 128
+            "y": 129
           },
           "id": 152,
           "repeatDirection": "h",
@@ -1500,7 +1624,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 144
+            "y": 145
           },
           "id": 201,
           "repeatDirection": "h",
@@ -1580,7 +1704,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 160
+            "y": 161
           },
           "id": 202,
           "repeatDirection": "h",
@@ -1685,7 +1809,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 176
+            "y": 177
           },
           "id": 301,
           "repeatDirection": "h",
@@ -1719,7 +1843,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 188
+            "y": 189
           },
           "id": 401,
           "repeatDirection": "h",
@@ -1849,6 +1973,24 @@
         "multi": false,
         "name": "alone",
         "query": "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol HAVING count(*) = 1) alone",
+        "refresh": 1,
+        "skipUrlSync": true,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "simple",
+        "query": "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') || CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END || ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.' FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), 'No simple list is shown for this month.') AS simple",
         "refresh": 1,
         "skipUrlSync": true,
         "type": "query"

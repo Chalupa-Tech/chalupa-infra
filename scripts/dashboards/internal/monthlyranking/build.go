@@ -6,7 +6,7 @@
 //
 // It is served only in the tenant's private Grafana organization
 // (docs/runbooks/grafana-private-organization.md) and reads the forward log's
-// page views (migrations 052, 068 and 073), nothing of the account and nothing
+// page views (migrations 052, 068, 073 and 083), nothing of the account and nothing
 // of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
@@ -183,6 +183,16 @@ const (
 	// aloneQuery is the closed row's title: how many stocks one model alone picks.
 	aloneQuery = "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p" +
 		" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol HAVING count(*) = 1) alone"
+
+	// simpleText stands above the simple list, and simpleQuery says of the month's
+	// when it was made, or that there is none (migration 083).
+	simpleText = "**Not trained, not tested.** Companies from the 1,000 largest, in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
+		"No model was trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple"
+
+	simpleQuery = "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') ||" +
+		" CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END ||" +
+		" ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.'" +
+		" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), 'No simple list is shown for this month.') AS simple"
 
 	// riskQuery: three years. The fifths are of one size,
 	// so their plain average is that of all stocks.
@@ -384,6 +394,7 @@ func compose() (dashboard.Dashboard, error) {
 		WithVariable(said("chance", chanceQuery)).
 		WithVariable(said("late", lateQuery)).
 		WithVariable(said("alone", aloneQuery)).
+		WithVariable(said("simple", simpleQuery)).
 		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 4)).
 		WithPanel(against(111, "Our picks against the whole list", false, 4, 7)).
 		WithPanel(words(3, "", underText, 11, 5)).
@@ -395,7 +406,15 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 29, layout.GridWidth, 1)).
 			Collapsed(true).
 			WithPanel(eachPick(123, "= 1", "none", 30, 18))).
-		WithRow(details(30)).
+		WithRow(dashboard.NewRowBuilder("A simple list: not trained, not tested").
+			Id(902).
+			GridPos(layout.Pos(0, 30, layout.GridWidth, 1)).
+			Collapsed(true).
+			WithPanel(words(9, "", simpleText, 31, 5)).
+			WithPanel(wide(grid(124, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 36, 18).
+				Filterable(true).
+				NoValue("none"), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
+		WithRow(details(31)).
 		Build()
 }
 

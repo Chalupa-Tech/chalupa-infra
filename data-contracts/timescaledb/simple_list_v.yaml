@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.simple_list_v
+name: simple_list_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What the monthly page shows of a month's simple list: each place, its symbol and its company, and when the list was made."
+  usage: "A closed section of the private monthly page, titled as not trained and not tested."
+  limitations: "Empty until a list is written. A company whose symbol was not in the listing on that day has no name."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: simple_list_v
+    physicalName: public.simple_list_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: list, physicalType: text, description: "three_ideas" }
+      - { name: period, physicalType: text, description: "the month, YYYY-MM" }
+      - { name: place, physicalType: int4, description: "1 the best" }
+      - { name: symbol, physicalType: text, description: "the symbol on the day of the list" }
+      - { name: company, physicalType: text, description: "the company's newest name in the listing; NULL when it is not known" }
+      - { name: ranked_on, physicalType: date, description: "the session whose prices it was made from" }
+      - { name: made_at, physicalType: timestamptz, description: "when it was made" }
+      - { name: before_trading, physicalType: bool, description: "whether that was before the month's first session opened" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from simple_list_names
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows simple_list_names)"
+  - property: producer
+    value: none # a view (migrations/083_simple_list.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "ranked_on, made_at", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/083_simple_list.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "a row for each row of simple_list_names", timeliness: none, uniqueness: "(list, period, place)", validity: "a view over an insert-only table (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.simple_list_v }
