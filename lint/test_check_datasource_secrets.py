@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import check_datasource_secrets as check  # noqa: E402
+import check_datasource_secrets as check
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "lint/fixtures/datasource-secrets"

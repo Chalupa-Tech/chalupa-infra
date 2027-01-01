@@ -113,12 +113,15 @@ def find_literals(text):
     return found
 
 
+def scanned(root):
+    """The files this reads."""
+    return [p for p in sorted((pathlib.Path(root) / SCAN_ROOT).rglob("*")) if p.suffix in SUFFIXES and p.is_file()]
+
+
 def problems(root):
     root = pathlib.Path(root)
     found = []
-    for path in sorted((root / SCAN_ROOT).rglob("*")):
-        if path.suffix not in SUFFIXES or not path.is_file():
-            continue
+    for path in scanned(root):
         text = path.read_text(errors="replace")
         if "secureJsonData" not in text:
             continue
@@ -128,6 +131,11 @@ def problems(root):
 
 
 def main():
+    count = len(scanned("."))
+    print(f"datasource secrets: read {count} files")
+    if not count:
+        print("::error::datasource secrets: no file was read")
+        return 1
     found = problems(".")
     for path, number, key in found:
         # The value is never printed: the report itself must not leak it.

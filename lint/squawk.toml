@@ -1,4 +1,4 @@
-# squawk over k8s/apps/schwab/timescaledb/migrations/*.sql, in
+# squawk over the two migrations directories (lint/run.py sql), in
 # shared-rules.yml ("Migration Lint"). Design: chalupa-brain
 # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md (C2).
 #
@@ -34,4 +34,7 @@ excluded_paths = [
   "012_compress_candles.sql",
   "015_price_history.sql",
   "017_keep_market_history.sql",
+  # sharadar: an index built without CONCURRENTLY, applied while no load ran,
+  # as the file says.
+  "004_actions_by_security_and_metrics_batches.sql",
 ]

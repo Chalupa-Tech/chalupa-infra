@@ -80,10 +80,19 @@ jobs:
             yaml:
               - '**.yml'
               - '**.yaml'
+              - '.yamllint'
+              - 'lint/run.py'
+              - 'lint/requirements.txt'
             shell:
               - '**.sh'
+              # A shell script with no .sh name.
+              - 'ansible/roles/*/files/**'
+              - 'lint/run.py'
+              - 'lint/requirements.txt'
             ansible:
               - 'ansible/**'
+              - 'lint/run.py'
+              - 'lint/requirements.txt'
             release:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
@@ -866,10 +875,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install yamllint
-        run: sudo apt-get update && sudo apt-get install -y yamllint
+        run: pip install "$(grep '^yamllint==' lint/requirements.txt)"
 
+      # It fails when it read no file, or left one out without a reason.
       - name: Run yamllint
-        run: yamllint .
+        run: python3 lint/run.py yaml
 
   shell-check:
     name: ShellCheck
@@ -880,11 +890,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install ShellCheck
+        run: pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
+
       - name: Run ShellCheck
-        uses: ludeeus/action-shellcheck@master
-        with:
-          ignore_paths: .git
-          severity: error
+        run: python3 lint/run.py shell
 
   ansible-lint:
     name: Ansible Lint
@@ -899,11 +909,12 @@ jobs:
       # that predate it (generated with this version); a new rule in a
       # newer release would turn every Ansible PR red again.
       - name: Install ansible-lint
-        run: pip install ansible-lint==26.3.0 ansible-core==2.20.3
+        run: pip install $(grep '^ansible-' lint/requirements.txt)
 
+      # Not `ansible-lint .`: with a path it reads that path alone, which was
+      # one file, and passes (2026-03-28 to platform phase-203).
       - name: Run ansible-lint
-        working-directory: ansible
-        run: ansible-lint --profile production .
+        run: python3 lint/run.py ansible
 
       # client.yml decides who owns a node's cross-site routes from nmcli and
       # networkctl output; this runs those tasks on sample output.

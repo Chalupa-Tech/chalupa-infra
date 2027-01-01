@@ -471,7 +471,7 @@ def new_password(account: str, *, generate: bool) -> None:
             "The old one you gave is refused, but this run did not see it work before." if repeated else "The old one worked before, and is refused now."))
         bao.end_logins()
         print("4 of 4: the same sign-ins are ended once more, for one that was under way during the change.")
-    except (Exception, KeyboardInterrupt) as e:
+    except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001 - whatever stopped it, the operator must be told the password may be half changed
         what = str(e) if isinstance(e, Refused) else "stopped" if isinstance(e, KeyboardInterrupt) else type(e).__name__
         raise Refused(f"{what.rstrip('. ')}. This did not finish: the password {state}, and the old one, or what was signed in with it, may still work. "
                       "Run the same command again" + ("" if generate else ", with the same new password")) from None

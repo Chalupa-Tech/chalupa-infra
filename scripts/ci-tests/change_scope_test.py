@@ -21,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ci"))
 sys.dont_write_bytecode = True  # no __pycache__ beside the script
-import change_scope as cs  # noqa: E402
+import change_scope as cs
 
 CONFIG = "a" * 64
 OTHER_CONFIG = "b" * 64
