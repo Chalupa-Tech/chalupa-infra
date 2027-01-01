@@ -7,26 +7,36 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 3
+  # A new pod that is not ready in 10 minutes ends the release; without this
+  # the Rollout would wait on, half done. The old pod runs until then.
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: true
   selector:
     matchLabels:
       app: go-schwab-auth
   strategy:
     canary:
-      analysis:
-        templates:
-          - templateName: go-schwab-auth-canary
-        args:
-          - name: pod-hash
-            valueFrom:
-              podTemplateHashValue: Latest
-        startingStep: 0
       maxSurge: 1
       maxUnavailable: 0
       steps:
         - setWeight: 100
-        - pause: { duration: 60s }
-        - pause: { duration: 60s }
-        - pause: { duration: 60s }
+        # It has read the login record from OpenBao, which it does at its start;
+        # 2 minutes at most (2026-12). Not covered: a refresh, due once a week.
+        - analysis:
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: go-schwab-auth
+              - name: pod-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+              - name: work-metric
+                value: schwab_auth_token_expiry_timestamp_seconds
+              - name: work-labels
+                value: 'token_type="refresh"'
+              - name: readings  # 5 minutes for its work
+                value: "8"
   template:
     metadata:
       labels:
@@ -60,7 +70,7 @@ spec:
             - name: VAULT_ROLE
               value: "{{ .Release.Namespace }}-auth-role"
             - name: NATS_URL
-              value: {{ .Values.nats.url | quote }}
+              value: ""  # platform phase 118, live test: starts, is healthy, never reads the login
             - name: NATS_STREAM_REPLICAS
               value: {{ .Values.nats.streamReplicas | quote }}
             - name: EXTERNAL_URL

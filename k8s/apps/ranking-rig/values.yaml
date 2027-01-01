@@ -124,6 +124,18 @@ monthly:
   timeZone: America/New_York
   args: ["record"]
 
+# Fetches the rig's image on every node the monthly ranking may land on, the
+# day before it is needed (platform phase 199): an unused image leaves a node
+# after 8 days, and the ranking cannot be recorded late. Cron has no "last day of the
+# month", so it runs at noon on each day from the 28th; the last one is the day before
+# the 1st. It asks the registry each time, also when the node has the image.
+# nodes: the nodes `nodeSelector` above matches; each has its own CronJob.
+imageFetch:
+  schedule: "0 12 28-31 * *"
+  timeZone: America/New_York
+  nodes: [dpi1, dpi2, dpi3]
+  activeDeadlineSeconds: 1800
+
 # The daily check of the forward log (data-estate phase 3n): `rig verify-log`
 # recomputes the hash chain from the stored rows in a read-only transaction;
 # an empty log passes. Alerts ForwardLogCheckFailed and ForwardLogCheckMissed

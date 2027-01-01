@@ -23,14 +23,15 @@ Jobs (UTC):
 | `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d`, `backup-14d-detached` |
 | `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
 | `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d`, `backup-14d-detached` |
-| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d`, `trim-only` |
+| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d` |
+| `trim-daily` | filesystem-trim | 10:20 | nothing | `trim-only`, `trim-daily` |
 
-`trim-weekly` gives the space of deleted files back to the disks.
+`trim-weekly` and `trim-daily` give the space of deleted files back to the disks; the daily one is for the volumes that refill in days ([disk-space.md](disk-space.md)).
 It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
 `trim-only` is the trim and nothing else, never a backup or a snapshot: the `sharadar-db` claim, whose rows are licensed, and the market database's claims (`timescaledb-1`, `-2`), which CloudNativePG backs up.
 `backup-14d-detached` is `backup-14d` without the trim, for a volume that is attached only while a Job runs.
 Longhorn 1.7.2 refuses to trim a detached volume, and one refusal fails the whole `trim-weekly` Job, though the other volumes are still trimmed (2026-12-24, `ranking-rig-data`).
-So a volume that is not always attached never goes in a group that `trim-weekly` names.
+So a volume that is not always attached never goes in a group that a trim names.
 
 ## Reading the two kinds of space
 
@@ -106,7 +107,7 @@ recurring-job-group.longhorn.io/<group>: enabled
 
 | PVC | Group | Label set by |
 |-----|-------|--------------|
-| `observability/vmsingle-vmstack` | `backup-7d` | git: observability values, `vmsingle.spec.storageMetadata.labels` |
+| `observability/vmsingle-vmstack` | `backup-7d`, `trim-daily` | git: observability values, `vmsingle.spec.storageMetadata.labels` |
 | `observability/server-volume-victoria-logs-victoria-logs-single-server-0` | `backup-7d` | git: victoria-logs values, `persistentVolume.extraLabels` |
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |

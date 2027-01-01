@@ -7,26 +7,36 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 3
+  # A new pod that is not ready in 10 minutes ends the release; without this
+  # the Rollout would wait on, half done. The old pod runs until then.
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: true
   selector:
     matchLabels:
       app: go-schwab-feed
   strategy:
     canary:
-      analysis:
-        templates:
-          - templateName: go-schwab-feed-canary
-        args:
-          - name: pod-hash
-            valueFrom:
-              podTemplateHashValue: Latest
-        startingStep: 0
       maxSurge: 1
       maxUnavailable: 0
       steps:
         - setWeight: 100
-        - pause: { duration: 60s }
-        - pause: { duration: 60s }
-        - pause: { duration: 60s }
+        # It has published a quote, which it does at once and then day and night.
+        # 21 of 21 releases showed it within 2 minutes (2026-12).
+        - analysis:
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: go-schwab-feed
+              - name: pod-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+              - name: work-metric
+                value: schwab_feed_nats_publishes_total
+              - name: work-labels
+                value: 'type="quote"'
+              - name: readings  # 5 minutes for its work
+                value: "8"
   template:
     metadata:
       labels:
