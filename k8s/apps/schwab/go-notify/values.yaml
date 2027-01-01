@@ -55,7 +55,7 @@ trialRun:
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-notify
-  tag: v0.17.0
+  tag: v0.18.0
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
