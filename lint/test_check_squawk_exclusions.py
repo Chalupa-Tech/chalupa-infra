@@ -1,4 +1,5 @@
 """python3 -m unittest lint/test_check_squawk_exclusions.py"""
+
 import hashlib
 import pathlib
 import shutil
@@ -30,8 +31,10 @@ class Exclusions(unittest.TestCase):
         self.write("lint/squawk.toml", "excluded_paths = [" + ", ".join(entries) + "]\n")
 
     def hashes(self, paths):
-        self.write("lint/squawk-excluded.sha256", "".join(
-            hashlib.sha256((self.root / p).read_bytes()).hexdigest() + "  " + p + "\n" for p in paths))
+        self.write(
+            "lint/squawk-excluded.sha256",
+            "".join(hashlib.sha256((self.root / p).read_bytes()).hexdigest() + "  " + p + "\n" for p in paths),
+        )
 
     def test_matching_lists_and_hashes_pass(self):
         self.assertEqual(check.problems(self.root), [])

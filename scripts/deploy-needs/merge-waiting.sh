@@ -18,7 +18,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 MERGE_TRIES="${MERGE_TRIES:-6}"
 MERGE_PAUSE="${MERGE_PAUSE:-10}"
-say() { echo "$*"; echo "- $*" >> "$SUMMARY"; }
+say() {
+  echo "$*"
+  echo "- $*" >>"$SUMMARY"
+}
 
 # "Why this pull request is not one the release run made", or nothing.
 not_ours() {
@@ -30,8 +33,8 @@ not_ours() {
   base="$(git merge-base origin/main FETCH_HEAD)"
   files="$(git diff --name-only --no-renames "$base" FETCH_HEAD)"
   # No file at all is refused too: <<< gives grep one empty line.
-  if grep -qvE '^k8s/.+/(values|needs)\.yaml$' <<< "$files" \
-     || [[ "$(sed 's|/[^/]*$||' <<< "$files" | sort -u | wc -l)" -ne 1 ]]; then
+  if grep -qvE '^k8s/.+/(values|needs)\.yaml$' <<<"$files" ||
+    [[ "$(sed 's|/[^/]*$||' <<<"$files" | sort -u | wc -l)" -ne 1 ]]; then
     echo "it changes more than one chart's values.yaml and needs.yaml"
   fi
 }
@@ -49,7 +52,7 @@ merge() {
   return 1
 }
 
-DONE=" "    # merged, or given up on: not looked at again in this run
+DONE=" " # merged, or given up on: not looked at again in this run
 FAILED=0
 while :; do
   MERGED=false
@@ -72,7 +75,7 @@ while :; do
     fi
     # A newer release of the service replaces it, and is about to close it.
     NEWEST="$(awk -F'\t' -v s="${BRANCH%-v*}-v" \
-      'index($2, s) == 1 && substr($2, length(s) + 1) ~ /^[0-9.]+$/ { print $2 }' <<< "$LIST" | sort -V | tail -n 1)"
+      'index($2, s) == 1 && substr($2, length(s) + 1) ~ /^[0-9.]+$/ { print $2 }' <<<"$LIST" | sort -V | tail -n 1)"
     if [[ -n "$NEWEST" && "$NEWEST" != "$BRANCH" ]]; then
       say "#$NUMBER ($BRANCH) is left alone: $NEWEST waits too."
       continue
@@ -108,7 +111,7 @@ while :; do
         PASS_FAILED=$((PASS_FAILED + 1))
         ;;
     esac
-  done <<< "$LIST"
+  done <<<"$LIST"
   [[ "$MERGED" == true ]] || break
 done
 

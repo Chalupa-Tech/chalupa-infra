@@ -5,6 +5,7 @@ upgrade rehearsal (run.sh). Needs helm and PyYAML, and downloads the chart.
 Usage: render.py <chart dir> <out dir> [<the server's image tag, when not the chart's>]
 Writes: image, env, memory, config/nats.conf, auth/auth.conf, auth/cluster.conf
 """
+
 import importlib.util
 import os
 import subprocess
@@ -12,7 +13,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location(
-    "nats_config_test", os.path.join(HERE, "..", "ci-tests", "nats-config-test.py"))
+    "nats_config_test", os.path.join(HERE, "..", "ci-tests", "nats-config-test.py")
+)
 nats = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nats)
 
@@ -26,12 +28,12 @@ def main():
     files = {
         "image": server["image"],
         "memory": server["resources"]["limits"]["memory"].replace("Mi", "m"),
-        "env": "".join(f"{e['name']}={e['value']}\n" for e in server["env"]
-                       if "value" in e and e["name"] != "SERVER_NAME"),
+        "env": "".join(
+            f"{e['name']}={e['value']}\n" for e in server["env"] if "value" in e and e["name"] != "SERVER_NAME"
+        ),
     }
     secret = nats.one(docs, "ExternalSecret", "nats-auth")["spec"]
-    values = {d["secretKey"]: nats.GOOD if d["remoteRef"]["property"] == "password" else "x"
-              for d in secret["data"]}
+    values = {d["secretKey"]: nats.GOOD if d["remoteRef"]["property"] == "password" else "x" for d in secret["data"]}
     for name, text in nats.config_files(docs).items():
         if name == "nats.conf":
             files["config/nats.conf"] = text

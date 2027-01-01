@@ -1738,6 +1738,8 @@ spec:
               "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"
               "container_memory_working_set_bytes"
+              "eventfeed_events_published_total"
+              "eventfeed_events_unchanged_total"
               "eventfeed_feature_up"
               "eventfeed_last_success_timestamp_seconds"
               "eventfeed_listing_runs_total"
@@ -1746,6 +1748,7 @@ spec:
               "go_notify_orders_told_through_timestamp_seconds"
               "go_notify_orders_unsent"
               "headline_tagger_lag_seconds"
+              "headline_tagger_names_loaded"
               "k3s_etcd_snapshot_save_s3_duration_seconds_count"
               "kube_cronjob_created"
               "kube_cronjob_next_schedule_time"
@@ -1767,6 +1770,7 @@ spec:
               "kube_pod_container_resource_limits"
               "kube_pod_container_status_restarts_total"
               "kube_pod_created"
+              "kube_pod_status_phase"
               "kube_statefulset_replicas"
               "kube_statefulset_status_current_revision"
               "kube_statefulset_status_replicas_updated"
@@ -1782,8 +1786,8 @@ spec:
               "longhorn_cr_replica_info"
               "longhorn_node_storage_capacity_bytes"
               "longhorn_volume_actual_size_bytes"
-              "longhorn_volume_state"
               "longhorn_volume_robustness"
+              "longhorn_volume_state"
               "marketstore_event_last_collision_timestamp_seconds"
               "marketstore_last_event_timestamp"
               "marketstore_listing_last_complete_run_timestamp_seconds"
@@ -1809,6 +1813,7 @@ spec:
               "node_uname_info"
               "paper_held_fills"
               "paper_order_rejects_total"
+              "paper_reconcile_healthy_sweeps_total"
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
               "process_start_time_seconds"
@@ -1878,6 +1883,38 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version was rolled back, the old one runs"
             description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} describe rollout {{ "{{" }} $labels.name {{ "}}" }}` says which. See docs/version-checks.md."
+
+        # Services that must never run twice, and a DaemonSet, cannot be Rollouts:
+        # nothing takes their new version back, so a person is told (platform
+        # phase 118). By the slowest of their starts in 14 days, 2 minutes, 10 are
+        # plenty. Each metric is 0 until a first piece of work is done; the
+        # tagger's is its list of names, since a headline can be hours away and
+        # HeadlineTaggerLagging tells of one that stops reading. Two do not fit: go-event-feed and go-paper-trader set their "last success" to their
+        # start time, and prober_probe_total is the kubelet's, for every pod.
+        # statements-live has no metric that shows its work.
+        - alert: VersionDoesNoWork
+          expr: >-
+            (
+              time() - max by (namespace, pod) (kube_pod_created{pod=~"(go-event-feed|headline-tagger|go-paper-trader)-[0-9a-f]+-[0-9a-z]{5}|telemetry-mesh-[0-9a-z]{5}"}) > 600
+              and on (namespace, pod)
+              min_over_time(kube_pod_status_phase{phase="Running"}[10m]) == 1
+            )
+            unless on (namespace, pod) (
+              max by (namespace, pod) (last_over_time(eventfeed_events_published_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(eventfeed_events_unchanged_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(headline_tagger_names_loaded[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(paper_reconcile_healthy_sweeps_total[10m])) > 0
+              or
+              max by (namespace, pod) (last_over_time(telemetry_mesh_probe_total{result="success"}[10m])) > 0
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} runs but has done no work"
+            description: "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
 
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:

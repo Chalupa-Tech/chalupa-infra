@@ -5,6 +5,7 @@ The pod's own script runs here, taken from the Job the stub was given, on the
 files the stub was sent, so what is held is what a run does: the tracked files
 and no other, the command's output and exit code, and a stop that is said.
 """
+
 import json
 import os
 import re
@@ -21,7 +22,7 @@ RUN = ROOT / "scripts" / "fw1" / "run.py"
 
 # A cluster of files: `create` keeps the Job, `exec` unpacks what it is sent and runs the
 # command to its end, `logs` prints what it said. As the kubelet does, `$(NAME)` is filled in and `$$` is one `$`.
-KUBECTL = r'''#!/usr/bin/env python3
+KUBECTL = r"""#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 at, args = os.environ["STUB"], sys.argv[3:]
 p = lambda n: os.path.join(at, n)
@@ -68,14 +69,14 @@ elif args[0] == "logs":
 elif args[:2] == ["get", "pod"]:
     running = os.environ.get("BREAKS") and not has("broke") and not os.environ.get("ENDED")
     print(json.dumps(pod({"running": {}} if running else {"terminated": {"reason": "Error", "exitCode": int(open(p("ended")).read())}})))
-'''
+"""
 # macOS has no `timeout`: this one notes the seconds asked for, and ends as it does when they are over.
-TIMEOUT = '''#!/bin/sh
+TIMEOUT = """#!/bin/sh
 echo "$3" > "$STUB/seconds"
 [ -n "$LATE" ] && sleep 1 && exit 124
 shift 3
 exec "$@"
-'''
+"""
 
 
 class TestRun(unittest.TestCase):
@@ -103,10 +104,23 @@ class TestRun(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
 
     def run_it(self, *args, **env):
-        return subprocess.run([sys.executable, str(RUN), *args], cwd=self.repo, capture_output=True, text=True, timeout=60, env=self.env(**env))
+        return subprocess.run(
+            [sys.executable, str(RUN), *args],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=self.env(**env),
+        )
 
     def env(self, **more) -> dict:
-        return {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "STUB": str(self.at), "BRAIN_SESSION_ID": "7", **more}
+        return {
+            **os.environ,
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "STUB": str(self.at),
+            "BRAIN_SESSION_ID": "7",
+            **more,
+        }
 
     def spec(self) -> dict:
         return json.loads((self.at / "job.json").read_text())
@@ -135,7 +149,9 @@ class TestRun(unittest.TestCase):
         inner = self.repo / "inner"
         inner.mkdir()
         (inner / "data").write_text("x")
-        sha = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        sha = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
         self.git("update-index", "--add", "--cacheinfo", f"160000,{sha},inner")
         (self.repo / "link").symlink_to("/etc/hosts")
         self.git("add", "link")
@@ -144,7 +160,9 @@ class TestRun(unittest.TestCase):
 
     def test_the_commands_words_output_and_exit_code_come_back(self):
         words = ["a b", "$HOME", "'q'", "$(HOME)", "$$"]
-        r = self.run_it("--minutes", "2", "--", "sh", "-c", 'printf "%s|" "$@"; echo to stderr >&2; exit 7', "x", *words)
+        r = self.run_it(
+            "--minutes", "2", "--", "sh", "-c", 'printf "%s|" "$@"; echo to stderr >&2; exit 7', "x", *words
+        )
         self.assertEqual((r.returncode, r.stdout), (7, "|".join(words) + "|to stderr\n"))
         self.assertEqual((self.at / "seconds").read_text(), "120\n")
         self.assertIn("ended with 7", r.stderr)
@@ -155,8 +173,14 @@ class TestRun(unittest.TestCase):
         source = RUN.read_text().replace("minutes * 60", "minutes")
         early = self.tmp / "run.py"
         early.write_text(source)
-        r = subprocess.run([sys.executable, str(early), "--minutes", "1", "--", "true"], cwd=self.repo, capture_output=True, text=True,
-                           timeout=60, env=self.env(LATE="1"))
+        r = subprocess.run(
+            [sys.executable, str(early), "--minutes", "1", "--", "true"],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=self.env(LATE="1"),
+        )
         self.assertIn("ended with 124, 1 s: its 1 min were over", r.stderr)
 
     def test_an_output_that_breaks_off_anywhere_comes_back_whole_and_once(self):
@@ -193,13 +217,23 @@ class TestRun(unittest.TestCase):
         quick = self.tmp / "quick.py"
         quick.write_text(RUN.read_text().replace("GONE_IN = 60", "GONE_IN = 1"))
         unsaid = "could NOT be stopped and may still run"
-        for sig, more, says in ((signal.SIGTERM, {}, "is stopped and gone"), (signal.SIGHUP, {}, "is stopped and gone"),
-                                (signal.SIGINT, {"REFUSE": "delete"}, unsaid), (signal.SIGINT, {"REFUSE": "delete", "SILENT": "1"}, unsaid),
-                                (signal.SIGINT, {"LINGERS": "1"}, unsaid)):
+        for sig, more, says in (
+            (signal.SIGTERM, {}, "is stopped and gone"),
+            (signal.SIGHUP, {}, "is stopped and gone"),
+            (signal.SIGINT, {"REFUSE": "delete"}, unsaid),
+            (signal.SIGINT, {"REFUSE": "delete", "SILENT": "1"}, unsaid),
+            (signal.SIGINT, {"LINGERS": "1"}, unsaid),
+        ):
             with self.subTest(sig=sig, **more):
                 (self.at / "following").unlink(missing_ok=True)
-                with subprocess.Popen([sys.executable, str(quick), "--", "true"], cwd=self.repo, text=True, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, env=self.env(STAYS="1", CUT="1", **more)) as run:
+                with subprocess.Popen(
+                    [sys.executable, str(quick), "--", "true"],
+                    cwd=self.repo,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self.env(STAYS="1", CUT="1", **more),
+                ) as run:
                     until = time.monotonic() + 30
                     while not (self.at / "following").exists() and time.monotonic() < until:
                         time.sleep(0.05)
@@ -229,7 +263,9 @@ class TestRun(unittest.TestCase):
         self.assertEqual([list(v) for v in pod["volumes"]], [["name", "emptyDir"]])
         self.assertFalse([e for e in c["env"] if "valueFrom" in e] or c.get("envFrom"))
         self.assertEqual(pod["nodeSelector"], {"compute-class": "framework"})
-        self.assertEqual(c["resources"], {"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {"cpu": "3", "memory": "2Gi"}})
+        self.assertEqual(
+            c["resources"], {"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {"cpu": "3", "memory": "2Gi"}}
+        )
         self.assertIn({"name": "PYTHON_CPU_COUNT", "value": "3"}, c["env"])
         self.assertEqual(job["spec"]["backoffLimit"], 0)
         self.assertGreater(job["spec"]["activeDeadlineSeconds"], 5 * 60)
@@ -237,7 +273,14 @@ class TestRun(unittest.TestCase):
     def test_a_run_the_machine_has_no_room_for_says_so_and_is_gone(self):
         quick = self.tmp / "quick.py"
         quick.write_text(RUN.read_text().replace("STARTS_IN, SENT_IN = 600, 300", "STARTS_IN, SENT_IN = 1, 300"))
-        r = subprocess.run([sys.executable, str(quick), "--", "true"], cwd=self.repo, capture_output=True, text=True, timeout=60, env=self.env(FULL="1"))
+        r = subprocess.run(
+            [sys.executable, str(quick), "--", "true"],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=self.env(FULL="1"),
+        )
         self.assertEqual((r.returncode, r.stdout), (98, ""))
         self.assertIn("(1 Insufficient memory)", r.stderr)
         self.assertIn("is stopped and gone", r.stderr)
@@ -249,10 +292,18 @@ class TestRun(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout), (98, ""))
                 self.assertIn(says, r.stderr)
                 self.assertEqual("is stopped and gone" in r.stderr, refuse == "exec")
-                self.assertEqual("if it comes up after all" in r.stderr, refuse == "create")  # the answer can be lost, not the Job
+                self.assertEqual(
+                    "if it comes up after all" in r.stderr, refuse == "create"
+                )  # the answer can be lost, not the Job
 
     def test_a_size_out_of_bounds_makes_no_job(self):
-        for bad in (["--cores", "11"], ["--cores", "0"], ["--minutes", "721"], ["--memory", "6"], ["--memory", "600Gi"]):
+        for bad in (
+            ["--cores", "11"],
+            ["--cores", "0"],
+            ["--minutes", "721"],
+            ["--memory", "6"],
+            ["--memory", "600Gi"],
+        ):
             self.assertEqual(self.run_it(*bad, "--", "true").returncode, 2, bad)
         self.assertFalse((self.at / "calls").exists())
 

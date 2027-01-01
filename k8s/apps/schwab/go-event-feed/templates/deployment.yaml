@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: go-event-feed
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
   labels:
     app: go-event-feed
 spec:

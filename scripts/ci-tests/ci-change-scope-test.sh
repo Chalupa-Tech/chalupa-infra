@@ -40,8 +40,14 @@ trap 'rm -rf "$WORK"' EXIT
 
 PASS=0
 FAIL=0
-ok() { PASS=$((PASS + 1)); echo "ok: $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
+ok() {
+  PASS=$((PASS + 1))
+  echo "ok: $1"
+}
+bad() {
+  FAIL=$((FAIL + 1))
+  echo "FAIL: $1"
+}
 
 echo "== 1. change_scope.py"
 if python3 "$ROOT/scripts/ci-tests/change_scope_test.py"; then
@@ -320,11 +326,19 @@ echo "== 3. jobs run through workflow-job.py"
 # A test merge commit, as a pull_request run checks out.
 REPO="$WORK/repo"
 git init -q -b main "$REPO"
-git -C "$REPO" config user.name t; git -C "$REPO" config user.email t@t; git -C "$REPO" config commit.gpgsign false
-echo "# Changelog" > "$REPO/CHANGELOG.md"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "chore: first (#1)"
-git -C "$REPO" checkout -qb pr; echo "x" > "$REPO/README.md"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "docs: x"
+git -C "$REPO" config user.name t
+git -C "$REPO" config user.email t@t
+git -C "$REPO" config commit.gpgsign false
+echo "# Changelog" >"$REPO/CHANGELOG.md"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "chore: first (#1)"
+git -C "$REPO" checkout -qb pr
+echo "x" >"$REPO/README.md"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "docs: x"
 HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
-git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
+git -C "$REPO" checkout -q --detach main
+git -C "$REPO" merge -q --no-ff -m merge pr
 
 json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
@@ -337,13 +351,14 @@ run_scope() {
   [ -n "$inputs" ] || inputs='{"run_build": true}'
   # GitHub gives every declared input its default; `runner` is read by runs-on.
   inputs=$(python3 -c 'import json,sys; print(json.dumps({"runner": "", "changelog_files": False, "changelog_release_gate": False, **json.loads(sys.argv[1])}))' "$inputs")
-  rm -rf "$REPO/.ci-scope" "$WORK/runner"; mkdir -p "$WORK/runner/ci-scope/scripts/ci" "$REPO/.ci-scope/.github"
+  rm -rf "$REPO/.ci-scope" "$WORK/runner"
+  mkdir -p "$WORK/runner/ci-scope/scripts/ci" "$REPO/.ci-scope/.github"
   printf '%s\n' 'import os' 'print("STALE-SCRIPT-RAN")' \
     'open(os.environ["GITHUB_OUTPUT"], "a").write("build=skip\nlint=skip\ntests=skip\nimage=skip\n")' \
-    > "$WORK/runner/ci-scope/scripts/ci/change_scope.py"
+    >"$WORK/runner/ci-scope/scripts/ci/change_scope.py"
   cp -R "$ROOT/scripts" "$ROOT/lint" "$REPO/.ci-scope/"
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
-  cat > "$WORK/ctx.json" <<EOF
+  cat >"$WORK/ctx.json" <<EOF
 {"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": $labels}}},
  "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": "${SMALL_LABEL:-}", "CI_RUNNER_LARGE": "${LARGE_LABEL:-}"}, "secrets": {"GH_PAT": ""},
  "job": {"check_run_id": 7}}
@@ -352,23 +367,24 @@ EOF
   (cd "$REPO" && RUNNER_TEMP="$WORK/runner" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
     GITHUB_EVENT_NAME=pull_request GITHUB_API_URL=file:///nonexistent-api JOB_OUTPUTS="$WORK/outputs.json" \
     python3 "$RUNNER" "${WF_FILE:-$ROOT/.github/workflows/$wf}" scope "$WORK/ctx.json" \
-      --skip "The scope checkout directory is not the caller's") > "$WORK/log" 2>&1
+    --skip "The scope checkout directory is not the caller's") >"$WORK/log" 2>&1
   RC=$?
   set -e
 }
 
 for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" "image-check-reusable.yml image"; do
-  read -r wf keys <<< "$case"
+  read -r wf keys <<<"$case"
   run_scope "$wf"
   want=$(for k in $keys; do printf '%s=run ' "$k"; done)
   got=$(python3 -c 'import json,sys; o=json.load(open(sys.argv[1]))["scope"]["outputs"]; print(" ".join(f"{k}={o.get(k)}" for k in sys.argv[2:]), end=" ")' "$WORK/outputs.json" $keys 2>/dev/null || true)
   # The configuration was computed (toJSON(inputs) reached the script) and the
   # API was what it could not read.
-  if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job: GET commits/" "$WORK/log" \
-     && grep -qE "^config=[0-9a-f]{64}$" "$WORK/log" && ! grep -q STALE-SCRIPT-RAN "$WORK/log"; then
+  if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job: GET commits/" "$WORK/log" &&
+    grep -qE "^config=[0-9a-f]{64}$" "$WORK/log" && ! grep -q STALE-SCRIPT-RAN "$WORK/log"; then
     ok "$wf: Change Scope that cannot read GitHub runs every job"
   else
-    bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
+    bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"
+    cat "$WORK/log"
   fi
 done
 
@@ -380,8 +396,8 @@ config_on() {
   grep -oE "^config=[0-9a-f]{64}$" "$WORK/log" || echo "no config for '$1' '$2'"
 }
 FIRST=$(config_on any big) AGAIN=$(config_on any big) OTHER_LARGE=$(config_on any big2) OTHER_SMALL=$(config_on any2 big) NO_LARGE=$(config_on any "") SAME=$(config_on any any) SWAPPED=$(config_on big any)
-if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] && [ "$NO_LARGE" = "$SAME" ] \
-   && [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" "$SWAPPED" | grep '^config=' | sort -u | wc -l)" -eq 5 ]; then
+if [[ "$FIRST" == config=* ]] && [ "$FIRST" = "$AGAIN" ] && [ "$NO_LARGE" = "$SAME" ] &&
+  [ "$(printf '%s\n' "$FIRST" "$OTHER_LARGE" "$OTHER_SMALL" "$NO_LARGE" "$SWAPPED" | grep '^config=' | sort -u | wc -l)" -eq 5 ]; then
   ok "python-ci-reusable.yml: another label in CI_RUNNER or CI_RUNNER_LARGE is another configuration"
 else
   bad "python-ci-reusable.yml: labels and configurations: $FIRST $AGAIN / $OTHER_LARGE / $OTHER_SMALL / $NO_LARGE $SAME / $SWAPPED"
@@ -432,29 +448,43 @@ for jid, key in (("pr-title", "title"), ("check-changelog", "changelog")):
 print(f"title {said[0]}, changelog {said[1]}")
 PY
 }
-want_reports() {  # <what> <workflow> <Change Scope's result> <expected>
+want_reports() { # <what> <workflow> <Change Scope's result> <expected>
   local got ended=success
   # What Change Scope itself ended as, but for a cancel, which nothing here does.
   if [ "$3" = cancelled ]; then ended=cancelled; elif [ "$RC" != 0 ]; then ended=failure; fi
-  if [ "$ended" != "$3" ]; then bad "$2: $1: Change Scope ended $ended (rc $RC), not $3"; cat "$WORK/log"; return; fi
+  if [ "$ended" != "$3" ]; then
+    bad "$2: $1: Change Scope ended $ended (rc $RC), not $3"
+    cat "$WORK/log"; return
+  fi
   got=$(reports "$2" "$ended" || true)
-  if [ "$got" = "$4" ]; then ok "$2: $1: $4"; else bad "$2: $1: got '$got', want '$4'"; cat "$WORK/log"; fi
+  if [ "$got" = "$4" ]; then ok "$2: $1: $4"; else
+    bad "$2: $1: got '$got', want '$4'"
+    cat "$WORK/log"
+  fi
 }
 # broken <workflow> <sed expression>: a copy whose Change Scope ends early.
-broken() { sed "$2" "$ROOT/.github/workflows/$1" > "$WORK/broken.yml"; }
+broken() { sed "$2" "$ROOT/.github/workflows/$1" >"$WORK/broken.yml"; }
 git -C "$REPO" update-ref refs/remotes/origin/main main
 SHARED="go-ci-reusable.yml python-ci-reusable.yml"
 # The test's branch changes README.md and no changelog.
 for wf in $SHARED; do
-  run_scope "$wf"; want_reports "a good title, no entry" "$wf" success "title skipped, changelog rejected"
-  run_scope "$wf" "" "x"; want_reports "a bad title, no entry" "$wf" success "title rejected, changelog rejected"
+  run_scope "$wf"
+  want_reports "a good title, no entry" "$wf" success "title skipped, changelog rejected"
+  run_scope "$wf" "" "x"
+  want_reports "a bad title, no entry" "$wf" success "title rejected, changelog rejected"
 done
-git -C "$REPO" checkout -q pr; printf '\n## [Unreleased]\n\n- x\n' >> "$REPO/CHANGELOG.md"; git -C "$REPO" commit -qam "docs: entry"
-OLD_HEAD=$HEAD_SHA; HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
-git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
+git -C "$REPO" checkout -q pr
+printf '\n## [Unreleased]\n\n- x\n' >>"$REPO/CHANGELOG.md"
+git -C "$REPO" commit -qam "docs: entry"
+OLD_HEAD=$HEAD_SHA
+HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" checkout -q --detach main
+git -C "$REPO" merge -q --no-ff -m merge pr
 for wf in $SHARED; do
-  run_scope "$wf"; want_reports "a good title and an entry" "$wf" success "title skipped, changelog skipped"
-  run_scope "$wf" "" "x"; want_reports "a bad title and an entry" "$wf" success "title rejected, changelog skipped"
+  run_scope "$wf"
+  want_reports "a good title and an entry" "$wf" success "title skipped, changelog skipped"
+  run_scope "$wf" "" "x"
+  want_reports "a bad title and an entry" "$wf" success "title rejected, changelog skipped"
   # Decide breaks after the checks (its script is gone): their answers stand.
   broken "$wf" 's|scripts/ci/change_scope.py" |scripts/ci/gone.py" |'
   WF_FILE="$WORK/broken.yml" run_scope "$wf"
@@ -480,13 +510,23 @@ want_reports "release gate, release-deferred" go-ci-reusable.yml success "title 
 # A caller with nothing to build (go-repo-template) is checked and decides nothing.
 run_scope go-ci-reusable.yml '{"run_build": false}' "x"
 want_reports "run_build off, a bad title" go-ci-reusable.yml success "title rejected, changelog skipped"
-if [ "$RC" = 0 ] && grep -q "not run (if): Decide" "$WORK/log"; then ok "go: run_build off, Decide does not run"
-else bad "go: run_build off"; cat "$WORK/log"; fi
-git -C "$REPO" checkout -q pr; git -C "$REPO" reset -q --hard "$OLD_HEAD"; HEAD_SHA=$OLD_HEAD
-git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
+if [ "$RC" = 0 ] && grep -q "not run (if): Decide" "$WORK/log"; then
+  ok "go: run_build off, Decide does not run"
+else
+  bad "go: run_build off"
+  cat "$WORK/log"
+fi
+git -C "$REPO" checkout -q pr
+git -C "$REPO" reset -q --hard "$OLD_HEAD"
+HEAD_SHA=$OLD_HEAD
+git -C "$REPO" checkout -q --detach main
+git -C "$REPO" merge -q --no-ff -m merge pr
 
 # The configuration follows the call's inputs, through toJSON(inputs).
-config_of() { run_scope go-ci-reusable.yml "$1"; grep -E "^config=" "$WORK/log" | tail -1; }
+config_of() {
+  run_scope go-ci-reusable.yml "$1"
+  grep -E "^config=" "$WORK/log" | tail -1
+}
 one=$(config_of '{"run_build": true, "race": true}')
 two=$(config_of '{"run_build": true, "race": false}')
 if [ -n "$one" ] && [ -n "$two" ] && [ "$one" != "$two" ]; then
@@ -498,7 +538,7 @@ fi
 # tests_job <decision> <result>: the Python Tests job with Change Scope's
 # answer for tests and its own result; sets LOG and RC.
 tests_job() {
-  cat > "$WORK/ctx.json" <<EOF
+  cat >"$WORK/ctx.json" <<EOF
 {"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN", "test_map": false, "test_parts": 1},
  "needs": {"test-part": {"result": "skipped"}, "scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
  "github": {"event_name": "pull_request", "head_ref": "feat/x", "run_attempt": $(json "${3:-1}"), "event": {"action": "synchronize", "label": {"name": ""}, "pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
@@ -510,22 +550,28 @@ EOF
 }
 
 tests_job skip success
-if [ "$RC" = 0 ] && ! grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" && ! grep -q ci-tested-tree <<< "$LOG"; then
+if [ "$RC" = 0 ] && ! grep -q TESTS-RAN <<<"$LOG" && grep -q CHECKS-RAN <<<"$LOG" && ! grep -q ci-tested-tree <<<"$LOG"; then
   ok "python Tests on skip: check_command runs, the tests do not, nothing is recorded"
 else
-  bad "python Tests on skip"; echo "$LOG"
+  bad "python Tests on skip"
+  echo "$LOG"
 fi
 # A failed Change Scope's outputs are not trusted, even a `skip` it wrote, and a
 # later attempt (a re-run of failed jobs reuses the answer) does the work.
 for answer in "run success 1" " success 1" "skip failure 1" "skip skipped 1" " failure 1" "skip success 2"; do
-  read -r decision result attempt <<< "$answer" || true
-  [ -z "$attempt" ] && { attempt="$result"; result="$decision"; decision=""; }
+  read -r decision result attempt <<<"$answer" || true
+  [ -z "$attempt" ] && {
+    attempt="$result"
+    result="$decision"
+    decision=""
+  }
   tests_job "$decision" "$result" "$attempt"
-  if [ "$RC" = 0 ] && grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" \
-     && grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} config=a{64}" <<< "$LOG"; then
+  if [ "$RC" = 0 ] && grep -q TESTS-RAN <<<"$LOG" && grep -q CHECKS-RAN <<<"$LOG" &&
+    grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} config=a{64}" <<<"$LOG"; then
     ok "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}: tests and check_command run, the tree is recorded"
   else
-    bad "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}"; echo "$LOG"
+    bad "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}"
+    echo "$LOG"
   fi
 done
 
@@ -533,15 +579,15 @@ done
 # reused; and a file's time says its content, which is how Go knows a file.
 mkdir -p "$WORK/bin"
 # The stand-in go prints its arguments, and at the build the times the repository has.
-cat > "$WORK/bin/go" <<'EOF'
+cat >"$WORK/bin/go" <<'EOF'
 #!/bin/sh
 echo "GO $*"
 env | grep -E '^(CI_WF_|DATABASE=)'
 [ "$1" != build ] || python3 -I -c 'import os; print("TIMES", *(os.stat(p).st_mtime_ns for p in (".", "README.md", "CHANGELOG.md")))'
 EOF
 chmod +x "$WORK/bin/go"
-go_job() {  # <repository> <timescaledb_image> <race> [test_env]
-  cat > "$WORK/go-ctx.json" <<EOF
+go_job() { # <repository> <timescaledb_image> <race> [test_env]
+  cat >"$WORK/go-ctx.json" <<EOF
 {"inputs": {"run_build": true, "go_version": "1.26.5", "timescaledb_image": $(json "$2"), "race": $3, "test_env": $(json "${4:-}"), "runner": ""},
  "needs": {"scope": {"result": "success", "outputs": {"build": "run", "config": "c"}}}, "steps": {},
  "github": {"event_name": "pull_request", "run_attempt": "1"}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
@@ -553,34 +599,54 @@ EOF
   set -e
 }
 go_job "$REPO" "" false
-if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<< "$LOG" && ! grep -q '^CI_WF_' <<< "$LOG"; then ok "go: without a database, results may be reused"
-else bad "go: without a database"; echo "$LOG"; fi
+if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<<"$LOG" && ! grep -q '^CI_WF_' <<<"$LOG"; then
+  ok "go: without a database, results may be reused"
+else
+  bad "go: without a database"
+  echo "$LOG"
+fi
 go_job "$REPO" "" false X_TEST_URL=1
-if [ "$RC" = 0 ] && grep -qx 'GO test -v -count=1 ./...' <<< "$LOG"; then ok "go: with variables for the tests, every test runs"
-else bad "go: with variables for the tests"; echo "$LOG"; fi
+if [ "$RC" = 0 ] && grep -qx 'GO test -v -count=1 ./...' <<<"$LOG"; then
+  ok "go: with variables for the tests, every test runs"
+else
+  bad "go: with variables for the tests"
+  echo "$LOG"
+fi
 go_job "$REPO" "timescale/x" true
-if [ "$RC" = 0 ] && grep -qx 'GO test -v -race -count=1 ./...' <<< "$LOG"; then ok "go: with a database, every test runs"
-else bad "go: with a database"; echo "$LOG"; fi
+if [ "$RC" = 0 ] && grep -qx 'GO test -v -race -count=1 ./...' <<<"$LOG"; then
+  ok "go: with a database, every test runs"
+else
+  bad "go: with a database"
+  echo "$LOG"
+fi
 
-A="$WORK/go-a"; B="$WORK/go-b"
-git clone -q "$REPO" "$A" 2>/dev/null; git clone -q "$REPO" "$B" 2>/dev/null
+A="$WORK/go-a"
+B="$WORK/go-b"
+git clone -q "$REPO" "$A" 2>/dev/null
+git clone -q "$REPO" "$B" 2>/dev/null
 touch -t 202001010000 "$B/README.md"
-go_job "$A" "" false; A_TIMES=$(grep '^TIMES ' <<< "$LOG" || true)
-go_job "$B" "" false; B_TIMES=$(grep '^TIMES ' <<< "$LOG" || true)
-if [ -n "$A_TIMES" ] && [ "$A_TIMES" = "$B_TIMES" ]; then ok "go: two checkouts of one tree have the same times"
-else bad "go: two checkouts of one tree differ in their times: $A_TIMES, $B_TIMES"; fi
-echo "y" > "$B/README.md"; git -C "$B" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam "docs: y"
+go_job "$A" "" false
+A_TIMES=$(grep '^TIMES ' <<<"$LOG" || true)
 go_job "$B" "" false
-read -r _ root readme changelog <<< "$B_TIMES"
-read -r _ root2 readme2 changelog2 <<< "$(grep '^TIMES ' <<< "$LOG" || true)"
+B_TIMES=$(grep '^TIMES ' <<<"$LOG" || true)
+if [ -n "$A_TIMES" ] && [ "$A_TIMES" = "$B_TIMES" ]; then
+  ok "go: two checkouts of one tree have the same times"
+else bad "go: two checkouts of one tree differ in their times: $A_TIMES, $B_TIMES"; fi
+echo "y" >"$B/README.md"
+git -C "$B" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam "docs: y"
+go_job "$B" "" false
+read -r _ root readme changelog <<<"$B_TIMES"
+read -r _ root2 readme2 changelog2 <<<"$(grep '^TIMES ' <<<"$LOG" || true)"
 if [ "$root" != "$root2" ] && [ "$readme" != "$readme2" ] && [ "$changelog" = "$changelog2" ]; then
   ok "go: other content of the same size has another time, and the rest keeps its own"
 else bad "go: a changed file's time: $B_TIMES, then $LOG"; fi
 # The same Git content, other bytes in the checkout (.gitattributes): the bytes are what a test reads.
-printf 'Y\n' > "$B/README.md"; LOG=
+printf 'Y\n' >"$B/README.md"
+LOG=
 go_job "$B" "" false
-read -r _ _ readme3 _ <<< "$(grep '^TIMES ' <<< "$LOG" || true)"
-if [ -n "$readme3" ] && [ "$readme3" != "$readme2" ]; then ok "go: a file's time says its bytes, not its Git hash"
+read -r _ _ readme3 _ <<<"$(grep '^TIMES ' <<<"$LOG" || true)"
+if [ -n "$readme3" ] && [ "$readme3" != "$readme2" ]; then
+  ok "go: a file's time says its bytes, not its Git hash"
 else bad "go: a file's time does not say its bytes"; fi
 
 echo

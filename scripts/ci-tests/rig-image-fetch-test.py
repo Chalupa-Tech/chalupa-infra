@@ -8,6 +8,7 @@ every month of ten years.
 
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
+
 import datetime
 import pathlib
 import subprocess
@@ -15,7 +16,9 @@ import subprocess
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-out = subprocess.run(["helm", "template", "rig", str(ROOT / "k8s/apps/ranking-rig")], stdout=subprocess.PIPE, text=True, check=True).stdout
+out = subprocess.run(
+    ["helm", "template", "rig", str(ROOT / "k8s/apps/ranking-rig")], stdout=subprocess.PIPE, text=True, check=True
+).stdout
 jobs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(out) if d and d["kind"] == "CronJob"}
 monthly = jobs["rig-monthly"]
 ranking = monthly["jobTemplate"]["spec"]["template"]["spec"]
@@ -23,7 +26,9 @@ ranking = monthly["jobTemplate"]["spec"]["template"]["spec"]
 
 # The three nodes the selector matches on the cluster (2026-12-30); no file here holds their labels.
 NODES = {"dpi1", "dpi2", "dpi3"}
-assert ranking["nodeSelector"] == {"compute-class": "pi5", "topology.kubernetes.io/zone": "site-dpi"}, "the ranking's nodes changed: fetch there too"
+assert ranking["nodeSelector"] == {"compute-class": "pi5", "topology.kubernetes.io/zone": "site-dpi"}, (
+    "the ranking's nodes changed: fetch there too"
+)
 fetches = {n: j for n, j in jobs.items() if n.startswith("rig-image-fetch")}
 assert set(fetches) == {f"rig-image-fetch-{n}" for n in NODES}, sorted(fetches)
 
@@ -42,7 +47,9 @@ for node in sorted(NODES):
     assert box["image"] == rig["image"], (box["image"], rig["image"])
     assert box["imagePullPolicy"] == "Always", "a node that has the image would hide a registry that is down"
     assert pod["nodeSelector"] == {"kubernetes.io/hostname": node} and "affinity" not in pod, pod
-    assert "app.kubernetes.io/part-of" not in job["template"]["metadata"]["labels"], "rig pods would follow the fetch pods"
+    assert "app.kubernetes.io/part-of" not in job["template"]["metadata"]["labels"], (
+        "rig pods would follow the fetch pods"
+    )
     assert job["activeDeadlineSeconds"] and job["backoffLimit"] == 0, "a pull that fails has to end as a failed Job"
     assert fetch["timeZone"] == monthly["timeZone"]
     minute, hour, day, month, weekday = fetch["schedule"].split()

@@ -15,11 +15,17 @@ export HELM_CACHE_HOME="$WORK/helm/cache" HELM_CONFIG_HOME="$WORK/helm/config" H
 
 PASS=0
 FAIL=0
-ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
+ok() {
+  PASS=$((PASS + 1))
+  echo "ok   $1"
+}
+bad() {
+  FAIL=$((FAIL + 1))
+  echo "FAIL $1"
+}
 
 mkdir -p "$WORK/bin" "$WORK/state"
-cat > "$WORK/bin/kubectl" <<'FAKE'
+cat >"$WORK/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 # Fake kubectl: answers from $FAKE/state, appends created manifests to
 # $FAKE/applied.yaml, every call to $FAKE/calls and its variable names (no values) to $FAKE/child-env.
@@ -124,11 +130,11 @@ esac
 FAKE
 chmod +x "$WORK/bin/kubectl"
 # The script's polls wait in sleep; the test does not.
-printf '#!/bin/sh\nexec /bin/sleep 0.02\n' > "$WORK/bin/sleep"
+printf '#!/bin/sh\nexec /bin/sleep 0.02\n' >"$WORK/bin/sleep"
 # Fake curl for the unseal phase: a local port answers once port-forward has
 # mapped it; an unseal records the request body (stdin) for the pod and,
 # unless state/stuck-<pod>, unseals it.
-cat > "$WORK/bin/curl" <<'CURL'
+cat >"$WORK/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/curl-calls"
 env | cut -d= -f1 >> "$FAKE/child-env"
@@ -149,25 +155,28 @@ export PATH="$WORK/bin:$PATH" FAKE="$WORK"
 reset() {
   rm -rf "$WORK/state" "$WORK/applied.yaml" "$WORK/calls" "$WORK/curl-calls" "$WORK/child-env"
   mkdir -p "$WORK/state"
-  : > "$WORK/calls"
+  : >"$WORK/calls"
 }
 # The rehearsal namespace as up leaves it.
 own_ns() {
   touch "$WORK/state/ns-exists"
-  echo openbao-rehearsal > "$WORK/state/ns-label"
+  echo openbao-rehearsal >"$WORK/state/ns-label"
 }
 # member <name> <tag> <initialized> <sealed> <active>
 member() {
-  echo "quay.io/openbao/openbao:$2" > "$WORK/state/$1.image"
-  printf '{"initialized": %s, "sealed": %s, "version": "%s"}\n' "$3" "$4" "${2%%@*}" > "$WORK/state/$1.json"
-  echo "$5" > "$WORK/state/$1.active"
+  echo "quay.io/openbao/openbao:$2" >"$WORK/state/$1.image"
+  printf '{"initialized": %s, "sealed": %s, "version": "%s"}\n' "$3" "$4" "${2%%@*}" >"$WORK/state/$1.json"
+  echo "$5" >"$WORK/state/$1.active"
 }
 # run <expected exit> <name> <command...>
 run() {
   local want="$1" name="$2" rc=0
   shift 2
-  "$@" > "$WORK/out" 2>&1 || rc=$?
-  if [[ $rc -eq $want ]]; then ok "$name"; else bad "$name (exit $rc, wanted $want)"; sed 's/^/     /' "$WORK/out"; fi
+  "$@" >"$WORK/out" 2>&1 || rc=$?
+  if [[ $rc -eq $want ]]; then ok "$name"; else
+    bad "$name (exit $rc, wanted $want)"
+    sed 's/^/     /' "$WORK/out"
+  fi
 }
 called() { grep -q -e "$1" "$WORK/calls"; }
 
@@ -217,7 +226,7 @@ sys.exit(1 if errors else 0)
 PY
 then ok "up: names, scope, image, limits, OnDelete, config in step with production"; else bad "up: rendered objects"; fi
 reset
-echo 2 > "$WORK/state/running"
+echo 2 >"$WORK/state/running"
 run 1 "up fails when three members are not Running in time" "$SCRIPT" up
 touch "$WORK/state/ns-exists"
 run 2 "up refuses an existing namespace" "$SCRIPT" up
@@ -225,7 +234,7 @@ reset
 run 2 "up refuses a malformed FROM_TAG" env FROM_TAG=latest "$SCRIPT" up
 run 2 "status refuses a malformed CLIENT_TAG" env CLIENT_TAG='2.3.1"; x: "' "$SCRIPT" status
 if [[ -s "$WORK/calls" ]]; then bad "a malformed input reached kubectl"; else ok "a malformed input stops before any kubectl call"; fi
-echo "ServiceAccount/default/someone;" > "$WORK/state/crb-subjects"
+echo "ServiceAccount/default/someone;" >"$WORK/state/crb-subjects"
 run 2 "up refuses an existing ClusterRoleBinding of its name" "$SCRIPT" up
 if called " create "; then bad "up created over an existing binding"; else ok "up created nothing over an existing binding"; fi
 reset
@@ -285,7 +294,7 @@ for c in spec["initContainers"] + spec["containers"]:
 print("\n".join(errors)); sys.exit(1 if errors else 0)
 PY
 then ok "restore: namespace, account, token in login only, whole listing, target, image, verified, no key printed, limits"; else bad "restore: Job"; fi
-: > "$WORK/applied.yaml"
+: >"$WORK/applied.yaml"
 run 0 "restore from the live cluster applies its Job" env SOURCE=live "$SCRIPT" restore
 if python3 - "$WORK/applied.yaml" <<'PY'
 import sys, yaml
@@ -293,7 +302,7 @@ spec = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d][0]["spec"]["templ
 sys.exit(0 if spec["serviceAccountName"] == "openbao-snapshot" else 1)
 PY
 then ok "restore SOURCE=live runs as the snapshot account"; else bad "restore SOURCE=live: account"; fi
-echo openbao-rh-restore- > "$WORK/state/fail-jobs"
+echo openbao-rh-restore- >"$WORK/state/fail-jobs"
 run 1 "restore fails when its Job fails" env SOURCE=live "$SCRIPT" restore
 rm -f "$WORK/state/fail-jobs" "$WORK/state/ns-label"
 run 2 "restore refuses a namespace it did not make" "$SCRIPT" restore
@@ -301,11 +310,11 @@ own_ns
 member openbao-rh-0 2.3.1 true true false
 run 2 "restore refuses an initialized member" "$SCRIPT" restore
 member openbao-rh-0 2.3.1 false true false
-echo 1 > "$WORK/state/status-rc-openbao-rh-0"
+echo 1 >"$WORK/state/status-rc-openbao-rh-0"
 run 2 "restore refuses an uninitialized-looking status from a failed command" "$SCRIPT" restore
 if called " create "; then bad "restore created after a failed status"; else ok "restore created nothing after a failed status"; fi
 rm "$WORK/state/status-rc-openbao-rh-0"
-echo '{"initialized": "false", "sealed": true}' > "$WORK/state/openbao-rh-0.json"
+echo '{"initialized": "false", "sealed": true}' >"$WORK/state/openbao-rh-0.json"
 run 2 "restore refuses a status whose fields are not booleans" "$SCRIPT" restore
 if called " create "; then bad "restore created on a malformed status"; else ok "restore created nothing on a malformed status"; fi
 member openbao-rh-0 2.3.1 false true false
@@ -357,7 +366,7 @@ for d in docs:
 print("\n".join(errors)); sys.exit(1 if errors else 0)
 PY
 then ok "checks: address, accounts, roles, marker, limits"; else bad "checks: manifests"; fi
-echo openbao-rh-write- > "$WORK/state/fail-jobs"
+echo openbao-rh-write- >"$WORK/state/fail-jobs"
 run 1 "checks fails when a check Job fails" "$SCRIPT" checks service
 if grep -q "job schwab-ddowell/openbao-rh-write-[0-9]* failed" "$WORK/out"; then ok "checks named the failed Job"; else bad "checks: failed Job not named"; fi
 rm "$WORK/state/fail-jobs"
@@ -368,11 +377,11 @@ rm "$WORK/state/eso-bad"
 touch "$WORK/state/secret-read-fails"
 run 1 "checks fails when the Secret read fails, whatever it printed" "$SCRIPT" checks service
 rm "$WORK/state/secret-read-fails"
-echo openbao-rh-2 > "$WORK/state/seal-on-create"
+echo openbao-rh-2 >"$WORK/state/seal-on-create"
 run 1 "checks fails when a member is lost during the run" "$SCRIPT" checks service
 if grep -q "members FAILED: openbao-rh-2 is not read in full" "$WORK/out"; then ok "checks named the lost member"; else bad "checks: lost member not named"; fi
 rm "$WORK/state/seal-on-create"
-: > "$WORK/calls"
+: >"$WORK/calls"
 run 2 "checks refuses a copy with a member it cannot read" "$SCRIPT" checks service
 if called " create "; then bad "checks created probes on an incomplete copy"; else ok "checks created nothing on an incomplete copy"; fi
 member openbao-rh-2 2.3.1 true true false
@@ -381,7 +390,7 @@ member openbao-rh-2 2.3.1 true false true
 run 2 "checks refuses a copy with two active members" "$SCRIPT" checks service
 member openbao-rh-2 2.3.1 true false false
 run 0 "status exits 0 on a whole copy" "$SCRIPT" status
-echo 1 > "$WORK/state/status-rc-openbao-rh-1"
+echo 1 >"$WORK/state/status-rc-openbao-rh-1"
 run 1 "status exits 1 when a member's status read fails" "$SCRIPT" status
 touch "$WORK/state/short-digest-openbao-rh-1"
 run 1 "status exits 1 on a digest that is not a whole sha256" "$SCRIPT" status
@@ -394,7 +403,8 @@ run 2 "checks stops when it cannot read the namespace" "$SCRIPT" checks service
 
 # --- roll
 healthy() { # three unsealed members on 2.3.1, openbao-rh-0 active
-  reset; own_ns
+  reset
+  own_ns
   for m in 0 1 2; do member "openbao-rh-$m" 2.3.1 true false "$([[ $m == 0 ]] && echo true || echo false)"; done
 }
 refused() { # <name> <args...>: exit 2 and no pod deleted, no image set
@@ -409,18 +419,23 @@ refused "roll refuses a tag not pinned by digest" openbao-rh-1 2.7.3
 refused "roll refuses an unknown member" openbao-1 "$DIGEST"
 run 0 "roll takes a standby" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 if called "set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:$DIGEST" && called "delete pod openbao-rh-1"; then
-  ok "roll set the image and deleted that member"; else bad "roll: calls"; fi
+  ok "roll set the image and deleted that member"
+else bad "roll: calls"; fi
 healthy
 touch "$WORK/state/fail-delete"
 run 1 "roll fails when the member cannot be deleted" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
-if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -q -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1"; then
-  ok "roll put the old image back when the delete failed"; else bad "roll: no revert"; sed 's/^/     /' "$WORK/calls"; fi
+if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1" >/dev/null; then
+  ok "roll put the old image back when the delete failed"
+else
+  bad "roll: no revert"
+  sed 's/^/     /' "$WORK/calls"
+fi
 healthy
 touch "$WORK/state/delete-ambiguous"
 run 1 "roll fails when the delete may have been accepted" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 if [[ $(grep -c "set image" "$WORK/calls") -eq 1 ]]; then ok "roll left the new image when the pod was going"; else bad "roll reverted under a replaced pod"; fi
 healthy
-echo Pending > "$WORK/state/phase"
+echo Pending >"$WORK/state/phase"
 run 1 "roll fails when the new member never runs" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 healthy
 rm "$WORK/state/openbao-rh-2.image"
@@ -428,38 +443,38 @@ refused "roll refuses a member whose image cannot be read" openbao-rh-1 "$DIGEST
 healthy
 member openbao-rh-1 "$DIGEST" true false false
 member openbao-rh-2 "$DIGEST" true false false
-echo '{"initialized": true, "sealed": false, "version": "2.7.3 (dev)"}' > "$WORK/state/openbao-rh-2.json"
+echo '{"initialized": true, "sealed": false, "version": "2.7.3 (dev)"}' >"$WORK/state/openbao-rh-2.json"
 refused "roll does not read a version with spaces as the wanted one" openbao-rh-0 "$DIGEST"
 healthy
-printf 'sha256:%064d\n' 1 > "$WORK/state/imageid-after"
+printf 'sha256:%064d\n' 1 >"$WORK/state/imageid-after"
 run 1 "roll fails when the new pod runs another digest" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 healthy
 member openbao-rh-1 "$DIGEST" true true false
 refused "roll refuses while a member is sealed" openbao-rh-2 "$DIGEST"
 healthy
-: > "$WORK/state/openbao-rh-1.active"
+: >"$WORK/state/openbao-rh-1.active"
 refused "roll refuses when a standby's active label cannot be read" openbao-rh-2 "$DIGEST"
 healthy
-echo '{"initialized": true, "version": "2.3.1"}' > "$WORK/state/openbao-rh-2.json"
+echo '{"initialized": true, "version": "2.3.1"}' >"$WORK/state/openbao-rh-2.json"
 refused "roll refuses a status with no sealed field" openbao-rh-1 "$DIGEST"
 healthy
 rm "$WORK/state/openbao-rh-2.json"
 refused "roll refuses when a member is unreachable" openbao-rh-1 "$DIGEST"
 healthy
-echo true > "$WORK/state/openbao-rh-1.active"
+echo true >"$WORK/state/openbao-rh-1.active"
 refused "roll refuses two active members" openbao-rh-2 "$DIGEST"
 healthy
 rm "$WORK/state/ns-label"
 refused "roll refuses a namespace it did not make" openbao-rh-1 "$DIGEST"
 healthy
 member openbao-rh-1 "$DIGEST" true false false
-echo '{"initialized": true, "sealed": false, "version": "2.3.1"}' > "$WORK/state/openbao-rh-2.json"
-echo "quay.io/openbao/openbao:$DIGEST" > "$WORK/state/openbao-rh-2.image"
+echo '{"initialized": true, "sealed": false, "version": "2.3.1"}' >"$WORK/state/openbao-rh-2.json"
+echo "quay.io/openbao/openbao:$DIGEST" >"$WORK/state/openbao-rh-2.image"
 refused "roll refuses the active member while a standby reports the old version" openbao-rh-0 "$DIGEST"
 healthy
 member openbao-rh-1 "$DIGEST" true false false
 member openbao-rh-2 "$DIGEST" true false false
-printf 'sha256:%064d\n' 0 > "$WORK/state/openbao-rh-2.digest"
+printf 'sha256:%064d\n' 0 >"$WORK/state/openbao-rh-2.digest"
 refused "roll refuses the active member while a standby still runs the old digest" openbao-rh-0 "$DIGEST"
 healthy
 member openbao-rh-1 "$DIGEST" true false false
@@ -469,38 +484,41 @@ run 0 "roll takes the active member once both standbys report the tag" "$SCRIPT"
 # --- down
 reset
 touch "$WORK/state/ns-exists"
-echo someone-else > "$WORK/state/ns-label"
+echo someone-else >"$WORK/state/ns-label"
 run 2 "down refuses a namespace it did not make" "$SCRIPT" down
 if called "delete"; then bad "down deleted something before refusing"; else ok "down deleted nothing when it refused"; fi
 reset
 own_ns
-echo "ServiceAccount/openbao-rehearsal/openbao-rh;" > "$WORK/state/crb-subjects"
+echo "ServiceAccount/openbao-rehearsal/openbao-rh;" >"$WORK/state/crb-subjects"
 printf '%s\n' externalsecret.external-secrets.io/openbao-rh-check-1216073000 job.batch/openbao-rh-write-1216073000 \
-  secretstore.external-secrets.io/someone-elses > "$WORK/state/labelled-schwab-ddowell"
-echo job.batch/openbao-rh-restore-20261216073000 > "$WORK/state/labelled-openbao"
+  secretstore.external-secrets.io/someone-elses >"$WORK/state/labelled-schwab-ddowell"
+echo job.batch/openbao-rh-restore-20261216073000 >"$WORK/state/labelled-openbao"
 run 0 "down deletes its own namespace" "$SCRIPT" down
 for want in "-n schwab-ddowell delete externalsecret.external-secrets.io/openbao-rh-check-1216073000" \
-            "-n schwab-ddowell delete job.batch/openbao-rh-write-1216073000" \
-            "-n openbao delete job.batch/openbao-rh-restore-20261216073000" \
-            "delete clusterrolebinding openbao-rh-server-binding" \
-            "delete namespace openbao-rehearsal"; do
+  "-n schwab-ddowell delete job.batch/openbao-rh-write-1216073000" \
+  "-n openbao delete job.batch/openbao-rh-restore-20261216073000" \
+  "delete clusterrolebinding openbao-rh-server-binding" \
+  "delete namespace openbao-rehearsal"; do
   if grep -q -x -F -e "$want --ignore-not-found" -e "$want" -e "$want --wait=true" "$WORK/calls"; then ok "down: $want"; else bad "down: missing $want"; fi
 done
-if [[ $(grep -c -E "(^| )delete " "$WORK/calls") -eq 5 ]]; then ok "down: those five deletions and no other"; else bad "down: deletions"; grep delete "$WORK/calls" | sed 's/^/     /'; fi
+if [[ $(grep -c -E "(^| )delete " "$WORK/calls") -eq 5 ]]; then ok "down: those five deletions and no other"; else
+  bad "down: deletions"
+  grep delete "$WORK/calls" | sed 's/^/     /'
+fi
 if grep -q "left schwab-ddowell/secretstore.external-secrets.io/someone-elses alone" "$WORK/out"; then ok "down named the labelled object it left"; else bad "down: no word on the foreign object"; fi
 reset
 own_ns
-echo "ServiceAccount/kube-system/someone;" > "$WORK/state/crb-subjects"
+echo "ServiceAccount/kube-system/someone;" >"$WORK/state/crb-subjects"
 run 0 "down with a binding that is not the rehearsal's" "$SCRIPT" down
 if called "delete clusterrolebinding"; then bad "down deleted a binding for another subject"; else ok "down left a binding for another subject alone"; fi
 reset
-echo "ServiceAccount/openbao-rehearsal/openbao-rh;ServiceAccount/kube-system/someone;" > "$WORK/state/crb-subjects"
+echo "ServiceAccount/openbao-rehearsal/openbao-rh;ServiceAccount/kube-system/someone;" >"$WORK/state/crb-subjects"
 run 0 "down with a binding that has an extra subject" "$SCRIPT" down
 if called "delete clusterrolebinding"; then bad "down deleted a binding with another subject too"; else ok "down left a binding with another subject too alone"; fi
 for kind in namespace clusterrolebinding; do
   reset
   own_ns
-  echo "ServiceAccount/openbao-rehearsal/openbao-rh;" > "$WORK/state/crb-subjects"
+  echo "ServiceAccount/openbao-rehearsal/openbao-rh;" >"$WORK/state/crb-subjects"
   touch "$WORK/state/forbidden-$kind"
   run 2 "down stops when it cannot read the $kind" "$SCRIPT" down
   if called "delete"; then bad "down deleted after a failed $kind read"; else ok "down deleted nothing after a failed $kind read"; fi
@@ -510,32 +528,41 @@ done
 KEY='c2VjcmV0LXVuc2VhbC1rZXktZm9yLXRoZS10ZXN0Cg=='
 with_key() { printf '%s\n' "$1" | "$SCRIPT" unseal; }
 restored() { # openbao-rh-0 restored and sealed, the other two not yet joined
-  reset; own_ns
+  reset
+  own_ns
   member openbao-rh-0 2.3.1 true true false
   member openbao-rh-1 2.3.1 false true false
   member openbao-rh-2 2.3.1 false true false
-  for m in 0 1 2; do printf 'sha256:%064d\n' 0 > "$WORK/state/openbao-rh-$m.digest"; done
+  for m in 0 1 2; do printf 'sha256:%064d\n' 0 >"$WORK/state/openbao-rh-$m.digest"; done
 }
 restored
 run 0 "unseal unseals a restored copy" with_key "$KEY"
-if called "raft join http://openbao-rh-0.openbao-rh-internal:8200" && [[ $(grep -c "raft join" "$WORK/calls") -eq 2 ]] \
-   && ! called "openbao-rh-0 -c openbao -- bao operator raft join"; then
-  ok "unseal joined the two others to openbao-rh-0"; else bad "unseal: joins"; fi
-n=0; for m in 0 1 2; do grep -q -x -F "{\"key\":\"$KEY\"}" "$WORK/state/body-openbao-rh-$m" 2>/dev/null && n=$((n + 1)); done
+if called "raft join http://openbao-rh-0.openbao-rh-internal:8200" && [[ $(grep -c "raft join" "$WORK/calls") -eq 2 ]] &&
+  ! called "openbao-rh-0 -c openbao -- bao operator raft join"; then
+  ok "unseal joined the two others to openbao-rh-0"
+else bad "unseal: joins"; fi
+n=0
+for m in 0 1 2; do grep -q -x -F "{\"key\":\"$KEY\"}" "$WORK/state/body-openbao-rh-$m" 2>/dev/null && n=$((n + 1)); done
 if [[ $n -eq 3 ]]; then ok "unseal sent the key to each member on stdin"; else bad "unseal: bodies ($n of 3)"; fi
 if [[ $(grep -c "port-forward" "$WORK/calls") -gt 0 && $(grep "port-forward" "$WORK/calls" | grep -v -c -- "--address 127.0.0.1 ") -eq 0 ]]; then
-  ok "every port-forward binds 127.0.0.1 only"; else bad "a port-forward may bind elsewhere"; fi
+  ok "every port-forward binds 127.0.0.1 only"
+else bad "a port-forward may bind elsewhere"; fi
 restored
-printf '%s\n' "$KEY" | bash -x "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
+printf '%s\n' "$KEY" | bash -x "$SCRIPT" unseal >"$WORK/out" 2>&1 || true
 if grep -q -F "$KEY" "$WORK/out"; then bad "unseal printed the key under bash -x"; else ok "unseal kept the key out of a trace"; fi
 restored
-rc=0; printf '%s\n' "$KEY" | UNSEAL_KEY=inherited bash -a "$SCRIPT" unseal > "$WORK/out" 2>&1 || rc=$?
-n=0; for m in 0 1 2; do [[ -f "$WORK/state/unsealed-openbao-rh-$m" ]] && n=$((n + 1)); done
-if [[ $rc -eq 0 && $n -eq 3 && -s "$WORK/child-env" && $(grep -c -x UNSEAL_KEY "$WORK/child-env") == 0 ]]; then ok "unseal under allexport kept the key out of every child's environment"
+rc=0
+printf '%s\n' "$KEY" | UNSEAL_KEY=inherited bash -a "$SCRIPT" unseal >"$WORK/out" 2>&1 || rc=$?
+n=0
+for m in 0 1 2; do [[ -f "$WORK/state/unsealed-openbao-rh-$m" ]] && n=$((n + 1)); done
+if [[ $rc -eq 0 && $n -eq 3 && -s "$WORK/child-env" && $(grep -c -x UNSEAL_KEY "$WORK/child-env") == 0 ]]; then
+  ok "unseal under allexport kept the key out of every child's environment"
 else bad "unseal under allexport: $n of 3 unsealed, or a child inherited the key"; fi
 if [[ $(grep -c . "$WORK/curl-calls") -gt 0 && $(grep -v -c -- "^-q -s.* --noproxy \* " "$WORK/curl-calls") -eq 0 ]]; then
-  ok "every curl reads no curlrc and uses no proxy"; else bad "a curl may read a curlrc or use a proxy"; fi
-if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then bad "unseal put the key on a command line or in its output"
+  ok "every curl reads no curlrc and uses no proxy"
+else bad "a curl may read a curlrc or use a proxy"; fi
+if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then
+  bad "unseal put the key on a command line or in its output"
 else ok "unseal kept the key off every command line and out of its output"; fi
 restored
 touch "$WORK/state/stuck-openbao-rh-2"
@@ -547,15 +574,15 @@ restored
 rm "$WORK/state/ns-label"
 run 2 "unseal refuses a namespace it did not make" with_key "$KEY"
 restored
-echo '{"initialized": true}' > "$WORK/state/openbao-rh-1.json"
+echo '{"initialized": true}' >"$WORK/state/openbao-rh-1.json"
 run 2 "unseal refuses a member it cannot read" with_key "$KEY"
 restored
-echo openbao-rh-0 > "$WORK/state/port-18210"
+echo openbao-rh-0 >"$WORK/state/port-18210"
 run 2 "unseal refuses a local port something else answers on" with_key "$KEY"
 restored
 touch "$WORK/state/pf-dies"
 run 2 "unseal stops when its port-forward has died" with_key "$KEY"
-if ls "$WORK/state"/body-* > /dev/null 2>&1; then bad "unseal sent the key after its port-forward died"; else ok "unseal sent no key once its port-forward died"; fi
+if ls "$WORK/state"/body-* >/dev/null 2>&1; then bad "unseal sent the key after its port-forward died"; else ok "unseal sent no key once its port-forward died"; fi
 
 echo "passed $PASS, failed $FAIL"
 [[ $FAIL -eq 0 ]]
