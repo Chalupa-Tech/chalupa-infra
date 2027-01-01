@@ -73,7 +73,7 @@ Oracle's network stands between the two, unlike the switch at home, and needs th
 
 1. On oracle1's network interface, the source/destination check is off. With it on, Oracle drops every packet that oracle1 forwards.
 2. In the subnet's route table, 192.168.1.0/24, 192.168.2.0/24 and 10.100.0.0/24 lead to oracle1's private address.
-   Oracle's documentation says that its table decides where a packet to an address outside the subnet goes, and does not say whether a route on the machine is enough by itself.
+   This table is enough by itself: on 2027-01-01 oracle2 reached both homes with no route of its own, and also with the routes step 1 below puts on it.
 3. Security rules that admit those three networks and 10.0.0.0/24 to oracle2, and 10.0.0.0/24 to oracle1. They apply between two machines of one subnet too.
 
 Two checks first:
@@ -86,8 +86,10 @@ Two checks first:
 
 Then, with the public address while there is no other (`-e ansible_host=<public>`), from `ansible/`:
 
-1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, and Oracle's own REJECT rules out of the host firewall.
+1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, `ping` (Oracle's small image has none), and Oracle's own REJECT rules out of the host firewall.
 2. From oracle2, one address behind each tunnel and in each network must answer: `for a in 10.100.0.3 10.100.0.1 192.168.2.24 192.168.2.250 192.168.2.6 192.168.1.125; do ping -c 2 -W 3 $a >/dev/null && echo "$a ok" || echo "$a FAILS"; done`.
+   Then one packet as large as the tunnel carries, to each home: `ping -M do -s 1392 -c 2 192.168.2.24` and the same to 192.168.1.125.
+   With `-s 1472` oracle1 must answer `Frag needed and DF set (mtu = 1420)`: without that answer, a large transfer hangs while small ones work.
    Do not go on while one fails. This is the path of pods and nodes; the join itself goes over Tailscale, and the next step checks that before it installs K3s.
 3. `ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2` (the hostname, the users, Tailscale, and a check that the cluster's name answers), then `ansible-playbook playbooks/bootstrap.yml --limit oracle2` (K3s).
 4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.

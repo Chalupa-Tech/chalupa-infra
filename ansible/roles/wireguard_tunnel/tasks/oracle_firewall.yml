@@ -3,9 +3,12 @@
 # on both) and forwarding. Oracle's own rules are the perimeter. Nothing here
 # may refuse SSH: reopening it on Oracle's website must be enough to get in
 # (docs/runbooks/oracle2-ssh-access.md).
-- name: Ensure iptables-persistent is installed
+# ping: Oracle's small Ubuntu image has none, and every check of a path uses it.
+- name: Ensure iptables-persistent and ping are installed
   ansible.builtin.apt:
-    name: iptables-persistent
+    name:
+      - iptables-persistent
+      - iputils-ping
     state: present
     update_cache: true
     cache_valid_time: 3600
