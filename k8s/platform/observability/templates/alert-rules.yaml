@@ -1395,7 +1395,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped FINRA rows ({{ "{{" }} $labels.reason {{ "}}" }})"
+            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped FINRA rows{{ "{{" }} with $labels.dataset {{ "}}" }} of {{ "{{" }} . {{ "}}" }}{{ "{{" }} end {{ "}}" }} ({{ "{{" }} $labels.reason {{ "}}" }})"
             description: "FINRA rows were dropped instead of stored. From go-event-feed, dataset finra_short_volume: the date stays unrecorded and is pulled again every day. Otherwise (finra_short_interest, or any drop by go-market-store) nothing repeats it: fix the cause, then have go-event-feed pull the date again by deleting its key from bucket FINRA_STATE, while FINRA still serves it."
 
         # Recomputes the hash chain over forward_log_entries, _lines,
@@ -2121,7 +2121,7 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} is faulted"
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} or $labels.pvc $labels.volume {{ "}}" }} is faulted"
             description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no healthy replica, so its data is unavailable. Do not delete replicas or the volume. `kubectl -n longhorn-system get volumes.longhorn.io {{ "{{" }} $labels.volume {{ "}}" }}` and `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }}`; see reference_longhorn_operations in the brain memory."
 
         # Replaces LonghornVolumeHealth (degraded for 10m, which also covered
@@ -2136,7 +2136,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} degraded for 30m"
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} or $labels.pvc $labels.volume {{ "}}" }} degraded for 30m"
             description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
 
         # Each volume Longhorn should back up daily (platform phase-98,
