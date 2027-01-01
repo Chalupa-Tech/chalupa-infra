@@ -4,3 +4,4 @@ certs/
 gha-creds-*.json
 vault_password.txt
 __pycache__/
+.ansible/

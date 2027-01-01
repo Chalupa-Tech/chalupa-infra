@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_series_stopped
+name: price_series_stopped
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: "Listed stocks Schwab answers for, whose bars ended 10 sessions or more before the day most series end on."
+  usage: "A list to read by hand; most are halted. Nobody is told of these."
+  limitations: "Between loads every series lags, so it compares with the median and not with today: a stock that stopped since the last load is not in it yet. Open gaps are not repeated here."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_series_stopped
+    physicalName: public.price_series_stopped
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/078_price_gaps.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows price_fetches and listing_snapshots)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "the operator, by hand"
+  - property: clock
+    value: { event: "last_date, a trade date", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "one row per symbol", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: none }
+  - property: alerts
+    value: [none]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.price_series_stopped }

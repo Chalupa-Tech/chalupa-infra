@@ -25,6 +25,8 @@ To withdraw one on purpose (its change was reverted before a release), label the
 
 ## What the release does
 
+py-ranking-rig is to be released from one commit of `main`, only when asked for: `docs/fixed-commit-release.md`. This section is about the others.
+
 `release-reusable.yml` works out the next version as before, from the pull request titles.
 Its `chore: promote Unreleased to vX.Y.Z` pull request puts the entries under that version's heading in the order of their file names, after any lines still under `[Unreleased]`, and deletes the files.
 Merging it releases the version, so `CHANGELOG.md` reads as it always has.

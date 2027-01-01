@@ -56,13 +56,14 @@ for channel in ("warning", "error", "critical"):
     assert properties[f"webhook_{channel}"] == f"webhook_{channel}", channel
 # Each receiver's channel, and whether it says that an alert has ended.
 want = {
-    "discord-warning": ("warning", True),
-    "discord-job-warning": ("warning", False),
+    "discord-warning": ("warning", False),
+    "discord-warning-repeated": ("warning", True),
+    "discord-morning-list": ("warning", False),
     "discord-job-error": ("error", False),
     "discord-error": ("error", True),
     "discord-critical": ("critical", True),
 }
-got, texts = {}, []
+got, texts, morning = {}, [], None
 for receiver in config["receivers"]:
     if receiver == {"name": "null"}:
         continue
@@ -72,22 +73,28 @@ for receiver in config["receivers"]:
     folder, key = c["webhook_url_file"].rsplit("/", 1)
     assert folder == f"/etc/vm/secrets/{secret}", c["webhook_url_file"]
     got[receiver["name"]] = (key, c["send_resolved"])
-    texts.append({f: c[f] for f in ("content", "title", "message")})
+    text = {f: c[f] for f in ("content", "title", "message")}
+    if receiver["name"] == "discord-morning-list":
+        morning = text
+    else:
+        texts.append(text)
 assert got == want, got
 # The mounted Secret holds what the receivers read and nothing more.
 assert set(templated) == {key for key, _ in got.values()} == {p.removeprefix("webhook_") for p in properties}, sorted(templated)
 assert "discord.com/api" not in open(f"{work}/render.yaml").read(), "a webhook URL is written in a template"
 # The text rendered below is what every receiver is configured with, but that
 # the critical one pings the channel while something fires.
-critical = texts.pop([r["name"] for r in config["receivers"] if "discord_configs" in r].index("discord-critical"))
+critical = texts.pop([n for n in got if n != "discord-morning-list"].index("discord-critical"))
 assert all(t == texts[0] for t in texts), texts
 ping = "{{ if .Alerts.Firing }}@here {{ end }}"
 assert critical == {**texts[0], "content": ping + texts[0]["content"]}, critical
-for field, text in [*texts[0].items(), ("critical", critical["content"])]:
+for field, text in [*texts[0].items(), ("critical", critical["content"]), *((f"morning-{f}", t) for f, t in morning.items())]:
     open(f"{work}/{field}.text", "w").write(text)
 
 for name in ("AlertmanagerFailedToSendAlerts", "AlertmanagerClusterFailedToSendAlerts"):
     assert stack["defaultRules"]["rules"][name] == {"create": False}, name
+# A target that comes and goes is one alert (alert-triage phase-32).
+assert stack["defaultRules"]["rules"]["TargetDown"] == {"spec": {"keep_firing_for": "15m"}}
 
 open(f"{work}/discord.tmpl", "w").write(stack["alertmanager"]["templateFiles"]["discord.tmpl"])
 # The operator adds the mounted templates to the config in this way.
@@ -115,16 +122,24 @@ route null alertname=Watchdog severity=none
 route null alertname=CPUThrottlingHigh severity=info
 route null alertname=CronJobFailed severity=info
 route null alertname=PaperTraderReconcileStale severity=info
-route discord-warning alertname=KubePodCrashLooping severity=warning
-route discord-warning alertname=NoSeverityAtAll
+# A warning goes out at once, and into the morning list while it stands.
+# How often each is sent: alertmanager-sends-test.py.
+route discord-morning-list,discord-warning alertname=KubePodCrashLooping severity=warning
+route discord-morning-list,discord-warning alertname=NoSeverityAtAll
+route discord-morning-list,discord-warning alertname=LonghornBackupMissing severity=warning
+route discord-morning-list,discord-warning-repeated alertname=SchwabRefreshTokenExpiringSoon severity=warning
+route null alertname=NodeSystemSaturation severity=warning
+route null alertname=NodeDiskIOSaturation severity=warning
+route null alertname=WireGuardTunnelRepaired severity=warning
 route discord-error alertname=Something severity=error
 route discord-critical alertname=NodeDown severity=critical
-route discord-warning,discord-critical alertname=DiscordNotificationsFailing severity=critical
-route discord-warning alertname=PaperTraderFillsHeld severity=warning
+route discord-warning-repeated,discord-critical alertname=DiscordNotificationsFailing severity=critical
+route discord-morning-list,discord-warning alertname=PaperTraderFillsHeld severity=warning
 route discord-critical alertname=PaperTraderFillsHeld severity=critical
-route discord-job-warning alertname=CronJobFailed severity=warning
-route discord-job-warning alertname=CronJobNotStarted severity=warning
-route discord-warning alertname=AlertRuleHasNoSeries severity=warning
+route discord-warning alertname=CronJobFailed severity=warning
+route discord-morning-list,discord-warning alertname=CronJobNotStarted severity=warning
+route discord-morning-list,discord-warning alertname=VersionRolledBack severity=warning
+route discord-morning-list,discord-warning alertname=AlertRuleHasNoSeries severity=warning
 route discord-job-error alertname=PriceLoadFailed severity=error
 
 # render <data file> <field>: the receivers' own string for that field.
@@ -138,13 +153,20 @@ import json, os
 link = ('https://grafana.chalupatech.com/explore?left={"datasource":"VictoriaMetrics",'
         '"queries":[{"expr":"up+%3D%3D+0","refId":"A"}],"range":{"from":"1","to":"now"}}')
 def alert(status, severity, text, summary="A node is down"):
-    return {"status": status, "labels": {"alertname": "NodeDown", "severity": severity},
+    return {"status": status, "startsAt": "2026-12-30T18:31:00Z", "labels": {"alertname": "NodeDown", "severity": severity},
             "annotations": {"summary": summary, **({"description": text} if text else {})},
             "generatorURL": link}
+def named(summary, **labels):
+    a = alert("firing", "warning", "x", summary)
+    a["labels"].update(labels)
+    return a
 for name, alerts in {
     "mixed": [alert("firing", "critical", "not ready", "dpi1 is down"),
               alert("resolved", "critical", "not ready", "dpi2 is down")],
     "resolved": [alert("resolved", "warning", "")],
+    "one": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used")],
+    "two": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used"), alert("firing", "warning", "x", "")],
+    "named": [named("One or more targets are unreachable.", namespace="schwab-ddowell", service="go-event-feed", job="go-event-feed"), named("PDB does not have enough healthy pods.", namespace="nats", poddisruptionbudget="nats", service="kube-state-metrics"), named("ArgoCD app web is Degraded", namespace="argocd", name="web", pod="argocd-application-controller-0"), named("Node dpi1:9100 disk > 85%", job="node-exporter", instance="dpi1:9100", pod="node-exporter-x", mountpoint="/var"), named("Clock is off", job="node-exporter", instance="[fe80::1%b-a]:9100"), named("Disk on dpi3 is 70% used", node="dpi3")],
 }.items():
     json.dump({"status": alerts[0]["status"], "alerts": alerts},
               open(f"{os.environ['WORK']}/{name}.json", "w"))
@@ -175,6 +197,18 @@ expect resolved title ':white_check_mark: A node is down'
 expect resolved message "[Query in Grafana]($link)
 \`\`\`No description provided\`\`\`"
 
+expect one morning-title ':sunrise: 1 warning this morning'
+expect two morning-title ':sunrise: 2 warnings this morning'
+expect two morning-message '- **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM
+- **NodeDown**, since Dec 30, 11:31 AM'
+# A stock summary ("One or more targets are unreachable.") names nothing.
+expect named morning-message '- **One or more targets are unreachable.** (schwab-ddowell/go-event-feed), since Dec 30, 11:31 AM
+- **PDB does not have enough healthy pods.** (nats/nats), since Dec 30, 11:31 AM
+- **ArgoCD app web is Degraded**, since Dec 30, 11:31 AM
+- **Node dpi1:9100 disk > 85%** /var, since Dec 30, 11:31 AM
+- **Clock is off** ([fe80::1%b-a]:9100), since Dec 30, 11:31 AM
+- **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM'
+
 # A sample a minute, as Alertmanager is scraped.
 cat >"$work/test.yaml" <<'YAML'
 rule_files: [rules.yaml]
@@ -195,6 +229,13 @@ tests:
         values: '0x14 3x29 6x60'
     alert_rule_test:
       - {eval_time: 60m, alertname: DiscordNotificationsFailing, exp_alerts: []}
+  # The morning list refused at all six looks.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="discord",reason="clientError"}'
+        values: '0x3 1x4 2x4 3x4 4x4 5x4 6x60'
+    alert_rule_test:
+      - {eval_time: 31m, alertname: DiscordNotificationsFailing, exp_alerts: [{exp_labels: {severity: critical, integration: discord}}]}
   # Refused at every send, 5 minutes apart.
   - interval: 1m
     input_series:

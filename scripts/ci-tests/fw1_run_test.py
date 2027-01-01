@@ -310,7 +310,12 @@ class TestRun(unittest.TestCase):
     def test_the_image_is_that_of_a_cronjob_that_is_there(self):
         name = re.search(r'^IMAGE_OF = "([a-z-]+)"', RUN.read_text(), re.M)[1]
         texts = [p.read_text() for p in (ROOT / "k8s/apps/ranking-rig").rglob("*.yaml")]
-        self.assertTrue(any(re.search(rf"name: {name}\b", t) for t in texts), name)
+        there = [t for t in texts if re.search(rf"name: {name}\b", t)]
+        self.assertTrue(there, name)
+        # The live ranking's Jobs may be releases behind (rig-image-fetch-test.py renders the chart and looks too).
+        self.assertFalse(
+            [t for t in there if "ranking-rig.monthly" in t], name + " runs monthly.version, not the newest release"
+        )
 
 
 if __name__ == "__main__":

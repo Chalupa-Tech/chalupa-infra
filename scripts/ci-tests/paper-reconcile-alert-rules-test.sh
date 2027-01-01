@@ -40,7 +40,8 @@ PY
 # The Alertmanager route for these alerts: its own group per book and
 # kind, a short wait, and critical to discord-critical ahead of the
 # generic severity routes. CI has no amtool, so the routing tree is
-# walked here with Alertmanager's first-match rule.
+# walked here with Alertmanager's first-match rule. A route that sends a copy
+# and goes on (`continue`: the morning list) is passed over.
 ROOT="$root" python3 -I - <<'PY' || fail "alertmanager route for the paper-trader alerts"
 import os, re, yaml
 doc = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/observability/templates/alertmanager-config.yaml")))
@@ -48,17 +49,18 @@ cfg = yaml.safe_load(doc["stringData"]["alertmanager.yaml"])
 
 def matches(route, labels):
     for m in route.get("matchers", []):
-        name, op, value = re.match(r'\s*(\w+)\s*(=~|!=|=)\s*"?(.*?)"?\s*$', m).groups()
+        name, op, value = re.match(r'\s*(\w+)\s*(=~|!~|!=|=)\s*"?(.*?)"?\s*$', m).groups()
         got = labels.get(name, "")
         if op == "=" and got != value: return False
         if op == "!=" and got == value: return False
         if op == "=~" and not re.fullmatch(value, got): return False
+        if op == "!~" and re.fullmatch(value, got): return False
     return True
 
 def route(node, labels, inherited):
     settings = {**inherited, **{k: node[k] for k in ("receiver", "group_by", "group_wait", "group_interval") if k in node}}
     for child in node.get("routes", []):
-        if matches(child, labels):
+        if matches(child, labels) and not child.get("continue"):
             return route(child, labels, settings)
     return settings
 

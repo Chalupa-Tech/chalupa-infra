@@ -2,12 +2,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.prices
 name: PRICES
-version: 1.1.0
+version: 1.2.0
 status: active
 domain: market-data
 description:
-  purpose: Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits) and each session's unadjusted bars fetched by its `feed raw-daily`, held until go-market-store writes it to price_daily, price_fetches and corporate_actions.
-  usage: One durable consumer, market-store-prices, writes the three tables. Each fetch's prices.rows messages come first and its prices.fetch message last; order is not relied on, because the store waits for a fetch's rows before it calls the fetch complete.
+  purpose: Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits) and each session's unadjusted bars fetched by its `feed raw-daily`, held until go-market-store writes it to price_daily, price_fetches, corporate_actions and price_gaps.
+  usage: One durable consumer, market-store-prices, writes the four tables. Each fetch's prices.rows messages come first and its prices.fetch message last; order is not relied on, because the store waits for a fetch's rows before it calls the fetch complete.
   limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not by go-platform's streams package. Work-queue retention with no age limit; the byte cap (256 MiB) with discard new makes the loader wait and retry when the stream is full, so a slow consumer slows the load instead of dropping rows.
 servers:
   - server: nats
@@ -28,6 +28,10 @@ schema:
     physicalName: prices.action
     physicalType: subject
     description: One inferred corporate action (a split or a special dividend) per message. Nats-Msg-Id is the word action, a colon and the first 16 bytes, in hex, of a sha256 of the source, symbol, action, effective date, ratio, amount and the fetch that inferred it.
+  - name: prices.gaps
+    physicalName: prices.gaps
+    physicalType: subject
+    description: At most one message a run of `feed prices`, sent at its end when it has gaps, with every symbol it asked for and did not take (v, run_id, source, recorded_at, and per gap symbol, outcome and last_date, which is absent for a symbol without a series). The store takes it whole or not at all, and the run waits until price_gaps holds it.
 slaProperties:
   - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
 customProperties:
