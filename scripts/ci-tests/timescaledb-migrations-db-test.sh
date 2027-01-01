@@ -1617,9 +1617,9 @@ book075() {  # names without a price, then lines "rank symbol weight"; the ranki
     echo "; INSERT INTO forward_log_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', $1, '$2', $3, 10, $r0, '00000000-0000-0000-0000-0000000000ff')"
   done
 }
-for good in '|1 AAA 0.5|2 BBB 0.5' '"BBB"|1 AAA 0.5'; do
-  IFS='|' read -r -a parts <<<"$good"
-  fw "BEGIN; $(book075 "${parts[@]}"); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "075: a whole book is refused: $good"
+for good075 in '|1 AAA 0.5|2 BBB 0.5' '"BBB"|1 AAA 0.5'; do
+  IFS='|' read -r -a parts <<<"$good075"
+  fw "BEGIN; $(book075 "${parts[@]}"); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "075: a whole book is refused: $good075"
 done
 for bad in '|1 AAA 0.5' '|2 BBB 0.5' '|1 AAA 0.5|2 CCC 0.5' '|1 BBB 0.5|2 AAA 0.5' '"CCC"|1 AAA 0.5' '"BBB", "CCC"|1 AAA 0.5' '"BBB", "BBB"|1 AAA 0.5'; do
   IFS='|' read -r -a parts <<<"$bad"
