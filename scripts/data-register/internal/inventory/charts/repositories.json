@@ -5,7 +5,7 @@
   "external-dns-1.15.1.tgz": "https://kubernetes-sigs.github.io/external-dns/",
   "external-secrets-0.9.13.tgz": "https://charts.external-secrets.io",
   "longhorn-1.7.2.tgz": "https://charts.longhorn.io",
-  "nats-2.12.11.tgz": "https://nats-io.github.io/k8s/helm/charts/",
+  "nats-2.14.11.tgz": "https://nats-io.github.io/k8s/helm/charts/",
   "openbao-0.4.0.tgz": "https://openbao.github.io/openbao-helm",
   "vector-0.51.0.tgz": "https://helm.vector.dev",
   "victoria-logs-single-0.11.30.tgz": "https://victoriametrics.github.io/helm-charts/",
