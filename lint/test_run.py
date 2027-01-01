@@ -30,10 +30,10 @@ class Repo(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    def lint(self, *args, add=True):
+    def lint(self, *args, add=True, lint=LINT):
         if add:
             subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
-        r = subprocess.run([sys.executable, str(LINT / "run.py"), *args], cwd=self.root, capture_output=True, text=True,
+        r = subprocess.run([sys.executable, str(lint / "run.py"), *args], cwd=self.root, capture_output=True, text=True,
                            env={**os.environ, "LINT_OFFLINE": "1"})
         return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)  # squawk colours its output
 
@@ -42,15 +42,15 @@ class Repo(unittest.TestCase):
         self.assertEqual(code, 0, out)
         return out
 
-    def fails(self, says, *args, add=True):
-        code, out = self.lint(*args, add=add)
+    def fails(self, says, *args, **kw):
+        code, out = self.lint(*args, **kw)
         self.assertEqual(code, 1, out)
         self.assertIn(says, out)
         return out
 
-    def left_out(self, path, *args):
+    def left_out(self, path, *args, **kw):
         """`path` is the only file the linter did not read and had no reason for."""
-        out = self.fails("gives no reason", *args)
+        out = self.fails("gives no reason", *args, **kw)
         self.assertEqual(re.findall(r"::error file=(\S+)::.*did not read", out), [path], out)
         return out
 
@@ -96,11 +96,16 @@ class Yaml(Repo):
         self.left_out("k8s/fixtures/templates/y.yaml", "yaml")
 
     def test_templates_alone_are_nothing_to_read(self):
-        # .yamllint and Chart.yaml are there, and git does not list them.
+        self.write(".git/info/exclude", ".yamllint\n")  # in force, and git does not list it
+        self.write("ansible/roles/r/templates/t.yaml.j2", "a: 1\na: 2\n")
+        self.assertIn("read 0 of 1 files", self.fails("read no file", "yaml"))
+
+    def test_a_chart_marker_git_does_not_track_is_no_excuse(self):
+        self.write("x.yaml", "a: 1\n")
         self.write("k8s/apps/x/templates/t.yaml", "a: 1\na: 2\n")
         self.write("k8s/apps/x/Chart.yaml", "name: x\n")
-        self.write(".git/info/exclude", ".yamllint\nChart.yaml\n")
-        self.fails("read no file", "yaml")
+        self.write(".git/info/exclude", "Chart.yaml\n")
+        self.left_out("k8s/apps/x/templates/t.yaml", "yaml")
 
 
 class Names(Repo):
@@ -125,6 +130,30 @@ class Names(Repo):
                 self.fails("cannot be read", check, add=False)
 
 
+    def test_a_script_with_no_extension_that_is_gone_fails_beside_a_clean_one(self):
+        for check in ("shell", "python"):
+            for how in ("closed", "gone", "now a folder"):
+                with self.subTest(f"{check}, {how}"):
+                    self.write("clean.sh", "#!/bin/bash\n")
+                    self.write("clean.py", "a = 1\n")
+                    self.write("tool", "#!/bin/bash\n")
+                    self.passes(check)
+                    if how == "closed":
+                        (self.root / "tool").chmod(0)
+                    else:
+                        (self.root / "tool").unlink()
+                    if how == "now a folder":
+                        self.write("tool/x", "")
+                    self.assertIn("'tool'", self.fails("cannot be read", check, add=False))
+                    shutil.rmtree(self.root / "tool") if how == "now a folder" else (self.root / "tool").unlink(missing_ok=True)
+
+    def test_a_link_is_left_to_its_target(self):
+        self.write("a.sh", "#!/bin/bash\n")
+        (self.root / "b.sh").symlink_to("a.sh")
+        (self.root / "gone.sh").symlink_to("nowhere")
+        self.assertIn("read 1 of 1 files", self.passes("shell"))
+
+
 class Rendered(Repo):
     POD = "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: a:1\n"
 
@@ -139,6 +168,16 @@ class Rendered(Repo):
         self.write("out/b.yaml", "kind: AnalysisTemplate\nspec:\n  metrics:\n    - provider:\n        job:\n          spec:\n            template:\n"
                                  "              spec:\n                containers:\n                  - image: a:latest\n")
         self.fails("AnalysisTemplate runs containers", "rendered", "out")
+
+    def test_a_file_yamllint_leaves_out_fails(self):
+        self.write("out/a.yaml", self.POD)
+        self.write("out/b.yml", self.POD)
+        self.assertIn("read 2 of 2 files", self.passes("rendered", "out"))
+        for p in ("run.py", "yamllint-rendered.yml"):
+            self.write(f"lint/{p}", (LINT / p).read_text())
+        with open(self.root / "lint/yamllint-rendered.yml", "a") as f:
+            f.write("ignore: ['*.yml']\n")
+        self.assertIn("read 1 of 2 files", self.left_out("out/b.yml", "rendered", "out", lint=self.root / "lint"))
 
     def test_nothing_rendered_fails(self):
         self.write("out/a.yaml", "")
@@ -159,7 +198,11 @@ class Python(Repo):
 
     def test_a_bare_except_fails_in_each_kind_of_file(self):
         self.each_fails("python", "#!/usr/bin/env python3\na = 1\n", "#!/usr/bin/env python3\n" + self.BAD,
-                        ["a.py", "scripts/ci-tests/b_test.py", "scripts/no-extension", "build/c.py", "deploy.prod"], "E722")
+                        ["a.py", "scripts/ci-tests/b_test.py", "scripts/no-extension", "build/c.py", "deploy.prod", "stubs/d.pyi"], "E722")
+
+    def test_a_script_uv_runs_is_python(self):
+        self.write("tool", "#!/usr/bin/env -S uv run --script\n" + self.BAD)
+        self.assertRegex(self.fails("E722", "python"), r"(?m)^tool:\d+")
 
     def test_folders_named_tests_are_counted_as_skipped(self):
         self.write("a.py", "a = 1\n")
@@ -176,6 +219,18 @@ class Sql(Repo):
 
     def test_a_dropped_column_fails_in_each_directory(self):
         self.each_fails("sql", "SELECT 1;\n", "ALTER TABLE t DROP COLUMN c;\n", [f"{d}/900_x.sql" for d in self.HOMES], "ban-drop-column")
+
+    def test_an_excluded_name_excuses_only_the_file_reviewed(self):
+        name = "007_compress_quotes.sql"
+        real = (LINT.parent / self.HOMES[0] / name).read_text()
+        self.write(f"{self.HOMES[0]}/001_a.sql", "SELECT 1;\n")
+        self.write(f"{self.HOMES[0]}/{name}", real)
+        self.assertIn("skipped 1", self.passes("sql"))
+        self.write(f"{self.HOMES[0]}/{name}", real + "DROP TABLE t;\n")
+        self.assertIn(name, self.fails("does not have this file as it is now", "sql"))
+        self.write(f"{self.HOMES[0]}/{name}", real)
+        self.write(f"{self.HOMES[1]}/{name}", real)
+        self.assertIn(f"{self.HOMES[1]}/{name}", self.fails("does not have this file as it is now", "sql"))
 
     def test_nothing_to_read_fails(self):
         self.write("x.sql", "ALTER TABLE t DROP COLUMN c;\n")

@@ -56,19 +56,19 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 def tracked() -> list[str]:
-    """What git tracks, from the repository's root."""
-    r = subprocess.run(["git", "ls-files", "-z"], capture_output=True)
+    """The files git tracks, from the repository's root. Not a link, whose
+    target is tracked itself, nor a submodule: git's own mode says which."""
+    r = subprocess.run(["git", "ls-files", "-s", "-z"], capture_output=True)
     if r.returncode != 0:
         sys.exit(f"git ls-files: {os.fsdecode(r.stderr).strip()}")
-    return [os.fsdecode(f) for f in r.stdout.split(b"\0") if f]
+    rows = (row.split(b"\t", 1) for row in r.stdout.split(b"\0") if row)
+    return [os.fsdecode(path) for about, path in rows if about.startswith(b"100")]
 
 
 def with_shebang(files: list[str], word: str) -> list[str]:
     """Files, whatever their name, whose first line names an interpreter like `word`."""
     found = []
     for f in files:
-        if os.path.islink(f) or os.path.isdir(f):  # its target is tracked itself; a submodule
-            continue
         try:
             with open(f, "rb") as h:
                 first = h.readline(200)
@@ -99,11 +99,11 @@ def fit(name: str, want: list[str]) -> bool:
     return not bad
 
 
-def reason(name: str, f: str) -> str | None:
+def reason(name: str, f: str, files: set[str]) -> str | None:
     for pattern, why in SKIPPED.get(name, []):
         if pattern == HELM:
             chart, templates, _ = f.partition("/templates/")
-            if templates and os.path.isfile(f"{chart}/Chart.yaml"):
+            if templates and f"{chart}/Chart.yaml" in files:
                 return why
         elif re.search(pattern, f):
             return why
@@ -112,12 +112,13 @@ def reason(name: str, f: str) -> str | None:
 
 def account(name: str, want: list[str], read: set[str]) -> bool:
     """Print what was read and what was not. False when that is not enough."""
+    files = set(tracked()) if name in SKIPPED else set()
     left: dict[str, int] = {}
     unexplained = []
     for f in want:
         if f in read:
             continue
-        why = reason(name, f)
+        why = reason(name, f, files)
         if why is None:
             unexplained.append(f)
         else:
@@ -162,16 +163,16 @@ def rendered(folder: str) -> bool:
     drops the other, and containers in a kind the policies do not look at."""
     import yaml as pyyaml
 
-    every = sorted(Path(folder).glob("*.yaml"))
+    every = sorted(f for f in Path(folder).iterdir() if f.suffix in (".yaml", ".yml"))
     files = [str(f) for f in every if f.stat().st_size]
     print(f"rendered: {len(every) - len(files)} of {len(every)} charts rendered nothing")
     if not files:
         return account("rendered", [], set())
     conf = ["-c", str(LINT / "yamllint-rendered.yml")]
-    listed = set(run(["yamllint", *conf, "--list-files", *files]).stdout.splitlines())
+    listed = run(["yamllint", *conf, "--list-files", *files])
     r = run(["yamllint", *conf, "-f", "parsable", *files])
     show(r)
-    ok = r.returncode == 0
+    ok = r.returncode == 0 and listed.returncode == 0
     for f in files:
         try:
             docs = [d for d in pyyaml.safe_load_all(Path(f).read_text()) if isinstance(d, dict)]
@@ -183,7 +184,7 @@ def rendered(folder: str) -> bool:
             if d.get("kind") not in CHECKED_KINDS and has_containers(d):
                 print(f"::error::{Path(f).name}: {d.get('kind')} runs containers, and lint/kyverno/policies does not check that kind")
                 ok = False
-    return account("rendered", files, listed) and ok
+    return account("rendered", files, set(listed.stdout.splitlines())) and ok
 
 
 def has_containers(node: object) -> bool:
@@ -229,7 +230,7 @@ def ansible() -> bool:
 
 def python() -> bool:
     files = tracked()
-    want = sorted({f for f in files if f.endswith(".py")} | set(with_shebang(files, "python")))
+    want = sorted({f for f in files if f.endswith((".py", ".pyi"))} | set(with_shebang(files, "(?:python|uv)")))
     if not fit("python", want):
         return False
     if not want:
@@ -254,18 +255,25 @@ def sql() -> bool:
         return account("sql", want, set())
     r = run(["squawk", "--config", str(LINT / "squawk.toml"), *want])
     show(r)
-    # It counts what it checked and does not count what squawk.toml excludes.
+    # It counts what it checked and does not count what squawk.toml excludes, by
+    # name. Only a file that is still the one reviewed is excused here.
+    import hashlib
     import tomllib
 
     excluded = set(tomllib.loads((LINT / "squawk.toml").read_text())["excluded_paths"])
-    checked = [f for f in want if PurePosixPath(f).name not in excluded]
+    reviewed = {tuple(ln.split("  ", 1)) for ln in (LINT / "squawk-excluded.sha256").read_text().splitlines()}
+    left_out = [f for f in want if PurePosixPath(f).name in excluded]
+    changed = [f for f in left_out if (hashlib.sha256(Path(f).read_bytes()).hexdigest(), f) not in reviewed]
+    for f in changed:
+        print(f"::error file={f}::sql: squawk.toml excludes this name, and lint/squawk-excluded.sha256 does not have this file as it is now")
+    checked = [f for f in want if f not in left_out]
     said = re.search(r"checked (\d+) source file|Found 0 issues in (\d+) file", r.stdout + r.stderr)
     count = int(said[1] or said[2]) if said else 0
     if count != len(checked):
         print(f"::error::sql: squawk says it checked {count} files, and there are {len(checked)}")
         return False
     print(f"sql: skipped {len(want) - len(checked)}: applied and reviewed (lint/squawk-excluded.sha256)")
-    return account("sql", checked, set(checked)) and r.returncode == 0
+    return account("sql", checked, set(checked)) and not changed and r.returncode == 0
 
 
 def main(argv: list[str]) -> int:
