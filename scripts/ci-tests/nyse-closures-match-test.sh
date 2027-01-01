@@ -7,7 +7,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 check="$root/scripts/ci-tests/nyse-closures-match.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/nyse-closures-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 mkdir "$work/bin" "$work/migrations" "$work/none"
 cat >"$work/bin/psql" <<'STUB'
@@ -30,7 +32,7 @@ chmod +x "$work/bin/psql" "$work/bin/gh"
 export PATH="$work/bin:$PATH" STUB_TABLE="$work/table" STUB_FETCHED="$work/fetched" MIGRATIONS_DIR="$work/migrations"
 
 echo "CREATE TABLE public.nyse_closures (closed_on date);" >"$work/migrations/040_nyse_closures.sql"
-echo "SELECT 1 FROM public.nyse_closures;" >"$work/none/001_other.sql"   # one that only reads the table does not make it
+echo "SELECT 1 FROM public.nyse_closures;" >"$work/none/001_other.sql" # one that only reads the table does not make it
 printf '# a comment\n\n2030-01-01\r\n  2030-12-25  \n' >"$work/feed"
 printf '2030-12-25\n2030-01-01\n' >"$work/same"
 printf '2030-01-01\n2030-12-25\n' >"$work/fetched"

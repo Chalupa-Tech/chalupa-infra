@@ -46,9 +46,15 @@ MINIO_ENDPOINT=${MINIO_ENDPOINT:-http://192.168.2.51:9000}
 VAULT_FILE=ansible/inventory/group_vars/all/vault.yml
 VALUES_FILE=k8s/platform/openbao/values.yaml
 
-command -v rclone >/dev/null || { echo "rclone not found (brew install rclone)"; exit 2; }
-command -v b2 >/dev/null || { echo "b2 not found (brew install b2-tools)"; exit 2; }
-[ -f "$VAULT_FILE" ] || { echo "run from the chalupa-infra repo root"; exit 2; }
+command -v rclone >/dev/null || {
+  echo "rclone not found (brew install rclone)"; exit 2
+}
+command -v b2 >/dev/null || {
+  echo "b2 not found (brew install b2-tools)"; exit 2
+}
+[ -f "$VAULT_FILE" ] || {
+  echo "run from the chalupa-infra repo root"; exit 2
+}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/offsite-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -83,8 +89,8 @@ RCLONE_CONFIG_B2W_ACCOUNT=$(s vault_offsite_b2_key_id)
 RCLONE_CONFIG_B2W_KEY=$(s vault_offsite_b2_key)
 export RCLONE_CONFIG_B2W_ACCOUNT RCLONE_CONFIG_B2W_KEY
 export RCLONE_CONFIG_OFFSITE_TYPE=crypt RCLONE_CONFIG_OFFSITE_REMOTE="b2r:$BUCKET"
-RCLONE_CONFIG_OFFSITE_PASSWORD=$(rclone obscure - < "$work/vault_offsite_crypt_password")
-RCLONE_CONFIG_OFFSITE_PASSWORD2=$(rclone obscure - < "$work/vault_offsite_crypt_salt")
+RCLONE_CONFIG_OFFSITE_PASSWORD=$(rclone obscure - <"$work/vault_offsite_crypt_password")
+RCLONE_CONFIG_OFFSITE_PASSWORD2=$(rclone obscure - <"$work/vault_offsite_crypt_salt")
 export RCLONE_CONFIG_OFFSITE_PASSWORD RCLONE_CONFIG_OFFSITE_PASSWORD2
 export RCLONE_CONFIG_MINIO_TYPE=s3 RCLONE_CONFIG_MINIO_PROVIDER=Minio RCLONE_CONFIG_MINIO_ENDPOINT="$MINIO_ENDPOINT"
 RCLONE_CONFIG_MINIO_ACCESS_KEY_ID=$(s vault_minio_access_key)
@@ -100,7 +106,9 @@ print(r["lockDays"], r["hideDays"], r["deleteDays"])' "$VALUES_FILE")
 fail=0
 minio_ok=1
 rclone lsf --max-depth 1 minio:openbao-snapshots --contimeout 5s --low-level-retries 1 --retries 1 >/dev/null 2>&1 || {
-  minio_ok=0; echo "note: MinIO at $MINIO_ENDPOINT not reachable from here; skipping the comparison with the originals"; }
+  minio_ok=0
+  echo "note: MinIO at $MINIO_ENDPOINT not reachable from here; skipping the comparison with the originals"
+}
 
 echo "== 1. restore proof"
 # Every bucket must be non-empty and fresh: the newest file (its source
@@ -110,9 +118,15 @@ for b in cnpg-backups etcd-snapshots openbao-snapshots; do
   n=$(rclone lsf -R --files-only "offsite:$b" | wc -l | tr -d ' ')
   sz=$(rclone size --json "offsite:$b" | python3 -c 'import json,sys; print(round(json.load(sys.stdin)["bytes"]/1e9,2))')
   echo "offsite:$b  files=$n  GB=$sz"
-  if [ "$n" = 0 ]; then echo "  FAIL: empty"; fail=1; continue; fi
+  if [ "$n" = 0 ]; then
+    echo "  FAIL: empty"
+    fail=1; continue
+  fi
   recent=$(rclone lsf -R --files-only --max-age 50h "offsite:$b" | wc -l | tr -d ' ')
-  if [ "$recent" = 0 ]; then echo "  FAIL: nothing newer than 50h"; fail=1; fi
+  if [ "$recent" = 0 ]; then
+    echo "  FAIL: nothing newer than 50h"
+    fail=1
+  fi
   # Completeness: every MinIO file older than 30h (so at least one daily
   # copy has run since it appeared) is in B2 with the same size. crypt
   # reports decrypted sizes, so nothing is downloaded.
@@ -120,7 +134,9 @@ for b in cnpg-backups etcd-snapshots openbao-snapshots; do
     if rclone check --one-way --size-only --min-age 30h "minio:$b" "offsite:$b" >"$work/check-$b.txt" 2>&1; then
       echo "  every MinIO file older than 30h is here, same size"
     else
-      echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check-$b.txt" | head -10; fail=1
+      echo "  FAIL: missing or different files:"
+      grep -E 'ERROR|differ|not found' "$work/check-$b.txt" | head -10
+      fail=1
     fi
   fi
 done
@@ -131,12 +147,13 @@ done
 # reachable, its base directory must match the original file for file.
 # Newest by backup id (the directory name, a UTC timestamp), whatever the
 # server prefix.
-info=$(rclone lsf -R --files-only --include "*/base/*/backup.info" "offsite:cnpg-backups" \
-  | awk -F/ '{print $(NF-1) " " $0}' | sort | tail -n 1 | cut -d" " -f2-)
+info=$(rclone lsf -R --files-only --include "*/base/*/backup.info" "offsite:cnpg-backups" |
+  awk -F/ '{print $(NF-1) " " $0}' | sort | tail -n 1 | cut -d" " -f2-)
 if [ -z "$info" ]; then
-  echo "FAIL: no base backup (backup.info) in offsite:cnpg-backups"; fail=1
+  echo "FAIL: no base backup (backup.info) in offsite:cnpg-backups"
+  fail=1
 else
-  rclone cat "offsite:cnpg-backups/$info" > "$work/backup.info"
+  rclone cat "offsite:cnpg-backups/$info" >"$work/backup.info"
   status=$(sed -n 's/^status=//p' "$work/backup.info")
   begin=$(sed -n 's/^begin_wal=//p' "$work/backup.info")
   endw=$(sed -n 's/^end_wal=//p' "$work/backup.info")
@@ -144,7 +161,10 @@ else
   basedir=${info%/backup.info}
   server=${info%%/*}
   echo "cnpg-backups/$basedir  status=$status  wal=$begin..$endw"
-  [ "$status" = DONE ] || { echo "  FAIL: base backup status is not DONE"; fail=1; }
+  [ "$status" = DONE ] || {
+    echo "  FAIL: base backup status is not DONE"
+    fail=1
+  }
   # Base backups run daily; the newest must have ended within 50 hours.
   age=$(sed -n "s/^end_time=//p" "$work/backup.info" | python3 -c '
 import sys, datetime
@@ -154,12 +174,20 @@ try:
     print(int((datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() // 3600))
 except Exception:
     print(-1)')
-  if [ "$age" -ge 0 ] && [ "$age" -le 50 ]; then echo "  ended ${age}h ago"
-  else echo "  FAIL: newest base backup ended ${age}h ago (or end_time unreadable)"; fail=1; fi
-  rclone lsf -R --files-only "offsite:cnpg-backups/$basedir" > "$work/base.txt"
-  if grep -q '^data\.tar' "$work/base.txt"; then echo "  data: $(grep '^data\.tar' "$work/base.txt" | tr '\n' ' ')"
-  else echo "  FAIL: no data.tar* in the base backup"; fail=1; fi
-  rclone lsf -R --files-only --format "sp" --separator " " "offsite:cnpg-backups/$server/wals" > "$work/wals.txt"
+  if [ "$age" -ge 0 ] && [ "$age" -le 50 ]; then
+    echo "  ended ${age}h ago"
+  else
+    echo "  FAIL: newest base backup ended ${age}h ago (or end_time unreadable)"
+    fail=1
+  fi
+  rclone lsf -R --files-only "offsite:cnpg-backups/$basedir" >"$work/base.txt"
+  if grep -q '^data\.tar' "$work/base.txt"; then
+    echo "  data: $(grep '^data\.tar' "$work/base.txt" | tr '\n' ' ')"
+  else
+    echo "  FAIL: no data.tar* in the base backup"
+    fail=1
+  fi
+  rclone lsf -R --files-only --format "sp" --separator " " "offsite:cnpg-backups/$server/wals" >"$work/wals.txt"
   if python3 - "$begin" "$endw" "${segsize:-16777216}" "$work/wals.txt" <<'WAL'
 import sys, os
 begin, end, segsize, listing = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
@@ -190,29 +218,47 @@ while True:
 print(f"  WAL range: {n} segments, {len(missing)} missing" + (f" (first {missing[0]})" if missing else ""))
 sys.exit(1 if missing or end[:8] != tli else 0)
 WAL
-  then :; else echo "  FAIL: the base backup's WAL range is incomplete"; fail=1; fi
+  then :; else
+    echo "  FAIL: the base backup's WAL range is incomplete"
+    fail=1
+  fi
   if [ "$minio_ok" = 1 ]; then
     if rclone check --one-way --size-only "minio:cnpg-backups/$basedir" "offsite:cnpg-backups/$basedir" >"$work/check-base.txt" 2>&1; then
       echo "  base directory matches MinIO file for file"
-    else echo "  FAIL: base directory differs from MinIO"; grep -E 'ERROR|differ|not found' "$work/check-base.txt" | head -5; fail=1; fi
+    else
+      echo "  FAIL: base directory differs from MinIO"
+      grep -E 'ERROR|differ|not found' "$work/check-base.txt" | head -5
+      fail=1
+    fi
   fi
 fi
 
 newest() { rclone lsf --files-only --format "tp" --separator " " "offsite:$1" | sort | tail -n 1 | cut -d" " -f3-; }
 for b in openbao-snapshots etcd-snapshots; do
   f=$(newest "$b")
-  [ -n "$f" ] || { echo "FAIL: no file in offsite:$b"; fail=1; continue; }
+  [ -n "$f" ] || {
+    echo "FAIL: no file in offsite:$b"
+    fail=1; continue
+  }
   rclone copyto "offsite:$b/$f" "$work/$f"
   sum=$(shasum -a 256 "$work/$f" | cut -d" " -f1)
-  echo "$b/$f  bytes=$(wc -c < "$work/$f" | tr -d ' ')  sha256=$sum"
+  echo "$b/$f  bytes=$(wc -c <"$work/$f" | tr -d ' ')  sha256=$sum"
   if [ "$b" = openbao-snapshots ]; then
-    if tar -tzf "$work/$f" >"$work/tar.txt"; then echo "  archive lists: $(tr '\n' ' ' < "$work/tar.txt")"
-    else echo "  FAIL: not a readable archive"; fail=1; fi
+    if tar -tzf "$work/$f" >"$work/tar.txt"; then
+      echo "  archive lists: $(tr '\n' ' ' <"$work/tar.txt")"
+    else
+      echo "  FAIL: not a readable archive"
+      fail=1
+    fi
   fi
   if [ "$minio_ok" = 1 ]; then
     orig=$(rclone cat "minio:$b/$f" | shasum -a 256 | cut -d" " -f1)
-    if [ "$orig" = "$sum" ]; then echo "  matches the MinIO original"
-    else echo "  FAIL: differs from the MinIO original ($orig)"; fail=1; fi
+    if [ "$orig" = "$sum" ]; then
+      echo "  matches the MinIO original"
+    else
+      echo "  FAIL: differs from the MinIO original ($orig)"
+      fail=1
+    fi
   fi
 done
 
@@ -235,8 +281,11 @@ print(("ok" if ok else "bad") + " bucket=" + str(a.get("bucketName")) + " caps="
 CAPS
 ) || caps="bad (authorize failed)"
 case "$caps" in
-  ok*) echo "capabilities: ${caps#ok } (expected)";;
-  *) echo "FAIL: write key ${caps#bad }"; fail=1;;
+  ok*) echo "capabilities: ${caps#ok } (expected)" ;;
+  *)
+    echo "FAIL: write key ${caps#bad }"
+    fail=1
+    ;;
 esac
 # The write key can hide files (b2_hide_file is a writeFiles call), and the
 # lifecycle rule deletes hidden versions. What protects the copy is the
@@ -250,7 +299,8 @@ esac
 # directory listing (listFiles), and confirm results with the read key.
 cname="$(date -u +%Y%m%dT%H%M%SZ).txt"
 canary="key-scope-canary/$cname"
-mkdir -p "$work/canary"; echo "offsite-check canary" > "$work/canary/$cname"
+mkdir -p "$work/canary"
+echo "offsite-check canary" >"$work/canary/$cname"
 listed() { rclone lsf "b2r:$BUCKET/key-scope-canary/" --include "$cname" 2>/dev/null | grep -x "$cname" >/dev/null; }
 rb() { rclone "$@" --retries 1 --low-level-retries 1 >/dev/null 2>&1; }
 if rb copy "$work/canary" "b2w:$BUCKET/key-scope-canary/" && listed; then
@@ -266,18 +316,29 @@ r = r.get("value") or r
 mode, until = r.get("mode") or "none", r.get("retainUntilTimestamp") or 0
 days = (int(until) / 1000 - time.time()) / 86400 if until else 0
 print(mode, int(days))' 2>/dev/null || echo "unknown 0")
-  mode=${ret% *}; days=${ret#* }
+  mode=${ret% *}
+  days=${ret#* }
   if { [ "$mode" = governance ] || [ "$mode" = compliance ]; } && [ "$days" -ge $((lock_days - 1)) ] && [ "$days" -le "$lock_days" ]; then
     echo "retention on a job upload: $mode, $days days left (expected)"
-  else echo "FAIL: a job upload has retention '$mode' with $days days left, not the bucket default of $lock_days"; fail=1; fi
+  else
+    echo "FAIL: a job upload has retention '$mode' with $days days left, not the bucket default of $lock_days"
+    fail=1
+  fi
   if [ "$(rclone cat "b2w:$BUCKET/$canary" --retries 1 --low-level-retries 1 2>/dev/null)" = "offsite-check canary" ]; then
-    echo "FAIL: write key can read"; fail=1
+    echo "FAIL: write key can read"
+    fail=1
   else echo "read: refused (expected)"; fi
-  rb delete "b2w:$BUCKET/key-scope-canary/" --include "$cname" --b2-hard-delete || true  # refused is the expected outcome
-  if listed; then echo "permanent delete: refused (expected)"
-  else echo "FAIL: write key can permanently delete"; fail=1; fi
+  rb delete "b2w:$BUCKET/key-scope-canary/" --include "$cname" --b2-hard-delete || true # refused is the expected outcome
+  if listed; then
+    echo "permanent delete: refused (expected)"
+  else
+    echo "FAIL: write key can permanently delete"
+    fail=1
+  fi
   # A moment between the upload and the hide, with margin for clock skew.
-  sleep 5; before_hide=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 5
+  sleep 5
+  before_hide=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  sleep 5
   rb delete "b2w:$BUCKET/key-scope-canary/" --include "$cname" || true
   if ! listed; then
     echo "hide: allowed (the version stays under retention; lifecycle cannot delete it before then)"
@@ -286,10 +347,14 @@ print(mode, int(days))' 2>/dev/null || echo "unknown 0")
     # was before the hide (--b2-version-at); prove it brings the canary back.
     if [ "$(rclone cat "b2r:$BUCKET/$canary" --b2-version-at "$before_hide" 2>/dev/null)" = "offsite-check canary" ]; then
       echo "  version-aware read (--b2-version-at) returns the hidden canary (expected)"
-    else echo "  FAIL: --b2-version-at could not read the hidden canary"; fail=1; fi
+    else
+      echo "  FAIL: --b2-version-at could not read the hidden canary"
+      fail=1
+    fi
   else echo "hide: refused"; fi
 else
-  echo "FAIL: write key cannot upload (retention, read and delete checks skipped)"; fail=1
+  echo "FAIL: write key cannot upload (retention, read and delete checks skipped)"
+  fail=1
 fi
 
 echo "== 3. retention"
@@ -339,12 +404,18 @@ left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"]
 if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days, which the bucket's rule does not remove: cancel them in the B2 console"); ok = False
 sys.exit(0 if ok else 1)
 RETENTION
-then echo "retention: as in $VALUES_FILE"
-else echo "FAIL: retention"; fail=1; fi
+then
+  echo "retention: as in $VALUES_FILE"
+else
+  echo "FAIL: retention"
+  fail=1
+fi
 
 # Without MinIO nothing was compared with the originals: a file missing from
 # B2 (an older snapshot, WAL outside the newest base) would go unnoticed.
-if [ "$fail" != 0 ]; then echo "OFFSITE CHECK FAILED"
-elif [ "$minio_ok" = 1 ]; then echo "OFFSITE CHECK OK"
+if [ "$fail" != 0 ]; then
+  echo "OFFSITE CHECK FAILED"
+elif [ "$minio_ok" = 1 ]; then
+  echo "OFFSITE CHECK OK"
 else echo "OFFSITE CHECK OK (restore proof and key scope only; completeness not compared: MinIO unreachable)"; fi
 exit "$fail"

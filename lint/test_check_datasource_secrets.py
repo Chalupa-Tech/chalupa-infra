@@ -1,4 +1,5 @@
 """Tests for lint/check_datasource_secrets.py: a failing and a passing fixture."""
+
 import pathlib
 import subprocess
 import sys
@@ -54,17 +55,31 @@ class Cases(unittest.TestCase):
     def test_flow_mapping_with_a_reference_passes(self):
         self.assertEqual(self.keys('x: {secureJsonData: {"password": "${P}"}}'), [])
 
-
     def test_a_literal_is_found_however_the_mapping_is_written(self):
-        for text in ("secureJsonData: # why\n  password: hunter2\n", "secureJsonData: &a\n  password: hunter2\n", "secureJsonData: !!map &a # why\n  password: hunter2\n",
-                     "secureJsonData: {password: hunter2}\n", "secureJsonData: {'password': 'hunter2'}\n", "secureJsonData: &a {password: \"hunter2\"}\n", "x: {secureJsonData: {a: ${A}, password: hunter2}}\n"):
+        for text in (
+            "secureJsonData: # why\n  password: hunter2\n",
+            "secureJsonData: &a\n  password: hunter2\n",
+            "secureJsonData: !!map &a # why\n  password: hunter2\n",
+            "secureJsonData: {password: hunter2}\n",
+            "secureJsonData: {'password': 'hunter2'}\n",
+            'secureJsonData: &a {password: "hunter2"}\n',
+            "x: {secureJsonData: {a: ${A}, password: hunter2}}\n",
+        ):
             with self.subTest(text):
                 self.assertEqual(self.keys(text), ["password"])
         self.assertEqual(self.keys("secureJsonData: *elsewhere\n"), ["(not a mapping this can read)"])
 
     def test_a_reference_passes_however_the_mapping_is_written(self):
-        for text in ("secureJsonData: # why\n  password: ${P}\n", "secureJsonData: &a\n  password: $P\n", "secureJsonData: {password: ${P}}\n", "secureJsonData: {'password': '${P}'}\n", "secureJsonData: &a {password: \"${P}\"}\n",
-                     "secureJsonData: {}\n", "secureJsonData: {{ toYaml .Values.x }}\n", "secureJsonData:\n"):
+        for text in (
+            "secureJsonData: # why\n  password: ${P}\n",
+            "secureJsonData: &a\n  password: $P\n",
+            "secureJsonData: {password: ${P}}\n",
+            "secureJsonData: {'password': '${P}'}\n",
+            'secureJsonData: &a {password: "${P}"}\n',
+            "secureJsonData: {}\n",
+            "secureJsonData: {{ toYaml .Values.x }}\n",
+            "secureJsonData:\n",
+        ):
             with self.subTest(text):
                 self.assertEqual(self.keys(text), [])
 
@@ -78,12 +93,18 @@ class Command(unittest.TestCase):
                 p = pathlib.Path(d, name)
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(text)
-            r = subprocess.run([sys.executable, str(pathlib.Path(check.__file__).resolve())], cwd=d, capture_output=True, text=True)
+            r = subprocess.run(
+                [sys.executable, str(pathlib.Path(check.__file__).resolve())], cwd=d, capture_output=True, text=True
+            )
         return r.returncode, r.stdout
 
     def test_a_literal_fails_in_each_kind_of_file(self):
         for suffix in sorted(check.SUFFIXES):
-            bad = '{"secureJsonData": {"password": "hunter2"}}' if suffix == ".json" else "secureJsonData:\n  password: hunter2\n"
+            bad = (
+                '{"secureJsonData": {"password": "hunter2"}}'
+                if suffix == ".json"
+                else "secureJsonData:\n  password: hunter2\n"
+            )
             with self.subTest(suffix):
                 self.assertEqual(self.run_in({f"k8s/x{suffix}": bad.replace("hunter2", "${P}")})[0], 0)
                 code, out = self.run_in({f"k8s/x{suffix}": bad})

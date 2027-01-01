@@ -32,6 +32,7 @@ when a step fails (the steps after it run only by a status function, as on
 GitHub). A harness
 error (an unknown context, an unsupported expression) exits 2.
 """
+
 import json
 import os
 import re
@@ -62,9 +63,11 @@ class CIStr(str):
 def ci(value):
     return CIStr(value) if isinstance(value, str) else value
 
+
 STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 
-TOKEN = re.compile(r"""\s*(?:
+TOKEN = re.compile(
+    r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
   | (?P<num>\d+)(?![\w.])
   | (?P<op>==|!=|&&|\|\||!|\(|\))
@@ -72,7 +75,9 @@ TOKEN = re.compile(r"""\s*(?:
   | (?i:startswith)\(\s*(?P<starts>[A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*,\s*'(?P<prefix>[^']*)'\s*\)
   | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
   | (?P<ref>[A-Za-z_][\w-]*(?:\.[\w-]+)*)
-)""", re.X)
+)""",
+    re.X,
+)
 
 
 class Ctx:
@@ -196,8 +201,12 @@ class Ctx:
                 operand_done()
             elif m["call"]:
                 # Function names are case-insensitive on GitHub.
-                status = {"success": not (self.failed or self.cancelled), "failure": self.failed,
-                          "always": True, "cancelled": self.cancelled}
+                status = {
+                    "success": not (self.failed or self.cancelled),
+                    "failure": self.failed,
+                    "always": True,
+                    "cancelled": self.cancelled,
+                }
                 name = m["call"].lower()
                 if name not in status:
                     harness_error(f"unsupported function {m['call']}()")
@@ -220,6 +229,7 @@ class Ctx:
             if isinstance(value, bool):
                 return "true" if value else "false"
             return "" if value is None else str(value)
+
         return re.sub(r"\$\{\{(.*?)\}\}", sub, str(text))
 
     def condition(self, cond):
@@ -241,7 +251,7 @@ def main():
     while "--skip" in args:
         i = args.index("--skip")
         skip.append(args[i + 1])
-        del args[i:i + 2]
+        del args[i : i + 2]
     wf_path, job_id, ctx_path = args
     wf = yaml.safe_load(open(wf_path))
     job = wf["jobs"][job_id]
