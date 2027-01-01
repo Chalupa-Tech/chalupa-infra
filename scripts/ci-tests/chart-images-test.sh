@@ -102,6 +102,33 @@ chart base-image-unpinned "other: 1" "gitea.example/chalupa-tech/cnpg-timescaled
 expect base-image-unpinned 1 "must be pinned by digest"
 chart not-base-pinned "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
 expect not-base-pinned 1 "still runs gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
+# The live ranking's CronJobs, and those alone, may stay on monthly.version (platform phase 208). The chart is
+# known by its place, so these run a copy of the check in a tree of their own.
+mkdir -p "$WORK/tree/scripts/chart-images" "$WORK/tree/base-images" "$WORK/tree/k8s/apps"
+cp "$CHECK" "$WORK/tree/scripts/chart-images/check.py"
+LIVE='gitea.example/chalupa-tech/svc:{{ .Values.monthly.version }}'
+HELD_VALUES="$VALUES
+monthly:
+  version: v1.0.0
+imageFetch:
+  nodes: [dpi1]"
+# held <case> <chart's folder under k8s/apps> <CronJob name> <image> <exit code> <text in the output>
+held() {
+  local dir="tree/k8s/apps/$2"
+  rm -rf "${WORK:?}/$dir"
+  chart "$dir" "$HELD_VALUES" "$4" "postgres:16-alpine"
+  sed -i.bak "s/^name: .*/name: ranking-rig/" "$WORK/$dir/Chart.yaml"
+  sed -i.bak "s/^  name: x$/  name: $3/" "$WORK/$dir/templates/cronjob.yaml"
+  rm "$WORK/$dir/templates/cronjob.yaml.bak"
+  echo "case $1"
+  CHECK="$WORK/tree/scripts/chart-images/check.py" expect "$dir" "$5" "$6"
+}
+held live-ranking ranking-rig rig-monthly "$LIVE" 0 "ok "
+held live-fetch ranking-rig rig-image-fetch-dpi1 "$LIVE" 0 "ok "
+held fetch-on-no-node ranking-rig rig-image-fetch-dpi9 "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held other-job ranking-rig rig-task "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held same-name-elsewhere copy rig-monthly "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held other-version ranking-rig rig-monthly "gitea.example/chalupa-tech/svc:v0.9.0" 1 "still runs gitea.example/chalupa-tech/svc:v0.9.0"
 chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
 expect broken 1 "helm template failed"
 

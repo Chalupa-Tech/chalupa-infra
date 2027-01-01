@@ -811,3 +811,53 @@ tests:
         alertname: NodeSpaceOutsideVolumes
         exp_alerts:
           - exp_labels: {severity: warning, node: b}
+
+  # As at each deploy of the exporter: minutes without its series. Before
+  # phase-32 both alerts ended there and came back half an hour later. `stale`
+  # ends a series at once, as in the cluster; promtool bridges a plain gap. It is
+  # longer than a real one (1 to 3 minutes) to span one of this file's 5-minute evaluations.
+  - name: a short gap in the exporter's series does not end the alerts
+    interval: 1m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x45 stale _x6 251594313728x25 251594313728x120'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x45 stale _x6 62898578432x25 62898578432x120'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '183327026176x45 stale _x6 183327026176x25 0x120'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '75478294118x45 stale _x6 75478294118x25 150956588236x120'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x45 stale _x6 1x25 1x120'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x45 stale _x6 1x141'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x200'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a, cause: low-room}
+      - eval_time: 40m
+        alertname: LonghornDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+      - eval_time: 52m
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a, cause: low-room}
+      - eval_time: 52m
+        alertname: LonghornDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+      - eval_time: 60m
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a, cause: low-room}
+      - eval_time: 60m
+        alertname: LonghornDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+      # Mended at 75 minutes: both end an hour later.
+      - {eval_time: 145m, alertname: LonghornRoomLow, exp_alerts: []}
+      - {eval_time: 145m, alertname: LonghornDiskFilling, exp_alerts: []}

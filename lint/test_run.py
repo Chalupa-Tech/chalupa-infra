@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 LINT = Path(__file__).resolve().parent
 TASK = "- name: Show the hosts file\n  ansible.builtin.command: cat /etc/hosts\n  changed_when: false\n"
@@ -407,6 +408,153 @@ class Shell(Repo):
     def test_nothing_to_read_fails(self):
         self.write("a.txt", "x\n")
         self.fails("read no file", "shell")
+
+
+class Layout(Repo):
+    """Python, shell and Go, by the repository's own ruff.toml and .editorconfig."""
+
+    KINDS = {
+        "a.py": ("x = 1\n", "x  =  1\n"),
+        "lint/b.py": (f"x = [{', '.join(['1'] * 30)}]\n", "x  =  1\n"),  # 97 characters: not by lint/ruff.toml
+        "tool": ("#!/usr/bin/env python3\nx = 1\n", "#!/usr/bin/env python3\nx  =  1\n"),
+        "a.sh": ("#!/bin/sh\nif :; then\n  echo a\nfi\n", "#!/bin/sh\nif :; then\n      echo a\nfi\n"),
+        "hook": ("#!/bin/bash\nif :; then\n  echo a\nfi\n", "#!/bin/bash\nif :; then\n\techo a\nfi\n"),
+        "a.go": ("package a\n", "package  a\n"),
+    }
+
+    def setUp(self):
+        super().setUp()
+        for name in ("ruff.toml", ".editorconfig", "lint/ruff.toml"):
+            self.write(name, (LINT.parent / name).read_text())
+        for name, (good, _) in self.KINDS.items():
+            self.write(name, good)
+
+    def others(self):
+        """What the other linters need to pass, so that `fix` can."""
+        for name, text in (("ansible/look.yml", PLAY), ("a.sql", "SELECT 1;\n")):
+            self.write(name, text)
+
+    def read(self, names):
+        return {name: (self.root / name).read_text() for name in names}
+
+    def test_a_fault_fails_in_each_kind_of_file_and_fix_mends_it(self):
+        self.passes("layout")
+        for name, (good, bad) in self.KINDS.items():
+            with self.subTest(name):
+                self.write(name, bad)
+                self.assertRegex(self.fails("lint/run.py fix", "layout"), rf"(?m)^{re.escape(name)}(:|$)")
+                self.assertEqual(self.read([name])[name], bad, "`layout` changes nothing")
+                self.write(name, good)
+        self.others()
+        for name, (_, bad) in self.KINDS.items():
+            self.write(name, bad)
+        self.passes("fix")
+        laid = self.read(self.KINDS)
+        for name, (_, bad) in self.KINDS.items():
+            self.assertNotEqual(laid[name], bad)
+        self.passes("layout")
+        self.passes("fix")
+        self.assertEqual(self.read(self.KINDS), laid, "a second run changes nothing")
+
+    def test_what_is_deployed_is_left_alone_and_counted(self):
+        """By lint/run.py itself: the tools are not given these files."""
+        text = {
+            "a.py": "x  =  1  # noqa: E722 - none here\n",
+            "a.sh": self.KINDS["a.sh"][1],
+            "a.go": self.KINDS["a.go"][1],
+        }
+        names = [f"{d}/{n}" for d in ("k8s/apps/x/files", "ansible") for n in text]
+        for name in names:
+            self.write(name, text[Path(name).name])
+        self.write("k8s/.editorconfig", "root = true\n[[shell]]\nindent_style = tab\n")
+        before = self.read(names)
+        out = self.passes("layout")
+        self.assertIn("layout of python: read 3 of 5 files", out)
+        self.assertIn("layout of shell: read 2 of 4 files", out)
+        self.assertIn("layout of go: read 1 of 3 files", out)
+        self.lint("fix")
+        self.assertEqual(self.read(names), before)
+
+    def test_settings_that_leave_out_a_file_do_not_hide_it(self):
+        self.write("scripts/a.sh", self.KINDS["a.sh"][1])
+        with open(self.root / ".editorconfig", "a") as f:
+            f.write("\n[scripts/**]\nignore = true\n")
+        self.assertRegex(self.fails("lint/run.py fix", "layout"), r"(?m)^scripts/a\.sh$")
+        (self.root / "scripts/a.sh").unlink()
+        for option in ('[format]\nexclude = ["*.md"', 'extend-exclude = ["k8s"'):
+            with self.subTest(option):
+                config = (LINT.parent / "ruff.toml").read_text()
+                self.assertIn(option.split("\n")[-1], config)
+                self.write("ruff.toml", config.replace(option.split("\n")[-1], option.split("\n")[-1] + ', "a.py"'))
+                self.fails("ruff read 2 of the 3 files it was given", "layout")
+
+    def test_it_does_the_same_from_a_folder_below(self):
+        """git lists paths from where it is run, and SKIPPED has them from the root."""
+        bad = self.KINDS["a.sh"][1]
+        self.write("k8s/x/a.sh", bad)
+        self.write("b.sh", bad)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        r = subprocess.run(
+            [sys.executable, str(LINT / "run.py"), "layout"], cwd=self.root / "k8s/x", capture_output=True, text=True
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^b\.sh$")
+        self.assertIn("layout of shell: read 3 of 4 files", r.stdout)
+        subprocess.run([sys.executable, str(LINT / "run.py"), "fix"], cwd=self.root / "k8s/x", capture_output=True)
+        self.assertEqual(self.read(["k8s/x/a.sh"])["k8s/x/a.sh"], bad)
+        self.assertNotEqual(self.read(["b.sh"])["b.sh"], bad)
+
+    def test_only_the_settings_at_the_root_count(self):
+        self.write("scripts/a.sh", self.KINDS["a.sh"][0])
+        self.passes("layout")
+        self.write("scripts/.editorconfig", "[*]\nminify = true\n")
+        self.fails("scripts/.editorconfig would be used", "fix", add=False)
+        self.assertEqual(self.read(["scripts/a.sh"])["scripts/a.sh"], self.KINDS["a.sh"][0])
+
+    def test_every_shell_is_laid_out(self):
+        """ShellCheck reads no zsh, and shfmt by itself passes over `deploy.prod`."""
+        bad = "if :; then\n      echo a\nfi\n"
+        for name, first in (("a.zsh", ""), ("b", "#!/bin/zsh\n"), ("c.mksh", ""), ("deploy.prod", "#!/bin/bash\n")):
+            with self.subTest(name):
+                self.write(name, first + bad)
+                self.assertRegex(self.fails("lint/run.py fix", "layout"), rf"(?m)^{re.escape(name)}$")
+                (self.root / name).unlink()
+
+    def test_a_file_that_does_not_parse_fails(self):
+        for name, text in (("a.py", "def f(:\n"), ("a.sh", "#!/bin/sh\nif :; then\n"), ("a.go", "package a\nfunc {\n")):
+            with self.subTest(name):
+                self.write(name, text)
+                self.assertRegex(self.lint("layout")[1], rf"(?m)^(error: .*|)\b{re.escape(name)}:\d+:\d+")
+                self.assertEqual(self.lint("layout")[0], 1)
+                self.write(name, self.KINDS[name][0])
+
+    def test_a_file_behind_a_link_is_refused(self):
+        """gofmt would write to what is behind it."""
+        self.write(".git/b.go", self.KINDS["a.go"][1])
+        self.lint("layout")  # a.go is tracked as a file
+        (self.root / "a.go").unlink()
+        (self.root / "a.go").symlink_to(self.root / ".git/b.go")
+        self.assertIn("behind a link", self.lint("fix", add=False)[1])
+        self.assertEqual((self.root / ".git/b.go").read_text(), self.KINDS["a.go"][1])
+
+    def test_this_persons_own_shfmt_settings_do_not_count(self):
+        home = self.root / ".git/home"
+        for d in ("Library/Application Support", ".config"):
+            self.write(f".git/home/{d}/shfmt/editorconfig", "[*]\nminify = true\n")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.passes("layout")
+
+    def test_fix_makes_only_the_fixes_ruff_calls_safe(self):
+        """B905 is left: `strict=` is a decision. RUF100 is only a comment."""
+        self.others()
+        lint = self.altered("ruff.toml", "")
+        (lint / "ruff.toml").write_text("unsafe-fixes = true\n" + (LINT / "ruff.toml").read_text())
+        self.write("a.py", "a = list(zip([1], [2]))\nb = 1  # noqa: E722 - none here\n")
+        out = self.fails("B905", "fix", lint=lint)
+        self.assertEqual(re.findall(r"(?m)^(\S+?):\d+:\d+", out), ["a.py"], out)
+        self.assertEqual((self.root / "a.py").read_text(), "a = list(zip([1], [2]))\nb = 1\n")
+        self.write("a.py", "b = 1\n")
+        self.passes("fix")
 
 
 class Python(Repo):
