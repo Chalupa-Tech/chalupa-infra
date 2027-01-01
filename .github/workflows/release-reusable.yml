@@ -32,6 +32,21 @@ on:
         required: false
         type: string
         default: '.'
+      fixed_commit:
+        description: 'Release one tested commit of main, only when asked for (docs/fixed-commit-release.md): a push to main makes no release pull request, and merging one publishes the commit it names. The caller also runs on workflow_dispatch, and its CI sets fixed_release'
+        required: false
+        type: boolean
+        default: false
+      commit:
+        description: 'With fixed_commit, on workflow_dispatch: the full id of the commit of main to release. Empty takes the newest'
+        required: false
+        type: string
+        default: ''
+      tests_check:
+        description: 'With fixed_commit: the check on the release pull request that says every test passed'
+        required: false
+        type: string
+        default: 'ci / Full Test Suite'
     secrets:
       TS_OAUTH_CLIENT_ID:
         required: true
@@ -54,12 +69,18 @@ jobs:
     # Tier-2 runs cannot push the same ci/promote-* branch at once.
     # (GitHub keeps one pending run per group; a newer push replaces the
     # pending one, and the newer HEAD contains its commits.)
+    # A release asked for by hand (fixed_commit) has a group of its own: the
+    # next push would replace it while it is pending, and nobody would know.
     concurrency:
-      group: release-${{ github.repository }}
+      group: release-${{ github.repository }}${{ inputs.fixed_commit && github.event_name == 'workflow_dispatch' && '-cut' || '' }}
       cancel-in-progress: false
     outputs:
-      new_release: ${{ steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false' }}
-      version: ${{ steps.detect_version.outputs.version }}
+      # detect is the one of its two forms that ran; the other's outputs are empty.
+      new_release: ${{ (steps.detect_version.outputs.skip || steps.fixed.outputs.skip) == 'false' && steps.check_tag.outputs.exists == 'false' }}
+      version: ${{ steps.detect_version.outputs.version || steps.fixed.outputs.version }}
+      # Of a release made from one commit (fixed_commit); empty for every other.
+      commit: ${{ steps.fixed.outputs.commit }}
+      build_args: ${{ steps.build_args.outputs.value }}
     steps:
       # Caller inputs reach shell only through env: GitHub expands ${{ }} in
       # a run: block into the script text before bash reads it, so an input
@@ -180,8 +201,27 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
+      # A release made from one commit of main: asked for by hand (cut), or
+      # published by the first push that finds its pull request merged.
+      - name: Release one commit of main
+        id: fixed
+        if: inputs.fixed_commit
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit }}
+          TESTS_CHECK: ${{ inputs.tests_check }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 -I .ci-tools/scripts/ci/release_fixed.py cut --commit "$COMMIT"
+          else
+            python3 -I .ci-tools/scripts/ci/release_fixed.py publish --check "$TESTS_CHECK" --notes "$RUNNER_TEMP/release-notes.md"
+          fi
+
       - name: Auto-promote and detect version
         id: detect_version
+        if: ${{ !inputs.fixed_commit }}
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           REPO: ${{ github.repository }}
@@ -491,13 +531,21 @@ jobs:
 
       - name: Check if Tag Exists
         id: check_tag
-        if: steps.detect_version.outputs.skip == 'false'
+        if: (steps.detect_version.outputs.skip || steps.fixed.outputs.skip) == 'false'
         env:
-          VERSION: ${{ steps.detect_version.outputs.version }}
+          VERSION: ${{ steps.detect_version.outputs.version || steps.fixed.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # release_fixed.py has read the tag and the GitHub release already, and
+          # hands on only a version that has no release.
+          FIXED_TAGGED: ${{ steps.fixed.outputs.tagged }}
         run: |
           set -euo pipefail
+          if [[ -n "$FIXED_TAGGED" ]]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "tagged=$FIXED_TAGGED" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ -z "$VERSION" ]]; then
             echo "::error::Version is empty — cannot check tag."
             exit 1
@@ -541,6 +589,24 @@ jobs:
             echo "exists=false" >> $GITHUB_OUTPUT
           fi
 
+      # The commit in build_args is the released one, which a caller cannot name:
+      # it writes {commit} there.
+      - name: Name the commit in the build arguments
+        id: build_args
+        if: steps.fixed.outputs.skip == 'false'
+        env:
+          BUILD_ARGS: ${{ inputs.build_args }}
+          COMMIT: ${{ steps.fixed.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # github.sha there is the merge's commit, not the released one.
+          if [[ "$BUILD_ARGS" == *"$GITHUB_SHA"* && "$COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "::error::build_args names this run's commit, not the released one: write {commit} in its place."
+            exit 1
+          fi
+          END="end-$(openssl rand -hex 16)"
+          printf 'value<<%s\n%s\n%s\n' "$END" "${BUILD_ARGS//\{commit\}/$COMMIT}" "$END" >> "$GITHUB_OUTPUT"
+
       # The build-push job below is the only build of a release. Push the tag
       # with this job's GITHUB_TOKEN, not the GH_PAT the checkout stored:
       # GitHub starts no workflow run for a push made with GITHUB_TOKEN, so
@@ -549,16 +615,17 @@ jobs:
       # still starts build-push.yml, the manual recovery path.
       - name: Create Tag
         if: >-
-          steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
+          (steps.detect_version.outputs.skip || steps.fixed.outputs.skip) == 'false' && steps.check_tag.outputs.exists == 'false'
           && steps.check_tag.outputs.tagged != 'true'
         env:
-          VERSION: ${{ steps.detect_version.outputs.version }}
+          VERSION: ${{ steps.detect_version.outputs.version || steps.fixed.outputs.version }}
+          COMMIT: ${{ steps.fixed.outputs.commit }}
           JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$VERSION" -m "Release v$VERSION" -m "release-run: $GITHUB_RUN_ID"
+          git tag -a "v$VERSION" -m "Release v$VERSION" -m "release-run: $GITHUB_RUN_ID" ${COMMIT:+"$COMMIT"}
           # actions/checkout@v4 stores the PAT as this header; drop it so the
           # push sends only the job token.
           git config --local --unset-all 'http.https://github.com/.extraheader' || true
@@ -567,11 +634,13 @@ jobs:
             push origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
 
       - name: Create Release
-        if: steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
+        if: (steps.detect_version.outputs.skip || steps.fixed.outputs.skip) == 'false' && steps.check_tag.outputs.exists == 'false'
         uses: softprops/action-gh-release@v1
         with:
-          tag_name: v${{ steps.detect_version.outputs.version }}
+          tag_name: v${{ steps.detect_version.outputs.version || steps.fixed.outputs.version }}
           generate_release_notes: true
+          # Empty but for a release of one commit: its notes, above GitHub's list.
+          body_path: ${{ steps.fixed.outputs.notes }}
 
   build-push:
     name: Build & Push Container
@@ -581,8 +650,9 @@ jobs:
     with:
       image_name: ${{ inputs.image_name }}
       version: ${{ needs.release.outputs.version }}
-      build_args: ${{ inputs.build_args }}
+      build_args: ${{ inputs.fixed_commit && needs.release.outputs.build_args || inputs.build_args }}
       context: ${{ inputs.context }}
+      commit: ${{ needs.release.outputs.commit }}
     secrets:
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
@@ -615,7 +685,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: ${{ github.sha }}
+          ref: ${{ needs.release.outputs.commit || github.sha }}
           token: ${{ secrets.GH_PAT }}
           persist-credentials: false
           path: source

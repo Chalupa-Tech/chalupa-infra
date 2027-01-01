@@ -73,6 +73,11 @@ on:
         required: false
         type: string
         default: ''
+      fixed_release:
+        description: 'As in python-ci-reusable.yml: a release pull request (ci/promote-*) is judged alone, and the image built is of the commit it releases'
+        required: false
+        type: boolean
+        default: false
     secrets:
       GH_PAT:
         required: false
@@ -106,6 +111,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -275,7 +281,14 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
+
+      # The release's own commit holds the notes on top of the one it releases.
+      - name: Stand on the released commit
+        if: inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')
+        run: git checkout --quiet --detach HEAD^
 
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test

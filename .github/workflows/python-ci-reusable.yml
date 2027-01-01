@@ -83,6 +83,10 @@ name: Reusable Python CI
 # Full Test Suite is red and says so. The label full-tests, put on or taken off,
 # or a re-run of all the jobs, runs everything on that commit; ask just before
 # the merge (fw-infra phase 25: six runs in 46 minutes for a release on hold).
+# With `fixed_release` such a pull request is made once and not pushed again
+# (docs/fixed-commit-release.md), so its tests run when it is opened. They run
+# on the commit it releases, and every other job here judges the pull request's
+# own head: the merge with main would hold what was merged since.
 # The condition is written out in each place that reads it, and
 # ci-change-scope-test.sh holds them to one text: a job's `if` can read no env,
 # and Database Tests must not wait for Change Scope.
@@ -137,6 +141,11 @@ on:
         required: false
         type: boolean
         default: false
+      fixed_release:
+        description: 'The releases name one commit of main (release-reusable.yml, fixed_commit): a release pull request (ci/promote-*) is judged alone, not merged with what main holds since, and its tests run at once, on the commit it releases'
+        required: false
+        type: boolean
+        default: false
       test_parts:
         description: 'Run test_command as this many jobs side by side, 1 to 4 (header comment): the command shares its tests out and joins the reports. Tests stays the one check that says whether all of them passed'
         required: false
@@ -181,6 +190,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -260,7 +270,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
+
+      # The release's own commit holds the notes on top of the one it releases.
+      - name: Stand on the released commit
+        if: inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')
+        run: git checkout --quiet --detach HEAD^
 
       - uses: actions/setup-python@v6
         with:
@@ -319,7 +335,7 @@ jobs:
           CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
-          CI_WF_WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
+          CI_WF_WAITS: ${{ inputs.test_map && !inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: &run-tests |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
@@ -409,7 +425,7 @@ jobs:
   test-part:
     name: Test Part ${{ matrix.part }}
     needs: scope
-    if: ${{ !cancelled() && inputs.test_parts != 1 && (needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1') && !(inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
+    if: ${{ !cancelled() && inputs.test_parts != 1 && (needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1') && !(inputs.test_map && !inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
     strategy:
       fail-fast: false   # a failure in one part does not hide another's
       matrix:
@@ -422,7 +438,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
+
+      # The release's own commit holds the notes on top of the one it releases.
+      - name: Stand on the released commit
+        if: inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')
+        run: git checkout --quiet --detach HEAD^
 
       - uses: actions/setup-python@v6
         with:
@@ -455,7 +477,7 @@ jobs:
           CI_WF_LABEL: ${{ github.event.label.name }}
           CI_WF_HEAD_REF: ${{ github.head_ref }}
           CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
-          CI_WF_WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
+          CI_WF_WAITS: ${{ inputs.test_map && !inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: *run-tests
 
       # Another call of this workflow in the same run (another Python version,
@@ -493,7 +515,7 @@ jobs:
           RAN: ${{ needs.tests.outputs.ran }}
           DB_RESULT: ${{ needs.db-tests.result }}
           DB_WANTED: ${{ inputs.timescaledb_image != '' || inputs.db_test_command != '' }}
-          WAITS: ${{ inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
+          WAITS: ${{ inputs.test_map && !inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests' }}
         run: |
           if [ "$RESULT" != success ]; then
             echo "::error::The Tests job ended $RESULT."
@@ -523,7 +545,7 @@ jobs:
     # Either input alone is a mistake the job reports, not a reason to skip:
     # a skipped job counts as passing a required check.
     # The one that is no mistake, a release pull request nobody has asked to test, is red in Full Test Suite.
-    if: ${{ (inputs.timescaledb_image != '' || inputs.db_test_command != '') && !(inputs.test_map && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
+    if: ${{ (inputs.timescaledb_image != '' || inputs.db_test_command != '') && !(inputs.test_map && !inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.run_attempt == '1' && github.event.label.name != 'full-tests') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -544,7 +566,14 @@ jobs:
 
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
+
+      # The release's own commit holds the notes on top of the one it releases.
+      - name: Stand on the released commit
+        if: inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')
+        run: git checkout --quiet --detach HEAD^
 
       - name: The migrations' checkout directory is not the caller's
         run: |
@@ -624,6 +653,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
 
       - name: Record the tree under test

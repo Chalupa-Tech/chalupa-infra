@@ -1,0 +1,63 @@
+# A release made from one commit of main
+
+A repository can release one tested commit of `main` while `main` goes on.
+py-ranking-rig is the first; every other service is released as `docs/changelog-entries.md` says.
+
+What goes wrong without it: a release pull request that follows `main` is rewritten by every merge.
+Its tests start again each time, and a yes to it no longer names what is released.
+py-ranking-rig's v0.26.0 was rewritten 72 times.
+
+## Ask for a release
+
+Start the repository's `Release` workflow by hand, on `main`:
+
+```bash
+gh workflow run release.yml -R Chalupa-Tech/py-ranking-rig --ref main
+```
+
+With `-f commit=<full id>` it releases that commit of `main` and not the newest one.
+
+It opens `chore: promote Unreleased to vX.Y.Z`: one commit on top of the released one, which moves the entries in `changes/` under the version's heading and changes nothing else.
+The tests start when it opens and run on the released commit.
+Merges to `main` change neither the pull request nor its tests, and a push to `main` makes no release pull request.
+
+The version comes from the pull request titles since the last release, as elsewhere; with no `feat:` among them it is a patch.
+
+## Merge it
+
+Merging publishes the commit the pull request names: that commit is tagged, built and deployed, not the merge.
+What was merged to `main` since stays there with its entries, for the next release.
+
+Nothing is tagged when:
+
+- `ci / Full Test Suite` on the pull request failed, never ran or still runs;
+- the pull request holds anything besides the notes;
+- its commit is not on `main`'s own line, or is not newer than the last release;
+- the version is tagged on another commit.
+
+The run says which. Once it is put right, run it again, or wait for the next push to `main`, which looks for a merged release that is not out yet.
+
+## When something changes while it waits
+
+| What happened | What to do |
+|---|---|
+| Later work should go out too | Ask for a release again: the waiting pull request is closed and a new one opened. It needs a new yes. |
+| A test failed for a reason outside the code | Put the label `full-tests` on, or run the failed jobs again. The commit is the same, so a yes stands. |
+| A migration was merged since the tests ran | Run the tests again in the same way: the database tests take the migrations of chalupa-infra's `main`. |
+| The released commit has a fault | Merge the repair to `main` and ask again. To leave other work out, revert that work on `main` first: a fix made on a side branch is not on `main`'s line, and the next version would not count it. |
+
+A commit from before the last release's pull request was merged is refused: its `changes/` still holds the notes that release took.
+
+## Move a repository
+
+1. Its entries are files already (`docs/changelog-entries.md`).
+2. Merge or close its open release pull request.
+3. In one pull request:
+   - `release.yml` runs on `push` to `main` and on `workflow_dispatch` with an input `commit`, and calls `release-reusable.yml` with `fixed_commit: true` and `commit: ${{ inputs.commit }}`;
+   - a build argument that holds the commit is written `NAME={commit}`: `github.sha` there is the merge, and the run refuses it;
+   - `ci.yml` gives `python-ci-reusable.yml` and `image-check-reusable.yml` the input `fixed_release: true`.
+
+`go-ci-reusable.yml` has no such input yet, so a Go service cannot move.
+
+The code is `scripts/ci/release_fixed.py`, and its tests are `scripts/ci-tests/release_fixed_test.py`.
+The design and what it was chosen over: chalupa-brain `workstreams/platform/briefs/2027-01-rig-release-from-a-fixed-commit.md`.
