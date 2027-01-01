@@ -5178,7 +5178,8 @@ shape079 "over a table with rows"
 sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
 [ "$(sum071 $t)" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: compressing changed the rows"
 ruled079() { if out="$(sql "$1" 2>&1)"; then fail "079: took $2"; fi; grep -q "$3" <<<"$out" || fail "079: refused $2 for another reason: $out"; }
-ruled079 "$(rows079 1 2095-01-06 1)" "a row of a complete run" "no row may join it"
+# A symbol the run does not hold: one it holds is refused by the key before the trigger is asked.
+ruled079 "INSERT INTO $t (run_id, snapshot_date, source, symbol, security_class, raw, received_at) VALUES ('$(run079 1)', '2095-01-06', 'nasdaqlisted', 'NEW', 'common', '{}', now())" "a row of a complete run" "no row may join it"
 ruled079 "$(rows079 14 2095-03-11 1)" "a row dated otherwise than its run" "a row is dated"
 ruled079 "UPDATE $t SET name = 'x' WHERE run_id = '$(run079 2)'" "a change of a row" "append-only"
 sql "SET ROLE marketstore; $(rows079 14 2095-03-10 3) ON CONFLICT DO NOTHING" || fail "079: a repeat into a compressed chunk is an error"
