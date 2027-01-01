@@ -71,6 +71,10 @@ SKIPPED = {
             r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$",
             "a one-time load, rendered only while earningsHistory.run is set",
         ),
+        (
+            r"^k8s/apps/schwab/go-market-store/templates/row-check-cronjob\.yaml$",
+            "rendered only beside go-market-store v0.35.0 or later, whose image holds the program; read from that release on",
+        ),
     ],
     "sql": [
         (
