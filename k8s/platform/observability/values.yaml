@@ -82,11 +82,13 @@ victoria-metrics-k8s-stack:
           requests:
             storage: 20Gi
       # Longhorn recurring-job group (platform phase-98): daily snapshot and
-      # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs).
+      # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs),
+      # and a daily trim: merges of its files leave about 3 GB of old blocks a day.
       storageMetadata:
         labels:
           recurring-job.longhorn.io/source: enabled
           recurring-job-group.longhorn.io/backup-7d: enabled
+          recurring-job-group.longhorn.io/trim-daily: enabled
 
   ## VMOperator — converts ServiceMonitor CRDs to VM scrape configs
   victoria-metrics-operator:
@@ -272,6 +274,11 @@ victoria-metrics-k8s-stack:
     # over-provisioning across the cluster.
     imageRenderer:
       enabled: true
+      # The chart's default is `latest`, pulled again at every start: dpi3 held
+      # nine versions of it, 5.2 GB compressed, on 2026-12-30.
+      image:
+        tag: v5.12.15
+        pullPolicy: IfNotPresent
       resources:
         requests:
           cpu: 50m

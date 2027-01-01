@@ -65,6 +65,8 @@ minio_longhorn_backup_access_key: longhorn-backup
 minio_longhorn_backup_secret_key: "{{ vault_minio_longhorn_backup_secret_key }}"
 minio_sharadar_backup_access_key: sharadar-backup
 minio_sharadar_backup_secret_key: "{{ vault_minio_sharadar_backup_secret_key }}"
+minio_report_texts_access_key: report-texts
+minio_report_texts_secret_key: "{{ vault_minio_report_texts_secret_key }}"
 # The Sharadar backup's rclone crypt password and salt (platform phase 98b):
 # the only way to read it, so keep them in a password manager as well. A new
 # pair cannot read what the old one wrote.

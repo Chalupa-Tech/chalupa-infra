@@ -23,6 +23,7 @@ Run `collect` and commit its output after adding a stream or a table that a serv
 A Claude session runs it with its own `kubectl` (user `claude-session`), and needs nobody else for it (data-estate phase 3zu).
 A contract for a dataset that the same change creates (a new migration, a new stream) has `status: proposed`: `collect` does not look for it and `check` does not ask for a `measured.json` entry, since the dataset does not exist until the change is deployed.
 The change after the deploy sets `status: active` and commits a collection; `check` then asks for the entry, and fails a proposed contract as soon as a collection finds its table or stream live.
+A contract for a table that the same change turns into another kind (a plain table into a hypertable) names the new kind in `measure` and adds `changingFrom: table`: `check` then accepts the old kind in `measured.json`, and fails once a collection finds the new one, until `changingFrom` is removed.
 `collect` writes nothing when it cannot list the streams or the database's relations, so a failed read cannot drop a stream from the snapshot.
 The gap that remains: a service release that declares a new stream passes CI here until someone collects again or an alert names the stream, because the stream definitions live in go-platform, not in this repository.
 
