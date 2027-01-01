@@ -56,5 +56,5 @@ Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`:
 ## Adding a service
 
 1. Find a metric of the service that rises above 0 only when it has done its job, and measure how long past releases took.
-2. Give the Rollout the same two steps as the others, with that metric, its labels and the minutes (15 at most).
+2. Give the Rollout the same two steps as the others, with that metric, its labels and `readings`: the minutes it has for its work plus 3, and 16 at most.
 3. Add a working series for it to `WORK` in `scripts/ci-tests/version-check-test.py`.
