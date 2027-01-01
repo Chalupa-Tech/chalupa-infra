@@ -4,9 +4,9 @@ A new version of a service either does real work on the cluster or is rolled bac
 These are smoke tests on real work: they show that the version starts, reaches what it needs and does its main job once.
 They do not show that its results are right; that is for the service's own tests and the data checks.
 
-## The three Rollouts
+## The four Rollouts
 
-`go-schwab-feed`, `go-schwab-auth` and `go-notify` (the subscriber) are Argo Rollouts with one pod.
+`go-schwab-feed`, `go-schwab-auth`, `go-notify` (the subscriber) and `go-market-store` are Argo Rollouts with one pod.
 On a release the new pod takes over, and then the shared check runs (`k8s/apps/schwab/base/templates/work-check.yaml`).
 
 | Service | The new pod must | Within |
@@ -14,6 +14,7 @@ On a release the new pod takes over, and then the shared check runs (`k8s/apps/s
 | go-schwab-feed | publish a quote | 5 minutes |
 | go-schwab-auth | read the login record from OpenBao | 5 minutes |
 | go-notify | handle the orders, which the feed publishes every 5 minutes | 10 minutes |
+| go-market-store | store a quote | 10 minutes |
 
 There is one reading a minute, and three good ones in a row pass: the pod is up, has never restarted and has done its work, all in the same reading.
 A missing metric makes a bad reading, and when the readings run out the check has failed, 2 minutes after the times above.
@@ -21,7 +22,7 @@ A query that the metrics store does not answer is not a reading: it is asked aga
 The three good readings start again after it, so near the end of the readings one such query can fail a good version.
 That is 3 to 4 minutes when the store refuses at once, and up to 14 when it does not answer at all.
 So a gap in the metrics costs a good version nothing unless it lasts for most of that time.
-The times come from the releases of November and December 2026: the slowest good one took 2 minutes for the feed and auth, and 6 for go-notify, of which there were only three to measure.
+The times come from the releases of November and December 2026: the slowest good one took 2 minutes for the feed and auth, and 6 for go-market-store and go-notify; of go-notify there were only three to measure.
 
 When the check fails, or the new pod is not ready in 10 minutes, the old version starts again by itself and the alert `VersionRolledBack` says so, once and then daily.
 Until then the new version did the work: what a bad feed published stays stored, and quotes it missed are gone.
@@ -37,7 +38,7 @@ kubectl -n schwab-ddowell describe analysisrun <name>   # each reading
 
 **The first version on a new cluster is not checked.** Argo Rollouts skips the check when there is no older version to go back to: look at it by hand.
 
-**When a good version is rolled back.** The metrics store or kube-state-metrics was away for most of the check, or, for go-notify, the feed was: no orders came.
+**When a good version is rolled back.** The metrics store or kube-state-metrics was away for most of the check, or the feed was: then go-notify gets no orders and go-market-store no quotes.
 Or something the new pod needs was away: the image registry, OpenBao or NATS.
 Once that is mended, retry the same version: `kubectl argo rollouts retry rollout <name> -n schwab-ddowell`.
 

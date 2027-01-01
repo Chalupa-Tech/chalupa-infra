@@ -36,12 +36,14 @@ WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="quote",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="refresh",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="written"}',
+    "go-market-store": 'natsconn_messages_settled_total{%s,consumer="market-store",outcome="written"}',
 }
 
 OTHER_WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="orders",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="access",registration="r"}',
     "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify",outcome="written"}',
+    "go-market-store": 'natsconn_messages_settled_total{%s,consumer="market-store-events",outcome="written"}',
 }
 
 
