@@ -6,6 +6,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: headline-tagger
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
   labels:
     app: headline-tagger
 spec:

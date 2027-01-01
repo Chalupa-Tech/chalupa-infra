@@ -8,6 +8,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: go-paper-trader
+  annotations:
+    chalupatech.com/version-check: alert VersionDoesNoWork
   labels:
     app: go-paper-trader
 spec:
