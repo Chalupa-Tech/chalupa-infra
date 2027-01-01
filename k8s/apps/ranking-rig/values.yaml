@@ -74,6 +74,12 @@ database:
   # policy ranking-rig-practice-policy.
   practiceWriter:
     secretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
+  # The monthly plan's rehearsals (data-estate phase 30): INSERT and SELECT on
+  # the plans and rehearsals, SELECT on the forward log. Seeded as above;
+  # policy ranking-rig-rehearsal-policy.
+  rehearsalWriter:
+    user: monthly_rehearsal_writer
+    secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb

@@ -236,13 +236,32 @@
     validate_certs: false
   no_log: true
 
+# The monthly plan's rehearsals (data-estate phase 30): `rig rehearse` stores as
+# monthly_rehearsal_writer, seeded the same way.
+- name: Write ranking-rig-rehearsal policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/ranking-rig-rehearsal-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # monthly_rehearsal_writer's database password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
 - name: Write ranking-rig K8s auth role
   ansible.builtin.shell: |
     kubectl exec -n openbao openbao-0 -- sh -c "
       BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/ranking-rig-role \
         bound_service_account_names=ranking-rig \
         bound_service_account_namespaces=ranking-rig \
-        policies=ranking-rig-reader-policy,ranking-rig-writer-policy,ranking-rig-practice-policy \
+        policies=ranking-rig-reader-policy,ranking-rig-writer-policy,ranking-rig-practice-policy,ranking-rig-rehearsal-policy \
         ttl=1h
     "
   environment:
