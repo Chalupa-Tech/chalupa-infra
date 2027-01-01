@@ -93,13 +93,18 @@ def group_problem(group):
     return group["behind"]
 
 
+def empty_everywhere(q):
+    """Then nothing is left behind, however busy the queue is."""
+    return not any(messages for messages, _, _ in q["copies"].values())
+
+
 def problem(q):
     if p := group_problem(q["led"]):
         return f"the stream: {p}"
     for c, have in q["consumers"].items():
         if p := group_problem(have["led"]):
             return f"consumer {c}: {p}"
-    if not q["queue"]:
+    if not q["queue"] or empty_everywhere(q):
         return None
     if len({last for _, _, last in q["copies"].values()}) != 1:
         return "the copies end at different messages"
@@ -118,14 +123,14 @@ def problem(q):
 
 
 def check(args, tries=6):
-    # Counts are read one after another, so they mean something only when two
-    # readings in a row are the same.
+    # Counts are read one after another, so unless every copy is empty they mean
+    # something only when two readings in a row are the same.
     queues = read(args)
     for _ in range(tries):
         before, queues = queues, (time.sleep(1), read(args))[1]
         bad = {}
         for name, q in queues.items():
-            if q["queue"] and q != before.get(name):
+            if q["queue"] and q != before.get(name) and not empty_everywhere(q):
                 bad[name] = "in use: its counts change, run this again when it is quiet"
             elif p := problem(q):
                 bad[name] = p

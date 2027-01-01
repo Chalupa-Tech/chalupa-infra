@@ -25,11 +25,11 @@ Some can stay on one member's copy after all three run 2.14.
 
 ## The steps
 
-1. `queues.py check` exits 0.
+1. `queues.py check` names nothing, or nothing but handled messages that an earlier try left: the last step clears those.
 2. Merge the change that moves `nats-2`. Wait until it is Ready on the new version and `queues.py check` names nothing but handled messages.
 3. `queues.py steer nats-2`, then `queues.py check`.
 4. The same for `nats-1`, then `nats-0`. Before each merge, run `queues.py check`; after it, `steer nats-2` again if `nats-2` no longer leads.
-5. `queues.py check` once more. If it says that a member still holds handled messages, restart that member alone, on the version it has: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: nothing outside the server says which messages were handled.
+5. `queues.py check` once more. If it says that a member still holds handled messages, restart that member, on the version it has, and one at a time when there are more, each after the check names nothing else: a 2.14 server deletes them when it starts, and the rehearsal does the same. Do not purge the queue: nothing outside the server says which messages were handled.
 
 A member that is not back, or a stream without three current replicas, after ten minutes: stop, do not move the next one, and see "When a member does not come up".
 
@@ -42,20 +42,21 @@ CI accepts that change, and rehearses it.
 When the members are healthy, `steer` the lowest-numbered member on 2.14 before the change and again after each move, as long as one runs 2.14: it is the last to leave it.
 Then 1 and 0 as above, and `queues.py check` at the end.
 
-Do this only with three healthy members: a change of the template restarts the highest one first.
+Do this only with three healthy members: this change restarts the highest one first.
 
 ## When a member does not come up
 
 Two members hold a majority of every stream, and one does not, so nothing else may restart.
-Do not change the template: with one member down, that would restart a healthy one.
+Do not touch `partition`, and do not change the version alone: with one member down, either can restart a healthy one.
+With the strategy `OnDelete` no pod restarts by itself, and a pod that is deleted comes back from the newest template.
+This works for any member, at any point of the move:
 
-The StatefulSet still knows the version it is leaving (`status.currentRevision`) until all three members are Ready on the new one, and makes a pod below `partition` from it.
-So, when `nats-N` is the one that failed:
+1. Merge one change of `k8s/platform/nats/values.yaml`: `container.image.tag` is the old version, and under `updateStrategy` stands `type: OnDelete` in place of the whole `rollingUpdate` block. No pod restarts.
+2. Wait until the cluster has it: `kubectl -n nats get statefulset nats -o jsonpath='{.spec.updateStrategy.type} {.spec.template.spec.containers[?(@.name=="nats")].image}'` shows `OnDelete` and the old version. Sooner, the next step would make the same pod again.
+3. Delete the pod that failed, and never its volume claim. It comes back on the old version, on its own data.
+4. `queues.py check` names nothing but handled messages.
 
-1. Merge `partition: N+1` and nothing else (3 for `nats-2`, 2 for `nats-1`, 1 for `nats-0`). No pod restarts.
-2. Wait until the cluster has it: `kubectl -n nats get statefulset nats -o jsonpath='{.spec.updateStrategy.rollingUpdate.partition} {.status.currentRevision} {.status.updateRevision}'` shows N+1 and two different revisions. Sooner, or with one revision, the next step would make the same pod again.
-3. Delete the pod `nats-N`, and never its volume claim. It comes back on the old version, on its own data.
-4. `queues.py check` exits 0.
-
-Then find out why before the next try.
-Members that moved before it stay on the new version; to take them back as well, go through "The way back".
+Then find out why.
+To take the other members back as well, `steer` as above and delete their pods one at a time, each after the check of step 4.
+To try the new version again, take the image tag out first and delete one pod at a time the same way.
+Put `rollingUpdate` back only when all three run the version in the values.

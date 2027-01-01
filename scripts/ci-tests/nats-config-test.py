@@ -144,8 +144,8 @@ def problems(docs):
         out.append("nats-config has an accounts block")
     if any("nats-auth" in d["data"]["nats.conf"] for d in before):
         out.append("nats-config includes the login files, which pods that use it do not mount")
-    if not before and one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"]["rollingUpdate"]["partition"] > 0:
-        out.append("nats-config is gone while a member may still use it (partition above 0)")
+    if not before and (one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"].get("rollingUpdate") or {"partition": 1})["partition"] > 0:
+        out.append("nats-config is gone while a member may still use it (partition above 0, or OnDelete)")
     containers = {c["name"]: c for c in pod["containers"]}
     for name in ("nats", "reloader"):
         mounts = [m for m in containers[name]["volumeMounts"] if m["name"] == "nats-auth"]
@@ -192,10 +192,19 @@ def main():
             else:
                 failed.append(what)
                 print("FAIL accepts", what)
-        # docs/runbooks/nats-version-moves.md, "The way back".
-        back = problems(render(chart, "--set-json", 'nats.container.image={"tag":"2.12.15-alpine"}'))
-        failed += back
-        print("FAIL the way back:" if back else "ok   accepts the way back", *back)
+        # docs/runbooks/nats-version-moves.md: both must pass this check in a hurry.
+        old = ["--set-json", 'nats.container.image={"tag":"2.12.15-alpine"}']
+        for what, flags, strategy in [
+            ("the way back", [], "RollingUpdate"),
+            ("the way back for one failed member", ["--set-json", 'nats.statefulSet.merge.spec.updateStrategy={"type":"OnDelete","rollingUpdate":null}'], "OnDelete"),
+        ]:
+            changed = render(chart, *old, *flags)
+            have = one(changed, "StatefulSet", "nats")["spec"]["updateStrategy"]
+            wrong = problems(changed)
+            if have.get("type", "RollingUpdate") != strategy or bool(have.get("rollingUpdate")) != (strategy == "RollingUpdate"):
+                wrong.append(f"the strategy is {have}")
+            failed += wrong
+            print(f"FAIL {what}:" if wrong else f"ok   accepts {what}", *wrong)
         # What the Secret check itself must see, put into the rendered template.
         guard = re.compile(r"{{- if not \(regexMatch.*?{{ end }}")
         for what, edit in {
