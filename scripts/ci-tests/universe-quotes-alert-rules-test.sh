@@ -37,7 +37,7 @@ PY
 # the login the feed reads its list of stocks with.
 feed="$root/k8s/apps/schwab/go-schwab-feed"
 helm template feed "$feed" --set feed.universeQuotesInterval=5m >"$work/feed.yaml"
-grep -A1 'name: UNIVERSE_QUOTES_INTERVAL' "$work/feed.yaml" | grep -q '"5m"' || fail "the interval is not set"
+grep -A1 'name: UNIVERSE_QUOTES_INTERVAL' "$work/feed.yaml" | grep '"5m"' >/dev/null || fail "the interval is not set"
 for bad in feed.universeQuotesInterval=30m feed.universeQuotesInterval=5m,prices.enabled=false; do
   if out="$(helm template feed "$feed" --set "$bad" 2>&1)"; then fail "rendered with $bad"; fi
   grep -q 'feed.universeQuotesInterval' <<<"$out" || fail "$bad refused for another reason: $out"
