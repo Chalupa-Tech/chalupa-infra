@@ -6,7 +6,7 @@
 --
 -- The key gains snapshot_date, which a hypertable's key must hold. Once a run has a status, which the store writes before
 -- its first row, the guard trigger refuses a row dated otherwise, so the key keeps out what it kept out before; rows put
--- in by hand before any status can differ in date, now for one symbol too, and such a run can never complete.
+-- in by hand while it has none can differ in date, now for one symbol too, and such a run can never complete.
 -- Before this file: go-market-store v0.34.0, which names no key in ON CONFLICT, has to be live, or its inserts fail. An
 -- older one must not come back after it.
 --
@@ -203,7 +203,7 @@ BEGIN
           END IF;
           swapped := true;
           EXIT;
-        EXCEPTION WHEN lock_not_available THEN
+        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
           problem := coalesce(problem, 'it was being read');
         END;
       END IF;

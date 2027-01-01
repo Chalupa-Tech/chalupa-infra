@@ -5094,6 +5094,7 @@ shape079() {
     || fail "079, $1: hypertable $(hyper071 $t), policy $(policy $t), segmentby $(segmentby $t), orderby $(orderby $t)"
   [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'p'")" = "PRIMARY KEY (run_id, source, symbol, snapshot_date)" ] || fail "079, $1: the key"
   [ "$(sql "SELECT count(*) FROM pg_index WHERE indrelid = 'public.$t'::regclass")" = 1 ] || fail "079, $1: an index beside the key"
+  [ "$(sql "SELECT string_agg(column_name || ' ' || time_interval, ',') FROM timescaledb_information.dimensions WHERE hypertable_name = '$t'")" = "snapshot_date 7 days" ] || fail "079, $1: the chunks"
   [ "$(rights071 $t)" = "$rights079" ] || fail "079, $1: rights $(rights071 $t)"
   [ "$(sql "SELECT string_agg(conname, ' ' ORDER BY conname) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'c' AND convalidated")" \
     = "listing_snapshots_k1_status_check listing_snapshots_security_class_check listing_snapshots_source_check" ] || fail "079, $1: the checks"
@@ -5177,6 +5178,9 @@ wait "$first" || fail "079: the writer that had the table failed: $(cat "$work/f
 waiting=""
 for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.relation = 'public.$t'::regclass AND l.mode = 'ShareRowExclusiveLock' AND l.granted AND a.wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.2; done
 [ -n "$waiting" ] || fail "079: the file did not wait with its copy made: $(cat "$work/mig079")"
+# Readers go on meanwhile, whatever else waits; a try for the change of names holds them up for half a second.
+[ "$(sql "SET ROLE rig_reader; SET lock_timeout = '3s'; SELECT count(*) FROM $t WHERE run_id = '$(run079 1)'")" = 60 ] && [ "$(sql "SET ROLE pricereader; SET lock_timeout = '3s'; SELECT count(*) FROM ${t}_latest")" = "${latest% *}" ] \
+  || fail "079: a reader is held up while the file waits"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/store079" 2>&1 <<SQL &
 SET ROLE marketstore;
 BEGIN;
