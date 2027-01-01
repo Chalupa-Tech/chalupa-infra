@@ -25,6 +25,14 @@ Do not put a check before a `|` in a workflow step without `shell: bash`: GitHub
 `test_run.py` plants a fault in each kind of file for each linter; a new linter, or a new kind of file, gets its case there.
 To run it here: `pip install -r lint/requirements.txt` in a virtual environment; `LINT_OFFLINE=1` keeps ansible-lint from downloading collections.
 
+## Layout is a tool's work
+
+`python3 lint/run.py fix` lays out every Python, shell and Go file (`ruff format`, `shfmt`, `gofmt`), makes the fixes ruff calls safe, and then runs the linters.
+Run it before a commit; CI runs `python3 lint/run.py layout`, which changes nothing and fails on a file `fix` would change.
+The settings are `ruff.toml` and `.editorconfig` at the root, and nowhere else.
+Files under `k8s/` and `ansible/` are left out, because a change there reaches the cluster when it merges; so are YAML, whose faults yamllint finds, and Markdown.
+A commit that only changes the layout is listed in `.git-blame-ignore-revs`: GitHub's blame view reads it, and `git config blame.ignoreRevsFile .git-blame-ignore-revs` does the same here.
+
 ## Adding a rule
 
 A rule covers all code, not only new lines, so it goes in with every site it reports fixed, in every repository that runs it.

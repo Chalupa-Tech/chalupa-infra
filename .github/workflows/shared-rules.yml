@@ -9,7 +9,7 @@ name: Shared Rules
 #   here they are checked (config verify, rule tests). validate-infra.yml's
 #   python-ci-test runs ruff.toml and the Semgrep rules through that workflow.
 # - lint/squawk.toml: squawk over the TimescaleDB and Sharadar migrations.
-# - lint/run.py: runs squawk, ruff, yamllint, ShellCheck and ansible-lint and
+# - lint/run.py: runs the formatters, squawk, ruff, yamllint, ShellCheck and ansible-lint and
 #   fails when one leaves a file out; test_run.py plants the faults.
 # - lint/kyverno: our Kyverno policies, tested, then applied to every app
 #   chart as `helm template` renders it.
@@ -165,6 +165,10 @@ jobs:
 
       - name: A planted fault fails each linter
         run: python3 -m unittest -v lint/test_run.py
+
+      # Changes nothing: `python3 lint/run.py fix` does.
+      - name: The layout of Python, shell and Go
+        run: python3 lint/run.py layout
 
       - name: ruff on this repository's Python
         run: python3 lint/run.py python
