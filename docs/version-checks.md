@@ -63,7 +63,21 @@ Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`, and ba
 - to deploy while the market database is down, or on a trading day while the feed is, since the close report needs an account snapshot less than 30 minutes old;
 - on a rebuilt cluster, where the reports' Secrets arrive with the first sync, which the Job would hold up.
 
+## Services that cannot be Rollouts
+
+`go-event-feed`, `headline-tagger` and `go-paper-trader` must never run twice, and `telemetry-mesh` is a DaemonSet, so nothing puts their old version back.
+The alert `VersionDoesNoWork` tells of a pod that has run for more than 10 minutes and shows no finished work: a successful poll, the names loaded, a healthy comparison of a paper book, a probe that came back.
+It also fires when the pod's metrics are not collected, and for a pod that only restarted.
+Read the pod's log, and revert its deploy in this repository if the version is the cause.
+
+`statements-live` has no metric that shows its work, and can have none to do for days.
+The feed's scheduled jobs are proved by their next run: `CronJobFailed` tells of one that fails.
+
 ## Adding a service
+
+Every long-running workload says how it is checked, or CI refuses its chart (`lint/kyverno/policies/require-version-check.yaml`).
+One that is no Rollout carries the annotation `chalupatech.com/version-check` with `alert VersionDoesNoWork`, and is added to that alert, or with `none: <why>`.
+For a Rollout:
 
 1. Find a metric of the service that rises above 0 only when it has done its job, and measure how long past releases took.
 2. Give the Rollout the same two steps as the others, with that metric, its labels and `readings`: the minutes it has for its work plus 3, and 16 at most.

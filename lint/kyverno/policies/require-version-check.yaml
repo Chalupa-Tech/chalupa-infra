@@ -1,0 +1,46 @@
+# Every long-running workload the app charts render says how a new version of it
+# is checked (platform phase 118, docs/version-checks.md): a Rollout runs the
+# shared work-check on a metric of real work, and any other workload names the
+# alert that covers it, or why none does, in the annotation
+# `chalupatech.com/version-check`. Run in CI by shared-rules.yml; tests in
+# lint/kyverno/tests/version-check. That the named alert reads the workload is
+# checked by scripts/ci-tests/version-check-test.py.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-version-check
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+  variables:
+    - name: declared
+      expression: >-
+        object.metadata.?annotations[?'chalupatech.com/version-check'].orValue('')
+    # Steps that wait for work-check on a metric other than being up. An
+    # analysis beside the steps is not one: it does not hold the release.
+    - name: checks
+      expression: >-
+        object.kind != 'Rollout' ? [] :
+        object.spec.?strategy.?canary.?steps.orValue([]).filter(s,
+          s.?analysis.?templates.orValue([]).exists(t, t.?templateName.orValue('') == 'work-check') &&
+          s.?analysis.?args.orValue([]).exists(a, a.name == 'work-metric' &&
+            !(a.?value.orValue('') in ['', 'up', 'kube_pod_container_status_restarts_total'])))
+  validations:
+    - expression: object.kind != 'Rollout' || variables.checks.size() > 0
+      messageExpression: >-
+        'Rollout ' + object.metadata.name + ': a canary step must run the analysis template work-check with a work-metric'
+    - expression: >-
+        object.kind == 'Rollout' ||
+        variables.declared == 'alert VersionDoesNoWork' ||
+        variables.declared.matches('^none: .{15,}$')
+      messageExpression: >-
+        object.kind + ' ' + object.metadata.name + ': the annotation chalupatech.com/version-check must be "alert VersionDoesNoWork" or "none: <why>"'

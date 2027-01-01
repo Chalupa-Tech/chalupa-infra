@@ -12,7 +12,10 @@ Rollouts controller does, and checks:
   3. the query, run by promtool on made-up series, passes a version that works
      and fails one that is up but does nothing or only other work (a retry, another
      kind of message), one that restarted or is down after its work, one whose
-     predecessor alone did the work, and one with a metric missing.
+     predecessor alone did the work, and one with a metric missing;
+  4. a workload whose annotation names the alert VersionDoesNoWork is one whose
+     pods that alert reads, and the other way round. That each workload has the
+     annotation is lint/kyverno/policies/require-version-check.yaml's to check.
 
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
@@ -66,9 +69,13 @@ def passes(condition, value):
     return {">": value > n, ">=": value >= n, "<": value < n, "<=": value <= n, "==": value == n, "!=": value != n}[op]
 
 
-rollouts, templates = {}, {}
-for chart in sorted(p.parent for p in CHARTS.glob("*/Chart.yaml")):
+rollouts, templates, told, others = {}, {}, set(), set()
+for chart in [*sorted(p.parent for p in CHARTS.glob("*/Chart.yaml")), ROOT / "k8s/apps/telemetry-mesh"]:
     for d in render(chart):
+        if d["kind"] in ("Deployment", "DaemonSet", "StatefulSet"):
+            pod = d["metadata"]["name"] + {"Deployment": "-7b4dfbb8bc-x2x4z", "DaemonSet": "-x2x4z", "StatefulSet": "-0"}[d["kind"]]
+            declared = (d["metadata"].get("annotations") or {}).get("chalupatech.com/version-check")
+            (told if declared == "alert VersionDoesNoWork" else others).add(pod)
         if d["kind"] == "Rollout":
             rollouts[d["metadata"]["name"]] = d
         if d["kind"] == "AnalysisTemplate":
@@ -132,8 +139,14 @@ for name, rollout in rollouts.items():
                                   "exp_samples": [{"labels": "{}", "value": value}]}],
         })
 
+rules = (ROOT / "k8s/platform/observability/templates/alert-rules.yaml").read_text()
+[reads] = re.findall(r'alert: VersionDoesNoWork\n.*?kube_pod_created\{pod=~"([^"]+)"', rules, re.S)
+assert told, "no workload names the alert"
+assert all(re.fullmatch(reads, pod) for pod in told), ("the alert does not read", told, reads)
+assert not [pod for pod in others if re.fullmatch(reads, pod)], ("the alert reads one that does not name it", others)
+
 with tempfile.TemporaryDirectory() as work:
     path = pathlib.Path(work, "test.yaml")
     path.write_text(yaml.safe_dump({"rule_files": [], "evaluation_interval": "1m", "tests": tests}, width=1000))
     subprocess.run([PROMTOOL, "test", "rules", str(path)], check=True)
-print("PASS: %d readings of %d Rollouts" % (len(tests), len(rollouts)))
+print("PASS: %d readings of %d Rollouts, %d workloads on the alert" % (len(tests), len(rollouts), len(told)))
