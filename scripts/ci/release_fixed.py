@@ -189,6 +189,12 @@ def open_releases(repo):
     return [p for p in found if BRANCH_RE.fullmatch(p["headRefName"]) and not p["isCrossRepository"]]
 
 
+def nothing_merged_since(previous):
+    top, _ = changelog.newest(changelog.read_changelog(MAIN))
+    if top != previous:
+        raise Bad(f"v{top} is the newest version on main and v{previous} the newest tag: that release goes out first.")
+
+
 def cut(repo, named):
     if os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise Bad("A release is asked for on main: start the workflow with main as its branch.")
@@ -201,9 +207,7 @@ def cut(repo, named):
         raise Bad(f"{commit!r} is not a full commit id (40 characters).")
     done = releases()
     previous = last(done)
-    top, _ = changelog.newest(changelog.read_changelog(MAIN))
-    if top != previous:
-        raise Bad(f"v{top} is the newest version on main and v{previous} the newest tag: that release goes out first.")
+    nothing_merged_since(previous)
     if not release_run(repo, previous)[0]:
         raise Bad(f"v{previous} is tagged and has no GitHub release: run the failed jobs of its run again first.")
     may_release(commit, main_line, previous, done)
@@ -233,6 +237,8 @@ def cut(repo, named):
         "commit", "--quiet", "-m", title, "-m", f"Release-Commit: {commit}")  # fmt: skip
     notes_only("HEAD")
 
+    refresh()  # the waiting one may have been merged by now
+    nothing_merged_since(previous)
     # Closed before the new one exists, so that two are never open: a yes to
     # the old one names a closed pull request and a commit that is gone.
     for pr in waiting:
@@ -287,8 +293,10 @@ def tests_passed(repo, number, branch, head, name):
         raise Bad(f"'{name}' never ran for {where}.")
     if len(workflows) > 1:
         raise Bad(f"'{name}' is a check of {' and of '.join(sorted(workflows))}: which one counts is not known.")
-    newest = max(r for r in runs if runs[r]["path"] in workflows)
-    if runs[newest]["status"] != "completed":
+    # By when they were last started: an older run that is repeated keeps its id.
+    ours = [r for r in runs if runs[r]["path"] in workflows]
+    newest = max(ours, key=lambda r: (runs[r]["run_started_at"], r))
+    if any(runs[r]["status"] != "completed" for r in ours):
         raise Bad(f"The tests still run for {where}. Run this again when they have ended.")
     ended = [c["conclusion"] for c in checks.get(newest, [])] or ["never"]
     # The run too: one that was started again and cancelled keeps the checks of before.

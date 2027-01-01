@@ -138,7 +138,7 @@ class Case(unittest.TestCase):
 
     def passed(self, pr, conclusion="success", status="completed", n=1, **made):
         s = self.load()
-        s["runs"][str(n)] = {"id": n, "status": status, "conclusion": conclusion, "event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
+        s["runs"][str(n)] = {"run_started_at": f"2027-01-01T00:0{n}:00Z","id": n, "status": status, "conclusion": conclusion, "event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
                              "head_repository": {"full_name": "o/r"}, "path": ".github/workflows/ci.yml", **made}  # fmt: skip
         s["checks"].setdefault(pr["headRefOid"], []).append(
             {
@@ -381,6 +381,15 @@ class Refused(Case):
         self.save(s)
         self.publish(ok=False)
         self.assertIn("ended cancelled, the check never", self.log)
+        # An older run that is repeated is the newest by its start, not by its number.
+        s["runs"]["4"].update(conclusion="success", run_started_at="2027-01-01T00:00:00Z")
+        s["runs"]["2"]["run_started_at"] = "2027-01-01T00:09:00Z"
+        for status, says in (("in_progress", "still run"), ("completed", "the check failure")):
+            s["runs"]["2"]["status"] = status
+            self.save(s)
+            self.publish(ok=False)
+            self.assertIn(says, self.log)
+        s["runs"]["2"]["run_started_at"] = "2027-01-01T00:02:00Z"
         # The same run again, cancelled: GitHub still has the check of its first attempt.
         s["runs"]["3"].update(conclusion="cancelled")
         del s["runs"]["4"]
