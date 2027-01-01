@@ -21,7 +21,7 @@ func write(t *testing.T, root, rel, body string) {
 
 func TestLoadCatalog(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, CatalogFile, `{"source": "x", "timescaledb": "2.19.3",
+	write(t, root, CatalogFile+"/catalog.json", `{"source": "x", "timescaledb": "2.19.3",
 	  "relations": [{"name": "public.quotes", "kind": "hypertable"}, {"name": "remote.ledger", "kind": "foreign"}],
 	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "scheduled": true},
 	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": "1 day", "scheduled": false}]}`)
@@ -42,7 +42,7 @@ func TestLoadCatalog(t *testing.T) {
 		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "scheduled": true` + extra + `}]}`
 	}
 	good := t.TempDir()
-	write(t, good, CatalogFile, pol(`, "setting": "drop_after", "interval": "1 day"`))
+	write(t, good, CatalogFile+"/catalog.json", pol(`, "setting": "drop_after", "interval": "1 day"`))
 	if _, err := LoadCatalog(good); err != nil {
 		t.Fatalf("the document the cases below change: %v", err)
 	}
@@ -72,10 +72,28 @@ func TestLoadCatalog(t *testing.T) {
 		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day"}]}`,
 		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": null}]}`,
 	} {
-		write(t, root, CatalogFile, body)
+		write(t, root, CatalogFile+"/catalog.json", body)
 		if _, err := LoadCatalog(root); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
+	}
+	// The files are one catalog: what may not be there twice may not be in two of them.
+	two := t.TempDir()
+	write(t, two, CatalogFile+"/public.a.json", pol(`, "setting": "drop_after", "interval": "1 day"`))
+	write(t, two, CatalogFile+"/public.b.json", `{"relations": [{"name": "public.b", "kind": "view"}]}`)
+	if c, err := LoadCatalog(two); err != nil || len(c.Relations) != 2 || len(c.Policies) != 1 {
+		t.Fatalf("two files: %+v, %v", c, err)
+	}
+	write(t, two, CatalogFile+"/public.c.json", `{"relations": [{"name": "public.b", "kind": "table"}]}`)
+	if _, err := LoadCatalog(two); err == nil || !strings.Contains(err.Error(), "listed twice") {
+		t.Errorf("one relation in two files: %v", err)
+	}
+	if err := os.Remove(filepath.Join(two, CatalogFile, "public.c.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, two, CatalogFile+"/public.c.json.orig", `{}`)
+	if _, err := LoadCatalog(two); err == nil || !strings.Contains(err.Error(), "not a file of the catalog") {
+		t.Errorf("a file that is not read was passed over: %v", err)
 	}
 	if _, err := LoadCatalog(t.TempDir()); err == nil || !strings.Contains(err.Error(), "OUT=") {
 		t.Errorf("a missing catalog must fail and say how to make it: %v", err)

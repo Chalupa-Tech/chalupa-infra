@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.monthly_plan_state"
+    }
+  ]
+}

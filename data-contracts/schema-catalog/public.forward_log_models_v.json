@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.forward_log_models_v"
+    }
+  ]
+}

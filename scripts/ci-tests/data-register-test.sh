@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the dataset register in data-contracts/: the tool's own tests, every
 # contract valid, every stream and every relation the TimescaleDB chart
-# creates (data-contracts/schema-catalog.json, kept current by the TimescaleDB
+# creates (data-contracts/schema-catalog, kept current by the TimescaleDB
 # migrations DB test) covered by a contract. Writes the two pages a person reads,
 # REPORT.md and INVENTORY.md, which Git does not keep; PAGES_OUT=<dir> gets a copy. Then
 # proves the gate fires: on a copy of the repo, each probe must fail the check
@@ -88,7 +88,7 @@ reaches() {
   [ "$got" = "$before" ] || fail "$1: $(basename "$2") was the same before: $got"
 }
 
-cat_file="$copy/data-contracts/schema-catalog.json"
+cat_file="$copy/data-contracts/schema-catalog/public.quotes.json"
 keep "$cat_file"
 python3 -I - "$cat_file" <<'PY'
 import json, sys
@@ -108,8 +108,10 @@ PY
 probe "a relation named like another contract's physical name" "no contract: table or view public.marketstore_"
 
 keep "$cat_file"
-rm "$cat_file"
-probe "a missing catalog" "schema-catalog.json"
+mv "$copy/data-contracts/schema-catalog" "$work/kept-catalog"
+if out="$(reg 2>&1)"; then fail "a missing catalog: check passed"; fi
+grep -qF "schema-catalog: open" <<<"$out" || fail "a missing catalog: failed for another reason: $out"
+mv "$work/kept-catalog" "$copy/data-contracts/schema-catalog"
 
 graf="$copy/data-contracts/platform/grafana.yaml"
 keep "$graf"

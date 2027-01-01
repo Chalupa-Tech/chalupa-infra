@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "30 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_interest"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.finra_short_interest"
+    }
+  ]
+}
