@@ -2172,6 +2172,187 @@ tests:
               plan: 0123456789ab
               severity: error
 
+  - name: 'MonthlyPlan: a plan that was replaced is gone at once, though its last numbers are minutes old'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_monthly_plan_passed_at{namespace="schwab-ddowell", pod="timescaledb-1", plan="ba9876543210", from_period="2027-02", coming_period="2027-XX"}'
+        values: '-3600x30'
+      - series: 'cnpg_monthly_plan_stopped{namespace="schwab-ddowell", pod="timescaledb-1", plan="ba9876543210", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x30'
+      - series: 'cnpg_monthly_plan_holds{namespace="schwab-ddowell", pod="timescaledb-1", plan="ba9876543210", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x30'
+      - series: 'cnpg_monthly_open_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '694200x30'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-image"}'
+        values: '-7776000x30'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-ba9876543210"}'
+        values: '-7776000x11 _x18'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-0123456789ab"}'
+        values: '_x11 3600x18'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: MonthlyPlanNotReady
+        exp_alerts: []
+      - eval_time: 1h5m
+        alertname: MonthlyPlanInUse
+        exp_alerts: []
+      - eval_time: 1h10m
+        alertname: MonthlyPlanNotReady
+        exp_alerts: []
+      - eval_time: 1h20m
+        alertname: MonthlyPlanNotReady
+        exp_alerts: []
+      - eval_time: 1h20m
+        alertname: MonthlyPlanInUse
+        exp_alerts: []
+
+  - name: 'MonthlyPlan: the cluster lists nothing for an hour, and the error stands through it'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_monthly_plan_passed_at{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '-3600x36'
+      - series: 'cnpg_monthly_plan_stopped{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x36'
+      - series: 'cnpg_monthly_plan_holds{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x36'
+      - series: 'cnpg_monthly_open_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '259200x36'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-image"}'
+        values: '-7776000x12 _x11 -7776000x12'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-0123456789ab"}'
+        values: '-7776000x12 _x11 -7776000x12'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 1h40m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 2h
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 2h20m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+
+  - name: 'MonthlyPlan: the first open alone is missing for 40 minutes, and the error stands through it'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_monthly_plan_passed_at{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '-3600x36'
+      - series: 'cnpg_monthly_plan_stopped{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x36'
+      - series: 'cnpg_monthly_plan_holds{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x36'
+      - series: 'cnpg_monthly_open_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '259200x12 _x7 259200x16'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-0123456789ab"}'
+        values: '-7776000x36'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 1h35m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 1h40m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 1h50m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 1h50m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts: []
+
+  - name: 'MonthlyPlan: the first open stays missing, and the warning is there before the error ends'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_monthly_plan_passed_at{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '-3600x72'
+      - series: 'cnpg_monthly_plan_stopped{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x72'
+      - series: 'cnpg_monthly_plan_holds{namespace="schwab-ddowell", pod="timescaledb-1", plan="0123456789ab", from_period="2027-02", coming_period="2027-XX"}'
+        values: '1x72'
+      - series: 'cnpg_monthly_open_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '259200x12 _x60'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-0123456789ab"}'
+        values: '-7776000x72'
+    alert_rule_test:
+      - eval_time: 2h20m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts: []
+      - eval_time: 2h40m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: warning
+      - eval_time: 3h50m
+        alertname: MonthlyPlanNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: error
+      - eval_time: 3h50m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: warning
+      - eval_time: 4h10m
+        alertname: MonthlyPlanNotReady
+        exp_alerts: []
+      - eval_time: 4h10m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: warning
+      - eval_time: 5h30m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              plan: 0123456789ab
+              severity: warning
+
   - name: 'MonthlyPlan: a good plan is told when nothing says how near the month is, and no longer than that'
     interval: 5m
     input_series:
