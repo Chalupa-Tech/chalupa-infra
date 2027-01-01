@@ -33,9 +33,13 @@ CREATE OR REPLACE TRIGGER price_gaps_no_delete BEFORE DELETE ON public.price_gap
   FOR EACH STATEMENT EXECUTE FUNCTION public.price_no_delete();
 
 -- A full fetch of no rows is no series (go-schwab-feed's servedFull), so it closes nothing.
+-- The list is the newest complete run that holds both exchange files: a run is complete with the sources it was told to
+-- read, and one without an exchange would end the gaps of its stocks.
 CREATE OR REPLACE VIEW public.price_gaps_open AS
 WITH list AS MATERIALIZED (
   SELECT r.run_id, r.snapshot_date FROM public.listing_snapshot_complete_runs r
+   WHERE EXISTS (SELECT 1 FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.snapshot_date = r.snapshot_date AND x.source = 'nasdaqlisted')
+     AND EXISTS (SELECT 1 FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.snapshot_date = r.snapshot_date AND x.source = 'otherlisted')
    ORDER BY r.snapshot_date DESC, r.completed_at DESC, r.run_id LIMIT 1
 ), latest AS (
   SELECT DISTINCT ON (g.source, g.symbol) g.source, g.symbol, g.outcome, g.last_date, g.recorded_at
@@ -73,6 +77,8 @@ SELECT v.stage, coalesce(t.symbols, '') AS symbols, coalesce(t.n, 0) AS gaps
 CREATE OR REPLACE VIEW public.price_series_stopped AS
 WITH list AS MATERIALIZED (
   SELECT r.run_id, r.snapshot_date FROM public.listing_snapshot_complete_runs r
+   WHERE EXISTS (SELECT 1 FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.snapshot_date = r.snapshot_date AND x.source = 'nasdaqlisted')
+     AND EXISTS (SELECT 1 FROM public.listing_snapshots x WHERE x.run_id = r.run_id AND x.snapshot_date = r.snapshot_date AND x.source = 'otherlisted')
    ORDER BY r.snapshot_date DESC, r.completed_at DESC, r.run_id LIMIT 1
 ), ends AS MATERIALIZED (
   SELECT s.symbol, f.last_date
@@ -138,7 +144,8 @@ COMMENT ON COLUMN public.price_series_stopped.last_date IS 'the last day its sto
 COMMENT ON COLUMN public.price_series_stopped.others_last_date IS 'the median of that day over the listed stocks, closed-end funds and business development companies that have prices';
 COMMENT ON COLUMN public.price_series_stopped.sessions_missing IS 'NYSE sessions between the two';
 
--- 020's default privileges give the store every write. It writes prices as price_writer (migration 015), which only adds.
+-- 020's default privileges give the store every write. It writes prices as price_writer (migration 015), which
+-- only adds; its login is a member of that role, so it can add here too, and nothing more.
 REVOKE INSERT, UPDATE, DELETE ON public.price_gaps, public.price_gaps_open, public.price_gaps_told, public.price_series_stopped FROM marketstore;
 GRANT SELECT, INSERT ON public.price_gaps TO price_writer;
 GRANT SELECT ON public.price_gaps, public.price_gaps_open, public.price_series_stopped TO pricereader;

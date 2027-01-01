@@ -1011,19 +1011,20 @@ for src in gone049 gone049i; do
 done
 gone049() { sql "SELECT concat_ws(' ', (SELECT count(*) FROM price_superseded_days WHERE source = 'gone049'), (SELECT count(*) FROM price_fetch_fingerprints WHERE source = 'gone049'),
   (SELECT count(*) FROM price_daily WHERE source = 'gone049'), (SELECT count(*) FROM price_fetches WHERE source = 'gone049'),
-  (SELECT count(*) FROM corporate_actions WHERE source IN ('gone049', 'gone049i')))"; }
-[ "$(gone049)" = "1 2 6 6 2" ] || fail "049 fixture: the source to purge: $(gone049)"
+  (SELECT count(*) FROM corporate_actions WHERE source IN ('gone049', 'gone049i')), (SELECT count(*) FROM price_gaps WHERE source = 'gone049'))"; }
+pw "INSERT INTO price_gaps (run_id, source, symbol, outcome, recorded_at) VALUES (gen_random_uuid(), 'gone049', 'GONE', 'no_history', now())"
+[ "$(gone049)" = "1 2 6 6 2 1" ] || fail "049 fixture: the source to purge: $(gone049)"
 kept049="$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")"
 sed -n '/^## Purge a price source/,/^## What stays/p' "$root/docs/timescaledb-migrations.md" | sed -n '/^BEGIN;$/,/^COMMIT;$/p' |
   sed "s/'inferred'/'gone049i'/; s/'schwab'/'gone049'/; s/^COMMIT;$/SELECT pg_sleep(3); COMMIT;/" >"$work/purge049.sql"
-[ "$(grep -c "'gone049'" "$work/purge049.sql")" = 5 ] || fail "049 fixture: the documented purge was not found: $(cat "$work/purge049.sql")"
+[ "$(grep -c "'gone049'" "$work/purge049.sql")" = 6 ] || fail "049 fixture: the documented purge was not found: $(cat "$work/purge049.sql")"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/purge049.sql" >/dev/null &
 purge049=$!
 held049 "relation = 'price_fetches'::regclass AND mode = 'AccessExclusiveLock'" || fail "049: the documented purge does not lock price_fetches whole"
 if out="$(sql "SELECT price_fingerprint_store('$G3')" 2>&1)"; then fail "049: a fingerprint was stored behind a purge"; fi
 grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a fingerprint behind a purge: wrong failure: $out"
 wait "$purge049" || fail "049: the documented purge failed"
-[ "$(gone049)" = "0 0 0 0 0" ] || fail "049: the documented purge left rows: $(gone049)"
+[ "$(gone049)" = "0 0 0 0 0 0" ] || fail "049: the documented purge left rows: $(gone049)"
 [ "$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")" = "$kept049" ] || fail "049: the purge took another source's rows"
 # What is deleted from these two alone, the job computes again.
 sql "SET price.allow_delete = on; DELETE FROM price_superseded_days WHERE source = 'schwab'; DELETE FROM price_fetch_fingerprints WHERE source = 'schwab'"
@@ -5432,7 +5433,7 @@ echo "== the symbols a price load did not get: added and never changed, open unt
 # gap078 RUN SYMBOL MISSED-AGO [SOURCE] [STORED-AGO]
 gap078() { echo "INSERT INTO price_gaps (run_id, source, symbol, outcome, last_date, recorded_at, stored_at) VALUES ('00000000-0000-0000-0000-0000000780$1', '${4:-schwab}', '$2', 'no_history', NULL, now() - INTERVAL '$3', now() - INTERVAL '${5:-$3}')"; }
 sql "SET ROLE marketstore; SET ROLE price_writer; $(gap078 01 KEPT '1 hour')" >/dev/null || fail "078: the store cannot add a gap as price_writer"
-for change in "INSERT INTO price_gaps SELECT * FROM price_gaps" "UPDATE price_gaps SET outcome = 'x'" "DELETE FROM price_gaps" "UPDATE price_gaps_open SET outcome = 'x'"; do
+for change in "UPDATE price_gaps SET outcome = 'x'" "DELETE FROM price_gaps" "UPDATE price_gaps_open SET outcome = 'x'"; do
   if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "078: the store's own login ran $change"; fi
   grep -q 'permission denied for' <<<"$out" || fail "078: $change was refused for another reason: $out"
 done
@@ -5464,7 +5465,8 @@ see078() { # rows, query, role
 }
 open078="SELECT string_agg(symbol || ' ' || round(extract(epoch FROM now() - first_missed_at) / 3600) || ' ' || round(extract(epoch FROM now() - last_missed_at) / 3600) || ' ' || runs, ', ' ORDER BY symbol COLLATE \"C\") FROM price_gaps_open"
 lists078="$(list078 1 nasdaqlisted common false 'LEFT'); $(done078 1); $(list078 2 nasdaqlisted common false 'AGAIN CLOSED EMPTY FAILS NEW OTHER TWICE'); $(list078 2 otherlisted other true FUND)
-  ; $(list078 2 sec_company_tickers other NULL 'SECONLY'); $(done078 2)"
+  ; $(list078 2 sec_company_tickers other NULL 'SECONLY'); $(done078 2)
+  ; $(list078 3 nasdaqlisted common false 'LEFT'); $(list078 3 sec_company_tickers other NULL 'SECONLY'); $(done078 3)" # 3 lacks an exchange: 2 stays the list
 rows078="$lists078
   ; $(gap078 02 NEW '1 hour'); $(gap078 02 FUND '1 hour'); $(gap078 02 LEFT '1 hour'); $(gap078 02 SECONLY '1 hour')
   ; $(gap078 03 TWICE '200 hours'); $(gap078 04 TWICE '30 hours')
@@ -5482,7 +5484,7 @@ cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind
 print(yaml.safe_load(cm["data"]["queries"])["price_gaps"]["query"])')"
 is078() { # what is told, what the case is, the gaps
   local got
-  got="$(see078 "$(list078 2 nasdaqlisted common false "A B C $(seq -f 'N%02g' -s ' ' 1 23)"); $(done078 2); $3" "SELECT string_agg(stage || ':' || symbols || ':' || gaps, ' | ' ORDER BY stage, symbols) FROM ($told078) q" pg_monitor)"
+  got="$(see078 "$(list078 2 nasdaqlisted common false "A B C $(seq -f 'N%02g' -s ' ' 1 23)"); $(list078 2 otherlisted other true ETF); $(done078 2); $3" "SELECT string_agg(stage || ':' || symbols || ':' || gaps, ' | ' ORDER BY stage, symbols) FROM ($told078) q" pg_monitor)"
   [ "$got" = "$1" ] || fail "078: $2: $got"
 }
 is078 "opened::0 | week::0" "no gap" "SELECT 1"
