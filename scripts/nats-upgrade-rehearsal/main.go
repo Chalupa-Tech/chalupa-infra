@@ -87,6 +87,11 @@ func main() {
 	file := flag.String("streams", "streams.json", "stream and consumer definitions")
 	leaders := flag.String("leaders", "worst", "who leads the work queues between two moves: worst or best")
 	flag.Parse()
+	// The names are fixed, and the run ends by removing them.
+	if left, err := docker("ps", "-aq", "--filter", "name=^"+prefix+"-"); err != nil || strings.TrimSpace(left) != "" {
+		fmt.Printf("FAIL: another rehearsal runs here, or one was cut off (then: docker rm -f -v %s): %v\n", strings.Join(strings.Fields(left), " "), err)
+		os.Exit(1)
+	}
 	r := &rehearsal{work: *work, best: *leaders == "best", logs: map[string]int{}}
 	err := r.run(*file)
 	r.printLogs()
@@ -176,7 +181,9 @@ func (r *rehearsal) run(file string) error {
 	// The traffic's consumers handle what fill left them before the first
 	// snapshot; nothing is published until then.
 	for _, t := range r.load {
-		t.drained(ctx)
+		if _, err := t.drained(ctx); err != nil {
+			return fmt.Errorf("%s: %w", t.stream, err)
+		}
 	}
 	if err := r.settled(ctx); err != nil {
 		return err
@@ -212,7 +219,7 @@ func (r *rehearsal) run(file string) error {
 				if r.mixed() {
 					return fmt.Errorf("%s: %w", name, err)
 				}
-				if err := r.purgeHandled(ctx); err != nil {
+				if err := r.purgeHandled(ctx, err); err != nil {
 					return fmt.Errorf("%s: %w", name, err)
 				}
 			}
@@ -243,10 +250,10 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 	}
 	sent := map[string]uint64{}
 	for _, t := range r.load {
-		n, missing := t.drained(ctx)
+		n, err := t.drained(ctx)
 		sent[t.stream] = n
-		if missing > 0 {
-			problems = append(problems, fmt.Sprintf("%s: %d of %d messages were never handled", t.stream, missing, n))
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: of %d messages: %v", t.stream, n, err))
 		}
 		if t.failed.Load() != nil {
 			problems = append(problems, fmt.Sprintf("%s: consuming ended: %v", t.stream, *t.failed.Load()))
@@ -260,7 +267,13 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 		return err
 	}
 	problems = append(problems, before.compare(now, sent, r.mixed())...)
-	behind := false
+	clean, out, err := r.check()
+	if err != nil {
+		return err
+	}
+	if !clean && (r.best || !r.mixed()) {
+		problems = append(problems, "handled messages stayed:\n"+out)
+	}
 	for _, t := range r.load {
 		if !r.workQueue(t.stream) {
 			continue
@@ -273,15 +286,11 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 			problems = append(problems, fmt.Sprintf("%s holds %d messages nobody handled", t.stream, not))
 		}
 		if handled > 0 {
-			behind = true
 			fmt.Printf("     %s: %d handled messages not deleted yet\n", t.stream, handled)
+			if !strings.Contains(out, "BAD  "+t.stream+":") {
+				problems = append(problems, fmt.Sprintf("queues.py check does not see %s's handled messages:\n%s", t.stream, out))
+			}
 		}
-	}
-	if out, err := r.queues("check"); (err != nil) != behind {
-		problems = append(problems, fmt.Sprintf("handled messages left: %t, but queues.py check says %v\n%s", behind, err, out))
-	}
-	if behind && r.best {
-		problems = append(problems, "handled messages stayed with the stream led by a member on the new version")
 	}
 	problems = append(problems, r.declareAgain(ctx)...)
 	var mem []string
@@ -701,9 +710,27 @@ func (r *rehearsal) queues(args ...string) (string, error) {
 	return string(out), nil
 }
 
+// check is queues.py check: whether no queue holds handled messages, on any
+// member, and what it printed. Exit 1 is its "no", and 2 that it could not tell.
+func (r *rehearsal) check() (clean bool, out string, err error) {
+	out, err = r.queues("check")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && strings.Contains(out, "BAD  ") {
+		return false, out, nil
+	}
+	return err == nil, out, err
+}
+
 // purgeHandled deletes what the work queues hold and their consumers have
-// acknowledged.
-func (r *rehearsal) purgeHandled(ctx context.Context) error {
+// acknowledged. why is what is wrong; without such messages it stays wrong.
+func (r *rehearsal) purgeHandled(ctx context.Context, why error) error {
+	clean, _, err := r.check()
+	if err != nil {
+		return err
+	}
+	if clean {
+		return why
+	}
 	if _, err := r.queues("purge"); err != nil {
 		return err
 	}
@@ -1130,10 +1157,10 @@ func (t *traffic) resume() {
 }
 
 // drained waits until every message sent was handled and the consumer has
-// nothing left, and counts the missing.
-func (t *traffic) drained(ctx context.Context) (sent uint64, missing int) {
+// nothing left.
+func (t *traffic) drained(ctx context.Context) (sent uint64, err error) {
 	sent = t.sent.Load()
-	_ = wait(ctx, "handling", func() error {
+	return sent, wait(ctx, "handling", func() error {
 		c, err := t.js.Consumer(ctx, t.stream, t.consumer)
 		if err != nil {
 			return err
@@ -1143,16 +1170,15 @@ func (t *traffic) drained(ctx context.Context) (sent uint64, missing int) {
 		}
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		missing = 0
+		missing := 0
 		for i := range sent {
 			if !t.handled["load-"+strconv.FormatUint(i, 10)] {
 				missing++
 			}
 		}
 		if missing > 0 {
-			return fmt.Errorf("%d missing", missing)
+			return fmt.Errorf("%d were never handled", missing)
 		}
 		return nil
 	})
-	return sent, missing
 }

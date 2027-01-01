@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Feeds Vector's NATS refusal counter the lines nats-server wrote in go-platform's
 # natsconn tests, through the rendered Vector config and `vector test`. 2.12.15
-# (data-boundaries phase 3a) and 2.14.11 (platform phase 180) word them the same. A chart that runs another
-# server version fails here until the lines are taken again.
+# (data-boundaries phase 3a) and 2.14.11 (platform phase 180) word them the same.
+# A chart that runs another server version fails here until the lines are taken
+# again.
 #
 # Usage: scripts/ci-tests/nats-refusal-lines-test.sh [<dir with the chart's dependencies>]
 # Needs: helm, python3 with PyYAML, and Vector on PATH (or VECTOR=/path), else
@@ -39,6 +40,8 @@ nats = f'{os.environ["ROOT"]}/k8s/platform/nats'
 chart = next(d for d in yaml.safe_load(open(f"{nats}/Chart.yaml"))["dependencies"] if d["name"] == "nats")
 # The chart's version is its server's, unless the values name an image.
 override = yaml.safe_load(open(f"{nats}/values.yaml"))["nats"]["container"].get("image", {})
+if set(override) - {"tag", "pullPolicy"}:
+    raise SystemExit(f"FAIL: the values set the server's image by {sorted(override)}: this test reads `tag` alone")
 tag = str(override.get("tag", chart["version"]))
 if tag.split("-")[0] not in ("2.12.15", "2.14.11"):
     raise SystemExit(f"FAIL: the lines below are from nats-server 2.12.15 and 2.14.11, and the chart runs {tag}")

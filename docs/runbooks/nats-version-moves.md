@@ -5,7 +5,7 @@ Do it outside market hours with no large load running, and move all three in one
 
 ## Rehearse first
 
-A pull request that changes the chart runs the "NATS Upgrade Rehearsal" check: three real members with our configuration, our streams and a load on them, moved to the new version and back.
+A pull request that changes the server's version runs the "NATS Upgrade Rehearsal" check: three real members with our configuration, our streams and a load on them, moved to the new version and back.
 By hand, on a machine with docker: `scripts/nats-upgrade-rehearsal/run.sh origin/main best`.
 
 ## What 2.12 to 2.14 does to the work queues
@@ -20,7 +20,7 @@ Some can stay on one member's copy after all three run 2.14.
 
 | Command | What it does |
 |---|---|
-| `queues.py check` | read-only: each queue's leaders and copies; exits 1 when handled messages are left |
+| `queues.py check` | read-only: each queue's leaders and copies; exits 1 when handled messages are left, 2 when it could not tell |
 | `queues.py steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
 | `queues.py purge` | deletes what a queue's only consumer has acknowledged, and nothing else |
 
@@ -36,6 +36,7 @@ A member that is not back, or a stream without three current replicas, after ten
 
 ## The way back
 
-Put the old version back in the chart with `partition: 2`: that moves `nats-2` alone back, whatever the others run.
+Revert the whole change of `k8s/platform/nats` but for `partition: 2`: before 2.14.11 the server's version was `container.image.tag` in the values, not the chart's own.
+That moves `nats-2` alone back, whatever the others run.
 Before it, and again after each move, `steer` the lowest-numbered member still on the new version: it is the last to leave it.
 Then 1 and 0 as above, and `queues.py check` at the end.
