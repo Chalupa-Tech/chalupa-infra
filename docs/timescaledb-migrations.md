@@ -175,4 +175,4 @@ The `candle_*` views (migration 001) and the `merge_quote_candles*` functions wi
 The licensed data has its own cluster in namespace `sharadar` (`k8s/apps/sharadar/db/`, data-estate phase 3f), with its own `migrations/` applied by a copy of the same script.
 `scripts/ci-tests/sharadar-db-test.sh` fails when the copied script or the restricted-schema function differs from this chart's, so change both together.
 Its tables are the ones py-ranking-rig's loader expects: a new column is a migration here and a change to `scripts/sharadar_load/tables.py` there, and the loader refuses a database whose columns are not its own.
-That database has no backups, by design: the loader rebuilds it from the pull files.
+That database has no CloudNativePG backup, by design: it is dumped, encrypted, every day by the CronJob `sharadar/db-backup` (`k8s/apps/sharadar/jobs/README.md`), and the loader can also rebuild its `sharadar` schema from the first pulls and the diffs.

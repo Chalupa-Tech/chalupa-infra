@@ -14,9 +14,13 @@ minio_nas_opts: "nfsvers=3,soft,timeo=30,retrans=3,nolock,_netdev"
 
 # Buckets and scoped users (platform phase-94). The root key stays the
 # operator's and the database backups'; each backup writer gets a user
-# that can touch its own bucket only.
+# that can touch its own bucket only. expire_days covers a whole bucket (0: no
+# expiry); expire_prefixes, one rule for each folder of it.
 minio_server_mc_bin: mc
 minio_server_mc_config_dir: /etc/minio/mc
+minio_server_expiring_buckets: >-
+  {{ (minio_server_buckets | selectattr('expire_days', '>', 0) | list)
+     + (minio_server_buckets | selectattr('expire_prefixes', 'defined') | list) }}
 minio_server_buckets:
   # k3s prunes its own snapshots (etcd-snapshot-retention), so no expiry.
   - name: etcd-snapshots
@@ -29,6 +33,17 @@ minio_server_buckets:
   # later backups, so an age rule here would corrupt the chain: no expiry.
   - name: longhorn-backups
     expire_days: 0
+  # The dumps of the Sharadar database, encrypted by the job that writes them
+  # (data-estate phase 15): one a day for 35 days, and the first of each month
+  # for a year. The writer cannot delete. Licensed for our own servers, so
+  # offsite-copy must not read it.
+  - name: sharadar-db-backup
+    expire_days: 0
+    expire_prefixes:
+      - prefix: daily/
+        days: 35
+      - prefix: monthly/
+        days: 370
   # The Sharadar pull files, encrypted by the job that writes them (platform
   # phase 98b). They cannot be downloaded again: no expiry. Licensed for our
   # own servers, so offsite-copy below must not read it.
@@ -96,14 +111,17 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource: ["arn:aws:s3:::longhorn-backups/*"]
-  # The Sharadar backup job (platform phase 98b) adds and reads objects in its
-  # own bucket and cannot delete one.
+  # The Sharadar backup jobs (platform phase 98b, data-estate phase 15) add and
+  # read objects in their two buckets and cannot delete one.
   - access_key: "{{ minio_sharadar_backup_access_key }}"
     policy: sharadar-backup-put
     statements:
       - Effect: Allow
         Action: ["s3:GetBucketLocation", "s3:ListBucket"]
-        Resource: ["arn:aws:s3:::sharadar-backup"]
+        Resource: ["arn:aws:s3:::sharadar-backup", "arn:aws:s3:::sharadar-db-backup"]
+      - Effect: Allow
+        Action: ["s3:GetObject", "s3:PutObject"]
+        Resource: ["arn:aws:s3:::sharadar-db-backup/daily/*", "arn:aws:s3:::sharadar-db-backup/monthly/*"]
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject"]
         Resource: ["arn:aws:s3:::sharadar-backup/*"]

@@ -2193,6 +2193,24 @@ spec:
             summary: "The check for a held weekly Sharadar pull has not passed in 50h"
             description: "CronJob sharadar/weekly-held has not succeeded in 50 hours, never has, or is gone. Either a weekly pull has waited all that time (CronJobFailed names the failed run) or the check is not running, and then a waiting one may be reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
 
+        # The Sharadar database's own backup (data-estate phase 15): the CronJob dumps it, reads the
+        # dump back from MinIO and writes the dump's record last, so a success is a whole backup.
+        # 50h and the shape are SharadarWeeklyCheckNotPassed's: quiet for a new CronJob's first two days.
+        - alert: SharadarDatabaseBackupMissing
+          expr: |
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+            or (
+              (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="db-backup"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Sharadar database has had no whole backup in 50h"
+            description: "CronJob sharadar/db-backup has not succeeded in 50 hours, never has, or is gone. MinIO deletes the daily dumps after 35 days, so without a new one they run out. Read the newest `db-backup` Job as the operator: its FAIL line says whether the dump, MinIO on fw1 or the read back failed. k8s/apps/sharadar/jobs/README.md, \"db-backup\", in chalupa-infra."
+
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on
         # it. Longhorn refuses a replica larger than this, and a trim does not
