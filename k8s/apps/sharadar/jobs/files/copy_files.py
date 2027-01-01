@@ -29,6 +29,11 @@ class Stop(Exception):
     pass
 
 
+def half(path: Path) -> bool:
+    """A diff a stopped load left half written: nothing names it, and the backup passes over it too."""
+    return path.parts[0] == "diffs" and path.name.endswith((".tmp", ".part", ".writing", ".pending"))
+
+
 def files(root: Path, leave: set[Path]) -> dict[Path, int]:
     """Every file under `root` but those in `leave`, and its size."""
     found = {}
@@ -43,7 +48,7 @@ def files(root: Path, leave: set[Path]) -> dict[Path, int]:
             path = root / here / name
             if path.is_symlink() or not (path.is_dir() or path.is_file()):
                 raise Stop(f"{here / name} is neither a file nor a folder")
-        found |= {here / n: (root / here / n).stat().st_size for n in names if here / n != LOCK}
+        found |= {here / n: (root / here / n).stat().st_size for n in names if here / n != LOCK and not half(here / n)}
     return found
 
 
@@ -57,7 +62,7 @@ def damage(old: Path, leave: list[str]) -> list[str]:
     for pull in sorted(p.name for p in (old / "pulls").iterdir() if p.name not in leave):
         if problem := check_files.pull_problem(pull, True):
             bad.append(f"pulls/{pull}: {problem}")
-    for path in sorted(p for p in (old / "diffs").rglob("*") if p.is_file()):
+    for path in sorted(p for p in (old / "diffs").rglob("*") if p.is_file() and not half(p.relative_to(old))):
         if index := check_files.INDEX.fullmatch(path.name):
             problem = check_files.index_problem(path, index[1])
         elif diff := check_files.DIFF.fullmatch(path.name):
@@ -75,7 +80,9 @@ def pruned(extra: set[Path], old: Path) -> set[Path]:
     newest = {k: max((p.name for p in (old / "pulls").glob(f"{k}????????")), default="") for k in "dw"}
     for pull in gone:
         ours = pull.parts[0] == "pulls" and SCHEDULED.fullmatch(pull.name) and not (old / pull).exists()
-        if not ours or pull.name > newest[pull.name[0]]:
+        # An update keeps the nightly pull of a weekly one that stays, so it did not delete that.
+        kept = pull.name[0] == "d" and (old / "pulls" / f"w{pull.name[1:]}").exists()
+        if not ours or kept or pull.name > newest[pull.name[0]]:
             raise Stop(f"the new volume holds {pull}, which the old one lacks and no update deleted: is it in use already?")
     return gone
 

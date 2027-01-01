@@ -112,6 +112,16 @@ class Copy(unittest.TestCase):
                 self.refuses("in use already")
                 (self.new / name).unlink()
 
+    def test_the_nightly_pull_of_a_weekly_one_is_never_taken_for_pruned(self):
+        self.copy()
+        shutil.rmtree(self.old / "pulls/d20261230")
+        self.refuses("no update deleted")
+
+    def test_a_half_written_diff_is_passed_over(self):
+        self.write(self.old, "diffs/p2/stocks.1.writing", "half")
+        self.assertIn("COPIED: 8 files", self.copy())
+        self.assertFalse((self.new / "diffs/p2/stocks.1.writing").exists())
+
     def test_it_stops_before_it_copies_anything(self):
         self.refuses("p9 is not on the old volume", "p1", "p9")
         with mock.patch.object(copy_files, "ROOM", 10**18):
