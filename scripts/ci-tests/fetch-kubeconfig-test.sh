@@ -33,7 +33,8 @@ check() { # name, command...
   shift
   if "$@"; then echo "ok   $name"; else echo "FAIL $name"; sed 's/^/     /' "$W/out"; fail=1; fi
 }
-private() { [ -z "$(find "$1" -type f -perm +044 2>/dev/null || find "$1" -type f -perm /044)" ]; }
+readable() { find "$1" -type f \( -perm -040 -o -perm -004 \); }  # by another user
+private() { local found; found=$(readable "$1") && [ -n "$(ls "$1")" ] && [ -z "$found" ]; }
 has() { contexts "$1" | grep -x "$2" >/dev/null; }
 
 H=$W/had; mkdir -p "$H/.kube"; config mine > "$H/.kube/config"; chmod 600 "$H/.kube/config"
@@ -42,8 +43,15 @@ check "the context that was there is kept" has "$H" mine
 check "the shared context is added" has "$H" chalupa-k3s
 check "a context per server is added" has "$H" chalupa-k3s-dpi2
 check "no other user can read a file it wrote" private "$H/.kube"
-check "nothing is left in the temporary folder" test -z "$(ls "$W/tmp")"
+left=$(ls "$W/tmp")
+check "nothing is left in the temporary folder" test -z "$left"
+chmod 644 "$H/.kube/config"
+check "a file others can read would be seen" eval '! private "$H/.kube"'
+check "it runs again over its own result" fetch "$H"
+rm "$H"/.kube/config.bak.*
+check "and that result is private again" private "$H/.kube"
 
+config mine > "$W/before0"
 H=$W/none; mkdir "$H"
 check "it runs with no config" fetch "$H"
 check "the contexts are there" has "$H" chalupa-k3s
@@ -52,7 +60,16 @@ H=$W/stale; mkdir -p "$H/.kube"; config mine ', certificate-authority: /no/such/
 cp "$H/.kube/config" "$W/before"
 check "a config kubectl cannot merge is an error" eval '! fetch "$H"'
 check "and it is left as it was" cmp -s "$W/before" "$H/.kube/config"
-check "with no half-written file" test ! -e "$H/.kube/config.new"
+check "with no half-written file" eval '! ls "$H"/.kube/config.new.*'
+
+# A step that fails: no backup, or no replacement.
+for tool in install mv; do
+  H=$W/no-$tool; mkdir -p "$H/.kube"; config mine > "$H/.kube/config"
+  printf '#!/bin/sh\nexit 1\n' > "$W/bin/$tool"; chmod +x "$W/bin/$tool"
+  check "a failed $tool is an error" eval '! fetch "$H"'
+  check "and the config is as it was" cmp -s "$W/before0" "$H/.kube/config"
+  rm "$W/bin/$tool"
+done
 
 : > "$W/k3s.yaml"
 check "an empty answer from the server is an error" eval '! fetch "$W/had"'

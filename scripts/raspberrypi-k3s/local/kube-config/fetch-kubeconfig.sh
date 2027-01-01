@@ -103,7 +103,7 @@ if command -v kubectl &> /dev/null; then
 
     # Backup existing config
     if [ -f ~/.kube/config ]; then
-        cp ~/.kube/config ~/".kube/config.bak.$(date +%s)"
+        install -m 600 ~/.kube/config ~/".kube/config.bak.$(date +%s)" || exit 1
         export KUBECONFIG="$KUBECONFIG_LIST:$HOME/.kube/config"
     else
         export KUBECONFIG="$KUBECONFIG_LIST"
@@ -112,13 +112,13 @@ if command -v kubectl &> /dev/null; then
     # Flatten the configuration into a single file. One entry of the existing
     # config that kubectl cannot read fails this, and then nothing is replaced.
     mkdir -p ~/.kube
-    rm -f ~/.kube/config.new
-    if ! kubectl config view --flatten > ~/.kube/config.new; then
-        rm -f ~/.kube/config.new
+    NEW=$(mktemp ~/.kube/config.new.XXXXXX) || exit 1
+    if ! kubectl config view --flatten > "$NEW"; then
+        rm -f "$NEW"
         echo "Error: kubectl could not merge the files. ~/.kube/config is as it was."
         exit 1
     fi
-    mv ~/.kube/config.new ~/.kube/config
+    mv "$NEW" ~/.kube/config || exit 1
     echo "Success! ~/.kube/config updated."
 else
     trap - EXIT
