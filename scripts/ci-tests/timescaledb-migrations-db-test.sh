@@ -5568,11 +5568,12 @@ one080="$(sql "SELECT plan_sha256 FROM monthly_plans")"
 bad080 "a rehearsal on another image than the plan's" monthly_rehearsals_of_plan "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role)
   VALUES (gen_random_uuid(), '$one080', 'rig@sha256:$(printf 'b%.0s' {1..64})', 'live')"
 [ "$(sql "SELECT count(*) FROM monthly_plan_state")" = 0 ] || fail "080: a state before any live rehearsal"
+entry080='{"entries": [{"book": "contribution", "id": "m"}]}'
 # ran080 N BEGAN-AGO ROLE [OUTCOME]: a rehearsal that began then and, with an outcome, ended 30 minutes later. replica: the guard of the times is off.
 ran080() {
   echo "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role, began_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$one080', '$image080', '$3', now() - interval '$2')"
   [ -z "${4:-}" ] || echo "; INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at)
-    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '{\"entries\": [{}]}', now() - interval '$2' + interval '30 minutes')"
+    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '$entry080', now() - interval '$2' + interval '30 minutes')"
 }
 # What the exporter runs, as the login it runs as.
 query080="$(RENDER="$work/render.yaml" python3 -I -c '
@@ -5595,7 +5596,7 @@ is080 "28.5 false" "a bad night after a pass" "$(ran080 1 '29 hours' live passed
 is080 "28.5 true" "a fault of the plan after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live plan); $(ran080 3 '3 hours' live night)"
 is080 "2.5 false" "a pass after it" "$(ran080 1 '5 hours' live plan); $(ran080 2 '3 hours' live passed)"
 # ended080 N AGO OUTCOME: run N, which ran080 began without an end, ended then.
-ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '{\"entries\": [{}]}', now() - interval '$2')"; }
+ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '$entry080', now() - interval '$2')"; }
 is080 "3.0 false" "a pass that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live plan); $(ended080 1 '3 hours' passed)"
 is080 "4.5 true" "a fault that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live passed); $(ended080 1 '3 hours' plan)"
 is080 "4.0 true" "a fault and a pass that ended at the same moment" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live); $(ended080 1 '4 hours' plan); $(ended080 2 '4 hours' passed)"
@@ -5605,15 +5606,21 @@ is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $
   forward_log_first_open(to_char(now() AT TIME ZONE 'America/New_York' + make_interval(months => k), 'YYYY-MM')) o WHERE o > now())) FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true" ] ||
   fail "080: the coming month's first open"
 # The plan that the newest live run is of: another plan, rehearsed later, takes the first one's place, its own state with it.
-as080 "$(store080 "$(plan080 other)")" >/dev/null
+later080="$(plan080 other)"
+as080 "$(store080 "${later080/2027-02/2027-03}" '' 2027-03)" >/dev/null
 other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$one080'")"
 second080="$(ran080 2 '3 hours' live)"
 is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
-bad080 "a pass that names no entry" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
-  INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '{}')"
+got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
+  SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || (q.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
+[ "$got" = "${other080:0:12} 2027-03 true true" ] || fail "080: the exporter's row of the second plan: $got"
+for entries in '{}' '{"entries": []}' '{"entries": [{}]}' '{"entries": [null]}' '{"entries": [{"book": "contribution"}]}'; do
+  bad080 "a pass that names no entry, $entries" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '$entries')"
+done
 for lacks in "NULL, now()" "'2026-12-31', NULL"; do
   bad080 "a pass without its session or its moment" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
-    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', $lacks, '{\"entries\": [{}]}')"
+    INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', $lacks, '$entry080')"
 done
 # The coming month on both sides of a first open: the view's own text, with a time in place of now().
 view080="$(sql "SELECT pg_get_viewdef('public.monthly_plan_state'::regclass)")"
