@@ -67,6 +67,9 @@ For a machine that no longer answers on any network.
 3. Leave with `~.`
 
 Without a password it still shows the boot messages, and **Reboot** on the instance's page still works.
+If SSH itself is broken and no user has a password, put a new system on the machine: **More actions**, **Replace boot volume**, an Ubuntu 24.04 image, and keep the old volume.
+Then join it again (`docs/adr/007-cross-site-wireguard-routing.md`, "A node behind oracle1").
+What exists only on `oracle2` is what it has buffered and home has not copied yet; the old volume still has it.
 
 ## Check both private ways
 

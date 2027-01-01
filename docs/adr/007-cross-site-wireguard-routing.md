@@ -94,11 +94,12 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
    Ready says nothing about pod traffic, and `MeshPathDown` is blind to a path that never worked.
    So every other node must be listed, both ways, by `sum by (source_node, target_node) (increase(telemetry_mesh_probe_total{result="success", source_node="oracle2"}[5m])) > 0` and the same with `target_node="oracle2"`.
 5. Close public SSH: prove both private ways in, a reboot between them included, then take the rule out of `oracle2-ssh` and check from that address that port 22 no longer answers.
+   Read every rule that reaches oracle2 once more, and scan it from outside.
    `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, stop, and leave the rule while you mend it; if the sitting ends first, take it out, since the website opens it again in a minute.
 6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
    `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
 7. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
-   That run is the first login by CI itself. If it fails on oracle2 the other nodes are still done, but docker1 is skipped: mend it and run the workflow again.
+   That run is the first login by CI itself. As with any node, a failure on oracle2 leaves the other nodes done but skips docker1: mend it and run the workflow again.
 
 Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
 

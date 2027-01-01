@@ -1,6 +1,7 @@
 ---
 # What a new worker at the Oracle site needs before bootstrap.yml can join it.
-# Run once per machine, and again after it is made again:
+# Run once per machine, and again after it is made again (then first delete its
+# old entry: `kubectl delete node oracle2`, or K3s refuses the new one's password):
 #
 #   ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2 -e ansible_host=<public address>
 #
@@ -16,6 +17,11 @@
   hosts: k3s_oci_agents
   become: true
   pre_tasks:
+    - name: Check that the machine has the address the inventory gives it
+      ansible.builtin.assert:
+        that: k3s_node_ip in ansible_facts['all_ipv4_addresses']
+        fail_msg: "k3s_node_ip {{ k3s_node_ip }} is none of {{ ansible_facts['all_ipv4_addresses'] }}"
+
     # K3s names the node after the hostname, and Oracle's image takes the
     # network interface's label for it.
     - name: Set the hostname
