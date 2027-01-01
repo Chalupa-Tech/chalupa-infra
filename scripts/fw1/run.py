@@ -15,7 +15,7 @@ For made-up data only. The Job holds no credential, reads no database, and its
 output is in the cluster's logs, which every session can read: no licensed row.
 A run on licensed rows has its own runner in the repository that owns it.
 
-The programs are those of the ranking rig's image, as its monthly run has it:
+The programs are those of the ranking rig's image, of its newest release:
 Python and the rig's libraries, on amd64 where the Mac is arm64, so a last
 digit can differ. Keep runs that are compared with each other on one machine.
 fw1 also holds the backups' storage and shares its host with the CI runners,
@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 
 NAMESPACE = "ranking-rig"
-IMAGE_OF = "rig-monthly"  # the CronJob whose image is used
+IMAGE_OF = "rig-task"  # the CronJob whose image is used: the newest release's, which rig-monthly's need not be
 MOST_CORES, MOST_MINUTES = 10, 720
 #: Seconds until the pod runs (a new image is pulled first), and until the files are in it.
 STARTS_IN, SENT_IN = 600, 300

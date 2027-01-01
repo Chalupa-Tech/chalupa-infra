@@ -15,8 +15,7 @@ The design, its measurements and its weak sides: chalupa-brain `workstreams/plat
 
 - Each trim also removes the volume's local snapshots, so on a daily trimmed volume the 06:00 one lasts about four hours. Its backups stay.
 - A kubelet restart starts every image's 8 days again, so for 8 days after one nothing leaves by age.
-- Nothing trims `sharadar-data`, `sharadar-rig`, `canary` (in no group) or `filing-text` and `ranking-rig-data` (attached only while a Job runs, and Longhorn refuses to trim a detached volume).
-- Jobs of `filing-text` have no limit on purpose, so they and their image stay until someone deletes them.
+- Nothing trims `sharadar-data`, `sharadar-rig`, `canary` (in no group) or `ranking-rig-data` (attached only while a Job runs, and Longhorn refuses to trim a detached volume).
 - Jobs of `sharadar` stay 7 days: that namespace's logs are not collected, so the finished pod is the only copy. `restore-check` stays 1 day.
 - Practice rankings (py-ranking-rig, `PRACTICE_TTL`) stay 30 days, and hold their image as long.
 - The registry keeps every version: nodes fetch our own images from it again. Images from outside (docker.io and others) come from their own registries, which promise nothing.

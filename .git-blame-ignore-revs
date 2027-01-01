@@ -1,0 +1,6 @@
+# Commits that changed only the layout of files. GitHub's blame view passes over
+# them; here: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# `bin/brain format --take` brings them into a branch that is still open.
+
+# shfmt, ruff format and gofmt over the repository (platform phase 203, #971)
+0b3776a3bfcda6194082464f91a5562e63c51510

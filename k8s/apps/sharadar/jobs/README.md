@@ -142,6 +142,8 @@ The keys are `backup`'s (`secret/sharadar/backup`). The bucket is not in the off
 - It is a second way back beside `backup`, which keeps the first pulls and every diff.
 - It reads the whole database twice (the hashes, then the dump), so a heavy read started at that hour runs slower beside it.
 
+**Last proven: January 1, 2027.** That morning's dump (3.8 GB, 41 tables) restored in 28 minutes, the comparison included, and every line matched its record. Five tables read as they were known on December 28, with the rig's login and its way of reading, gave the same counts and hashes from both databases. The dump itself takes about 23 minutes.
+
 **Prove a restore.** It needs the scratch database, and TimescaleDB of the dump's own version:
 
 ```

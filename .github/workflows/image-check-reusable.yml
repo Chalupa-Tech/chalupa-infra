@@ -29,8 +29,10 @@ name: Reusable Image Check
 # is skipped when it already passed on the exact tree it would build, with
 # the same configuration (this file, the inputs, the runner label, whether
 # GH_PAT was given): the pull request's own tree, or the base's for a release
-# PR (as in go-ci-reusable.yml). The release builds the image again from main either
-# way. The caller grants `checks: read` (with `contents: read`); without it the
+# PR (as in go-ci-reusable.yml). The release builds the image again either way.
+# With fixed_release a release PR is never skipped: its image is built from the
+# commit it releases (docs/fixed-commit-release.md).
+# The caller grants `checks: read` (with `contents: read`); without it the
 # check always runs. When skipped, the outputs `built` and `tested` are empty.
 #
 # A job whose inputs hold the commit cannot reuse the base's pass: a build_args
@@ -73,6 +75,11 @@ on:
         required: false
         type: string
         default: ''
+      fixed_release:
+        description: 'As in python-ci-reusable.yml: a release pull request (ci/promote-*) is judged alone, and the image built is of the commit it releases'
+        required: false
+        type: boolean
+        default: false
     secrets:
       GH_PAT:
         required: false
@@ -106,6 +113,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -275,7 +283,23 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
+          fetch-depth: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && 2 || 1 }}
+          ref: ${{ inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-') && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
+
+      # The release's own commit holds the notes on top of the one it releases.
+      - name: Stand on the released commit
+        if: inputs.fixed_release && startsWith(github.head_ref, 'ci/promote-')
+        run: |
+          # Any branch can have this name. Only a commit that changes the notes
+          # alone, and names the one it stands on, may leave its own code untested.
+          if [ "$(git log -1 --format='%(trailers:key=Release-Commit,valueonly)' | head -n 1)" != "$(git rev-parse HEAD^)" ] \
+             || [ "$(git log -1 --format=%P)" != "$(git rev-parse HEAD^)" ] \
+             || git diff --name-only --no-renames HEAD^ HEAD | grep -qvE '^(CHANGELOG\.md|changes/[^/]+)$'; then
+            echo "::error::A branch named ci/promote-* holds a release, made by the Release workflow (chalupa-infra docs/fixed-commit-release.md), and this one does not."
+            exit 1
+          fi
+          git checkout --quiet --detach HEAD^
 
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test

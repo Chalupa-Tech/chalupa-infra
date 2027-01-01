@@ -12,6 +12,11 @@ written out by hand is caught even while it equals today's. Every `image` and
 `imageName` string in the second result is checked. A template that the chart's
 values switch off is not seen.
 
+One chart, LIVE_RANKING, holds some of its CronJobs on a version of their own,
+monthly.version: the live monthly ranking moves after a rehearsal, not with a
+release. rig-monthly and the fetch of its image on each of imageFetch.nodes may
+run the release image on that version. Nothing else may.
+
 A base image (a directory of base-images/, such as cnpg-timescaledb, the
 database's) is not a release image: no release moves it, and a chart pins it by
 digest. It is allowed only so pinned.
@@ -33,7 +38,10 @@ OWN = re.compile(r"(^|/)chalupa-tech/")
 NEXT_TAG = "v9999.0.0"
 # The sed in release-reusable.yml's "Update image tag" step.
 RELEASE_LINE = re.compile(r"(?m)^  tag:.*")
-BASE_IMAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "base-images")
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BASE_IMAGES = os.path.join(ROOT, "base-images")
+# The chart whose monthly.version is allowed (platform phase 208), by its place: a name can be given twice.
+LIVE_RANKING = os.path.join(ROOT, "k8s", "apps", "ranking-rig")
 BASE_REF = re.compile(r"(?:^|/)chalupa-tech/([a-z0-9._-]+)(?::[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$")
 
 
@@ -57,11 +65,27 @@ def images(node):
             yield from images(value)
 
 
-def own_images(chart, *helm_args):
-    run = subprocess.run(["helm", "template", "check", chart, *helm_args], capture_output=True, text=True)
+def live_ranking(chart):
+    """(the CronJobs that may stay behind a release, the image they may run): none for any chart but LIVE_RANKING."""
+    if os.path.realpath(chart) != LIVE_RANKING:
+        return set(), None
+    with open(os.path.join(chart, "values.yaml")) as f:
+        values = yaml.safe_load(f)
+    image = values["image"]
+    names = {"rig-monthly", *(f"rig-image-fetch-{node}" for node in values["imageFetch"]["nodes"])}
+    return names, f"{image['registry']}/{image['repository']}:{values['monthly']['version']}"
+
+
+def own_images(chart, held=(), held_image=None):
+    """The chart's images of ours, but for held_image in the CronJobs named in held."""
+    run = subprocess.run(["helm", "template", "check", chart], capture_output=True, text=True)
     if run.returncode != 0:
         raise RuntimeError(f"helm template failed: {run.stderr.strip()}")
-    return {ref for doc in yaml.safe_load_all(run.stdout) for ref in images(doc) if OWN.search(ref)}
+    found = set()
+    for doc in yaml.safe_load_all(run.stdout):
+        of_held = bool(doc) and doc["kind"] == "CronJob" and doc["metadata"]["name"] in held
+        found |= {ref for ref in images(doc) if OWN.search(ref) and not (of_held and ref == held_image)}
+    return found
 
 
 def image_values(chart):
@@ -112,7 +136,8 @@ def problems(chart):
             if image is None or image["tag"] != NEXT_TAG:
                 return ["a release rewrites the `  tag:` lines of values.yaml, and that does not move image.tag"]
             expected = f"{image['registry']}/{image['repository']}:{NEXT_TAG}"
-            moved = {ref for ref in own_images(released) if not base_image(ref)[0]}
+            held, held_image = live_ranking(chart)
+            moved = {ref for ref in own_images(released, held, held_image) if not base_image(ref)[0]}
     except RuntimeError as err:
         return [str(err)]
     return [f"after a release of {NEXT_TAG} still runs {ref}, not {expected}" for ref in sorted(moved - {expected})]
