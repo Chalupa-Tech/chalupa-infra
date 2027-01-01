@@ -1,0 +1,34 @@
+---
+# The MinIO key of the annual reports' texts (data-estate phase 5d).
+#
+# The filing-text chart's ExternalSecret (k8s/apps/schwab/filing-text) reads
+# one path: the key that can add and read objects in the report-texts bucket.
+# The namespace's own policy and role cover the path.
+#
+# Included from main.yml, and on its own from
+# playbooks/control-plane-backups.yml (--tags report-texts). The MinIO user is
+# made by minio.yml --tags minio-access. Idempotent.
+
+# The seed task below hides its output (no_log): say by name what is missing.
+- name: Check the report texts' key is in Ansible Vault
+  ansible.builtin.assert:
+    that:
+      - vault_minio_report_texts_secret_key is defined and vault_minio_report_texts_secret_key | length >= 8
+    fail_msg: >-
+      vault_minio_report_texts_secret_key is missing or too short in
+      inventory/group_vars/all/vault.yml (data-estate phase 5d).
+    quiet: true
+
+- name: Seed the report texts' key at secret/schwab-ddowell/report-texts
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/secret/data/schwab-ddowell/report-texts"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      data:
+        access_key: "{{ minio_report_texts_access_key }}"
+        secret_key: "{{ minio_report_texts_secret_key }}"
+    status_code: [200, 204]
+  no_log: true
