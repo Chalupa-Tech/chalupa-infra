@@ -293,13 +293,15 @@ def check(base, files, release_gate, labels, branch):
 
     # A waiting entry leaves only for that version's notes.
     # Each needs a place of its own there, the longest first: one can say all of another.
+    # With the label none is read: it is also how a file that is no text leaves main.
+    gone = [] if WITHDRAWN in labels else [p for p in changed if p in before_there - now_there]
     lost, notes = [], f"\n{notes}\n"
-    for p in sorted((p for p in changed if p in before_there - now_there), key=lambda p: -len(text_at(base, p))):
+    for p in sorted(gone, key=lambda p: -len(text_at(base, p))):
         if (text := block(text_at(base, p))) in notes:
             notes = notes.replace(text, "\n\n", 1)
         else:
             lost.append(p)
-    if lost and WITHDRAWN not in labels:
+    if lost:
         raise Bad(
             f"This PR deletes {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
             "that waits for its tag: the change would be released without its note. Put the text back, or, to "
@@ -333,7 +335,9 @@ def check(base, files, release_gate, labels, branch):
         # A merge would see the old file renamed, and conflict with a release that deletes it.
         moves = git("diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", base, "HEAD").split(b"\0")
         renamed = [
-            new.decode(errors="replace") for old, new in zip(moves[1::3], moves[2::3]) if old.startswith(b"changes/")
+            new.decode(errors="replace")
+            for old, new in zip(moves[1::3], moves[2::3], strict=True)
+            if old.startswith(b"changes/")
         ]
         if renamed:
             raise Bad(

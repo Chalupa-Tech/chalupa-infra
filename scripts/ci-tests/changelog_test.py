@@ -203,6 +203,11 @@ class Check(Case):
                 else:
                     self.fails("deletes changes/b.md,", change, base=base)
 
+    def test_a_file_that_is_no_text_leaves_main_with_the_label(self):
+        bad = {"changes/b.md": "### Added\n\n- x\0\n"}
+        self.fails("NUL byte", {"changes/b.md": None}, base=bad)
+        self.passes({"changes/b.md": None}, base=bad, labels='["changelog-entry-withdrawn"]')
+
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
         self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
