@@ -21,7 +21,8 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
                  back on server image tag T.
   after nats-N --image T    (read-only) whether that restart is done: its pod is
                  ready, from the newest template, on T, and check finds nothing.
-                 Both print handled messages that are left, and let them pass.
+                 Both print handled messages that are left and queues in use, and
+                 let them pass: the members are current all the same.
 
 --exec is how to run a command in member {n}; the rehearsal (run.sh) gives docker.
 Once NATS requires a login (data-boundaries phase 3c) steer needs one.
@@ -36,6 +37,7 @@ import time
 
 KUBECTL = "kubectl -n nats exec -i nats-{n} -c nats --"
 HANDLED = "handled messages not deleted on "
+BUSY = "in use: its counts change, run this again when it is quiet"
 
 
 METADATA = "JetStream metadata"
@@ -128,7 +130,8 @@ def empty_everywhere(q):
     return not any(messages for messages, _, _ in q["copies"].values())
 
 
-def problem(q):
+def unsafe(q):
+    """What is wrong with who holds it: a restart waits for that."""
     if q.get("unhealthy"):
         return f"/healthz fails on {', '.join(q['unhealthy'])}: its log says why"
     if p := group_problem(q["led"]):
@@ -136,6 +139,11 @@ def problem(q):
     for c, have in q["consumers"].items():
         if p := group_problem(have["led"]):
             return f"consumer {c} {p}"
+    return None
+
+
+def odd(q):
+    """What is wrong with what a queue's copies hold, in a reading that stands."""
     if not q["queue"] or empty_everywhere(q):
         return None
     if len({last for _, _, last in q["copies"].values()}) != 1:
@@ -146,6 +154,9 @@ def problem(q):
         # Floors would not do: behind one message in hand, later ones may be
         # acknowledged and still be there.
         left = next(iter(q["consumers"].values()))["left"]
+        short = [m for m, (messages, _, _) in q["copies"].items() if messages < left]
+        if short:
+            return f"messages still to handle are missing on {', '.join(sorted(short))}"
         held = [m for m, (messages, _, _) in q["copies"].items() if messages > left]
         if held:
             return HANDLED + ", ".join(sorted(held))
@@ -154,7 +165,8 @@ def problem(q):
     return None
 
 
-def check(args, tries=6):
+def check(args, tries=6, passing=()):
+    """passing: what the caller lets pass, so that it is not waited for."""
     # Counts are read one after another, so unless every copy is empty they mean
     # something only when two readings in a row are the same.
     queues = read(args)
@@ -162,11 +174,9 @@ def check(args, tries=6):
         before, queues = queues, (time.sleep(1), read(args))[1]
         bad = {}
         for name, q in queues.items():
-            if q["queue"] and q != before.get(name) and not empty_everywhere(q):
-                bad[name] = "in use: its counts change, run this again when it is quiet"
-            elif p := problem(q):
+            if p := unsafe(q) or (BUSY if q["queue"] and q != before.get(name) and not empty_everywhere(q) else odd(q)):
                 bad[name] = p
-        if not bad:
+        if all(p.startswith(tuple(passing)) for p in bad.values()):
             break
     others = [q for name, q in queues.items() if not q["queue"] and name not in bad and name != METADATA]
     print(f"ok   {len(others)} streams that are no queues, with {sum(len(q['consumers']) for q in others)} consumers: each is current on {len(members)} members")
@@ -258,7 +268,7 @@ def restart(args):
         members.remove(int(args.member.removeprefix("nats-")))
     # A member that is not back cannot answer: say that alone.
     if args.what == "before" or not wrong:
-        wrong += [f"{name}: {why}" for name, why in check(args)[1].items() if not why.startswith(HANDLED)]
+        wrong += [f"{name}: {why}" for name, why in check(args, passing=(HANDLED, BUSY))[1].items() if not why.startswith((HANDLED, BUSY))]
     for w in wrong:
         print(f"NO   {w}")
     if wrong:

@@ -1,6 +1,6 @@
 # For the rollout of data-boundaries phase 3a only: delete this file in a change
 # of its own, once all three members run the new revision. Not with the change
-# that sets partition 0: ArgoCD would prune this while nats-0 still uses it.
+# made after all three members run the template without it: ArgoCD would prune this while nats-0 still uses it.
 #
 # The config the members ran before the login files were mounted, under the name
 # their pods still use. All pods of one name share one ConfigMap, so without this

@@ -71,22 +71,14 @@ nats:
         maxSize: 4Gi
 
   statefulSet:
-    # To upgrade one member at a time, set 2, then 1, then 0. Before each next
-    # step, `scripts/nats-upgrade-rehearsal/queues.py after nats-N` says YES for
-    # the last one. Streams alone also look healthy before Argo CD has applied it.
-    # 0 rolls all three in one go. Between 2.12 and 2.14 the work queues need a
-    # step of their own: docs/runbooks/nats-version-moves.md.
+    # No merge restarts a member: a pod takes a new template only when it is
+    # deleted, one at a time, each between two checks. How, and the way back:
+    # docs/runbooks/nats-version-moves.md. KubeStatefulSetUpdateNotRolledOut
+    # fires when that is left undone for a day.
     merge:
       spec:
         updateStrategy:
-          rollingUpdate:
-            # To restart the members one at a time, set 3 in the change that
-            # alters the pod template (no member moves), then 2, 1, 0, one
-            # change each, once the member before is Ready with every stream
-            # current. Raising it never moves a member back by itself. To go
-            # back, or when a member does not come up:
-            # docs/runbooks/nats-version-moves.md.
-            partition: 2
+          type: OnDelete
 
   container:
     # The server's version is the chart's (Chart.yaml). Changing it runs the

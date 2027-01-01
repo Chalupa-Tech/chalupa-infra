@@ -2009,7 +2009,7 @@ spec:
             severity: warning
           annotations:
             summary: "StatefulSet {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.statefulset {{ "}}" }} not rolled out for a day"
-            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
+            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0 or, with OnDelete, pods not been deleted: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
 
     # ── Storage and log pipeline (platform phase-95) ─────────────────
     # On 2026-11-17 a longhorn-manager on tpi1 replayed an old engine log

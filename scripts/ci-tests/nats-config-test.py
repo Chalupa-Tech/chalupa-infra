@@ -144,8 +144,10 @@ def problems(docs):
         out.append("nats-config has an accounts block")
     if any("nats-auth" in d["data"]["nats.conf"] for d in before):
         out.append("nats-config includes the login files, which pods that use it do not mount")
-    if not before and (one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"].get("rollingUpdate") or {"partition": 1})["partition"] > 0:
-        out.append("nats-config is gone while a member may still use it (partition above 0, or OnDelete)")
+    if not before:
+        out.append("nats-config is gone: when all three members run a template without it, take this line out too")
+    if one(docs, "StatefulSet", "nats")["spec"]["updateStrategy"] != {"type": "OnDelete"}:
+        out.append("a merge would restart members by itself: the strategy is not OnDelete alone")
     containers = {c["name"]: c for c in pod["containers"]}
     for name in ("nats", "reloader"):
         mounts = [m for m in containers[name]["volumeMounts"] if m["name"] == "nats-auth"]
@@ -185,6 +187,7 @@ def main():
             "an accounts block in the values": ["--set-json", 'nats.config.merge.accounts={"OTHER":{"jetstream":"enabled"}}'],
             "the chart's own route list": ["--set-json", "nats.config.cluster.patch=[]"],
             "another server": ["--set-json", 'nats.container.image={"tag":"2.15.0-alpine"}'],
+            "a merge that restarts members": ["--set-json", 'nats.statefulSet.merge.spec.updateStrategy={"type":"RollingUpdate"}'],
             "an exporter without -healthz": ["--set-json", "nats.promExporter.patch=[]"],
         }.items():
             if problems(render(chart, *flag)):
@@ -200,10 +203,7 @@ def main():
         tags = {part["image"]["tag"] for part in yaml.safe_load(block)["nats"].values() if "image" in part}
         docs = render(chart, "-f", os.path.join(tmp, "back.yaml"))
         wrong = problems(docs)
-        spec = one(docs, "StatefulSet", "nats")["spec"]
-        if spec["updateStrategy"].get("type") != "OnDelete" or spec["updateStrategy"].get("rollingUpdate"):
-            wrong.append(f"the strategy is {spec['updateStrategy']}")
-        images = [c["image"] for c in spec["template"]["spec"]["containers"]]
+        images = [c["image"] for c in one(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"]]
         if {i.split(":")[1] for i in images} != tags:
             wrong.append(f"it does not set every image: {images}")
         failed += wrong
