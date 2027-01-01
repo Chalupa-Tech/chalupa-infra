@@ -25,7 +25,7 @@ Only `steer` changes anything.
 | Command | What it does |
 |---|---|
 | `check` | every stream, every consumer and the metadata are current on three members, each `/healthz` is ok, and no queue holds handled messages; exits 1 when not, and 2 when it could not read them |
-| `before nats-2 --image <tag>` | `YES` when `nats-2` may be restarted now: the other two carry everything, and its pod would come back on that version |
+| `before nats-2 --image <tag>` | `YES` when `nats-2` may be restarted now: the other two are ready and carry everything, and its pod would come back on that version |
 | `after nats-2 --image <tag>` | `YES` when it is back: ready, from the newest template, on that version, and everything is on three members |
 | `steer nats-2` | makes that member, which must run 2.14, lead every work queue's stream |
 
@@ -57,7 +57,8 @@ It is the same for one member that does not come up, at any point, and for all t
 
 2. For the member that failed, or else for `nats-2`: `before`, delete, `after`, with `--image 2.12.15-alpine`.
 3. To take the others back too, step 2 for each, `nats-2` first and `nats-0` last. Before each, `steer` the lowest-numbered member on 2.14, unless the one about to move is the last there.
+4. `check` at the end. In the rehearsal the last move back clears every handled message. If some stay, the queue has less room and no message is lost; the way there clears them.
 
-A member that does not start on 2.12.15 goes forward again: set the server's tag to `2.14.11-alpine` in the same place, and step 2 with that version.
-To go on in either direction later, set the tag to where you are going, and step 2 for each member that is not there; on the way to 2.14, `steer` and the last step of "The way there" as well.
+A member that does not start on 2.12.15 goes forward again: take all three tags out again, and step 2 with `--image 2.14.11-alpine`.
+To go on in either direction later, set the three tags, or take them out, and step 2 for each member that is not there; on the way to 2.14, `steer` and the last step of "The way there" as well.
 `before` says no while the template has another version than the one you name.

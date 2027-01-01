@@ -17,12 +17,13 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
   before nats-N --image T   (read-only) whether nats-N may be restarted now: the
-                 other two carry everything between them, and its pod would come
-                 back on server image tag T.
+                 other two are ready and carry everything between them, and its
+                 pod would come back on server image tag T.
   after nats-N --image T    (read-only) whether that restart is done: its pod is
                  ready, from the newest template, on T, and check finds nothing.
                  Both print handled messages that are left and queues in use, and
-                 let them pass: the members are current all the same.
+                 let them pass: the members are current all the same. They look for
+                 a quiet moment first, to compare the copies.
 
 --exec is how to run a command in member {n}; the rehearsal (run.sh) gives docker.
 Once NATS requires a login (data-boundaries phase 3c) steer needs one.
@@ -234,6 +235,15 @@ def tag(pod_spec):
     return next(c["image"] for c in pod_spec["containers"] if c["name"] == "nats").rpartition(":")[2]
 
 
+def pod_problems(pod):
+    name, out = pod["metadata"]["name"], []
+    if pod["metadata"].get("deletionTimestamp"):
+        out.append(f"{name} is stopping")
+    if not any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions") or []):
+        out.append(f"{name} is not ready")
+    return out
+
+
 def restart_problems(args):
     """What is wrong in Kubernetes with restarting args.member, or with the
     restart that was made."""
@@ -249,16 +259,17 @@ def restart_problems(args):
         partition = (strategy.get("rollingUpdate") or {}).get("partition", 0)
         if strategy["type"] != "OnDelete" and int(args.member.removeprefix("nats-")) < partition:
             wrong.append(f"partition {partition}: {args.member} would come back from the old template")
+        for n in range(3):
+            if f"nats-{n}" != args.member:
+                wrong += pod_problems(kubernetes("pod", f"nats-{n}"))
+        print("new pods run", ", ".join(c["image"] for c in spec["template"]["spec"]["containers"]))
         return wrong
     pod = kubernetes("pod", args.member)
-    if pod["metadata"].get("deletionTimestamp"):
-        wrong.append(f"{args.member} is still stopping")
+    wrong += pod_problems(pod)
     if pod["metadata"]["labels"].get("controller-revision-hash") != status.get("updateRevision"):
         wrong.append(f"{args.member} is not from the newest template")
     if tag(pod["spec"]) != args.image:
         wrong.append(f"{args.member} runs {tag(pod['spec'])}, not {args.image}")
-    if not any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions") or []):
-        wrong.append(f"{args.member} is not ready")
     return wrong
 
 
@@ -268,7 +279,7 @@ def restart(args):
         members.remove(int(args.member.removeprefix("nats-")))
     # A member that is not back cannot answer: say that alone.
     if args.what == "before" or not wrong:
-        wrong += [f"{name}: {why}" for name, why in check(args, passing=(HANDLED, BUSY))[1].items() if not why.startswith((HANDLED, BUSY))]
+        wrong += [f"{name}: {why}" for name, why in check(args, passing=(HANDLED,))[1].items() if not why.startswith((HANDLED, BUSY))]
     for w in wrong:
         print(f"NO   {w}")
     if wrong:
