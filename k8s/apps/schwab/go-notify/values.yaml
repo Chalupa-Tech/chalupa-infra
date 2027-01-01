@@ -21,12 +21,12 @@ morning:
   schedule: "30 8 * * 1-5"
   timeZone: "America/New_York"
 
-# The monthly message (data-estate phase 3zza). enabled: false runs the job and
-# sends nothing (it logs that it sent nothing); true once the operator has
-# seen the message. The chart refuses true with an image older than v0.18.0:
-# that one keeps no record of what was sent.
+# The monthly message (data-estate phase 3zza), on since January 2027, once the
+# month's reasons were recorded. enabled: false runs the job and sends nothing
+# (it logs that it sent nothing). The chart refuses true with an image older
+# than v0.18.0: that one keeps no record of what was sent.
 monthly:
-  enabled: false
+  enabled: true
   # The month's whole ranking, in the private Grafana organization (orgId is
   # grafanaPrivateOrg.id in the observability chart). The message links to it;
   # go-notify adds the month.
