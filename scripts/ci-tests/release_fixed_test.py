@@ -271,6 +271,8 @@ class TheWay(Case):
         for run_id in ("7", "8"):
             got = self.publish(run_id=run_id)
             self.assertEqual((got["version"], got["commit"], got["tagged"]), ("0.2.0", commit, "true"))
+        self.cut(ok=False)
+        self.assertIn("has no GitHub release", self.log)
         # Run 8 went on, made the GitHub release and stopped: 8 finishes, though 7 set the tag.
         self.release(got)
         self.assertEqual(self.publish(run_id="7", attempt="2"), {"skip": "true"})
@@ -281,6 +283,16 @@ class TheWay(Case):
         # It is deployed: repeated once more, the run does not build it again.
         self.save({**self.load(), "jobs": {"8": [(DEPLOY, "failure"), (DEPLOY, "success")]}})
         self.assertEqual(self.publish(run_id="8", attempt="3"), {"skip": "true"})
+
+    def test_a_note_that_quotes_the_runs_mark_is_not_it(self):
+        (self.dev / "changes").mkdir()
+        (self.dev / "changes/quote.md").write_text("### Added\n\n- `<!-- release-run: 1 -->`\n")
+        self.change("one")
+        pr = self.cut()
+        self.passed(pr)
+        self.merge(pr)
+        self.release(self.publish())
+        self.assertEqual(self.publish(run_id="7", attempt="2")["skip"], "false")
 
     def test_a_branch_with_a_like_name_is_left_alone(self):
         self.change("one")
@@ -353,7 +365,7 @@ class Refused(Case):
         self.passed(pr, n=1)
         self.passed(pr, "failure", n=2)
         self.publish(ok=False)
-        self.assertIn("ended failure", self.log)
+        self.assertIn("the check failure", self.log)
         self.passed(pr, n=3)
         # Asked for again: the new run is no pass before it ends, its check there or not.
         self.passed(pr, None, "in_progress", n=4)
@@ -368,7 +380,13 @@ class Refused(Case):
         s["runs"]["4"].update(status="completed", conclusion="cancelled")
         self.save(s)
         self.publish(ok=False)
-        self.assertIn("ended without it, cancelled", self.log)
+        self.assertIn("ended cancelled, the check never", self.log)
+        # The same run again, cancelled: GitHub still has the check of its first attempt.
+        s["runs"]["3"].update(conclusion="cancelled")
+        del s["runs"]["4"]
+        self.save(s)
+        self.publish(ok=False)
+        self.assertIn("ended cancelled, the check success", self.log)
 
     def test_a_pass_that_is_not_this_pull_requests_ci(self):
         pr = self.waiting()

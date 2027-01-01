@@ -204,6 +204,8 @@ def cut(repo, named):
     top, _ = changelog.newest(changelog.read_changelog(MAIN))
     if top != previous:
         raise Bad(f"v{top} is the newest version on main and v{previous} the newest tag: that release goes out first.")
+    if not release_run(repo, previous)[0]:
+        raise Bad(f"v{previous} is tagged and has no GitHub release: run the failed jobs of its run again first.")
     may_release(commit, main_line, previous, done)
     version, changes = next_version(previous, done[previous], commit)
     entries = changelog.read_entries(commit)
@@ -288,9 +290,12 @@ def tests_passed(repo, number, branch, head, name):
     newest = max(r for r in runs if runs[r]["path"] in workflows)
     if runs[newest]["status"] != "completed":
         raise Bad(f"The tests still run for {where}. Run this again when they have ended.")
-    ended = [c["conclusion"] for c in checks.get(newest, [])] or [f"without it, {runs[newest]['conclusion']}"]
-    if set(ended) != {"success"}:
-        raise Bad(f"'{name}' did not pass for {where}: its newest run ended {', '.join(map(str, ended))}.")
+    ended = [c["conclusion"] for c in checks.get(newest, [])] or ["never"]
+    # The run too: one that was started again and cancelled keeps the checks of before.
+    if set(ended) != {"success"} or runs[newest]["conclusion"] != "success":
+        raise Bad(
+            f"'{name}' did not pass for {where}: its newest run ended {runs[newest]['conclusion']}, the check {', '.join(map(str, ended))}."
+        )
 
 
 def tag_run(version):
@@ -385,6 +390,7 @@ def publish(repo, checks, notes_path):
     if version in done and not tag_run(version):
         raise Bad(f"v{version} was tagged by hand, so whoever did that finishes it: no run of this workflow does.")
     with open(notes_path, "w", encoding="utf-8") as f:
+        notes = notes.replace("<!-- release-run:", "&lt;!-- release-run:")  # one that an entry quotes
         f.write(f"{notes}\n\n<!-- release-run: {run} -->\n")
     say(f"Releasing v{version}", f"Its tests passed, so {commit} is to be tagged and built as v{version}.")
     return output(skip="false", version=version, commit=commit, tagged=str(version in done).lower(), notes=notes_path)
