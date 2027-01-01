@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.26.0
+  tag: v0.28.0
 
 # The role of the ledger the rig writes here. `uncounted` since data-estate phase
 # 3zf: the one chain of counted trials is on the volume `sharadar-rig` in the
@@ -54,7 +54,12 @@ storage:
 # through the rig's own SecretStore; the timescaledb chart gives CloudNativePG
 # the same value for the managed role.
 database:
-  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  # Reads: the read replica's service (platform phase 144a). Each connection the
+  # rig reads with first waits until the replica has what the primary had.
+  host: "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+  # The primary's service: both writers, a purge's count and the monthly entry's
+  # reads. The same name in both sends everything to the primary.
+  writeHost: "timescaledb.schwab-ddowell.svc.cluster.local"
   port: 5432
   name: market
   user: rig_reader
@@ -74,6 +79,12 @@ database:
   # policy ranking-rig-practice-policy.
   practiceWriter:
     secretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
+  # The monthly plan's rehearsals (data-estate phase 30): INSERT and SELECT on
+  # the plans and rehearsals, SELECT on the forward log. Seeded as above;
+  # policy ranking-rig-rehearsal-policy.
+  rehearsalWriter:
+    user: monthly_rehearsal_writer
+    secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb

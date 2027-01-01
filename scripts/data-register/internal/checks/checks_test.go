@@ -131,16 +131,24 @@ func write(t *testing.T, root, rel, body string) {
 
 func TestPurposesAndLoad(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, SchemaPath, `{"tables": [{"name": "public.a", "comment": "Used for: the labels.\nMore."}]}`)
+	page := PagesDir + "/public.a.md"
+	write(t, root, PagesDir+"/README.md", "# market\n\n## Description\n\nAn index left over from a run.\n")
+	write(t, root, page, "# public.a\n\n## Description\n\nUsed for: the labels.  \nMore.\n")
 	p, err := Purposes(root)
 	if err != nil || p["public.a"] != "the labels." {
 		t.Fatalf("%v %v", p, err)
 	}
-	for _, bad := range []string{`{"tables": []}`, `{"tables": [{"name": "public.a", "comment": "The labels."}]}`, `{`} {
-		write(t, root, SchemaPath, bad)
+	for _, bad := range []string{"", "# public.a\n\n## Columns\n", "# public.a\n\n## Description\n\nThe labels.\n", "# public.a\n\n## Description\n\nUsed for: \n", "# public.b\n\n## Description\n\nUsed for: x.\n"} {
+		write(t, root, page, bad)
 		if _, err := Purposes(root); err == nil {
 			t.Errorf("taken: %s", bad)
 		}
+	}
+	if err := os.Remove(filepath.Join(root, page)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Purposes(root); err == nil {
+		t.Error("taken: no page at all")
 	}
 	if f, err := Load(root); err != nil || len(f.Results) != 0 {
 		t.Fatalf("checks that never ran: %v %v", f, err)

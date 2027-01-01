@@ -60,6 +60,7 @@ jobs:
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
       pythonci: ${{ steps.filter.outputs.pythonci }}
+      cidatabase: ${{ steps.filter.outputs.cidatabase }}
       changescope: ${{ steps.filter.outputs.changescope }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
@@ -84,6 +85,11 @@ jobs:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci/changelog.py'
+              - 'scripts/ci/release_fixed.py'
+              - 'scripts/ci-tests/release_fixed_test.py'
+              - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/image-check-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
@@ -117,6 +123,11 @@ jobs:
               # The rules the Lint job runs.
               - 'lint/ruff.toml'
               - 'lint/semgrep/**'
+              - '.github/workflows/validate-infra.yml'
+            cidatabase:
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/go-ci-reusable.yml'
+              - 'scripts/ci-tests/ci-database-start-test.sh'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
@@ -244,6 +255,8 @@ jobs:
               - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
+              # Each table's purpose is read from its page.
+              - 'docs/schema/market/**'
               - 'scripts/data-register/**'
               - 'scripts/ci-tests/data-register-test.sh'
               # Every application is rendered, for the alert rules in it.
@@ -356,6 +369,9 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           git config --global init.defaultBranch main
           scripts/ci-tests/release-detect-version-test.sh
+
+      - name: Test a release made from one commit of main
+        run: python3 scripts/ci-tests/release_fixed_test.py
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
@@ -516,6 +532,29 @@ jobs:
 
       - name: Test python-ci-reusable.yml
         run: scripts/ci-tests/python-ci-test.sh
+
+  # The step both reusable CIs start their test database with, run with the
+  # images the callers name.
+  ci-database-start-test:
+    name: CI Test Database Start Test (${{ matrix.image }})
+    needs: changes
+    if: needs.changes.outputs.cidatabase == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # py-ranking-rig and go-market-store; go-schwab-accounts-and-trading.
+        image: ['timescale/timescaledb:2.32.3-pg16', 'timescale/timescaledb-ha:pg16']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start the test database as the workflows do
+        env:
+          DATABASE_IMAGE: ${{ matrix.image }}
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/ci-database-start-test.sh "$DATABASE_IMAGE"
 
   session-access-test:
     name: Session Access Probe Test
@@ -794,8 +833,19 @@ jobs:
           go-version-file: scripts/data-register/go.mod
           cache-dependency-path: scripts/data-register/go.sum
 
-      - name: Every stream and table has a contract, and REPORT.md is current
+      - name: Every stream and table has a contract
+        env:
+          PAGES_OUT: ${{ runner.temp }}/data-register
         run: scripts/ci-tests/data-register-test.sh
+
+      # Git does not keep them (data-contracts/README.md): this is where to read a change's without Go.
+      - name: Keep the pages the register writes
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-register-pages
+          path: ${{ runner.temp }}/data-register
+          if-no-files-found: error
+          retention-days: 30
 
   # On the database's own images, built here from base-images/cnpg-timescaledb
   # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes

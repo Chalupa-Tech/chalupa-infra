@@ -64,7 +64,7 @@ tests_case() {
   git init -q "$CASE_DIR/repo"
   git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
   if [ -n "${SEED_MAP:-}" ]; then echo '{}' >"$CASE_DIR/runner/test-map.json"; fi
-  run_job "${JOB:-tests}" "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}, \"test_parts\": ${PARTS:-1}}"
+  run_job "${JOB:-tests}" "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}, \"fixed_release\": ${FIXED:-false}, \"test_parts\": ${PARTS:-1}}"
 }
 
 # lint_case <name> <python_version>: the case's
@@ -76,7 +76,7 @@ lint_case() {
   # Where the shared-rules checkout puts lint/.
   mkdir -p "$CASE_DIR/repo/.shared-rules"
   cp -R "$ROOT/lint" "$CASE_DIR/repo/.shared-rules/lint"
-  run_job lint "{\"python_version\": $(json "$2")}" \
+  run_job lint "{\"python_version\": $(json "$2"), \"fixed_release\": false}" \
     --skip "Install ruff and Semgrep" --skip "The shared rules' checkout directory is not the caller's"
 }
 
@@ -84,7 +84,7 @@ lint_case() {
 # job's checks before it starts anything (the rest needs docker).
 db_case() {
   new_case "$1"
-  run_job db-tests "{\"python_version\": \"3.13\", \"timescaledb_image\": $(json "$2"), \"db_test_command\": $(json "$3")}" \
+  run_job db-tests "{\"python_version\": \"3.13\", \"timescaledb_image\": $(json "$2"), \"db_test_command\": $(json "$3"), \"fixed_release\": false}" \
     --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
 }
 
@@ -98,7 +98,7 @@ spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
 wj = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wj)
 job = yaml.safe_load(open(sys.argv[2]))["jobs"][sys.argv[3]]
-print("true" if wj.Ctx({"inputs": {"test_map": False, **json.loads(sys.argv[4])}, "github": {"head_ref": "feat/x", "run_attempt": "1", "event": {"label": {"name": ""}}}}).condition(job.get("if")) else "false")
+print("true" if wj.Ctx({"inputs": {"test_map": False, "fixed_release": False, **json.loads(sys.argv[4])}, "github": {"head_ref": "feat/x", "run_attempt": "1", "event": {"label": {"name": ""}}}}).condition(job.get("if")) else "false")
 PY
 }
 
@@ -221,6 +221,34 @@ for action in labeled unlabeled; do
 done
 TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 ATTEMPT=2 tests_case map-promote-rerun "$SAY" ''
 check "  and so does a re-run" has "select=0"
+# A release of one commit: tested when it is opened, on the commit it releases.
+fixed_case() {
+  new_case "$1"
+  mkdir -p "$CASE_DIR/repo"
+  git init -q "$CASE_DIR/repo"
+  local g=(git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
+  echo released >"$CASE_DIR/repo/which"
+  "${g[@]}" add which
+  "${g[@]}" commit -q -m released
+  mkdir "$CASE_DIR/repo/changes"
+  echo x >"$CASE_DIR/repo/CHANGELOG.md"
+  "${g[@]}" add .
+  if [ -n "${BESIDES:-}" ]; then echo besides >"$CASE_DIR/repo/which"; fi
+  "${g[@]}" commit -qa -m notes -m "Release-Commit: ${NAMES:-$("${g[@]}" rev-parse HEAD)}"
+  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json 'echo "on=$(cat which)$(ls CHANGELOG.md 2>/dev/null) select=$CI_TEST_SELECT"; echo full > "$CI_TEST_RAN"'), \"check_command\": \"\", \"test_map\": true, \"fixed_release\": $2, \"test_parts\": 1}"
+}
+HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-release true
+check "a release of one commit is tested when it is opened, on that commit, whole" has "on=released select=0"
+check "  and it is recorded" has "ci-tested-tree::tests tree=$(git -C "$CASE_DIR/repo" rev-parse 'HEAD^{tree}')"
+HEAD_REF=feat/x ACTION=opened fixed_case fixed-other-branch true
+check "  and another pull request of that caller is tested as it is" has "on=releasedCHANGELOG.md select=1"
+HEAD_REF=ci/promote-v1.2.3 ACTION=labeled LABEL=full-tests fixed_case fixed-off false
+check "  and so is the release of a caller without it" has "on=releasedCHANGELOG.md select=0"
+BESIDES=1 HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-with-code true
+check "a branch named as a release that changes code is refused, not tested without it" rc_is 1
+check "  and no test runs" lacks "on="
+NAMES=$(printf 'a%.0s' {1..40}) HEAD_REF=ci/promote-v1.2.3 ACTION=opened fixed_case fixed-rebased true
+check "  and so is a release moved onto another commit" rc_is 1
 HEAD_REF=ci/promote-v1.2.3 tests_case no-map-promote 'echo command-ran' ''
 check "a caller without test_map tests its release pull requests as before" has "command-ran"
 TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
@@ -280,7 +308,7 @@ call_name() {
   new_case "$1"
   git init -q "$CASE_DIR/repo"
   git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
-  PARTS_RESULT=success run_job "$2" "{\"python_version\": \"$3\", \"test_command\": \"true\", \"check_command\": \"\", \"test_map\": false, \"test_parts\": 2}"
+  PARTS_RESULT=success run_job "$2" "{\"python_version\": \"$3\", \"test_command\": \"true\", \"check_command\": \"\", \"test_map\": false, \"fixed_release\": false, \"test_parts\": 2}"
   NAME=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["call"]["outputs"]["id"])' "$CASE_DIR/outputs")
 }
 call_name call-part test-part 3.13
@@ -307,7 +335,7 @@ PY
 full_case() {
   new_case "$1"
   TESTS_RESULT="$2" FULL="$([ "$3" != full ] || echo true)" RAN="$3" run_job full-suite \
-    "{\"test_map\": true, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
+    "{\"test_map\": true, \"fixed_release\": false, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
 }
 full_case full-suite-no-db success full
 check "Full Test Suite needs no Database Tests from a caller without them" rc_is 0
@@ -381,7 +409,7 @@ check "both inputs given: the checks before the database pass" rc_is 0
 
 new_case db-migrations-dir
 mkdir -p "$CASE_DIR/repo/.infra-migrations"
-run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true"}' \
+run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true", "fixed_release": false}' \
   --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
 check "a caller with its own .infra-migrations is refused" rc_is 1
 check "  with a message naming the directory" has ".infra-migrations exists"
@@ -470,14 +498,15 @@ check "  tests/ is not" lacks "tests/t.py"
 # is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
 # which narrowed the scan; ruff_version, which pip could resolve to a project
 # in the caller's checkout. test_map lets a run test less, and adds the check
-# Full Test Suite, which fails until everything has run on the commit; test_parts
+# Full Test Suite, which fails until everything has run on the commit; fixed_release
+# tests a release pull request on the commit it releases, sooner and not less; test_parts
 # runs the same tests in several jobs, and Tests fails unless they add up.)
 new_case inputs-exact
 check "the workflow's inputs are exactly the known ones" python3 -I - "$WF" <<'PY'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map", "test_parts"} else 1)
+                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map", "fixed_release", "test_parts"} else 1)
 PY
 
 new_case no-exclude-input

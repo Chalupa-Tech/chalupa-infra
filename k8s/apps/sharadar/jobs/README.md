@@ -4,7 +4,7 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 
 ## update: the nightly pull
 
-`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified and rejected pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
+`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes each verified pull once a newer one of its kind is verified, so one nightly and one weekly stay (and the nightly one a weekly one that stays was mapped by). Of the rejected pulls only the newest can stay. `p1`, `x1`, `p2` and every diff stay for good.
 
 It fails when a download or a load fails, a held weekly pull apart (`weekly-held`, below). After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
 A table that would retire more than 1% of its rows stops the pull: nothing of it is loaded, and the log says which tables, with counts.
@@ -44,6 +44,7 @@ The `rebuild` template replays every pull that has diffs and holds the volume's 
 Start it soon after an `update` ends.
 If it is still running at 05:00 UTC, run `update-retry` (above) when it ends, before midnight UTC.
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
+`SharadarUpdateMissing30Days` fires 30 days and an hour after the last `update` that succeeded, and says what to start if the data has ended (data-estate phases 7 and 39). A pull loaded by hand does not count.
 
 ## weekly-held: a weekly pull that waits
 

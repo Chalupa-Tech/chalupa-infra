@@ -1,0 +1,70 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.derived.pick_checks
+name: pick_checks
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What the check of each month's first 20 picks of each live model found, so that a pick resting on a wrong price, or a company already being bought, is seen beside the list (data-estate phase 33)."
+  usage: "One row per stock and run. The run with the newest checked_at of a ranking (period and ranking_read_at) is the one that stands. A stock is checked only when still_open is empty."
+  limitations: "Created by migration 081_pick_checks.sql. It changes no pick and is no forecast. second_source is the one thing here that comes from Sharadar's rows: agrees or differs, and never which test failed. being_bought is true only where a reader said so."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: derived
+schema:
+  - name: pick_checks
+    physicalName: derived.pick_checks
+    physicalType: table
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "one check, written whole or not at all" }
+      - { name: period, physicalType: text, required: true, description: "the month of the ranking, YYYY-MM" }
+      - { name: ranked_on, physicalType: date, required: true, description: "the session the ranking stands on" }
+      - { name: ranking_read_at, physicalType: timestamptz, required: true, description: "when the ranking read its prices" }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "the stock" }
+      - { name: second_source, physicalType: text, required: false, description: "agrees or differs; empty when it could not be compared" }
+      - { name: being_bought, physicalType: bool, required: true, description: "whether a reader said it has agreed to be bought" }
+      - { name: found, physicalType: "text[]", required: true, description: "what is wrong or worth knowing, in plain words" }
+      - { name: still_open, physicalType: "text[]", required: true, description: "what could not be settled, in plain words" }
+      - { name: headlines_unread, physicalType: int4, required: true, description: "headlines that ask something and nobody has read" }
+      - { name: answers_known, physicalType: int4, required: true, description: "how many answers there were when this check read them" }
+      - { name: code_version, physicalType: text, required: true, description: "the commit of the image" }
+      - { name: checked_at, physicalType: timestamptz, required: true, description: "the database's clock" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "CronJob picks-check (py-ranking-rig scripts/picks/month.py) in namespace sharadar (k8s/apps/sharadar/jobs), as picks_check"
+  - property: transport
+    value: direct
+  - property: readers
+    value: none # the monthly page is to read it (data-estate phase 33)
+  - property: clock
+    value: { event: "ranked_on, the session the ranking stands on", receipt: "checked_at, the insert's transaction time" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/081_pick_checks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a check is written in one transaction, all its stocks or none", timeliness: "within hours of the month being recorded", uniqueness: "primary key (run_id, symbol)", validity: "the second source is one of two words, and a stock without one is never wholly checked (constraints pick_checks_second and pick_checks_no_word)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a failed picks-check Job", alert: "CronJobFailed" }
+  - property: alerts
+    value:
+      - "CronJobFailed: a failed scheduled run (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # a symbol and words about it; the operator let the two words leave Sharadar's database on 2027-01-01
+  - property: measure
+    value: { kind: table, target: derived.pick_checks }

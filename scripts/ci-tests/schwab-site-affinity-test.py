@@ -28,6 +28,8 @@ SITE_NODES = {"dpi1", "dpi2", "dpi3"}
 # Values that switch on the workloads a chart ships switched off.
 SWITCHED_ON = {
     "go-event-feed": ["statementsLive.enabled=true", "earningsHistory.run=ci"],
+    # row-check-cronjob.yaml is rendered from the first image that holds its program.
+    "go-market-store": ["image.tag=v0.36.0"],
 }
 
 # Templates that render only while a file of the chart exists. Without the file there is no pod to

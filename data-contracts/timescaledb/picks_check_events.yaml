@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.picks_check.events
+name: picks_check_events
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The headlines of public.events and no other event, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."
+  usage: "One row per headline, as in public.events, whose contract says what the columns mean. The login's search path finds this view where its reads say events."
+  limitations: "Created by migration 081_pick_checks.sql. A view: it holds nothing of its own."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: picks_check
+schema:
+  - name: events
+    physicalName: picks_check.events
+    physicalType: view
+    properties:
+      - { name: symbol, physicalType: text, required: false, description: "the stock the headline is stored under" }
+      - { name: event_type, physicalType: text, required: true, description: "always headline" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: "when we first saw it" }
+      - { name: published_at, physicalType: timestamptz, required: false, description: "the source's own time" }
+      - { name: payload, physicalType: jsonb, required: true, description: "the headline as the source delivered it" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
+customProperties:
+  - property: replaceability
+    value: derived
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "the same as public.events: this is a view of it"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - CronJob picks-check in namespace sharadar, as picks_check
+  - property: clock
+    value: { event: published_at, receipt: received_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/081_pick_checks.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every headline of public.events", timeliness: "as public.events", uniqueness: "as public.events", validity: "event_type is headline" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none of its own: as public.events", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: picks_check.events }
