@@ -1551,9 +1551,10 @@ spec:
         # The last value stands in through a gap in the metrics. What the database says of a plan, for 30 minutes: after a
         # change of the primary a fault that ended in that time is still told for the rest of it. Which plan is deployed,
         # for 3 hours, and only while the cluster lists no CronJob of this namespace at all: a plan that was replaced is
-        # gone at once. The first open, for 3 hours, since it does not move; one that is past counts for nothing. With
-        # none to read for 30 minutes a deployed plan is told as a warning an hour later, beside an error that stands:
-        # soon nothing says how near the month is.
+        # gone at once (and back for the rest of those 3 hours if that list then fails: one message too many at worst).
+        # The first open, for 3 hours, since it does not move; one that is past counts for nothing. With none to read for
+        # 30 minutes a deployed plan is told as a warning an hour later, beside an error that stands: soon nothing says
+        # how near the month is.
         {{- $deployed := `max by (namespace, plan) (label_replace(kube_cronjob_created{namespace="ranking-rig",cronjob=~"rig-rehearse-[0-9a-f]{12}"} or (last_over_time(kube_cronjob_created{namespace="ranking-rig",cronjob=~"rig-rehearse-[0-9a-f]{12}"}[3h]) unless on () max(kube_cronjob_created{namespace="ranking-rig"})), "plan", "$1", "cronjob", "rig-rehearse-(.+)"))` }}
         {{- $ofPlan := `max by (plan) (last_over_time(cnpg_monthly_plan_%s{namespace="schwab-ddowell"}[30m]))` }}
         {{- $firstOpen := `max(last_over_time(cnpg_monthly_open_first_open{namespace="schwab-ddowell"}[%s]))` }}

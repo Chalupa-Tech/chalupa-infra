@@ -187,6 +187,10 @@ with tempfile.TemporaryDirectory() as folder:
         out = subprocess.run(["bash", "-c", collect], cwd=repo, env=env, capture_output=True, text=True)
         assert (out.returncode == 0) == (asked is not None), (version, digest, out.stdout, out.stderr)
         if asked is not None:
-            (path,) = re.findall(r"^tuples_file=(.+)$", pathlib.Path(folder, "output").read_text(), re.M)
+            output = pathlib.Path(folder, "output").read_text()
+            (path,) = re.findall(r"^tuples_file=(.+)$", output, re.M)
+            assert re.findall(r"^tuple_count=(.+)$", output, re.M) == [str(len(asked))], output
             assert pathlib.Path(path).read_text().splitlines() == asked, (version, digest, out.stdout)
+(step,) = [s for s in steps if s.get("name") == "Verify each tag exists in Gitea"]
+assert "steps.collect.outputs.tuple_count" in step["if"] and "steps.collect.outputs.tuples_file" in str(step), step
 print("PASS: the gate asks for the digest whenever the version or the digest has changed")

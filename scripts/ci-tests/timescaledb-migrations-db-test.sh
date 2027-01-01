@@ -5658,11 +5658,15 @@ as080 "$(store080 "${later080/2027-02/2099-12}" '' 2099-12)" >/dev/null
 other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$one080'")"
 second080="$(ran080 2 '3 hours' live)"
 is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
-# One plan is for a month far ahead and one for a month long past, so each answer of `holds` is asked for on any day.
+# A plan for a month far ahead, one for a month long past and one for the coming month itself: both answers of `holds`, and its edge, on any day.
+coming="$(sql "SELECT period FROM ($open080) o")"
+now080="$(plan080 now)"
+as080 "$(store080 "${now080/2027-02/$coming}" '' "$coming")" >/dev/null
+now080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE document LIKE '%\"mark\": \"now\"%'")"
 past080="$(plan080 past)"
 as080 "$(store080 "${past080/2027-02/2026-01}" '' 2026-01)" >/dev/null
 past080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE from_period = '2026-01'")"
-for asked in "$other080 2099-12 0" "$past080 2026-01 1"; do
+for asked in "$other080 2099-12 0" "$past080 2026-01 1" "$now080 $coming 1"; do
   read -r sha from holds <<<"$asked"
   got="$(sql "BEGIN; SET LOCAL session_replication_role = replica; $(ran080 1 '5 hours' live passed); ${second080/"$one080"/$sha}; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
   SELECT 'got ' || q.plan || ' ' || q.from_period || ' ' || (q.coming_period = v.coming_period) || ' ' || q.holds || ' ' || (o.period = v.coming_period AND o.first_open = extract(epoch FROM v.first_open)) FROM ($query080) q, ($open080) o, monthly_plan_state v; ROLLBACK" | sed -n 's/^got //p')"
