@@ -149,8 +149,7 @@ class Check(Case):
     def test_lines_left_from_before_the_move(self):
         self.passes({**CODE, OWN: ENTRY}, base={"CHANGELOG.md": OLD_FORM})
 
-    def test_an_entry_reworded_or_withdrawn_alone(self):
-        self.passes({"changes/other.md": ENTRY}, base={"changes/other.md": OTHER})
+    def test_an_entry_withdrawn(self):
         for change in ({}, CODE):
             with self.subTest(change=change):
                 gone = {**change, OWN: ENTRY, "changes/other.md": None}
@@ -187,12 +186,19 @@ class Check(Case):
         self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
         self.passes(back, base={OWN: ENTRY}, files=False, labels='["changelog-entry-withdrawn"]')
 
-    def test_another_entry_rewritten_beside_a_change_of_ones_own(self):
-        self.fails(
-            "released without its note",
-            {**CODE, OWN: ENTRY, "changes/other.md": ENTRY},
-            base={"changes/other.md": OTHER},
-        )
+    def test_an_entry_of_main_is_written_in_by_no_other_pull_request(self):
+        # Alone, beside an entry of one's own, by its own branch, and whatever the label.
+        for change in ({}, {**CODE, OWN: ENTRY}):
+            for text in (ENTRY, OTHER + "- more\n"):
+                with self.subTest(change=change, text=text):
+                    self.fails(
+                        "which main has or had",
+                        {**change, "changes/other.md": text},
+                        base={"changes/other.md": OTHER},
+                        labels='["changelog-entry-withdrawn"]',
+                    )
+        # A correction is a new entry.
+        self.passes({OWN: "### Fixed\n\n- other, put right\n"}, base={"changes/other.md": OTHER})
 
     def test_the_same_text_as_another_entry(self):
         self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
@@ -230,7 +236,8 @@ class Check(Case):
         self.passes({**CODE, OWN: ENTRY + "  Follows\n#82.\n\n```bash\n# a comment\nls\n```\n"})
 
     def test_another_changes_entry_reworded_or_renamed(self):
-        self.fails("Every PR needs", {**CODE, "changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
+        self.fails("own note, a correction too, in changes/a.md.", {**CODE, "changes/other.md": ENTRY + "- more\n"},
+                   base={"changes/other.md": ENTRY})  # fmt: skip
         for text in (ENTRY, ENTRY + "- more\n"):
             with self.subTest(text=text):
                 self.fails(
@@ -282,10 +289,10 @@ class Check(Case):
         self.assertEqual(cl.check(cl.base_of("main"), True, False, [], "a"), f"Changelog: {OWN}.")
 
     def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
-        self.fails("Every PR needs", CODE, base={OWN: ENTRY})
-        self.passes({**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
-        self.fails("Every PR needs", {**CODE, OWN: ENTRY + "\n### Fixed\n"}, base={OWN: ENTRY})
-        self.fails("released without its note", {**CODE, OWN: OTHER}, base={OWN: ENTRY})
+        self.fails("add changes/a..2.md,", CODE, base={OWN: ENTRY})
+        self.fails("in changes/a..2.md.", {**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
+        self.passes({**CODE, "changes/a..2.md": OTHER}, base={OWN: ENTRY})
+        self.fails("add changes/a..3.md,", CODE, base={OWN: ENTRY, "changes/a..2.md": OTHER})
 
     def test_an_executable_is_no_entry(self):
         self.commit({"CHANGELOG.md": BASE, OWN: ENTRY})
@@ -293,6 +300,128 @@ class Check(Case):
         self.git("commit", "-qm", "x")
         with self.assertRaisesRegex(cl.Bad, "must be a plain file"):
             cl.read_entries("HEAD")
+
+
+class Flow(Case):
+    """Pull requests merged by squash and releases, as they follow each other on main."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
+
+    def branch(self, name, files, new=True):
+        self.git("switch", "-q", *(["-c"] if new else []), name)
+        self.commit(files)
+        self.git("switch", "-q", "main")
+
+    def take_in_main(self, name):
+        self.git("switch", "-q", name)
+        self.git("merge", "-q", "--no-edit", "main")
+        self.git("switch", "-q", "main")
+
+    def verdict(self, name, labels=()):
+        """What CI says of the branch's pull request. A conflict fails the test: GitHub then runs no CI."""
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("switch", "-q", "--detach", "main")
+        try:
+            self.git("merge", "-q", "--no-ff", "-m", "m", name)
+            return cl.check(cl.base_of("main"), True, False, list(labels), name)
+        except cl.Bad as e:
+            return str(e)
+        finally:
+            self.git("switch", "-q", "main")
+
+    def squash(self, name):
+        self.git("merge", "-q", "--squash", name)
+        self.git("commit", "-qm", name)
+
+    def merge(self, name):
+        self.assertTrue(self.verdict(name).startswith("Changelog: changes/"), self.verdict(name))
+        self.squash(name)
+
+    def release(self, version):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = cl.main(["promote", "--version", version, "--date", "2026-02-01"])
+        if rc == 0:
+            self.git("commit", "-qm", f"v{version}")
+        return out.getvalue()
+
+    def notes_hold_once(self, *notes):
+        text = Path("CHANGELOG.md").read_text()
+        for note in notes:
+            self.assertEqual(text.count(f"- {note}\n"), 1, text)
+
+    def test_a_release_between_two_pull_requests_of_one_branch(self):
+        # Sessions 722, 755 and 756 in py-ranking-rig: the second wrote in the first one's file.
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        self.take_in_main("s")
+        self.branch("s", {"two.py": "2\n", "changes/s.md": "### Added\n\n- one\n- two\n"}, new=False)
+        self.assertIn("in changes/s..2.md.", self.verdict("s"))
+        self.branch("s", {"changes/s.md": "### Added\n\n- one\n", "changes/s..2.md": "### Added\n\n- two\n"}, new=False)
+        self.assertEqual(self.verdict("s"), "Changelog: changes/s..2.md.")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.merge("s")
+        self.take_in_main("s")
+        self.branch("s", {"three.py": "3\n"}, new=False)
+        self.assertIn("add changes/s..3.md,", self.verdict("s"))
+        self.assertEqual(self.release("0.3.0"), "")
+        self.assertIn("add changes/s..3.md,", self.verdict("s"))
+        self.notes_hold_once("one", "two")
+
+    def test_two_pull_requests_open_at_once(self):
+        # A session's second branch can be named as the first one's next entry would be with a plain -2.
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        self.take_in_main("s")
+        self.branch("s", {"two.py": "2\n", "changes/s..2.md": "### Added\n\n- two\n"}, new=False)
+        self.branch("s-2", {"three.py": "3\n", "changes/s-2.md": "### Added\n\n- three\n"})
+        self.assertEqual(self.verdict("s"), "Changelog: changes/s..2.md.")
+        self.assertEqual(self.verdict("s-2"), "Changelog: changes/s-2.md.")
+        self.merge("s-2")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.merge("s")
+        self.assertEqual(self.release("0.3.0"), "")
+        self.notes_hold_once("one", "two", "three")
+
+    def test_no_branch_has_the_name_of_a_later_entry(self):
+        for name in ("s..2", "s/a..2", "s..2/a"):
+            self.assertNotEqual(subprocess.run(["git", "check-ref-format", f"refs/heads/{name}"]).returncode, 0)
+        for name in ("s./2", "s.@.2", "s. .2", "s.-.2"):
+            self.assertNotIn("..", cl.own_entry(name, set()))
+
+    def test_an_entry_the_branch_has_from_before_it_was_squashed(self):
+        for second in ({"two.py": "2\n", "changes/s..2.md": "### Added\n\n- two\n"}, {".github/a.yml": "a: 1\n"}):
+            with self.subTest(second=second):
+                self.fresh()
+                self.commit({"CHANGELOG.md": BASE})
+                self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+                self.merge("s")
+                self.branch("s", second, new=False)
+                self.assertIn("Merge main into the branch", self.verdict("s"))
+                # What it keeps out: main's release takes the entry, and the merge adds it again.
+                fixed = cl.git("rev-parse", "s").decode().strip()
+                self.take_in_main("s")
+                self.assertNotIn("Merge main", self.verdict("s"))
+                self.assertEqual(self.release("0.2.0"), "")
+                self.assertNotIn("which main has or had", self.verdict("s"))
+                self.git("branch", "-f", "s", fixed)
+                self.assertIn("which main has or had", self.verdict("s"))
+                self.squash("s")
+                self.assertIn("came back after a release took it", self.release("0.3.0"))
+                self.notes_hold_once("one")
+
+    def test_a_release_undone_and_made_again(self):
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.git("switch", "-qc", "revert-1")
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("switch", "-q", "main")
+        self.assertEqual(self.verdict("revert-1"), "Changelog: CHANGELOG.md.")
+        self.squash("revert-1")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.notes_hold_once("one")
 
 
 class Promote(Case):
