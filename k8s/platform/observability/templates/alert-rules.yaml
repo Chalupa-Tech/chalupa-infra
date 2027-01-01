@@ -1769,6 +1769,7 @@ spec:
               "nats_consumer_num_ack_pending"
               "nats_consumer_num_pending"
               "nats_consumer_num_waiting"
+              "nats_healthz_status_value"
               "nats_stream_limit_bytes"
               "nats_stream_total_bytes"
               "nats_varz_jetstream_config_max_storage"
