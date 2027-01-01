@@ -135,7 +135,7 @@ route discord-warning-repeated,discord-critical alertname=DiscordNotificationsFa
 route discord-morning-list,discord-warning alertname=PaperTraderFillsHeld severity=warning
 route discord-critical alertname=PaperTraderFillsHeld severity=critical
 route discord-warning alertname=CronJobFailed severity=warning
-route discord-warning alertname=CronJobNotStarted severity=warning
+route discord-morning-list,discord-warning alertname=CronJobNotStarted severity=warning
 route discord-morning-list,discord-warning alertname=VersionRolledBack severity=warning
 route discord-morning-list,discord-warning alertname=AlertRuleHasNoSeries severity=warning
 route discord-job-error   alertname=PriceLoadFailed severity=error

@@ -80,6 +80,7 @@ class Run:
         if os.environ.get("ALERTMANAGER"):
             cmd = [os.environ["ALERTMANAGER"], *flags, f"--storage.path={work}/data"]
         else:
+            subprocess.run(["docker", "rm", "-f", "am-sends-test"], capture_output=True)   # an aborted run's
             cmd = ["docker", "run", "--rm", "--name", "am-sends-test", "--network", "host", "-v", f"{work}:{work}:ro",
                    IMAGE, *flags, "--storage.path=/tmp/am"]
         self.log = open(ROOT / "am-sends-test.log", "w+") if os.environ.get("KEEP_LOG") else tempfile.TemporaryFile("w+")
@@ -93,6 +94,7 @@ class Run:
                     break
                 time.sleep(0.5)
         self.log.seek(0)
+        self.__exit__()
         sys.exit("FAIL: Alertmanager did not start:\n" + self.log.read()[-3000:])
 
     def __exit__(self, *a):
@@ -105,7 +107,8 @@ class Run:
     def post(self, *alerts, end=False):
         now = datetime.datetime.now(datetime.timezone.utc)
         body = [{"labels": a, "annotations": {"summary": a.get("summary", a["alertname"])},
-                 "startsAt": (now - datetime.timedelta(seconds=2)).isoformat(),
+                 # Not earlier: an alert older than group_wait is sent without waiting for the rest of its group.
+                 "startsAt": now.isoformat(),
                  "endsAt": (now if end else now + datetime.timedelta(hours=1)).isoformat()} for a in alerts]
         req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/v2/alerts", json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
@@ -133,6 +136,8 @@ CRITICAL = {"alertname": "ACritical", "namespace": "n", "severity": "critical"}
 REFUSED = {"alertname": "DiscordNotificationsFailing", "severity": "critical"}
 PAPER = {"alertname": "PaperTraderReconcileStale", "namespace": "n", "severity": "critical", "book_id": "b"}
 PAPER_W = {"alertname": "PaperTraderFillsHeld", "namespace": "n", "severity": "warning", "book_id": "b"}
+NODE_W = {"alertname": "NodeWarning", "namespace": "n", "severity": "warning", "node": "x"}
+NODE_DOWN = {"alertname": "NodeDown", "severity": "critical", "node": "x"}
 ALL = (W, JOB, BOARD, LOGIN, ERROR, CRITICAL, REFUSED, PAPER, PAPER_W)
 REPEATED = lambda g: g[0] >= 2 and g[1] == 0
 
@@ -161,6 +166,19 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
     r.post(W)
     time.sleep(4)
     check("a warning that comes back is told again", r.sent("discord-warning", "AWarning"), (2, 0))
+
+    # The known gap: ended while inhibited, so its return is for the morning list.
+    r.post(NODE_W)
+    time.sleep(3)
+    r.post(NODE_DOWN)
+    time.sleep(3)
+    r.post(NODE_W, end=True)
+    time.sleep(3)
+    r.post(NODE_DOWN, end=True)
+    time.sleep(3)
+    r.post(NODE_W)
+    time.sleep(4)
+    check("a warning that ended while its node was down is not told at once", r.sent("discord-warning", "NodeWarning"), (1, 0))
 
 with Run({"start_time": "00:00", "end_time": "24:00"}) as r:
     r.post(*ALL)

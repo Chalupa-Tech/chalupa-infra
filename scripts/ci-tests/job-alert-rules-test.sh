@@ -101,11 +101,11 @@ assert sorted(matcher.split("|")) == sorted(job_alerts + ["CronJobNotStarted"]),
 assert {"namespace", "job_name", "created_day", "cronjob", "due"} <= set(route["group_by"]), "one group per failure or skipped run, or an old one is repeated beside a new one"
 # The first route that matches wins: none above may take these alerts, but for
 # the one that drops info alerts, which are not sent to Discord, and the morning
-# list, which leaves these out by name and goes on to the next route.
+# list, which leaves the failed Jobs out by name and goes on to the next route.
 for earlier in routes[:routes.index(route)]:
     drops_info = earlier["matchers"] == ["severity = info"] and earlier["receiver"] == "null"
     if earlier["receiver"] == "discord-morning-list":
-        assert earlier["continue"] and f'alertname !~ "{matcher}"' in earlier["matchers"], "the morning list takes failed Jobs"
+        assert earlier["continue"] and f'alertname !~ "{"|".join(job_alerts)}"' in earlier["matchers"], "the morning list takes failed Jobs"
         continue
     assert drops_info or not any(m.startswith("severity") for m in earlier["matchers"]), "a severity route precedes the Job route"
 repeat = seconds(route.get("repeat_interval", am["route"]["repeat_interval"]))

@@ -66,6 +66,8 @@ The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved
 
 ### When a space alert fires
 
+`LonghornRoomLow` and `LonghornDiskFilling` stay up for an hour after the cause is gone, and nothing is sent when they end.
+
 - **`LonghornRoomLow`, cause `low-room`**: under 15 GiB left to promise on the node's disk.
   Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
   A trim changes nothing here.

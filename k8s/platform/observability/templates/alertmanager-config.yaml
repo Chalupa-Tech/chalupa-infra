@@ -8,10 +8,13 @@ stringData:
     # A warning is told once, at once (alert-triage phase-32): in the two weeks
     # to 2027-01-01, 148 of 248 messages were reminders or said that
     # something had ended. While it stands it is in the morning list instead.
-    # Once an alert has ended, its next firing is told again. One that ends and
-    # comes back while another of its group stands is told by the morning list
-    # only. A critical or error alert, and a login that runs out, keep their
-    # reminders and their "ended": a route for one sets repeat_interval: 4h.
+    # Once a warning has ended, its next firing is told again, but for two cases
+    # that only the morning list tells: another of its group stood in between,
+    # or it ended while it was silenced or inhibited (its node was down, say),
+    # which Alertmanager does not record as an end.
+    # A critical or error alert, but for a failed Job's, and a login that runs
+    # out keep their reminders and their "ended": a route for one sets
+    # repeat_interval: 4h.
     # repeat_interval must not exceed vmalertmanager's retention
     # (values.yaml), or the message is sent again when that runs out.
     route:
@@ -45,14 +48,15 @@ stringData:
           receiver: "null"
         # The morning list: one message with every warning that stands, none
         # when none does. Each is told at once as well, by the routes below. Failed
-        # Jobs are left out: a failure is final, and was told.
+        # Jobs are left out: a failure is final, and was told. A run that did
+        # not start is in it: that lasts until a run starts.
         # Alertmanager looks at the list every group_interval and sends it only
         # within the window, which is as long, so once or, when the list
         # changes at the window's edge, twice. No alert has the label
         # "morning_list", so all are one group.
         - matchers:
             - severity !~ "critical|error"
-            - alertname !~ "CronJobFailed|CronJobNotStarted|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
+            - alertname !~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
           receiver: discord-morning-list
           group_by: ['morning_list']
           group_interval: 10m

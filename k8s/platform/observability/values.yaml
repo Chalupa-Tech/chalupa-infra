@@ -447,7 +447,7 @@ victoria-metrics-k8s-stack:
         {{- end }}
 
         {{ define "discord.chalupa.morning.content" -}}
-        Still standing, each told when it began. `bin/brain health` shows the present state.
+        Still standing. `bin/brain health` shows the present state.
         {{- end }}
 
         {{ define "discord.chalupa.morning.title" -}}
