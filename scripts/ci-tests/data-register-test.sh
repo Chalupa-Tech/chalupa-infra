@@ -117,8 +117,8 @@ sed -i.bak 's#target: observability/observability-grafana#target: observability/
 probe "a measure target changed without a new collection" "contract now says"
 
 (cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
-# pages: both pages as they are now, in one sum.
-pages() { cat "$report" "$inventory" | cksum; }
+# pages: both pages as they are now, a sum for each.
+pages() { cksum "$report" "$inventory"; }
 before="$(pages)"
 rm "$report" "$inventory"
 (cd "$copy" && "$work/data-register" -root . report >/dev/null 2>&1) || fail "report failed on a relative root"
