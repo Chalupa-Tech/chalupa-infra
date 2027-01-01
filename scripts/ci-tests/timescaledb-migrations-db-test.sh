@@ -1444,6 +1444,11 @@ bad66() {  # what, expected error text, statements
 bad66 "parts that miss the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.20000002], ARRAY[0.9, 0.1], '{}', NULL")"
 bad66 "parts that pass the score by more than 1e-8" "do not add up" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.19999998], ARRAY[0.9, 0.1], '{}', NULL")"
 fw "BEGIN; $(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.200000005], ARRAY[0.9, 0.1], '{}', NULL"); ROLLBACK"   # what rounding leaves is taken
+# The kind sharadar_<name> is kept for such lists from 075 on, so that check, where it is there, is off for this transaction alone.
+if out="$(sql "BEGIN; ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; ALTER TABLE forward_log_entries DISABLE TRIGGER USER;
+  UPDATE forward_log_entries SET model = 'sharadar_ideas' WHERE entry_id = '$E1'; SET LOCAL ROLE forward_log_writer; $(of66 "$E1" "'{}'" NULL "'why'"); $(name66 "$E1" AAA "5, NULL, NULL, NULL, NULL"); ROLLBACK" 2>&1)"; then
+  fail "066: reasons of a list made of licensed data were accepted"; fi
+grep -q "a list made of licensed data has no reasons" <<<"$out" || fail "066: reasons of a list made of licensed data: wrong failure: $out"
 bad66 "a standing missing" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9], '{}', NULL")"
 bad66 "a standing that is null" "a part and a standing for each input" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, NULL], '{}', NULL")"
 bad66 "a standing below 0" "check constraint" "$(of66 "$E1" "$two" 0.1 NULL); $(name66 "$E1" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, -0.1], '{}', NULL")"
@@ -1767,6 +1772,11 @@ bad69 "two names for one that stopped" "check constraint" "$bad69of"
 bad69 "a name that is null" "named twice, or was not picked" "$(names69="ARRAY[NULL]::text[]"; a69 "$last69" all 1 1 5 1 5 1 0.1 0.1)"
 bad69 "a stopped pick named twice" "named twice, or was not picked" "$(names69="ARRAY['S1', 'S1']"; a69 "$last69" all 1 1 5 2 5 2 0.1 0.1)"
 bad69 "a stopped stock that was not picked" "named twice, or was not picked" "$(names69="ARRAY['S3']"; a69 "$last69" m69 1 1 5 1 5 1 0.1 0.1)"
+# A list made of licensed data beside the month's model: no result of its own, and its stocks are no picks of ours.
+apart69="ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; ${gone69%SET LOCAL ROLE forward_log_writer}"
+apart69+="$(entry 20000000-0000-0000-0000-000000000691 "$last69" contribution "'sharadar-ideas'" 12 NULL "$(hx c6)" "$(hx c7)" "" "'sharadar_ideas', false, ARRAY['split_special'], 101"); $(line 20000000-0000-0000-0000-000000000691 1 S9 10 "$r0"); SET LOCAL ROLE forward_log_writer"
+gone69="$apart69" bad69 "a result of a list made of licensed data" "the log has no entry of sharadar-ideas" "$(a69 "$last69" sharadar-ideas 1 1 1 0 1 0 0.1 0.1)"
+gone69="$apart69" bad69 "a stopped stock that such a list alone has" "named twice, or was not picked" "$(names69="ARRAY['S9']"; a69 "$last69" all 1 1 5 1 5 1 0.1 0.1)"
 # A month is over at the close of its last session, whatever weekend or closure follows it.
 is69 "last sessions" "$(fw "SELECT string_agg(forward_log_last_session(d)::text, ' ' ORDER BY d) FROM unnest(ARRAY['2024-03-05', '2026-12-31', '2027-01-01', '2027-05-31', '2028-02-10']::date[]) d")" "2024-03-28 2026-12-31 2027-01-29 2027-05-28 2028-02-29"
 ends69() { echo "CREATE OR REPLACE FUNCTION public.forward_log_last_session(of_day date) RETURNS date LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS 'SELECT CASE WHEN of_day = to_date(''$last69'', ''YYYY-MM'') THEN (now() AT TIME ZONE ''America/New_York'' - TIME ''16:00'')::date + $1 END'"; }

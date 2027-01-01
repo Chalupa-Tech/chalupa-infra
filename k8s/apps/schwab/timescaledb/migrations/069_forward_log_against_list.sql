@@ -42,13 +42,14 @@ BEGIN
   IF now() < (public.forward_log_last_session((to_date(NEW.period, 'YYYY-MM') + make_interval(months => NEW.months - 1))::date) + TIME '16:00') AT TIME ZONE 'America/New_York' THEN
     RAISE EXCEPTION 'the picks of % have not been held % months', NEW.period, NEW.months USING ERRCODE = 'check_violation';
   END IF;
+  -- A list made of licensed data (075: its kind is sharadar_<name>) is no model of ours: it has no result here and no part in one.
   IF NOT EXISTS (SELECT 1 FROM public.forward_log_entries e
-                  WHERE e.period = NEW.period AND e.book = NEW.book AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)) THEN
+                  WHERE e.period = NEW.period AND e.book = NEW.book AND NOT starts_with(e.model, 'sharadar_') AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)) THEN
     RAISE EXCEPTION 'the log has no entry of % for %', NEW.model_id, NEW.period USING ERRCODE = 'check_violation';
   END IF;
   -- Each once, and a pick of that month: the page counts how they ended by these names.
   IF cardinality(NEW.stopped) <> (SELECT count(DISTINCT l.symbol) FROM public.forward_log_lines l JOIN public.forward_log_entries e ON e.entry_id = l.entry_id
-                                   WHERE e.period = NEW.period AND e.book = NEW.book AND e.model IS DISTINCT FROM 'equal_weight_mix' AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)
+                                   WHERE e.period = NEW.period AND e.book = NEW.book AND e.model IS DISTINCT FROM 'equal_weight_mix' AND NOT starts_with(e.model, 'sharadar_') AND (NEW.model_id = 'all' OR e.model_id = NEW.model_id)
                                      AND l.symbol = ANY (NEW.stopped)) THEN
     RAISE EXCEPTION 'a stopped pick is named twice, or was not picked for %', NEW.period USING ERRCODE = 'check_violation';
   END IF;

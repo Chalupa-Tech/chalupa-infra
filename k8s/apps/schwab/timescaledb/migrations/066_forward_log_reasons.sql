@@ -52,6 +52,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id AND e.recorded_at < now()) THEN
     RAISE EXCEPTION 'reasons are written after their entry''s own transaction' USING ERRCODE = 'check_violation';
   END IF;
+  -- A list made of licensed data (075: its kind is sharadar_<name>) is kept as names and places alone.
+  IF EXISTS (SELECT 1 FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id AND starts_with(e.model, 'sharadar_')) THEN
+    RAISE EXCEPTION 'a list made of licensed data has no reasons' USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END;
 $$;
