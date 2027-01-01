@@ -72,7 +72,10 @@ jobs:
             head_reg=$(yq -r '.image.registry // ""' "$f")
             head_repo=$(yq -r '.image.repository // ""' "$f")
             head_tag=$(yq -r '.image.tag // ""' "$f")
-            head_live=$(yq -r '.monthly.version // ""' "$f")
+            head_live=""
+            if [ "$f" = k8s/apps/ranking-rig/values.yaml ]; then
+              head_live=$(yq -r '.monthly.version // ""' "$f")
+            fi
 
             # No image.* in this values.yaml — skip (not every chart
             # has one at the top level; subcharts/sidecars are not
@@ -87,6 +90,13 @@ jobs:
               gitea.tailbecff0.ts.net) ;;
               *) continue ;;
             esac
+
+            # These go into a list of lines and then into a URL that gets the
+            # registry's password: no line break, no `|`, nothing but a name.
+            if [[ ! "$head_repo" =~ ^[a-z0-9]+([._/-]+[a-z0-9]+)*$ || ! "$head_tag$head_live" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error file=${f}::image.repository, image.tag or monthly.version is not a name a registry takes."
+              exit 1
+            fi
 
             # Compare to the base-side tuple from the same file. If
             # all three fields are unchanged, this PR is not bumping
@@ -154,6 +164,10 @@ jobs:
           fail=0
           while IFS='|' read -r file registry repository tag; do
             [ -z "$file" ] && continue
+            if [ "$registry" != gitea.tailbecff0.ts.net ]; then
+              echo "::error::'$registry' is not our registry: it does not get its password."
+              exit 1
+            fi
             url="https://${registry}/v2/${repository}/manifests/${tag}"
             # OCI manifest GET requires the v2 manifest Accept header.
             # 200 = exists; 404 = missing; anything else is treated
