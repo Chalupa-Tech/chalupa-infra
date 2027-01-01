@@ -423,6 +423,30 @@ class Flow(Case):
         self.assertEqual(self.release("0.2.0"), "")
         self.notes_hold_once("one")
 
+    def test_two_entries_that_say_the_same(self):
+        # An older version's notes have the text too: neither the undoing nor the next release takes it for this one's.
+        same = "### Fixed\n\n- bump\n"
+        self.branch("s", {"one.py": "1\n", "changes/s.md": same})
+        self.merge("s")
+        self.assertEqual(self.release("0.2.0"), "")
+        self.branch("t", {"two.py": "2\n", "changes/t.md": same})
+        self.merge("t")
+        self.assertEqual(self.release("0.3.0"), "")
+        self.git("switch", "-qc", "revert-1")
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("switch", "-q", "main")
+        self.assertEqual(self.verdict("revert-1"), "Changelog: CHANGELOG.md.")
+        self.squash("revert-1")
+        self.assertEqual(self.release("0.3.0"), "")
+        self.assertEqual(Path("CHANGELOG.md").read_text().count("- bump\n"), 2)
+
+    def test_part_of_the_history_is_not_enough(self):
+        self.branch("s", {"one.py": "1\n", "changes/s.md": "### Added\n\n- one\n"})
+        self.merge("s")
+        self.git("clone", "-q", "--depth", "1", f"file://{os.getcwd()}", "part")
+        os.chdir("part")
+        self.assertIn("part of the history", self.release("0.2.0"))
+
 
 class Promote(Case):
     def promote(self):

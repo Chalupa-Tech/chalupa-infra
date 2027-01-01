@@ -165,6 +165,30 @@ def newest(changelog):
     return m[1], changelog[m.end() : end.start() if end else len(changelog)].partition("\n")[2]
 
 
+def notes_of(changelog, version):
+    """The text under a version's heading, or ""."""
+    for m in VERSION_RE.finditer(changelog):
+        if m[1] == version:
+            end = SECTION_RE.search(changelog, m.end())
+            return changelog[m.end() : end.start() if end else len(changelog)]
+    return ""
+
+
+def released(path, rev):
+    """The version whose notes took this entry when it was last deleted, if
+    CHANGELOG.md at `rev` still has it there; else None. Not a search of the
+    whole file: another entry can say the same."""
+    last = git("log", "--full-history", "--format=%H", "--no-renames", "--diff-filter=D", "-n", "1", rev,
+               "--", path).decode().strip()  # fmt: skip
+    if not last:
+        return None
+    note = "\n" + text_at(f"{last}^", path).strip("\n") + "\n"
+    at_the_time = read_changelog(last)
+    version, _ = newest(at_the_time)
+    both = (at_the_time, read_changelog(rev))
+    return version if version and all(note in notes_of(text, version) + "\n" for text in both) else None
+
+
 # --- the pull request's check ----------------------------------------------
 
 
@@ -176,6 +200,8 @@ def paths(rev):
 
 def in_history(rev, what):
     """Every path under changes/ that a commit up to `rev` added (A) or deleted (D)."""
+    if git("rev-parse", "--is-shallow-repository").strip() == b"true":
+        raise Bad(f"This checkout has part of the history alone, so what {FOLDER}/ had is not known: fetch all of it.")
     log = ("log", "--full-history", "--format=", "--name-only", "-z", "--no-renames", f"--diff-filter={what}")
     return {p for p in git(*log, rev, "--", FOLDER).decode("utf-8", "surrogateescape").split("\0") if p}
 
@@ -278,14 +304,12 @@ def check(base, files, release_gate, labels, branch):
         used = before_there | in_history(base, "A")
         own = own_entry(branch, used)
         mine = own in entries
-        # Undoing a release puts its entries back: their text leaves CHANGELOG.md.
-        taken = [
-            p
-            for p in changed
-            if p in used
-            and p in entries
-            and not (p not in before_there and entries[p].strip("\n") in before and entries[p].strip("\n") not in now)
-        ]
+        # Undoing a release puts its entries back: their text leaves CHANGELOG.md,
+        # where another entry can say the same.
+        back = {
+            p for p in entries if p not in before_there and before.count(t := entries[p].strip("\n")) > now.count(t)
+        }
+        taken = [p for p in changed if p in used and p in entries and p not in back]
         if taken:
             raise Bad(
                 f"This PR writes in {', '.join(taken)}, which main has or had: an entry belongs to one PR, and a "
@@ -350,7 +374,7 @@ def main(argv=None):
             changelog = read_changelog("HEAD")
             # The check keeps these out; a PR whose check ran before the other merged can bring one.
             gone = in_history("HEAD", "D")
-            twice = [p for p in entries if p in gone and entries[p].strip("\n") in changelog]
+            twice = [p for p in entries if p in gone and released(p, "HEAD")]
             if twice:
                 raise Bad(
                     f"{', '.join(twice)} came back after a release took it, and {CHANGELOG} has its text: the notes "

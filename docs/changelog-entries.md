@@ -15,7 +15,7 @@ A release deletes the file, so a branch that still writes in it is in conflict w
 - **The check refuses a change to an entry that `main` has or had**, with any label. Leave that file as `main` has it: unchanged, or deleted if `main` no longer has it.
 - **A correction is a new entry**, also while the wrong one still waits. When the wrong text must not be released at all, delete its file in the same pull request and put the label `changelog-entry-withdrawn` on it.
 - **"Merge main into the branch"**: the branch still has the first pull request's entry from before it was squashed into `main`. After a release the merge would add that file again, with no conflict, and its note would stand in two versions.
-- **Undoing a release** puts its entries back under their own names, which the check allows: their text leaves `CHANGELOG.md` in the same pull request.
+- **Undoing a release** puts its entries back under their own names, which the check allows: their text leaves `CHANGELOG.md` in the same pull request. Lines that the release took from under `[Unreleased]` go into a file instead.
 
 If an entry that was released comes back all the same, the next release stops and names it.
 
