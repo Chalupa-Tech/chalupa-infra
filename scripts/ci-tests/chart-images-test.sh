@@ -102,6 +102,28 @@ chart base-image-unpinned "other: 1" "gitea.example/chalupa-tech/cnpg-timescaled
 expect base-image-unpinned 1 "must be pinned by digest"
 chart not-base-pinned "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
 expect not-base-pinned 1 "still runs gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
+# The live ranking's CronJobs, and those alone, may stay on monthly.version (platform phase 208).
+LIVE='gitea.example/chalupa-tech/svc:{{ .Values.monthly.version }}'
+HELD_VALUES="$VALUES
+monthly:
+  version: v1.0.0"
+# held <folder> <chart name> <CronJob name> <image>
+held() {
+  chart "$1" "$HELD_VALUES" "$4" "postgres:16-alpine"
+  sed -i.bak "s/^name: .*/name: $2/" "$WORK/$1/Chart.yaml"
+  sed -i.bak "s/^  name: x$/  name: $3/" "$WORK/$1/templates/cronjob.yaml"
+  rm "$WORK/$1/templates/cronjob.yaml.bak"
+}
+held live-ranking ranking-rig rig-monthly "$LIVE"
+expect live-ranking 0 "ok "
+held live-fetch ranking-rig rig-image-fetch-dpi1 "$LIVE"
+expect live-fetch 0 "ok "
+held live-other-job ranking-rig rig-task "$LIVE"
+expect live-other-job 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held live-other-chart svc rig-monthly "$LIVE"
+expect live-other-chart 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held live-other-version ranking-rig rig-monthly "gitea.example/chalupa-tech/svc:v0.9.0"
+expect live-other-version 1 "still runs gitea.example/chalupa-tech/svc:v0.9.0"
 chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
 expect broken 1 "helm template failed"
 

@@ -91,10 +91,10 @@ jobs:
             # Compare to the base-side tuple from the same file. If
             # all three fields are unchanged, this PR is not bumping
             # the image — skip (no need to re-verify a live tag).
-            # The second version of the same image is looked at by itself.
             base_blob=$(git show "${BASE}:${f}" 2>/dev/null || true)
-            base_live=$(echo "$base_blob" | yq -r '.monthly.version // ""')
-            if [ -n "$head_live" ] && [ "$head_live" != "$base_live" ]; then
+            # The second version of the same image, looked at whatever image.tag does.
+            live() { yq -r '[.image.registry, .image.repository, .monthly.version] | join("|")'; }
+            if [ -n "$head_live" ] && [ "$(live < "$f")" != "$(live <<< "$base_blob")" ]; then
               echo "  [$f] new monthly.version: ${head_reg}/${head_repo}:${head_live}"
               echo "${f}|${head_reg}|${head_repo}|${head_live}" >> "$tuples_file"
             fi

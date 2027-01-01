@@ -34,6 +34,11 @@ move the live ranking again without a word, so it is asked for. */}}
 {{- if not (regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
 {{- fail (printf "monthly.version is the release that records the month, vX.Y.Z, not %q" $version) }}
 {{- end }}
+{{- /* Raise it with each release that changes a coming month's models (books_from in the rig's production.yaml).
+Asked for while rig-monthly is suspended too: a person starts the month's Job from it. */}}
+{{- if semverCompare "<0.26.0-0" $version }}
+{{- fail (printf "monthly.version %s has no list of models for February 2027 and would record the month with the old one: v0.26.0 or later" $version) }}
+{{- end }}
 {{- $version -}}
 {{- end }}
 

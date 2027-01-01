@@ -120,17 +120,14 @@ job:
 # and again from 04:15, which takes about 3 hours if every quote failed;
 # alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
 # Suspended until data-estate phase 1u freezes the first production model
-# (rig/production.yaml). `version` has to be v0.12.0 or later: an earlier one exits with
-# an error on a run after the first open (py-ranking-rig #50), and migration 035
-# refuses its model entries.
+# (rig/production.yaml).
 monthly:
   # The release that records the month, and the one imageFetch fetches. A release of the rig moves
-  # image.tag above and leaves this alone (platform phase 208), so a version nobody has rehearsed never
-  # records. Move it by a pull request of its own once a rehearsal of the new version has passed
-  # (README.md, "The version that records the month"), and always before a month whose models
-  # change: an older version would record it with the old list. Not named `tag`: the release's deploy step
-  # refuses a file with two such lines.
-  version: v0.25.0
+  # image.tag above and leaves this alone (platform phase 208). Move it by a pull request of its own,
+  # once a rehearsal of the new version has passed, and always before a month whose models change:
+  # README.md, "The version that records the month". The chart refuses one before v0.26.0. Not named
+  # `tag`: the release's deploy step refuses a file with two such lines.
+  version: v0.26.0
   enabled: false
   schedule: "30 1,6,8 1-3 * *"
   # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is

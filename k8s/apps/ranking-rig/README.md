@@ -50,16 +50,23 @@ The monthly CronJob runs `rig record` at 1:30, 6:30 and 8:30 AM New York on days
 ### The version that records the month
 
 `monthly.version` in `values.yaml` is the release `rig-monthly` runs, and the one `rig-image-fetch-*` fetches the day before (platform phase 208).
-A release of the rig moves `image.tag`, which every other Job here runs, and leaves `monthly.version` alone: a release never has to wait for a month's ranking, and a version nobody has rehearsed never records one.
+A release of the rig moves `image.tag`, which every other Job here runs, and leaves `monthly.version` alone, so no release has to wait for a month's ranking.
+Until data-estate phase 30 rehearses each night, the rehearsal is a rule for people: CI checks that the version exists, not that anybody rehearsed it.
 
 To move it, after a release:
 
-1. Rehearse the new version: `rig_job.py preview` with each criteria file of py-ranking-rig's `rig/production.yaml` runs on `rig-task`, so on `image.tag`, and writes no entry to the forward log.
-2. Open a pull request that changes `monthly.version` alone to that version, with the rehearsal's result in it.
+1. Rehearse the new version. `rig_job.py preview`, with the files under py-ranking-rig's `criteria/monthly/` that have the names `rig/production.yaml` lists, runs on `rig-task`, so on `image.tag`, and writes no entry to the forward log.
+   It ranks as `rig record` does, but does not read the list in `production.yaml` and does not write the log.
+2. Check that the image each preview names is the version you are about to set: a release in between moves `image.tag`.
+3. Open a pull request that changes `monthly.version` alone to that version, with the rehearsal's result in it.
 
-**It has to move before a month whose models change.** The list of each month's models is in the image (`books_from` in `rig/production.yaml`), an entry cannot be taken back, and an older version would record the month with the old list: v0.25.0 has none for February 2027, so that month needs v0.26.0 or later.
-Otherwise it can stay behind. Nobody is told that it is behind, so look at it before each month's first day.
-The rest of the chart is shared. A change to a setting, to the database or to a login reaches the older version too, so rehearse that version again after one: `preview` from a `rig-task` Job with its image set to `monthly.version`.
+**It has to move before a month whose models change.** The list of each month's models is in the image (`books_from` in `rig/production.yaml`), an entry cannot be taken back, and an older version would record the month with the old list.
+v0.25.0 has none for February 2027, so the chart refuses a version before v0.26.0 (`templates/_helpers.tpl`).
+The pull request that deploys a later change of the models raises that floor: nothing else notices.
+A fix reaches the month's recording only when `monthly.version` names a release that has it.
+
+The rest of the chart is shared, and `preview` rehearses `image.tag` alone.
+So after a change to a setting, to the database or to a login, move `monthly.version` to the release that was rehearsed with it.
 
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
