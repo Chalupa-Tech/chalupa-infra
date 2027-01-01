@@ -95,6 +95,8 @@ if [ -n "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
   catalog="$work/catalog.committed"
 fi
 if [ -n "${OUT:-}" ]; then
+  # The files of relations that are gone go too, so the folder must be the catalog's, or hold no JSON yet.
+  [ -f "$OUT/catalog.json" ] || ! compgen -G "$OUT/*.json" >/dev/null || fail "OUT=$OUT holds other JSON files and is not the catalog's folder"
   rm -f "$OUT"/*.json
   mkdir -p "$OUT" && cp "$work/schema-catalog"/*.json "$OUT/"
   echo "wrote $OUT"
