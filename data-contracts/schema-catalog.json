@@ -190,6 +190,10 @@
       "name": "public.corporate_actions"
     },
     {
+      "kind": "view",
+      "name": "public.earnings_forecast_age"
+    },
+    {
       "kind": "hypertable",
       "name": "public.events"
     },

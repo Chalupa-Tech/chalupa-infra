@@ -1,0 +1,812 @@
+[
+ {
+  "config": {
+   "name": "EDGAR",
+   "subjects": [
+    "edgar.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 268435456,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-edgar",
+    "name": "market-store-edgar",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "edgar.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 500,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "EDGAR_LIVE",
+   "subjects": [
+    "edgar_live.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 134217728,
+   "max_age": 604800000000000,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "old",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "EVENTS",
+   "subjects": [
+    "events.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 536870912,
+   "max_age": 604800000000000,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "old",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "event-feed-statements",
+    "name": "event-feed-statements",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 600000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "events.sec.filing"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "headline-tagger",
+    "name": "headline-tagger",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 600000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "events.finnhub.headline"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": -1,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "market-store-events",
+    "name": "market-store-events",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "events.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "EVENTS_HISTORY",
+   "subjects": [
+    "events_history.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 134217728,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-events-history",
+    "name": "market-store-events-history",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "events_history.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "FINRA",
+   "subjects": [
+    "finra.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 268435456,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-finra",
+    "name": "market-store-finra",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "finra.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0,
+    "metadata": {
+     "chalupa.finra.stores": "short_interest,short_volume"
+    }
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "KALSHI",
+   "subjects": [
+    "kalshi.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 67108864,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-kalshi",
+    "name": "market-store-kalshi",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "kalshi.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 200,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "KV_EDGAR_STATE",
+   "subjects": [
+    "$KV.EDGAR_STATE.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_EVENTFEED_PUBLISHED",
+   "subjects": [
+    "$KV.EVENTFEED_PUBLISHED.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 134217728,
+   "max_age": 2592000000000000,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_FINNHUB_NEWS_LOAD",
+   "subjects": [
+    "$KV.FINNHUB_NEWS_LOAD.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_FINRA_STATE",
+   "subjects": [
+    "$KV.FINRA_STATE.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_KALSHI_LOAD",
+   "subjects": [
+    "$KV.KALSHI_LOAD.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_LISTINGS_FILERS",
+   "subjects": [
+    "$KV.LISTINGS_FILERS.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_LISTINGS_STATE",
+   "subjects": [
+    "$KV.LISTINGS_STATE.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "KV_NOTIFY_ORDERS",
+   "subjects": [
+    "$KV.NOTIFY_ORDERS.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 0,
+   "max_msgs_per_subject": 1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": true,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": true,
+   "deny_purge": false,
+   "allow_rollup_hdrs": true,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": []
+ },
+ {
+  "config": {
+   "name": "LISTINGS",
+   "subjects": [
+    "listings.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 134217728,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-listings",
+    "name": "market-store-listings",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "listings.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0,
+    "metadata": {
+     "chalupa.listings.stores": "row,run,company"
+    }
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "PRICES",
+   "subjects": [
+    "prices.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 268435456,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 600000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-prices",
+    "name": "market-store-prices",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 360000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "prices.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "QUOTES",
+   "subjects": [
+    "quotes.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 268435456,
+   "max_age": 0,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "new",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "market-store-universe-quotes",
+    "name": "market-store-universe-quotes",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "quotes.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 200,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "SCHWAB_MARKET",
+   "subjects": [
+    "market.>"
+   ],
+   "retention": "limits",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": 536870912,
+   "max_age": 172800000000000,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "old",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "go-notify-orders",
+    "name": "go-notify-orders",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 120000000000,
+    "max_deliver": -1,
+    "filter_subject": "market.orders",
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "market-store",
+    "name": "market-store",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "market.history.>",
+     "market.quote.>",
+     "market.orders",
+     "market.transactions",
+     "market.movers.>",
+     "market.fundamental.>",
+     "market.asset_types"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "market-store-account",
+    "name": "market-store-account",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "market.account",
+     "market.orders"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "market-store-instruments",
+    "name": "market-store-instruments",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "market.instrument.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   },
+   {
+    "durable_name": "market-store-options",
+    "name": "market-store-options",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subjects": [
+     "market.options.>"
+    ],
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   }
+  ]
+ },
+ {
+  "config": {
+   "name": "SCHWAB_TOKENS",
+   "subjects": [
+    "schwab.token.>"
+   ],
+   "retention": "workqueue",
+   "max_consumers": -1,
+   "max_msgs": -1,
+   "max_bytes": -1,
+   "max_age": 21600000000000,
+   "max_msgs_per_subject": -1,
+   "max_msg_size": -1,
+   "discard": "old",
+   "storage": "file",
+   "num_replicas": 3,
+   "duplicate_window": 120000000000,
+   "compression": "none",
+   "allow_direct": false,
+   "mirror_direct": false,
+   "sealed": false,
+   "deny_delete": false,
+   "deny_purge": false,
+   "allow_rollup_hdrs": false,
+   "consumer_limits": {},
+   "allow_msg_ttl": false
+  },
+  "consumers": [
+   {
+    "durable_name": "go-notify",
+    "name": "go-notify",
+    "deliver_policy": "all",
+    "ack_policy": "explicit",
+    "ack_wait": 30000000000,
+    "max_deliver": -1,
+    "filter_subject": "schwab.token.>",
+    "replay_policy": "instant",
+    "max_waiting": 512,
+    "max_ack_pending": 1000,
+    "num_replicas": 0
+   }
+  ]
+ }
+]
