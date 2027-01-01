@@ -1,0 +1,7 @@
+# The linters lint/run.py runs, each at the version its findings were counted with.
+ansible-core==2.20.3
+ansible-lint==26.3.0
+ruff==0.17.7
+shellcheck-py==0.12.0.1
+squawk-cli==2.75.0
+yamllint==1.38.0
