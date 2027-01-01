@@ -196,22 +196,13 @@
    "indexes": [
     {
      "name": "listing_snapshots_pkey",
-     "def": "CREATE UNIQUE INDEX listing_snapshots_pkey ON public.listing_snapshots USING btree (run_id, source, symbol)",
+     "def": "CREATE UNIQUE INDEX listing_snapshots_pkey ON public.listing_snapshots USING btree (run_id, source, symbol, snapshot_date)",
      "table": "public.listing_snapshots",
      "columns": [
       "run_id",
       "source",
-      "symbol"
-     ]
-    },
-    {
-     "name": "listing_snapshots_by_date",
-     "def": "CREATE INDEX listing_snapshots_by_date ON public.listing_snapshots USING btree (snapshot_date, source, symbol)",
-     "table": "public.listing_snapshots",
-     "columns": [
-      "snapshot_date",
-      "source",
-      "symbol"
+      "symbol",
+      "snapshot_date"
      ]
     }
    ],

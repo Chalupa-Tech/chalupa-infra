@@ -5087,6 +5087,121 @@ got="$(sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_
   SELECT 'days ' || concat_ws(' ', now()::date - earnings_at::date, now()::date - sales_at::date, now()::date - row_at::date) FROM earnings_forecast_age; ROLLBACK" | grep '^days ')"
 [ "$got" = "days 5 3 1" ] || fail "077: the newest of each: $got"
 
+echo "== listing_snapshots becomes a compressed hypertable: rows, rights, triggers and view as before, and a store transaction that holds the runs is waited for (079)"
+t=listing_snapshots
+shape079() {
+  [ "$(hyper071 $t)" = 1 ] && [ "$(policy $t)" = "7 days" ] && [ "$(segmentby $t)" = "run_id,source" ] && [[ "$(orderby $t)" == "symbol:true"* ]] \
+    || fail "079, $1: hypertable $(hyper071 $t), policy $(policy $t), segmentby $(segmentby $t), orderby $(orderby $t)"
+  [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'p'")" = "PRIMARY KEY (run_id, source, symbol, snapshot_date)" ] || fail "079, $1: the key"
+  [ "$(sql "SELECT count(*) FROM pg_index WHERE indrelid = 'public.$t'::regclass")" = 1 ] || fail "079, $1: an index beside the key"
+  [ "$(rights071 $t)" = "$rights079" ] || fail "079, $1: rights $(rights071 $t)"
+  [ "$(sql "SELECT string_agg(conname, ' ' ORDER BY conname) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'c' AND convalidated")" \
+    = "listing_snapshots_k1_status_check listing_snapshots_security_class_check listing_snapshots_source_check" ] || fail "079, $1: the checks"
+}
+again079() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '079'"; migrate 2>&1; }
+rights079="grafana:SELECT:false marketstore:INSERT:false marketstore:SELECT:false pricereader:SELECT:false rig_reader:SELECT:false"
+shape079 "on a new database"
+[ "$(sql "SELECT to_regclass('migrations.${t}_before_079') IS NULL")" = t ] || fail "079: an empty old table was kept"
+comments079="$(comments071 $t)" view079="$(rights071 ${t}_latest)" viewcomments079="$(comments071 ${t}_latest)"
+checks079="$(sql "SELECT md5(string_agg(conname || pg_get_constraintdef(oid), ' ' ORDER BY conname)) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'c'")"
+# The live shape before the file: a plain table under the old key, with its index, triggers, rights, comments and the view.
+sql "SET session_replication_role = replica; DELETE FROM listing_snapshot_runs; DELETE FROM $t"
+sql "SELECT remove_compression_policy('public.$t')" >/dev/null
+sql "BEGIN; CREATE TABLE public.plain079 (LIKE public.$t INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING COMMENTS);
+  DO \$\$ DECLARE g record; BEGIN
+    EXECUTE format('COMMENT ON TABLE public.plain079 IS %L', obj_description('public.$t'::regclass, 'pg_class'));
+    FOR g IN SELECT DISTINCT a.grantee::regrole AS r FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.plain079'::regclass AND a.grantee <> c.relowner LOOP EXECUTE format('REVOKE ALL ON public.plain079 FROM %s', g.r); END LOOP;
+    FOR g IN SELECT a.grantee::regrole AS r, a.privilege_type AS p FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.$t'::regclass AND a.grantee <> c.relowner LOOP EXECUTE format('GRANT %s ON public.plain079 TO %s', g.p, g.r); END LOOP;
+  END \$\$;
+  ALTER TABLE public.$t RENAME TO gone079; ALTER TABLE public.gone079 RENAME CONSTRAINT ${t}_pkey TO gone079_pkey;
+  ALTER TABLE public.plain079 RENAME TO $t; ALTER TABLE public.$t ADD CONSTRAINT ${t}_pkey PRIMARY KEY (run_id, source, symbol);
+  CREATE INDEX ${t}_by_date ON public.$t (snapshot_date, source, symbol);
+  CREATE TRIGGER ${t}_guard BEFORE INSERT ON public.$t FOR EACH ROW EXECUTE FUNCTION public.${t}_guard();
+  CREATE TRIGGER ${t}_no_update BEFORE UPDATE ON public.$t FOR EACH ROW EXECUTE FUNCTION public.${t}_no_update();
+  CREATE OR REPLACE VIEW public.${t}_latest AS $(sed -n "/CREATE OR REPLACE VIEW public.${t}_latest AS/,/;/p" "$chart"/migrations/079_*.sql | sed 1d)
+  DROP TABLE public.gone079; COMMIT"
+[ "$(hyper071 $t)" = 0 ] && [ "$(rights071 $t)" = "$rights079" ] && [ "$(comments071 $t)" = "$comments079" ] || fail "079 fixture: not the plain table with its rights and comments"
+run079() { echo "00000000-0000-0000-0079-$(printf '%012d' "$1")"; }
+rows079() { # run number, date, rows: both sources, a whole run
+  echo "INSERT INTO $t (run_id, snapshot_date, source, symbol, name, is_etf, cik, security_class, raw, received_at)
+          SELECT '$(run079 "$1")', '$2', s, 'S' || n, 'Name ' || n, n % 2 = 0, n, 'common', jsonb_build_object('n', n, 's', s), '$2 21:01:00.123456-05'
+            FROM unnest(ARRAY['nasdaqlisted', 'sec_company_tickers']) s, generate_series(1, $3) n"
+}
+done079() { echo "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
+          VALUES ('$(run079 "$1")', '$2', '{\"nasdaqlisted\": $3, \"sec_company_tickers\": $3}', 'complete', now())"; }
+for i in $(seq 1 12); do day="$(sql "SELECT date '2095-01-01' + 5 * $i")"; sql "$(rows079 "$i" "$day" 30); $(done079 "$i" "$day" 30)"; done
+sql "$(rows079 13 2095-01-06 7)"   # an attempt that never completed is kept too
+before="$(sum071 $t)" latest="$(sum071 ${t}_latest)"
+[ "${before% *}" = 734 ] && [ "${latest% *}" = 720 ] || fail "079 fixture: $before rows, $latest in the view"
+# Refused, and the table left as it was: a trigger of another name, one of its own that is off, a second view.
+refused079() { # what, the words of the refusal
+  if out="$(again079)"; then fail "079: took $1"; fi
+  grep -q "$2" <<<"$out" || fail "079: refused $1 for another reason: $out"
+  [ "$(hyper071 $t)" = 0 ] && [ "$(sum071 $t)" = "$before" ] || fail "079: a refused run changed the table"
+}
+sql "CREATE TRIGGER t079 BEFORE INSERT ON $t FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"
+refused079 "a trigger of another name" "it has the trigger t079"
+sql "DROP TRIGGER t079 ON $t; ALTER TABLE $t DISABLE TRIGGER ${t}_guard"
+refused079 "a guard that is off" "it has the trigger ${t}_guard"
+sql "ALTER TABLE $t ENABLE TRIGGER ${t}_guard; CREATE VIEW public.other079 AS SELECT symbol FROM $t"
+refused079 "a second view" "more than its view hangs on it: .*other079"
+sql "DROP VIEW public.other079"
+# The store writes a run's status, then its rows, in one transaction. One that has done the first when the file starts
+# must be able to do the second: the file holds neither table while it waits. Then a writer queues behind the copy.
+rm -f "$work/fifo079"; mkfifo "$work/fifo079"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/fifo079" >"$work/store079" 2>&1 &
+store=$!
+exec 9>"$work/fifo079"
+echo "SET ROLE marketstore; BEGIN; INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$(run079 14)', '2095-03-10', 'loading');" >&9
+printf '%s\n' '\echo begun' >&9
+for _ in $(seq 50); do grep -q begun "$work/store079" && break; sleep 0.2; done
+grep -q begun "$work/store079" || fail "079: the store's transaction did not begin: $(cat "$work/store079")"
+again079 >"$work/mig079" 2>&1 &
+moving=$!
+waiting=""
+for _ in $(seq 150); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")" = 1 ] && waiting=1 && break; sleep 0.1; done
+[ -n "$waiting" ] || fail "079: the file did not wait for the store's transaction: $(cat "$work/mig079")"
+echo "$(rows079 14 2095-03-10 3); COMMIT;" >&9
+exec 9>&-
+wait "$store" || fail "079: the store's transaction failed: $(cat "$work/store079")"
+wait "$moving" || fail "079 over a table with rows: $(cat "$work/mig079")"
+before="$(sum071 "migrations.${t}_before_079")"
+[ "${before% *}" = 740 ] || fail "079: the old table holds $before, not the 734 rows and the store's 6"
+grep -q "copied and compared, rows and hash $before" "$work/mig079" || fail "079: did not say what it copied: $(cat "$work/mig079")"
+shape079 "over a table with rows"
+[ "$(sum071 $t)" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: the rows differ after the change"
+[ -z "$(rights071 "migrations.${t}_before_079")" ] || fail "079: the old copy can be read"
+[ "$(rights071 ${t}_latest)" = "$view079" ] && [ "$(comments071 ${t}_latest)" = "$viewcomments079" ] && [ "$(comments071 $t)" = "$comments079" ] || fail "079: the view's rights, or a comment, differ"
+[ "$(sql "SELECT md5(string_agg(conname || pg_get_constraintdef(oid), ' ' ORDER BY conname)) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'c'")" = "$checks079" ] || fail "079: a check differs"
+[ "$(sql "SELECT count(*) FROM pg_proc WHERE pronamespace = 'migrations'::regnamespace AND proname LIKE '%\\_079'")" = 0 ] || fail "079: a wrapper was left behind"
+# The same rules hold on it, on compressed chunks too.
+sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
+[ "$(sum071 $t)" = "$before" ] && [ "$(sum071 ${t}_latest)" = "$latest" ] || fail "079: compressing changed the rows"
+ruled079() { if out="$(sql "$1" 2>&1)"; then fail "079: took $2"; fi; grep -q "$3" <<<"$out" || fail "079: refused $2 for another reason: $out"; }
+ruled079 "$(rows079 1 2095-01-06 1)" "a row of a complete run" "no row may join it"
+ruled079 "$(rows079 14 2095-03-11 1)" "a row dated otherwise than its run" "a row is dated"
+ruled079 "UPDATE $t SET name = 'x' WHERE run_id = '$(run079 2)'" "a change of a row" "append-only"
+sql "SET ROLE marketstore; $(rows079 14 2095-03-10 3) ON CONFLICT DO NOTHING" || fail "079: a repeat into a compressed chunk is an error"
+[ "$(sum071 $t)" = "$before" ] || fail "079: a repeat into a compressed chunk changed the rows"
+sql "SET ROLE marketstore; $(rows079 14 2095-03-10 5) ON CONFLICT DO NOTHING; $(done079 14 2095-03-10 5)" || fail "079: a run does not complete over compressed rows"
+[ "$(sql "SELECT count(*) FROM ${t}_latest WHERE snapshot_date = '2095-03-10'")" = 10 ] || fail "079: the view does not show the run completed after the change"
+# The files before it run again on the compressed table, as after a lost ledger: 014 makes its index again, this one takes it away.
+before="$(sum071 $t)"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('014', '036', '041', '045')"
+out="$(again079)" || fail "014, 036, 041, 045 and 079 on the compressed table: $out"
+[ "$(sum071 $t)" = "$before" ] || fail "079 run again changed the rows"
+shape079 "run again"
+sql "SELECT remove_compression_policy('public.$t'); SELECT add_compression_policy('public.$t', INTERVAL '99 days')" >/dev/null
+if out="$(again079)"; then fail "079: took a table with another policy for its own"; fi
+grep -q "not the one this file makes: its policy" <<<"$out" || fail "079: refused another policy for another reason: $out"
+sql "SELECT remove_compression_policy('public.$t')" >/dev/null
+out="$(migrate 2>&1)" || fail "079: did not put its policy back: $out"
+# A purge under Nasdaq's terms is one DELETE on each table.
+sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
+sql "DELETE FROM $t WHERE source IN ('nasdaqlisted', 'otherlisted'); DELETE FROM migrations.${t}_before_079 WHERE source IN ('nasdaqlisted', 'otherlisted')"
+[ "$(sql "SELECT string_agg(DISTINCT source, ',') FROM (SELECT source FROM $t UNION ALL SELECT source FROM migrations.${t}_before_079) x")" = sec_company_tickers ] || fail "079: a purge left rows"
+sql "SET session_replication_role = replica; DELETE FROM listing_snapshot_runs; DELETE FROM $t; DROP TABLE migrations.${t}_before_079"
+
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
   table="$(basename "$f" .yaml)"
