@@ -82,10 +82,34 @@ for switch in enabled suspend; do
   grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
 done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
+# Reads go to the replica only from v0.27.0, which waits for it and writes to the primary. An earlier rig writes
+# where PGHOST says, so it renders with both names on the primary and not otherwise.
+primary=timescaledb.schwab-ddowell.svc.cluster.local
+if helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 >/dev/null 2>"$work/refused.txt"; then
+  fail "rig v0.26.0 renders with its reads on the replica"
+fi
+grep -q "rig v0.26.0 writes where PGHOST says and waits for no replica" "$work/refused.txt" || fail "rig v0.26.0 refused for another reason: $(cat "$work/refused.txt")"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 --set database.host="$primary" >/dev/null || fail "rig v0.26.0 refused with its reads on the primary"
+# rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 >"$work/rig-replica.yaml"
+python3 -I - "$work/rig-replica.yaml" <<'PY' || fail "which server each rig job names"
+import sys, yaml
+primary = "timescaledb.schwab-ddowell.svc.cluster.local"
+replica = "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+seen = {}
+for doc in yaml.safe_load_all(open(sys.argv[1])):
+    if doc and doc["kind"] == "CronJob":
+        for c in doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
+            env = {e["name"]: e.get("value") for e in c.get("env", [])}
+            if "PGHOST" in env:
+                seen[doc["metadata"]["name"]] = (env["PGHOST"], env["RIG_WRITE_PGHOST"])
+assert seen.pop("rig-monthly") == (primary, primary), "rig-monthly"
+assert seen and set(seen.values()) == {(replica, primary)}, seen
+PY
 # The weekly price check is left out beside a rig that does not know the command.
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 >"$work/rig-19.yaml"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 --set database.host="$primary" >"$work/rig-19.yaml"
 [ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 >"$work/rig-20.yaml"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 --set database.host="$primary" >"$work/rig-20.yaml"
 # The monthly ranking is refused before v0.26.0, which has February 2027's models, suspended or not: on its own version, not image.tag.
 for tag in v0.25.9 v0.9.1; do
   if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.version="$tag" >/dev/null 2>"$work/refused.txt"; then

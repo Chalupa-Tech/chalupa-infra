@@ -16,6 +16,7 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 `PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
 A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
 `rig record` and `rig import-preview` read the primary, and every write goes there.
+`rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
 With no replica to read, set `database.host` to the same name as `database.writeHost`.
 
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
