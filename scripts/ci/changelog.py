@@ -292,10 +292,13 @@ def check(base, files, release_gate, labels, branch):
         version, notes = None, ""
 
     # A waiting entry leaves only for that version's notes.
-    # Two that say the same need the text there twice.
-    gone = [p for p in changed if p in before_there and p not in now_there]
-    texts = [block(text_at(base, p)) for p in gone]
-    lost = [p for p, text in zip(gone, texts, strict=True) if f"\n{notes}\n".count(text) < texts.count(text)]
+    # Each needs a place of its own there, the longest first: one can say all of another.
+    lost, notes = [], f"\n{notes}\n"
+    for p in sorted((p for p in changed if p in before_there - now_there), key=lambda p: -len(text_at(base, p))):
+        if (text := block(text_at(base, p))) in notes:
+            notes = notes.replace(text, "\n\n", 1)
+        else:
+            lost.append(p)
     if lost and WITHDRAWN not in labels:
         raise Bad(
             f"This PR deletes {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
@@ -328,10 +331,13 @@ def check(base, files, release_gate, labels, branch):
                 "the file of another PR from this branch."
             )
         # A merge would see the old file renamed, and conflict with a release that deletes it.
-        renamed = git("diff", "--name-only", "-M", "--diff-filter=R", "--no-ext-diff", base, "HEAD", "--", FOLDER)
+        moves = git("diff", "--name-status", "-z", "-M", "--diff-filter=R", "--no-ext-diff", base, "HEAD").split(b"\0")
+        renamed = [
+            new.decode(errors="replace") for old, new in zip(moves[1::3], moves[2::3]) if old.startswith(b"changes/")
+        ]
         if renamed:
             raise Bad(
-                f"This PR withdraws an entry and adds one much like it, {renamed.decode().strip()}: Git takes that for "
+                f"This PR withdraws an entry and adds a file much like it, {', '.join(renamed)}: Git takes that for "
                 "a rename, which conflicts with a release. Withdraw the one in a PR of its own."
             )
         if added:

@@ -191,6 +191,18 @@ class Check(Case):
                 base=base,
             )
 
+    def test_an_entry_that_says_all_of_another(self):
+        longer = OTHER + "- and more\n"
+        for text, ok in ((longer, False), (longer + "\n" + OTHER, True), (OTHER + "\n" + longer, True)):
+            with self.subTest(text=text):
+                change = {"CHANGELOG.md": CUT.replace("- second\n", "- second\n\n" + text)}
+                change |= {"changes/b.md": None, "changes/c.md": None}
+                base = {"CHANGELOG.md": CUT, "changes/b.md": OTHER, "changes/c.md": longer}
+                if ok:
+                    self.passes(change, base=base)
+                else:
+                    self.fails("deletes changes/b.md,", change, base=base)
+
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
         self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
@@ -484,6 +496,8 @@ class Flow(Case):
         self.merge("s")
         self.branch("fix", {"changes/s.md": None, "changes/fix.md": wrong.replace("wrod", "word")})
         self.assertIn("Git takes that for a rename", self.verdict("fix", label))
+        self.branch("moved", {"changes/s.md": None, "docs/s.md": wrong, "changes/moved.md": "### Fixed\n\n- other\n"})
+        self.assertIn("docs/s.md: Git takes that for a rename", self.verdict("moved", label))
         self.branch("out", {"changes/s.md": None})
         self.branch("in", {"changes/in.md": wrong.replace("wrod", "word")})
         self.assertEqual(self.verdict("out", label), "Changelog: CHANGELOG.md.")
