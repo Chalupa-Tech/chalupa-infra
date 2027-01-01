@@ -2490,6 +2490,18 @@ tests:
         alertname: MonthlyPlanNotReady
         exp_alerts: []
 
+  - name: 'MonthlyPlan: a plan merged 10 hours ago has its two tries before anything is told'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_monthly_open_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '1728000x36'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-rehearse-0123456789ab"}'
+        values: '-36000x36'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: MonthlyPlanNotRehearsed
+        exp_alerts: []
+
   - name: 'MonthlyPlan: a first plan that never ran is an error 3 hours after its merge when the month is near, with no row at all'
     interval: 5m
     input_series:

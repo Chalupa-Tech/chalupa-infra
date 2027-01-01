@@ -130,6 +130,7 @@ gate = yaml.safe_load((ROOT / ".github/workflows/image-tag-existence-gate.yml").
 (steps,) = [j["steps"] for j in gate["jobs"].values()]
 (verify,) = [s["run"] for s in steps if s.get("name") == "Verify each tag exists in Gitea"]
 STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$@" >"$SEEN"
 while [ $# -gt 0 ]; do [ "$1" = -D ] && printf 'HTTP/2 200\\r\\nDocker-Content-Digest: %s\\r\\n' "$HAS" >"$2"; shift; done
 printf %s "$STATUS"
 """
@@ -146,9 +147,14 @@ with tempfile.TemporaryDirectory() as folder:
     ):
         pathlib.Path(folder, "tuples").write_text(f"f|gitea.tailbecff0.ts.net|o/rig|v1.0.0|{asked}\n")
         env = {**os.environ, "PATH": folder + ":" + os.environ["PATH"], "HAS": has, "STATUS": status, "TMPDIR": folder}
+        env["SEEN"] = folder + "/seen"
         env |= {"GITEA_USER": "u", "GITEA_PASS": "p", "TUPLES_FILE": folder + "/tuples"}
         out = subprocess.run(["bash", "-c", verify], env=env, capture_output=True, text=True)
         assert (out.returncode == 0) == passes, (has, asked, status, out.stdout, out.stderr)
+        # Asked by the version, for the digest of the whole image and not of one machine type's part.
+        seen = pathlib.Path(folder, "seen").read_text().splitlines()
+        assert seen[-1] == "https://gitea.tailbecff0.ts.net/v2/o/rig/manifests/v1.0.0", seen
+        assert "Accept: application/vnd.oci.image.index.v1+json" in seen, seen
 print("PASS: monthly.digest is the registry's for monthly.version, or the gate is red")
 
 # And the step before it hands that one the digest, also when the digest alone has changed.
@@ -177,6 +183,7 @@ with tempfile.TemporaryDirectory() as folder:
     git("init", "-q", "-b", "work")
     commit("v1.0.0", "", "")
     for version, digest, asked in (
+        ("v1.0.1", "", [f"{FILE}|gitea.tailbecff0.ts.net|o/rig|v1.0.1|"]),
         ("v1.1.0", DIGEST, [f"{FILE}|gitea.tailbecff0.ts.net|o/rig|v1.1.0|{DIGEST}"]),
         ("v1.1.0", "sha256:" + "cd" * 32, [f"{FILE}|gitea.tailbecff0.ts.net|o/rig|v1.1.0|sha256:{'cd' * 32}"]),
         ("v1.1.0", "sha256:cd", None),
@@ -192,5 +199,6 @@ with tempfile.TemporaryDirectory() as folder:
             assert re.findall(r"^tuple_count=(.+)$", output, re.M) == [str(len(asked))], output
             assert pathlib.Path(path).read_text().splitlines() == asked, (version, digest, out.stdout)
 (step,) = [s for s in steps if s.get("name") == "Verify each tag exists in Gitea"]
-assert "steps.collect.outputs.tuple_count" in step["if"] and "steps.collect.outputs.tuples_file" in str(step), step
+some = "steps.collect.outputs.tuple_count != '0' && steps.collect.outputs.tuple_count != ''"
+assert step["if"] == some and step["env"]["TUPLES_FILE"] == "${{ steps.collect.outputs.tuples_file }}", step
 print("PASS: the gate asks for the digest whenever the version or the digest has changed")

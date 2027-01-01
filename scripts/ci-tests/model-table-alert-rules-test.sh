@@ -265,6 +265,9 @@ assert set(env_m) - set(env_r) == log and set(env_r) - set(env_m) == own_login, 
 assert all(env_r[n] == env_m[n] for n in set(env_r) & set(env_m))
 secrets = lambda env: {e["valueFrom"]["secretKeyRef"]["name"] for e in env.values() if "valueFrom" in e}
 assert secrets(env_r) == {"rig-reader-db", "monthly-rehearsal-writer-db"}, secrets(env_r)
+own_key = env_r["RIG_REHEARSAL_PGPASSWORD"]["valueFrom"]["secretKeyRef"]
+assert env_r["RIG_REHEARSAL_PGUSER"]["value"] == "monthly_rehearsal_writer", env_r["RIG_REHEARSAL_PGUSER"]
+assert (own_key["name"], own_key["key"]) == ("monthly-rehearsal-writer-db", "password"), own_key
 (box,) = pod_r["template"]["spec"]["containers"]
 assert box["image"].endswith(":v1.0.0@" + os.environ["DIGEST"]), box["image"]
 assert env_r["RIG_IMAGE"]["value"] == box["image"] and env_r["RIG_PLAN"]["value"] == os.environ["PLAN"]
@@ -284,6 +287,9 @@ read = {m for r in rules for m in re.findall(r"cnpg_monthly_plan_\w+", r["expr"]
 assert read == own and plans["primary"] is True and plans["target_databases"] == month["target_databases"], (read, own)
 coming = yaml.safe_load(metrics["data"]["queries"])["monthly_open"]
 assert coming["primary"] is True and coming["target_databases"] == month["target_databases"], coming
+usage = lambda query: [(k, v["usage"]) for m in query["metrics"] for k, v in m.items()]
+assert usage(coming) == [("period", "LABEL"), ("first_open", "GAUGE")], usage(coming)
+assert [k for k, u in usage(plans) if u == "LABEL"] == ["plan", "from_period", "coming_period"], usage(plans)
 forecast = yaml.safe_load(metrics["data"]["queries"])["earnings_forecast"]
 assert forecast["target_databases"] == month["target_databases"] and forecast["primary"] is True, forecast
 assert [(k, v["usage"]) for m in forecast["metrics"] for k, v in m.items()] == [("age_seconds", "GAUGE")], forecast["metrics"]

@@ -5711,7 +5711,7 @@ before080="$(held080)"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '080_monthly_plans.sql'"
 out="$(migrate 2>&1)" || fail "080 re-run: $out"
 [ "$(held080)" = "$before080" ] || fail "080 re-run changed the rows or the rights"
-[ "$(sql "SELECT (SELECT count(*) FROM monthly_plans) || ' ' || (SELECT count(*) FROM monthly_rehearsal_results)")" = "2 1" ] || fail "080: the rows are not there"
+[ "$(sql "SELECT (SELECT count(*) FROM monthly_plans) || ' ' || (SELECT count(*) FROM monthly_rehearsal_results)")" = "4 1" ] || fail "080: the rows are not there"
 
 echo "== the check of a month's picks: reads what it needs, adds checks and changes nothing, and two words of the second source (081)"
 reads081="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
