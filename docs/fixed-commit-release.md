@@ -33,13 +33,14 @@ What was merged to `main` since stays there with its entries, for the next relea
 
 Nothing is tagged when:
 
-- a check named in `tests_check` (`ci / Full Test Suite`, unless the caller says otherwise) failed, never ran or still runs in the pull request's own CI run;
+- a check named in `tests_check` (`ci / Full Test Suite`, unless the caller says otherwise) did not pass in the newest CI run of that pull request, or that run has not ended;
 - the pull request holds anything besides the notes;
 - its commit is not on `main`'s own line, or is not newer than the last release;
 - the version is tagged on another commit, or was tagged by hand.
 
 The run fails and says which. Once it is put right, run it again, or wait for the next push to `main`, which tries again while the newest version in `CHANGELOG.md` is not released.
-When the version has its GitHub release but its image or deploy is missing, run the failed jobs of that run again: a later push does not.
+When the version has its GitHub release but its image or deploy is missing, run that run again: the next push names it, and does not do it.
+Once its deploy ended well, a repeated run builds nothing.
 
 ## When something changes while it waits
 

@@ -43,6 +43,8 @@ HEADING_RE = re.compile(r"^## \[Unreleased\]\n\n## \[([0-9]+\.[0-9]+\.[0-9]+)\] 
 BRANCH = "ci/promote-v"
 BRANCH_RE = re.compile(r"ci/promote-v[0-9]+\.[0-9]+\.[0-9]+")
 RUN_RE = re.compile(r"https://[^/]+/[^/]+/[^/]+/actions/runs/([0-9]+)/job/")
+MADE_RE = re.compile(r"<!-- release-run: ([0-9]+) -->")
+DEPLOY_JOB = "Update Image Tag in chalupa-infra"  # its name in release-reusable.yml
 MAIN = "refs/remotes/origin/main"
 # The types of change, as the workflow's own version step reads them.
 BREAKING_RE = re.compile(r"[a-z]+(\([^)]+\))?!:\s")
@@ -241,33 +243,44 @@ def cut(repo, named):
     return output(skip="true")
 
 
+def whole(found, what):
+    """The one page GitHub gave, when it holds everything."""
+    rows = found[what]
+    if found["total_count"] > len(rows):
+        raise Bad(f"GitHub has more {what.replace('_', ' ')} here than one page holds, so the newest is not known.")
+    return rows
+
+
 def tests_passed(repo, number, branch, head, name):
-    """Raises unless the newest run of the check `name` on `head` succeeded, in
-    the CI run of that pull request: a check's name alone is no proof, since
-    another workflow can give a job the same one."""
+    """Raises unless the check `name` succeeded in the newest CI run of that
+    pull request on `head`. A check's name alone is no proof, since another
+    workflow can give a job the same one, and an older run's pass is none
+    either, once the tests were asked for again."""
+    query = urllib.parse.urlencode({"head_sha": head, "event": "pull_request", "branch": branch, "per_page": 100})
+    runs = {
+        r["id"]: r
+        for r in whole(api(f"repos/{repo}/actions/runs?{query}", "READ_TOKEN"), "workflow_runs")
+        if r["head_sha"] == head and r["head_branch"] == branch and r["event"] == "pull_request"
+        and (r.get("head_repository") or {}).get("full_name") == repo
+    }  # fmt: skip
     query = urllib.parse.urlencode({"check_name": name, "per_page": 100})
-    found = api(f"repos/{repo}/commits/{head}/check-runs?{query}", "READ_TOKEN")
-    if found["total_count"] > len(found["check_runs"]):
-        raise Bad(f"'{name}' has more runs on the release's commit {head[:12]} than one page holds.")
-    runs, workflows = {}, set()
-    for check in found["check_runs"]:
+    checks = {}
+    for check in whole(api(f"repos/{repo}/commits/{head}/check-runs?{query}", "READ_TOKEN"), "check_runs"):
         m = RUN_RE.match(check.get("details_url") or "")
-        if check["name"] != name or (check.get("app") or {}).get("slug") != "github-actions" or not m:
-            continue
-        made = api(f"repos/{repo}/actions/runs/{m[1]}", "READ_TOKEN")
-        of_it = made["event"] == "pull_request" and made["head_sha"] == head and made["head_branch"] == branch
-        if of_it and (made.get("head_repository") or {}).get("full_name") == repo:
-            workflows.add(made["path"])
-            runs[check["id"]] = check
-    if not runs:
-        raise Bad(f"'{name}' never ran for pull request #{number} on the release's commit {head[:12]}.")
+        if check["name"] == name and (check.get("app") or {}).get("slug") == "github-actions" and m and int(m[1]) in runs:
+            checks.setdefault(int(m[1]), []).append(check)
+    where = f"pull request #{number} on the release's commit {head[:12]}"
+    workflows = {runs[r]["path"] for r in checks}
+    if not checks:
+        raise Bad(f"'{name}' never ran for {where}.")
     if len(workflows) > 1:
         raise Bad(f"'{name}' is a check of {' and of '.join(sorted(workflows))}: which one counts is not known.")
-    if any(r["status"] != "completed" for r in runs.values()):
-        raise Bad(f"'{name}' still runs on the release's commit {head[:12]}. Run this again when it has ended.")
-    newest = runs[max(runs)]
-    if newest["conclusion"] != "success":
-        raise Bad(f"'{name}' ended {newest['conclusion']} on the release's commit {head[:12]}.")
+    newest = max(r for r in runs if runs[r]["path"] in workflows)
+    if runs[newest]["status"] != "completed":
+        raise Bad(f"The tests still run for {where}. Run this again when they have ended.")
+    ended = [c["conclusion"] for c in checks.get(newest, [])] or [f"without it, {runs[newest]['conclusion']}"]
+    if set(ended) != {"success"}:
+        raise Bad(f"'{name}' did not pass for {where}: its newest run ended {', '.join(map(str, ended))}.")
 
 
 def tag_run(version):
@@ -277,14 +290,22 @@ def tag_run(version):
     return m[1] if m else None
 
 
-def released(repo, version):
+def release_run(repo, version):
+    """(is there a GitHub release, the workflow run that made it or None)."""
     try:
-        gh("api", f"repos/{repo}/releases/tags/v{version}")
+        body = api(f"repos/{repo}/releases/tags/v{version}").get("body") or ""
     except Bad as e:
         if "HTTP 404" in str(e):
-            return False
+            return False, None
         raise
-    return True
+    m = MADE_RE.search(body)
+    return True, m[1] if m else None
+
+
+def deployed(repo, run):
+    """Did the Deploy job of this workflow run end well, in any attempt?"""
+    jobs = whole(api(f"repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100", "READ_TOKEN"), "jobs")
+    return any(j["name"].split(" / ")[-1] == DEPLOY_JOB and j["conclusion"] == "success" for j in jobs)
 
 
 def brought(version, rev):
@@ -306,15 +327,16 @@ def publish(repo, checks, notes_path):
     version, _ = changelog.newest(changelog.read_changelog(MAIN))
     if not version:
         raise Bad(f"{changelog.CHANGELOG} on main names no version.")
-    # Its own run again: it may have stopped once GitHub had the release, and no
-    # other run builds the image then.
-    mine = version in done and tag_run(version) == os.environ["GITHUB_RUN_ID"]
-    if version in done and not mine and released(repo, version):
+    # The run that made the GitHub release builds and deploys it, and no other:
+    # repeated, it goes on until its deploy ended well, and never builds after.
+    run = os.environ["GITHUB_RUN_ID"]
+    out, maker = release_run(repo, version) if version in done else (False, None)
+    if out and (maker != run or deployed(repo, run)):
         say(
             "No release",
             f"v{version}, the newest in {changelog.CHANGELOG}, has its GitHub release. The next one is made when it is "
             "asked for: start the Release workflow by hand, on main.",
-            f"If the image or the deploy of v{version} is missing, run the failed jobs of its own run again.",
+            f"If the image or the deploy of v{version} is missing, run {maker or 'the one that made it'} is the one to run again.",
         )
         return output(skip="true")
     sha = brought(version, MAIN)
@@ -344,7 +366,7 @@ def publish(repo, checks, notes_path):
     if version in done and not tag_run(version):
         raise Bad(f"v{version} was tagged by hand, so whoever did that finishes it: no run of this workflow does.")
     with open(notes_path, "w", encoding="utf-8") as f:
-        f.write(notes + "\n")
+        f.write(f"{notes}\n\n<!-- release-run: {run} -->\n")
     say(f"Releasing v{version}", f"Its tests passed, so {commit} is to be tagged and built as v{version}.")
     return output(skip="false", version=version, commit=commit, tagged=str(version in done).lower(), notes=notes_path)
 

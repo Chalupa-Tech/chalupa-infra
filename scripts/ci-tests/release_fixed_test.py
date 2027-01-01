@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True  # a module loaded below is no file of this repos
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/release_fixed.py"
 CHECK = "ci / Full Test Suite"
+DEPLOY = yaml.safe_load((ROOT / ".github/workflows/release-reusable.yml").read_text())["jobs"]["deploy"]["name"]
 
 GH = '''#!/usr/bin/env python3
 import json, os, re, subprocess, sys
@@ -45,10 +46,12 @@ elif a[0] == "api" and (m := re.fullmatch("repos/o/r/commits/([0-9a-f]+)/pulls[?
                        "head": {"ref": q["headRefName"], "sha": q["headRefOid"], "repo": {"full_name": "o/r"}}} for q in s["prs"] if q["merged"] == m[1]]))
 elif a[0] == "api" and (m := re.match("repos/o/r/commits/([0-9a-f]+)/check-runs[?]check_name=ci[+]%2F[+]Full[+]Test[+]Suite&", a[1])):
     got = s["checks"].get(m[1], []); print(json.dumps({"total_count": len(got) + s.get("more", 0), "check_runs": got}))
-elif a[0] == "api" and (m := re.fullmatch("repos/o/r/actions/runs/([0-9]+)", a[1])):
-    assert os.environ["GH_TOKEN"] == "job"; print(json.dumps(s["runs"][m[1]]))
+elif a[0] == "api" and a[1].startswith("repos/o/r/actions/runs?"):
+    assert os.environ["GH_TOKEN"] == "job"; print(json.dumps({"total_count": len(s["runs"]), "workflow_runs": list(s["runs"].values())}))
+elif a[0] == "api" and (m := re.fullmatch("repos/o/r/actions/runs/([0-9]+)/jobs[?]filter=all&per_page=100", a[1])):
+    got = [{"name": "release-deploy / " + n, "conclusion": c} for n, c in s["jobs"].get(m[1], [])]; print(json.dumps({"total_count": len(got), "jobs": got}))
 elif a[0] == "api" and (m := re.fullmatch("repos/o/r/releases/tags/(v.*)", a[1])):
-    print("{}") if m[1] in s["releases"] else missing()
+    print(json.dumps({"body": s["releases"][m[1]]})) if m[1] in s["releases"] else missing()
 else: sys.exit(f"stand-in gh: {a}")
 json.dump(s, open(p, "w"))
 '''
@@ -71,7 +74,7 @@ class Case(unittest.TestCase):
         (self.tmp / "bin/gh").write_text(GH)
         (self.tmp / "bin/gh").chmod(0o755)
         self.state = self.tmp / "state.json"
-        self.save({"prs": [], "checks": {}, "runs": {}, "releases": ["v0.1.0"]})
+        self.save({"prs": [], "checks": {}, "runs": {}, "jobs": {}, "releases": {"v0.1.0": "old"}})
         run("git", "init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.tmp)
         run("git", "init", "-q", "-b", "main", str(self.dev), cwd=self.tmp)
         self.git("config", "user.email", "t@example.com")
@@ -135,7 +138,7 @@ class Case(unittest.TestCase):
 
     def passed(self, pr, conclusion="success", status="completed", n=1, **made):
         s = self.load()
-        s["runs"][str(n)] = {"event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
+        s["runs"][str(n)] = {"id": n, "status": status, "conclusion": conclusion, "event": "pull_request", "head_sha": pr["headRefOid"], "head_branch": pr["headRefName"],
                              "head_repository": {"full_name": "o/r"}, "path": ".github/workflows/ci.yml", **made}  # fmt: skip
         s["checks"].setdefault(pr["headRefOid"], []).append(
             {"id": n, "name": CHECK, "status": status, "conclusion": conclusion, "app": {"slug": "github-actions"},
@@ -160,7 +163,7 @@ class Case(unittest.TestCase):
             self.git("tag", "-a", "v" + got["version"], "-m", "r", "-m", "release-run: 7", got["commit"])
             self.git("push", "-q", "origin", "v" + got["version"])
         s = self.load()
-        s["releases"].append("v" + got["version"])
+        s["releases"]["v" + got["version"]] = (self.tmp / "notes.md").read_text()
         self.save(s)
 
     def notes(self, rev):
@@ -183,7 +186,7 @@ class TheWay(Case):
         got = self.publish()
         self.assertEqual((got["skip"], got["version"], got["commit"], got["tagged"]), ("false", "0.2.0", commit, "false"))
         self.assertNotEqual(got["commit"], merged)
-        self.assertEqual((self.tmp / "notes.md").read_text(), "### Added\n\n- one\n")
+        self.assertEqual((self.tmp / "notes.md").read_text(), "### Added\n\n- one\n\n<!-- release-run: 7 -->\n")
         self.release(got)
         # main keeps both changes and their entries, and the next release has each of them once.
         self.assertEqual(sorted(p.name for p in (self.dev / "changes").iterdir()), ["three.md", "two.md"])
@@ -252,10 +255,16 @@ class TheWay(Case):
         for run_id in ("7", "8"):
             got = self.publish(run_id=run_id)
             self.assertEqual((got["version"], got["commit"], got["tagged"]), ("0.2.0", commit, "true"))
-        # GitHub had the release when the run stopped: only that run goes on.
-        self.save({**self.load(), "releases": ["v0.1.0", "v0.2.0"]})
-        self.assertEqual(self.publish(run_id="8"), {"skip": "true"})
-        self.assertEqual(self.publish(run_id="7", attempt="2")["commit"], commit)
+        # Run 8 went on, made the GitHub release and stopped: 8 finishes, though 7 set the tag.
+        self.release(got)
+        self.assertEqual(self.publish(run_id="7", attempt="2"), {"skip": "true"})
+        self.assertEqual(self.publish(run_id="9"), {"skip": "true"})
+        for jobs in ([], [("Deploy", "failure")]):
+            self.save({**self.load(), "jobs": {"8": [(DEPLOY, c) for _, c in jobs]}})
+            self.assertEqual(self.publish(run_id="8", attempt="2")["commit"], commit)
+        # It is deployed: repeated once more, the run does not build it again.
+        self.save({**self.load(), "jobs": {"8": [(DEPLOY, "failure"), (DEPLOY, "success")]}})
+        self.assertEqual(self.publish(run_id="8", attempt="3"), {"skip": "true"})
 
     def test_a_branch_with_a_like_name_is_left_alone(self):
         self.change("one")
@@ -324,15 +333,27 @@ class Refused(Case):
         self.passed(pr, "failure", n=2)
         self.publish(ok=False)
         self.assertIn("ended failure", self.log)
-        self.passed(pr, None, "in_progress", n=3)
+        self.passed(pr, n=3)
+        # Asked for again: the new run is no pass before it ends, its check there or not.
+        self.passed(pr, None, "in_progress", n=4)
         self.publish(ok=False)
-        self.assertIn("still runs", self.log)
+        self.assertIn("still run", self.log)
+        s = self.load()
+        s["checks"][pr["headRefOid"]].pop()
+        s["runs"]["4"]["status"] = "queued"
+        self.save(s)
+        self.publish(ok=False)
+        self.assertIn("still run", self.log)
+        s["runs"]["4"].update(status="completed", conclusion="cancelled")
+        self.save(s)
+        self.publish(ok=False)
+        self.assertIn("ended without it, cancelled", self.log)
 
     def test_a_pass_that_is_not_this_pull_requests_ci(self):
         pr = self.waiting()
         self.merge(pr)
         for made in ({"event": "push"}, {"head_branch": "x"}, {"head_sha": "0" * 40}, {"head_repository": {"full_name": "f/r"}}):
-            self.save({**self.load(), "checks": {}})
+            self.save({**self.load(), "checks": {}, "runs": {}})
             self.passed(pr, **made)
             self.publish(ok=False)
             self.assertIn("never ran for pull request", self.log)
@@ -340,7 +361,7 @@ class Refused(Case):
         self.passed(pr, n=3, path=".github/workflows/other.yml")
         self.publish(ok=False)
         self.assertIn("which one counts is not known", self.log)
-        self.save({**self.load(), "checks": {}, "more": 1})
+        self.save({**self.load(), "checks": {}, "runs": {}, "more": 1})
         self.publish(ok=False)
         self.assertIn("than one page holds", self.log)
 
