@@ -5,3 +5,9 @@ gha-creds-*.json
 vault_password.txt
 __pycache__/
 .ansible/
+# Written by `go run ./cmd/data-register report` (data-contracts/README.md).
+/data-contracts/REPORT.md
+/data-contracts/INVENTORY.md
+# tbls writes these two beside the tables' pages (docs/schema/tbls.yml).
+/docs/schema/market/README.md
+/docs/schema/market/schema.json
