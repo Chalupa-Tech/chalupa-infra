@@ -5581,7 +5581,7 @@ again079() {
   sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '079'"
   migrate 2>&1
 }
-rights079="grafana:SELECT:false marketstore:INSERT:false marketstore:SELECT:false pricereader:SELECT:false rig_reader:SELECT:false"
+rights079="grafana:SELECT:false marketstore:INSERT:false marketstore:SELECT:false picks_check:SELECT:false pricereader:SELECT:false rig_reader:SELECT:false"
 shape079 "on a new database"
 [ "$(sql "SELECT to_regclass('migrations.${t}_before_079') IS NULL")" = t ] || fail "079: an empty old table was kept"
 comments079="$(comments071 $t)" view079="$(rights071 ${t}_latest)" viewcomments079="$(comments071 ${t}_latest)"
