@@ -4407,9 +4407,9 @@ done
 [ "$(sql "SELECT has_table_privilege('marketstore', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] ||
   fail "040: marketstore can write the closures"
 echo "== 040 refuses a calendar table an application role made"
-sql "DROP VIEW price_series_stopped; DROP TABLE nyse_closures" # 078's view reads it, so 078 runs again too
+sql "DROP VIEW price_series_stopped, simple_list_v; DROP TABLE nyse_closures" # the views of 078 and 083 read it, so those run again too
 sql "SET ROLE papertrader; CREATE TABLE public.nyse_closures (closed_on date PRIMARY KEY)"
-sql "DELETE FROM migrations.schema_migrations WHERE name IN ('040_nyse_closures.sql', '078_price_gaps.sql')"
+sql "DELETE FROM migrations.schema_migrations WHERE name IN ('040_nyse_closures.sql', '078_price_gaps.sql', '083_simple_list.sql')"
 if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
 grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
 sql "DROP TABLE nyse_closures"
