@@ -4,7 +4,8 @@
 # alert that covers it, or why none does, in the annotation
 # `chalupatech.com/version-check`. Run in CI by shared-rules.yml; tests in
 # lint/kyverno/tests/version-check. That the named alert reads the workload is
-# checked by scripts/ci-tests/version-check-test.py.
+# checked by scripts/ci-tests/version-check-test.py. Database Clusters are out
+# of its scope: their operator replaces one member at a time.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -43,6 +44,6 @@ spec:
     - expression: >-
         object.kind == 'Rollout' ||
         variables.declared == 'alert VersionDoesNoWork' ||
-        variables.declared.matches('^none: .{15,}$')
+        variables.declared.matches('^none: [^ ].{14,}$')
       messageExpression: >-
         object.kind + ' ' + object.metadata.name + ': the annotation chalupatech.com/version-check must be "alert VersionDoesNoWork" or "none: <why>"'

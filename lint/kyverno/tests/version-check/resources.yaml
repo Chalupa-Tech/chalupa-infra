@@ -272,3 +272,18 @@ spec:
       containers:
         - name: app
           image: example/app:1.2.3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blank-reason
+  annotations:
+    chalupatech.com/version-check: "none:                     "
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3

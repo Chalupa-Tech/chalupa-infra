@@ -36,6 +36,8 @@ kubectl -n schwab-ddowell describe analysisrun <name>   # each reading
 
 **What go-notify's check leaves out.** When no order is due, it shows that the order messages arrive and are read, not that an order reaches Discord.
 
+**What go-schwab-auth's check leaves out.** It reads the stored login; renewing it is due once a week and is not tried.
+
 **The first version on a new cluster is not checked.** Argo Rollouts skips the check when there is no older version to go back to: look at it by hand.
 
 **When a good version is rolled back.** The metrics store or kube-state-metrics was away for most of the check, or the feed was: then go-notify gets no orders and go-market-store no quotes.
@@ -67,6 +69,8 @@ Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`, and ba
 
 `go-event-feed`, `headline-tagger` and `go-paper-trader` must never run twice, and `telemetry-mesh` is a DaemonSet, so nothing puts their old version back.
 The alert `VersionDoesNoWork` tells of a pod that has run for more than 10 minutes and shows no finished work: an event read, the names loaded, a healthy comparison of a paper book, a probe that came back.
+One finished piece is enough, so it does not tell of one broken source among several, nor of a paper book that no longer trades.
+For `headline-tagger` it is the names alone, since the next headline can be hours away.
 It also fires when the pod's metrics are not collected, and for a pod that only restarted.
 Read the pod's log, and revert its deploy in this repository if the version is the cause.
 

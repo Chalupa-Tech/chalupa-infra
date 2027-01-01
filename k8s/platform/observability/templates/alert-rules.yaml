@@ -1848,8 +1848,9 @@ spec:
         # Services that must never run twice, and a DaemonSet, cannot be Rollouts:
         # nothing takes their new version back, so a person is told (platform
         # phase 118). By the slowest of their starts in 14 days, 2 minutes, 10 are
-        # plenty. Each metric starts at 0 and counts finished work. Two that do
-        # not: go-event-feed and go-paper-trader set their "last success" to their
+        # plenty. Each metric is 0 until a first piece of work is done; the
+        # tagger's is its list of names, since a headline can be hours away and
+        # HeadlineTaggerLagging tells of one that stops reading. Two do not fit: go-event-feed and go-paper-trader set their "last success" to their
         # start time, and prober_probe_total is the kubelet's, for every pod.
         # statements-live has no metric that shows its work.
         - alert: VersionDoesNoWork
