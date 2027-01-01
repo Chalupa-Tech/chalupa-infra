@@ -20,3 +20,5 @@ migrations:
   - "063_universe_quotes"
   # The table that market-store-listings writes company names to.
   - "064_security_id_pointers"
+  # The table that market-store-prices writes the gaps of a price load to.
+  - "078_price_gaps"

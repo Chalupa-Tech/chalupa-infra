@@ -75,8 +75,8 @@ case_() {
   cat >"$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6"),
-            "placeholder_commit_arg": $(json "${CASE_ARG:-}")},
- "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"},
+            "placeholder_commit_arg": $(json "${CASE_ARG:-}"), "fixed_release": false},
+ "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1", "head_ref": "feat/x"},
  "needs": {"scope": {"result": "success", "outputs": {"config": "", "image": ""}}}}
 EOF
   set +e

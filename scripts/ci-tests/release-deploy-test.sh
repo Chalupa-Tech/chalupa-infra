@@ -175,7 +175,8 @@ ctx() {
 {
   "inputs": {"image_name": $(json "$1"), "values_path": $(json "$2"), "version": $(json "$3"),
              "platforms": $(json "${CTX_PLATFORMS:-linux/arm64}"), "build_args": $(json "${CTX_BUILD_ARGS:-}"),
-             "context": $(json "${CTX_CONTEXT:-.}"), "extra_tag": $(json "${CTX_EXTRA_TAG:-}")},
+             "context": $(json "${CTX_CONTEXT:-.}"), "extra_tag": $(json "${CTX_EXTRA_TAG:-}"),
+             "commit": $(json "${CTX_COMMIT:-}"), "fixed_commit": false},
   "secrets": {"TS_OAUTH_CLIENT_ID": "id", "TS_OAUTH_CLIENT_SECRET": "s", "GH_PAT": "pat",
               "GITEA_REGISTRY_USER": "u", "GITEA_REGISTRY_PASSWORD": "p"},
   "needs": {"release": {"outputs": {"version": $(json "$3"), "new_release": "true"}},
@@ -678,7 +679,7 @@ if build:
     expect("the build pushes", build[0]["with"].get("push"), True)
     expect("the build pushes the tag list", build[0]["with"].get("tags"), "${{ steps.tags.outputs.tags }}")
 expect("release reports a new release", rel["jobs"]["release"].get("outputs", {}).get("new_release"),
-       "${{ steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false' }}")
+       "${{ (steps.detect_version.outputs.skip || steps.fixed.outputs.skip) == 'false' && steps.check_tag.outputs.exists == 'false' }}")
 # Validation comes first, before checkout, network enrollment or login.
 expect("release job's first step validates inputs", rel["jobs"]["release"]["steps"][0].get("name"), "Validate inputs")
 first = bjob["steps"][0]
@@ -690,7 +691,8 @@ expect("release passes the image build only its tailnet and registry secrets", b
        {n: "${{ secrets.%s }}" % n for n in ("TS_OAUTH_CLIENT_ID", "TS_OAUTH_CLIENT_SECRET",
                                              "GITEA_REGISTRY_USER", "GITEA_REGISTRY_PASSWORD")})
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
-expect("release passes its build arguments", bp.get("with", {}).get("build_args"), "${{ inputs.build_args }}")
+expect("release passes its build arguments", bp.get("with", {}).get("build_args"),
+       "${{ inputs.fixed_commit && needs.release.outputs.build_args || inputs.build_args }}")
 expect("release passes its build context", bp.get("with", {}).get("context"), "${{ inputs.context }}")
 expect("build-push runs on a new release", bp.get("if"), "needs.release.outputs.new_release == 'true'")
 dep = rel["jobs"]["deploy"]

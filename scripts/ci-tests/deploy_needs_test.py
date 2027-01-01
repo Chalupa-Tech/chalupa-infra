@@ -335,7 +335,8 @@ class PullRequestCheck(Tree):
 
 class ReleaseRun(unittest.TestCase):
     def test_the_needs_are_those_of_the_commit_that_was_built(self):
-        """Both check out the commit of the run: the build by default, the deploy by name."""
+        """Both check out the commit the release job hands on, or the run's own when it hands on none:
+        the build gets it as an input, whose empty value is checkout's default."""
 
         def checkouts(workflow, job):
             with open(os.path.join(ROOT, ".github/workflows", workflow), encoding="utf-8") as f:
@@ -343,10 +344,13 @@ class ReleaseRun(unittest.TestCase):
             return [s.get("with", {}) for s in steps if s.get("uses", "").startswith("actions/checkout@")]
 
         source = [c for c in checkouts("release-reusable.yml", "deploy") if c.get("path") == "source"]
-        self.assertEqual([c["ref"] for c in source], ["${{ github.sha }}"])
+        handed = "needs.release.outputs.commit"
+        self.assertEqual([c["ref"] for c in source], ["${{ %s || github.sha }}" % handed])
+        with open(os.path.join(ROOT, ".github/workflows/release-reusable.yml"), encoding="utf-8") as f:
+            self.assertEqual(yaml.safe_load(f)["jobs"]["build-push"]["with"]["commit"], "${{ %s }}" % handed)
         built = checkouts("build-push-reusable.yml", "build-push")
-        self.assertTrue(built)
-        self.assertFalse([c for c in built if "ref" in c or "repository" in c])
+        self.assertEqual([c.get("ref") for c in built], ["${{ inputs.commit }}"])
+        self.assertFalse([c for c in built if "repository" in c])
 
 
 def charts_that_wait():
