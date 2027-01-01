@@ -37,18 +37,18 @@ readable() { find "$1" -type f \( -perm -040 -o -perm -004 \); }  # by another u
 private() { local found; found=$(readable "$1") && [ -n "$(ls "$1")" ] && [ -z "$found" ]; }
 has() { contexts "$1" | grep -x "$2" >/dev/null; }
 
-H=$W/had; mkdir -p "$H/.kube"; config mine > "$H/.kube/config"; chmod 600 "$H/.kube/config"
+H=$W/had; mkdir -p "$H/.kube"; config mine | tee "$W/mine" > "$H/.kube/config"; chmod 644 "$H/.kube/config"
 check "it runs beside an existing config" fetch "$H"
 check "the context that was there is kept" has "$H" mine
 check "the shared context is added" has "$H" chalupa-k3s
 check "a context per server is added" has "$H" chalupa-k3s-dpi2
+check "the backup is the config that was there" eval 'cmp -s "$W/mine" "$H"/.kube/config.bak.*'
 check "no other user can read a file it wrote" private "$H/.kube"
 left=$(ls "$W/tmp")
 check "nothing is left in the temporary folder" test -z "$left"
 chmod 644 "$H/.kube/config"
 check "a file others can read would be seen" eval '! private "$H/.kube"'
 check "it runs again over its own result" fetch "$H"
-rm "$H"/.kube/config.bak.*
 check "and that result is private again" private "$H/.kube"
 
 config mine > "$W/before0"
