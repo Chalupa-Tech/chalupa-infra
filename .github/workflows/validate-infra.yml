@@ -171,6 +171,7 @@ jobs:
               # The WireGuard alerts' test reads which metrics this writes.
               - 'ansible/roles/wireguard_tunnel/files/**'
               - 'scripts/ci-tests/deployment-replicas-alert*'
+              - 'scripts/ci-tests/version-check-test.py'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/scrape-size-alert*'
               - 'scripts/ci-tests/sharadar-update-alert*'
@@ -661,6 +662,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/deployment-replicas-alert-test.sh
+
+      # Same job (its name is a status check): platform phase-118.
+      - name: Test the check a new version must pass
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/version-check-test.py
 
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule

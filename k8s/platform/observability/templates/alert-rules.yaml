@@ -7,7 +7,7 @@ or
   kube_job_owner{namespace="sharadar",job_name=~"sharadar-scratch-.+"}
 )
 or
-kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-[0-9]+"}
+kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-notify-trial-run|go-event-feed-earnings-history-[0-9]+"}
 or
 kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|sharadar-db-grants-after-migrate|canary-seed"}
 or
@@ -1769,6 +1769,7 @@ spec:
               "paper_reconcile_last_divergence_timestamp_seconds"
               "paper_reconcile_last_run_timestamp_seconds"
               "process_start_time_seconds"
+              "rollout_info"
               "rollout_info_replicas_available"
               "rollout_info_replicas_desired"
               "schwab_auth_token_expiry_timestamp_seconds"
@@ -1818,6 +1819,20 @@ spec:
     # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
     - name: failed-jobs-and-rollouts
       rules:
+        # A new version failed its check and the old one is back (platform phase
+        # 118). It lasts while git still names the version that failed.
+        - alert: VersionRolledBack
+          expr: >-
+            label_replace(
+              max by (exported_namespace, name) (rollout_info{phase="Abort"}) == 1,
+              "namespace", "$1", "exported_namespace", "(.+)"
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }}: the new version failed its check, the old one is back"
+            description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. Which check failed: `kubectl -n {{ "{{" }} $labels.exported_namespace {{ "}}" }} get analysisruns`. See docs/version-checks.md."
+
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:
         #   - a CronJob's own run, named <cronjob>-<scheduled minute>
