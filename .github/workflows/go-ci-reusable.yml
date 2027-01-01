@@ -288,7 +288,11 @@ jobs:
         env:
           IMAGE: ${{ inputs.timescaledb_image }}
         run: |
-          docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=ci "$IMAGE"
+          # Its data goes with the container, so it is kept in memory: a job with
+          # the database wrote about 3.4 GB to the runner's drive (2027-01-01).
+          # Full, the database says "No space left on device".
+          docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=ci \
+            -e PGDATA=/pgdata --tmpfs /pgdata:rw,size=4g "$IMAGE"
           # Probe over TCP: the image's temporary init server listens on its
           # Unix socket only, and the tests connect over the published port.
           for _ in $(seq 1 30); do
