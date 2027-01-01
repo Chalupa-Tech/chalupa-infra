@@ -22,9 +22,9 @@ VALUES='image:
 chart() {
   local dir="$WORK/$1"
   mkdir -p "$dir/templates"
-  printf 'apiVersion: v2\nname: %s\nversion: 0.1.0\n' "$1" > "$dir/Chart.yaml"
-  printf '%s\n' "$2" > "$dir/values.yaml"
-  cat > "$dir/templates/cronjob.yaml" <<YAML
+  printf 'apiVersion: v2\nname: %s\nversion: 0.1.0\n' "$1" >"$dir/Chart.yaml"
+  printf '%s\n' "$2" >"$dir/values.yaml"
+  cat >"$dir/templates/cronjob.yaml" <<YAML
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -48,11 +48,14 @@ YAML
 # expect <name> <exit code> <text in the output>
 expect() {
   local rc=0
-  python3 "$CHECK" "$WORK/$1" > "$WORK/out" 2>&1 || rc=$?
+  python3 "$CHECK" "$WORK/$1" >"$WORK/out" 2>&1 || rc=$?
   if [[ $rc -eq $2 ]] && grep -qF -- "$3" "$WORK/out"; then
-    PASS=$((PASS + 1)); echo "ok   $1"
+    PASS=$((PASS + 1))
+    echo "ok   $1"
   else
-    FAIL=$((FAIL + 1)); echo "FAIL $1 (exit $rc)"; sed 's/^/       /' "$WORK/out"
+    FAIL=$((FAIL + 1))
+    echo "FAIL $1 (exit $rc)"
+    sed 's/^/       /' "$WORK/out"
   fi
 }
 
@@ -88,7 +91,7 @@ chart version-gated "$VALUES" "$RELEASE" \
 expect version-gated 1 "still runs gitea.example/chalupa-tech/svc:v2.0.0"
 chart operator-image "$VALUES" "$RELEASE" "postgres:16-alpine"
 printf 'apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: db\nspec:\n  imageName: gitea.example/chalupa-tech/db:v1\n' \
-  > "$WORK/operator-image/templates/cluster.yaml"
+  >"$WORK/operator-image/templates/cluster.yaml"
 expect operator-image 1 "still runs gitea.example/chalupa-tech/db:v1"
 DIGEST=sha256:3158c227ab91654bdb9470473ca79901090cb5cd01036993cd88f01dbf34cac5
 chart base-image-pinned "other: 1" "gitea.example/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm@$DIGEST" "postgres:16-alpine"

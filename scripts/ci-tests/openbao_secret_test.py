@@ -8,6 +8,7 @@ that running it again changes nothing, and that no value and no token is ever pr
 
 Every value here is made up. The real OpenBao, Ansible Vault and git are never called.
 """
+
 import contextlib
 import email.message
 import importlib.util
@@ -34,7 +35,7 @@ secret = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(secret)
 
 ROOT, MINE = "made-up-root-token", "made-up-own-token"
-TLS = ssl.create_default_context()       # one for the whole run: each takes a tenth of a second
+TLS = ssl.create_default_context()  # one for the whole run: each takes a tenth of a second
 DEV = os.environ.get("OPENBAO_DEV")
 VAULT = f'vault_other: "made-up-other"\nvault_openbao_root_token: "{ROOT}"\nvault_openbao_unseal_key: made-up-unseal\n'
 OWN_POLICY = """
@@ -48,32 +49,38 @@ LICENSED = "sharadar/made-up"
 class StandIn(urllib.request.HTTPSHandler):
     """OpenBao's KV version 2 and its accounts, as far as the script uses them."""
 
-    handler_order = 100         # before the script's own HTTPS handler, so nothing leaves this process
+    handler_order = 100  # before the script's own HTTPS handler, so nothing leaves this process
 
     def __init__(self):
         super().__init__(context=TLS)
         self.kv: dict[str, list] = {}
-        self.accounts: dict[str, str] = {}      # "userpass/<name>": password
-        self.signed_in: dict[str, str] = {}     # token: the path it was made under
+        self.accounts: dict[str, str] = {}  # "userpass/<name>": password
+        self.signed_in: dict[str, str] = {}  # token: the path it was made under
         self.calls: list[tuple[str, str]] = []
-        self.before = lambda method, api: None      # a test changes something, or answers, just before a call
+        self.before = lambda method, api: None  # a test changes something, or answers, just before a call
 
     def https_open(self, req):
         api = req.full_url.removeprefix(f"{secret.ADDR}/v1/")
         method = req.get_method()
         self.calls.append((method, api))
-        status, body = self.before(method, api) or self.answer(method, api, req.get_header("X-vault-token"), json.loads(req.data or b"{}"))
+        status, body = self.before(method, api) or self.answer(
+            method, api, req.get_header("X-vault-token"), json.loads(req.data or b"{}")
+        )
         headers = email.message.Message()
         if status == 307:
             headers["Location"] = "https://elsewhere.invalid/v1/" + api
-        r = urllib.response.addinfourl(io.BytesIO(json.dumps(body).encode() if body else b""), headers, req.full_url, status)
+        r = urllib.response.addinfourl(
+            io.BytesIO(json.dumps(body).encode() if body else b""), headers, req.full_url, status
+        )
         r.msg = "made up"
         return r
 
     def account(self, method, api, token, body):
         """auth/<mount>/users/<name>[/password], auth/<mount>/login/<name>, and ending tokens."""
         if made := re.fullmatch(r"auth/(\w+)/login/([\w-]+)", api):
-            if self.accounts.get(f"{made[1]}/{made[2].lower()}") != body["password"]:     # any capitals, but the token is filed as typed
+            if (
+                self.accounts.get(f"{made[1]}/{made[2].lower()}") != body["password"]
+            ):  # any capitals, but the token is filed as typed
                 return 400, {"errors": ["invalid username or password"]}
             new = f"s.made-up-{len(self.calls)}"
             self.signed_in[new] = api + "/"
@@ -136,9 +143,14 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.vault_reads, self.token, self.main_names = 0, MINE, ([], [])
         self.typed: list[str] = []
-        for target, name, new in ((secret, "run_quiet", self.run_quiet), (secret, "named_in_repo", self.named_in_repo),
-                                  (secret.time, "sleep", lambda s: None), (secret, "hidden", self.hidden),
-                                  (secret, "unseen", contextlib.nullcontext), (secret, "echoes", lambda: True)):
+        for target, name, new in (
+            (secret, "run_quiet", self.run_quiet),
+            (secret, "named_in_repo", self.named_in_repo),
+            (secret.time, "sleep", lambda s: None),
+            (secret, "hidden", self.hidden),
+            (secret, "unseen", contextlib.nullcontext),
+            (secret, "echoes", lambda: True),
+        ):
             self.patch(mock.patch.object(target, name, new))
         if DEV:
             self.patch(mock.patch.object(secret, "ADDR", DEV))
@@ -184,7 +196,11 @@ class Case(unittest.TestCase):
         self.typed = list(hidden)
         out, stdin = io.StringIO(), io.StringIO("".join(a + "\n" for a in answers))
         stdin.isatty = lambda: True
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), mock.patch.object(secret.sys, "stdin", stdin):
+        with (
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(out),
+            mock.patch.object(secret.sys, "stdin", stdin),
+        ):
             got = secret.main(list(argv))
         text = out.getvalue()
         for never in (ROOT, MINE, "made-up-other", "made-up-unseal", *hidden, *self.values()):
@@ -258,12 +274,21 @@ class Save(Case):
     def test_ctrl_c_says_how_to_go_on(self):
         def stop(prompt):
             raise KeyboardInterrupt
+
         with mock.patch.object(secret, "hidden", stop):
             self.assertIn("STOPPED. Run the same command again", self.run_it("save", A, "api_key", code=130))
         self.assertEqual(self.there(A), (0, None))
 
     def test_paths_and_fields_it_refuses_and_never_repeats(self):
-        for path in ("made-up-vendor", "secret/data/schwab-test/x", "gitea/db", "schwab-test/../sharadar/made-up", "schwab-test/a?b", "a/b/c/d/e", "SECRETVALUE"):
+        for path in (
+            "made-up-vendor",
+            "secret/data/schwab-test/x",
+            "gitea/db",
+            "schwab-test/../sharadar/made-up",
+            "schwab-test/a?b",
+            "a/b/c/d/e",
+            "SECRETVALUE",
+        ):
             text = self.run_it("save", path, "api_key", code=1)
             self.assertNotIn(path, text)
         for field in ("api_key=SECRETVALUE", "SECRETVALUEab", "SECRETVALUE7", "x" * 33, "-"):
@@ -275,9 +300,19 @@ class Save(Case):
         self.assertNotIn("SECRETVALUE", err.getvalue())
 
     def test_paths_that_something_else_writes_are_refused(self):
-        for path in ("schwab-test/tokens/individual", "schwab-test/nats/go-notify", "schwab-test/timescaledb/backup", "schwab-test/report-texts", "sharadar/backup",
-                     "platform/nats/operator", "platform/grafana/admin-password", "platform/telemetry/gh-actions",
-                     "platform/openbao-snapshot/minio", "platform/longhorn-backup", "platform/offsite-copy"):
+        for path in (
+            "schwab-test/tokens/individual",
+            "schwab-test/nats/go-notify",
+            "schwab-test/timescaledb/backup",
+            "schwab-test/report-texts",
+            "sharadar/backup",
+            "platform/nats/operator",
+            "platform/grafana/admin-password",
+            "platform/telemetry/gh-actions",
+            "platform/openbao-snapshot/minio",
+            "platform/longhorn-backup",
+            "platform/offsite-copy",
+        ):
             self.assertIn("not by hand", self.run_it("save", path, "password", code=1))
 
 
@@ -295,7 +330,10 @@ class Logins(Case):
 
     def test_an_ended_login_says_how_to_log_in(self):
         self.token = "made-up-ended-token"
-        self.assertIn("bao login -address=https://openbao.chalupatech.com -method=oidc -no-print", self.run_it("save", A, "api_key", code=1))
+        self.assertIn(
+            "bao login -address=https://openbao.chalupatech.com -method=oidc -no-print",
+            self.run_it("save", A, "api_key", code=1),
+        )
         self.token = ""
         self.assertIn("not logged in", self.run_it("save", A, "api_key", code=1))
 
@@ -380,7 +418,14 @@ class Delete(Case):
         self.assertIn("deleted earlier, or the path is mistyped", self.go("yes"))
 
     def test_the_wrong_path_typed_or_no_yes_deletes_nothing(self):
-        for answers in (("no",), ("yes", ""), ("yes", "yes"), ("yes", "synced", "yes"), ("yes", "synced", ""), ("yes", "synced", LICENSED)):
+        for answers in (
+            ("no",),
+            ("yes", ""),
+            ("yes", "yes"),
+            ("yes", "synced", "yes"),
+            ("yes", "synced", ""),
+            ("yes", "synced", LICENSED),
+        ):
             self.assertIn("stopped", self.go(*answers, code=1))
         self.assertEqual(self.there(A), (2, {"api_key": "v-1"}))
 
@@ -429,9 +474,11 @@ OLD, NEW = "made-up-old-password", "made-up-new-password"
 class Password(Case):
     def setUp(self):
         super().setUp()
-        for mount in ("userpass", "oidc") if DEV else ():       # accounts at auth/oidc too: they make the same kind of token there
+        for mount in (
+            ("userpass", "oidc") if DEV else ()
+        ):  # accounts at auth/oidc too: they make the same kind of token there
             self.api("POST", f"sys/auth/{mount}", {"type": "userpass"})
-        if DEV:         # the cluster's own, which gives a token less than the one OpenBao comes with
+        if DEV:  # the cluster's own, which gives a token less than the one OpenBao comes with
             policy = (REPO / "ansible/roles/openbao_setup/templates/policy-default.hcl.j2").read_text()
             self.assertNotIn("{{", policy)
             self.assertEqual(self.api("PUT", "sys/policies/acl/default", {"policy": policy})[0], 204)
@@ -456,7 +503,13 @@ class Password(Case):
         return self.run_it("password", self.who, *flags, hidden=typed, answers=answers, code=code)
 
     def test_the_password_changes_and_what_was_signed_in_ends(self):
-        tokens = [self.sign_in(), self.sign_in(self.who.title()), self.sign_in(self.who.upper()), self.sign_in("someone", mount="oidc"), self.sign_in(self.who + "-b")]
+        tokens = [
+            self.sign_in(),
+            self.sign_in(self.who.title()),
+            self.sign_in(self.who.upper()),
+            self.sign_in("someone", mount="oidc"),
+            self.sign_in(self.who + "-b"),
+        ]
         self.assertEqual([self.alive(t) for t in tokens], [True] * 5)
         text = self.change(OLD, NEW, NEW)
         self.assertIn("The old one worked before, and is refused now", text)
@@ -511,11 +564,16 @@ class Password(Case):
         self.assertTrue(self.sign_in(password="made-up-random" * 2))
 
     def test_what_changes_nothing(self):
-        for typed, why in (((OLD, NEW, NEW + "x"), "differ"), ((OLD, "x" * 15), "16 to 72 characters"), ((OLD, OLD), "is the old one"),
-                           ((OLD, ""), "is empty"), ((OLD, " " + NEW), "a space at an end")):
+        for typed, why in (
+            ((OLD, NEW, NEW + "x"), "differ"),
+            ((OLD, "x" * 15), "16 to 72 characters"),
+            ((OLD, OLD), "is the old one"),
+            ((OLD, ""), "is empty"),
+            ((OLD, " " + NEW), "a space at an end"),
+        ):
             self.assertIn(why, self.change(*typed, code=1))
         self.assertIn("the admin token was not read", self.change(code=1, answers=["no"]))
-        with mock.patch.dict(globals(), VAULT=""):        # a wrong vault password gives no text
+        with mock.patch.dict(globals(), VAULT=""):  # a wrong vault password gives no text
             self.assertIn("could not be read", self.change(code=1))
         self.assertTrue(self.sign_in())
 
@@ -535,25 +593,49 @@ class Password(Case):
         def before(method, called):
             if called.endswith("/password"):
                 self.changed = True
-                self.assertIn("Until ALL DONE appears", secret.sys.stdout.getvalue(), "said before the change, for a run that is killed")
+                self.assertIn(
+                    "Until ALL DONE appears",
+                    secret.sys.stdout.getvalue(),
+                    "said before the change, for a run that is killed",
+                )
             return answer(method, called) if self.changed and api in called else None
+
         self.bao.before = before
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_step_that_fails_is_never_called_done(self):
         """Each call from the change on fails in turn: refused, answered oddly, unanswered, or stopped by the operator."""
+
         def raises(error):
             def lost(method, api):
                 raise error
+
             return lost
-        for api in ("/password", "revoke-prefix/auth/userpass", "revoke-prefix/auth/oidc", "auth/userpass/login/", "auth/token/revoke-accessor"):
-            for answer in (lambda *_: (500, {"errors": ["repeats " + NEW]}), lambda *_: (202, None), lambda *_: (403, {}), lambda *_: (400, [NEW]),
-                           lambda *_: (200, {"auth": NEW}), raises(TimeoutError), raises(KeyboardInterrupt)):
+
+        for api in (
+            "/password",
+            "revoke-prefix/auth/userpass",
+            "revoke-prefix/auth/oidc",
+            "auth/userpass/login/",
+            "auth/token/revoke-accessor",
+        ):
+            for answer in (
+                lambda *_: (500, {"errors": ["repeats " + NEW]}),
+                lambda *_: (202, None),
+                lambda *_: (403, {}),
+                lambda *_: (400, [NEW]),
+                lambda *_: (200, {"auth": NEW}),
+                raises(TimeoutError),
+                raises(KeyboardInterrupt),
+            ):
                 self.api("POST", f"auth/userpass/users/{self.who}", {"password": OLD})
                 token = self.sign_in()
                 self.after_the_change(api, answer)
                 text = self.change(OLD, NEW, NEW, code=1)
-                self.assertIn("the password is changed, and" if api != "/password" else "the password may be changed or not, and", text)
+                self.assertIn(
+                    "the password is changed, and" if api != "/password" else "the password may be changed or not, and",
+                    text,
+                )
                 self.assertNotIn(". .", text)
                 self.assertIn("may still work. Run the same command again, with the same new password", text)
                 self.assertNotIn("ALL DONE for", text)
@@ -565,7 +647,9 @@ class Password(Case):
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_a_sign_in_under_way_during_the_change_is_ended_too(self):
-        self.after_the_change("auth/userpass/login/", lambda *_: self.bao.signed_in.update(late="auth/userpass/login/x/"))
+        self.after_the_change(
+            "auth/userpass/login/", lambda *_: self.bao.signed_in.update(late="auth/userpass/login/x/")
+        )
         self.change(OLD, NEW, NEW)
         self.assertEqual(self.bao.signed_in, {})
 
@@ -573,12 +657,17 @@ class Password(Case):
     def test_a_stop_before_the_change_says_so(self):
         def stop(prompt):
             raise KeyboardInterrupt
+
         with mock.patch.object(secret, "hidden", stop):
             self.assertIn("STOPPED. Nothing was changed", self.change(code=130))
 
     @unittest.skipIf(DEV, "needs the stand-in's hook")
     def test_only_the_servers_own_words_count_as_a_refused_password(self):
-        for answer in ((400, {"errors": ["missing password"]}), (400, {}), (500, {"errors": ["invalid username or password"]})):
+        for answer in (
+            (400, {"errors": ["missing password"]}),
+            (400, {}),
+            (500, {"errors": ["invalid username or password"]}),
+        ):
             self.api("POST", f"auth/userpass/users/{self.who}", {"password": OLD})
             self.after_the_change("auth/userpass/login/", lambda *_, answer=answer: answer)
             text = self.change(OLD, NEW, NEW, code=1)
@@ -622,6 +711,7 @@ class Password(Case):
             if api.startswith("auth/userpass/login/") and body["password"] == OLD:
                 body = {"password": self.bao.accounts[f"userpass/{self.who}"]}
             return real(method, api, token, body)
+
         self.bao.account = both
         text = self.change(OLD, NEW, NEW, code=1)
         self.assertIn("THE OLD PASSWORD STILL WORKS", text)
@@ -640,6 +730,7 @@ class Between(Case):
             if method == "POST":
                 self.bao.before = lambda *_: None
                 self.bao.kv[A].append({"api_key": "someone-else"})
+
         self.bao.before = other
         self.assertIn("it changed since", self.run_it("save", A, "api_key", "--replace", hidden=["v-2"], code=1))
         self.assertEqual(self.there(A), (2, {"api_key": "someone-else"}))
@@ -653,8 +744,12 @@ class Between(Case):
             if "delete it" in question:
                 self.bao.kv[A].append({"api_key": "someone-else"})
             return real(question)
+
         with mock.patch.object(secret, "ask", slow):
-            self.assertIn("changed meanwhile", self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", "synced", A], code=1))
+            self.assertIn(
+                "changed meanwhile",
+                self.run_it("delete", A, "--replacement", LICENSED, answers=["yes", "synced", A], code=1),
+            )
         self.assertIn(A, self.bao.kv)
 
     def test_a_lost_answer_is_finished_by_running_it_again(self):
@@ -663,6 +758,7 @@ class Between(Case):
                 self.bao.before = lambda *_: None
                 self.bao.kv[A] = [{"api_key": "v-1"}]
                 raise TimeoutError
+
         self.bao.before = lost
         self.assertIn("Run the same command again", self.run_it("save", A, "api_key", hidden=["v-1"], code=1))
         self.assertIn("Already there", self.run_it("save", A, "api_key", hidden=["v-1"]))
@@ -672,7 +768,11 @@ class Between(Case):
         self.seed(A, {"password": "p-1"})
         self.seed(B, {"password": "p-2"})
         self.bao.before = lambda method, api: (500, {}) if method == "POST" else None
-        for argv, hidden in ((("save", A, "password", "--generate"), []), (("save", A, "password"), ["p-3"]), (("copy", B, A), [])):
+        for argv, hidden in (
+            (("save", A, "password", "--generate"), []),
+            (("save", A, "password"), ["p-3"]),
+            (("copy", B, A), []),
+        ):
             text = self.run_it(*argv, "--replace", hidden=hidden, code=1)
             self.assertIn("WITHOUT --replace", text)
             self.assertNotIn("same command", text)
@@ -683,6 +783,7 @@ class Between(Case):
         def rotate(method, api):
             if method == "POST":
                 self.bao.kv[A].append({"api_key": "v-2"})
+
         self.bao.before = rotate
         text = self.run_it("copy", A, B, code=1)
         self.assertIn("changed while it was copied", text)
@@ -692,6 +793,7 @@ class Between(Case):
         def garble(method, api):
             if method == "GET" and self.bao.kv.get(A):
                 return 200, {"data": {"data": {"api_key": "v-"}, "metadata": {"version": 1}}}
+
         self.bao.before = garble
         text = self.run_it("save", A, "api_key", hidden=["v-1"], code=1)
         self.assertIn("does NOT read back as written", text)
@@ -701,6 +803,7 @@ class Between(Case):
         def other(method, api):
             if method == "GET" and len(self.bao.kv.get(A, [])) == 1:
                 self.bao.kv[A].append({"api_key": "v-1"})
+
         self.bao.before = other
         self.assertIn("does NOT read back", self.run_it("save", A, "api_key", hidden=["v-1"], code=1))
 
@@ -723,6 +826,7 @@ class Between(Case):
             if method == "GET" and self.bao.kv.get(A) and stale[0]:
                 stale[0] -= 1
                 return 404, {"errors": []}
+
         self.bao.before = behind
         self.assertIn("Read back: matches", self.run_it("save", A, "api_key", hidden=["v-1"]))
 
@@ -761,9 +865,14 @@ class Readers(unittest.TestCase):
             if "grep" not in argv:
                 return self.git(argv)
             assert argv[-1] == self.FETCHED, "it must search the commit it fetched"
-            hits = [f"{self.FETCHED}:{f}:{n}:{line}" for f, text in self.LINES.items() for n, line in enumerate(text.splitlines(), 1)
-                    if re.search(argv[-2], line)]
+            hits = [
+                f"{self.FETCHED}:{f}:{n}:{line}"
+                for f, text in self.LINES.items()
+                for n, line in enumerate(text.splitlines(), 1)
+                if re.search(argv[-2], line)
+            ]
             return subprocess.CompletedProcess(argv, 0 if hits else 1, "\n".join(hits))
+
         with mock.patch.object(subprocess, "run", fake):
             return [[line.split(":")[0] for line in group] for group in secret.named_in_repo(path)]
 
@@ -786,6 +895,7 @@ class Readers(unittest.TestCase):
             if "grep" not in argv:
                 return self.git(argv)
             return real([a if a != self.FETCHED else "HEAD" for a in argv], **kw)
+
         with mock.patch.object(subprocess, "run", local):
             exact, _ = secret.named_in_repo("/".join(("schwab-ddowell", "timescaledb", "rig_reader")))
             none, maybe = secret.named_in_repo("made-up/tailscale-operator".replace("made-up", "somebody"))
@@ -797,9 +907,15 @@ class Readers(unittest.TestCase):
     def test_an_unknown_main_stops_it(self):
         def fails(word):
             return lambda argv, **_: subprocess.CompletedProcess(argv, 1, "") if word in argv else self.git(argv)
-        other = [lambda argv, origin=o, **_: self.git(argv, origin) for o in ("git@github.com:someone/chalupa-infra.git", "")]
+
+        other = [
+            lambda argv, origin=o, **_: self.git(argv, origin) for o in ("git@github.com:someone/chalupa-infra.git", "")
+        ]
         for run in (fails("fetch"), fails("ls-remote"), *other):
-            with mock.patch.object(subprocess, "run", run), self.assertRaisesRegex(secret.Refused, "readers are unknown"):
+            with (
+                mock.patch.object(subprocess, "run", run),
+                self.assertRaisesRegex(secret.Refused, "readers are unknown"),
+            ):
                 secret.named_in_repo(A)
 
 
@@ -814,19 +930,37 @@ class Outside(unittest.TestCase):
         out = io.StringIO()
         reads = iter([(1, {"k": "v"}), (1, {"k": "v"})])
         bao = mock.Mock(read=lambda path: next(reads))
-        with mock.patch.object(secret, "admin_login", lambda why: bao), mock.patch.object(secret, "named_in_repo", lambda path: ([], [])), \
-                mock.patch.object(secret, "ask", lambda q: ""), contextlib.redirect_stdout(out), self.assertRaises(secret.Refused):
+        with (
+            mock.patch.object(secret, "admin_login", lambda why: bao),
+            mock.patch.object(secret, "named_in_repo", lambda path: ([], [])),
+            mock.patch.object(secret, "ask", lambda q: ""),
+            contextlib.redirect_stdout(out),
+            self.assertRaises(secret.Refused),
+        ):
             secret.delete(A, LICENSED)
         command = next(line for line in out.getvalue().splitlines() if line.startswith("  all="))
         self.assertIn(secret.LIVE, command)
-        for listing, expected in (("false", ""), (f"echo key: secret/data/{A}", "1"), (f"echo key: secret/data/{A}/deeper", "0")):
+        for listing, expected in (
+            ("false", ""),
+            (f"echo key: secret/data/{A}", "1"),
+            (f"echo key: secret/data/{A}/deeper", "0"),
+        ):
             fake = f"listing() {{ {listing}; }}; " + command.replace(secret.LIVE, "listing")
-            self.assertEqual(subprocess.run(["bash", "-c", fake], stdout=subprocess.PIPE, text=True, check=False).stdout.strip(), expected)
+            self.assertEqual(
+                subprocess.run(["bash", "-c", fake], stdout=subprocess.PIPE, text=True, check=False).stdout.strip(),
+                expected,
+            )
 
     def test_programs_get_no_token_and_their_failure_shows_nothing(self):
-        exported = dict.fromkeys(("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "GIT_CONFIG_VALUE_0", "GH_PAT", "DATABASE_URL"), ROOT)
+        exported = dict.fromkeys(
+            ("BAO_TOKEN", "VAULT_TOKEN", "ANSIBLE_VAULT_PASSWORD", "GIT_CONFIG_VALUE_0", "GH_PAT", "DATABASE_URL"), ROOT
+        )
         with mock.patch.dict(os.environ, exported), mock.patch.object(subprocess, "run") as run:
-            for program, gets in (("bao", set()), ("git", {"GIT_CONFIG_VALUE_0"}), ("ansible-vault", {"ANSIBLE_VAULT_PASSWORD"})):
+            for program, gets in (
+                ("bao", set()),
+                ("git", {"GIT_CONFIG_VALUE_0"}),
+                ("ansible-vault", {"ANSIBLE_VAULT_PASSWORD"}),
+            ):
                 secret.child(program)
                 env = run.call_args.kwargs["env"]
                 self.assertEqual({k for k, v in env.items() if v == ROOT}, gets, program)
@@ -836,13 +970,19 @@ class Outside(unittest.TestCase):
             secret.run_quiet("no-such-program-here")
         source = (REPO / "scripts/openbao/secret.py").read_text()
         self.assertEqual(source.count("subprocess.run("), 1, "every program goes through child()")
-        self.assertEqual(source.count("self._token"), 2, "the token is used in one more place: is it still only a request header?")
+        self.assertEqual(
+            source.count("self._token"), 2, "the token is used in one more place: is it still only a request header?"
+        )
 
     def test_the_keys_to_the_traffic_are_not_saved(self):
         self.addCleanup(secret.tls.cache_clear)
         secret.tls.cache_clear()
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, SSLKEYLOGFILE=f"{d}/keys"), \
-                mock.patch.object(urllib.request, "HTTPSHandler") as handler, mock.patch.object(urllib.request, "build_opener"):
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.dict(os.environ, SSLKEYLOGFILE=f"{d}/keys"),
+            mock.patch.object(urllib.request, "HTTPSHandler") as handler,
+            mock.patch.object(urllib.request, "build_opener"),
+        ):
             secret.Bao(ROOT, "the test")
         context = handler.call_args.kwargs["context"]
         self.assertIsNone(context.keylog_filename)
@@ -857,8 +997,15 @@ class Outside(unittest.TestCase):
         """A path a role writes to, or generates, is in MACHINE (gitea/ is no prefix this script takes)."""
         roles = REPO / "ansible/roles/openbao_setup/tasks"
         text = "\n".join(p.read_text() for p in roles.glob("*.yml"))
-        written = set(re.findall(r'url: "\{\{ openbao_url \}\}/v1/secret/data/([A-Za-z0-9_/-]+)"', text)) | set(re.findall(r"path: ([A-Za-z0-9_-]+/nats/[A-Za-z0-9_-]+) \}", text))
-        apps = (REPO / "ansible/inventory/group_vars/all/vars.yml").read_text().split("\nmanaged_apps:")[1].split("\n\n")[0]
+        written = set(re.findall(r'url: "\{\{ openbao_url \}\}/v1/secret/data/([A-Za-z0-9_/-]+)"', text)) | set(
+            re.findall(r"path: ([A-Za-z0-9_-]+/nats/[A-Za-z0-9_-]+) \}", text)
+        )
+        apps = (
+            (REPO / "ansible/inventory/group_vars/all/vars.yml")
+            .read_text()
+            .split("\nmanaged_apps:")[1]
+            .split("\n\n")[0]
+        )
         seeded = re.findall(r"- path: (\S+)", apps)
         self.assertTrue(seeded)
         written |= set(seeded)
@@ -871,8 +1018,10 @@ def in_a_terminal():
     """The program Terminal runs: the real command line and the real hidden(), over the stand-in."""
     bao, real = StandIn(), urllib.request.build_opener
     programs = {"bao": MINE, "ansible-vault": VAULT}
-    with mock.patch.object(urllib.request, "build_opener", lambda *h: real(*h, bao)), \
-            mock.patch.object(secret, "run_quiet", lambda *argv, **_: programs[argv[0]]):
+    with (
+        mock.patch.object(urllib.request, "build_opener", lambda *h: real(*h, bao)),
+        mock.patch.object(secret, "run_quiet", lambda *argv, **_: programs[argv[0]]),
+    ):
         code = secret.main(sys.argv[2:])
     print("exit", code, "holds", {path: [len(v) for v in versions[-1].values()] for path, versions in bao.kv.items()})
 
@@ -895,7 +1044,18 @@ class Terminal(unittest.TestCase):
             pid, fd = pty.fork()
             if pid == 0:
                 os.environ["PYTHONUNBUFFERED"] = "1"
-                os.execvp("bash", ["bash", "-c", '"$0" "$1" --in-a-terminal save "$2" api_key 2>&1 | tee "$3"', sys.executable, __file__, path, f"{d}/log"])
+                os.execvp(
+                    "bash",
+                    [
+                        "bash",
+                        "-c",
+                        '"$0" "$1" --in-a-terminal save "$2" api_key 2>&1 | tee "$3"',
+                        sys.executable,
+                        __file__,
+                        path,
+                        f"{d}/log",
+                    ],
+                )
             seen, typed, end = b"", list(typed), time.monotonic() + 30
             while time.monotonic() < end:
                 if select.select([fd], [], [], 0.1)[0]:

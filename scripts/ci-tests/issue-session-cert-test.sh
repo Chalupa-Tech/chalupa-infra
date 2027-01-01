@@ -13,11 +13,14 @@ trap 'rm -rf "$D"' EXIT
 REAL_KUBECTL=$(command -v kubectl)
 export D REAL_KUBECTL
 fail=0
-check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2' want '$3'"; fail=1; fi; }
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else
+  echo "FAIL $1: got '$2' want '$3'"
+  fail=1
+fi; }
 
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test-ca -days 1 -keyout "$D/ca.key" -out "$D/ca.pem" 2>/dev/null
 mkdir "$D/bin"
-cat > "$D/bin/kubectl" <<'FAKE'
+cat >"$D/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 case " $* " in
@@ -53,8 +56,9 @@ for g in ("k3s_servers", "k3s_ha_servers", "k3s_oci_servers"):
 PY
 )
 got=$(view '{range .contexts[*]}{.name}{"\n"}{end}' | grep -v '^claude-session$' | while read -r c; do
-  echo "$c $(view '{.clusters[0].cluster.server}' --minify --context="$c")"; done)
-check "one context per server in the inventory" "$(sort <<< "$got")" "$(sort <<< "$want")"
+  echo "$c $(view '{.clusters[0].cluster.server}' --minify --context="$c")"
+done)
+check "one context per server in the inventory" "$(sort <<<"$got")" "$(sort <<<"$want")"
 check "the default context" "$(view '{.current-context}')" claude-session
 check "the default server is the admin context's" "$(view '{.clusters[0].cluster.server}' --minify)" "$default"
 check "the default cluster keeps the admin context's tls-server-name" \
@@ -64,5 +68,7 @@ check "a server's own context has no tls-server-name" \
 check "every context uses the one user" "$(view '{range .contexts[*]}{.context.user}{"\n"}{end}' | sort -u)" claude-session
 check "no admin credential in the output" "$(grep -c admin-secret "$D/out" || true)" 0
 
-if [ $fail -ne 0 ]; then echo "FAIL: issue-session-cert"; exit 1; fi
+if [ $fail -ne 0 ]; then
+  echo "FAIL: issue-session-cert"; exit 1
+fi
 echo "PASS: issue-session-cert"

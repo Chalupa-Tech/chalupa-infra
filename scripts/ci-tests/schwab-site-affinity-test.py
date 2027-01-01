@@ -14,6 +14,7 @@ kind that names containers fails too, and so does a template that names
 containers and renders nothing here, which would otherwise go unchecked.
 Needs helm and python3 with PyYAML. No cluster.
 """
+
 import os
 import subprocess
 import sys
@@ -41,6 +42,7 @@ EXEMPT = {
     ("timescaledb", "Job", "timescaledb-migrate"): "a short hook Job that waits for the database",
 }
 
+
 def pod_spec(doc):
     """The mapping whose `affinity` places this object's pods, or None."""
     kind = doc.get("kind")
@@ -67,7 +69,8 @@ def kept_at_site(spec):
     each term needs one expression that allows only site-dpi.
     """
     required = ((spec.get("affinity") or {}).get("nodeAffinity") or {}).get(
-        "requiredDuringSchedulingIgnoredDuringExecution") or {}
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ) or {}
     terms = required.get("nodeSelectorTerms") or []
     # A pod that names its node is bound to it without the scheduler reading the affinity.
     if spec.get("nodeName") and spec["nodeName"] not in SITE_NODES:
@@ -142,8 +145,7 @@ def main():
             if not kept_at_site(spec):
                 failures.append(f"{chart}: {doc['kind']} {doc['metadata']['name']}")
     if failures:
-        sys.exit("Not kept at site-dpi (add the chart's `affinity` value to the pod spec):\n  "
-                 + "\n  ".join(failures))
+        sys.exit("Not kept at site-dpi (add the chart's `affinity` value to the pod spec):\n  " + "\n  ".join(failures))
     if not checked:
         sys.exit("no workload was rendered: the test checked nothing")
     print(f"ok: {checked} schwab workloads are kept at site-dpi")

@@ -11,7 +11,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/data-register.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 cd "$root/scripts/data-register"
 test -z "$(gofmt -l .)" || fail "gofmt: $(gofmt -l .)"
@@ -44,7 +46,10 @@ probe() {
   restore
   reg >/dev/null 2>&1 || fail "$1: the copy does not pass after the probe was undone"
 }
-keep() { cp "$1" "$work/kept"; kept="$1"; }
+keep() {
+  cp "$1" "$work/kept"
+  kept="$1"
+}
 restore() { cp "$work/kept" "$kept"; }
 
 cat_file="$copy/data-contracts/schema-catalog.json"
