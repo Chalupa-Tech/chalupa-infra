@@ -35,8 +35,8 @@ spec:
                 value: schwab_feed_nats_publishes_total
               - name: work-labels
                 value: 'type="quote"'
-              - name: work-minutes
-                value: "5"
+              - name: readings  # 5 minutes for its work
+                value: "8"
   template:
     metadata:
       labels:

@@ -87,6 +87,12 @@ spec:
             path: k8s/apps/schwab/go-market-store
             namespace: schwab-ddowell
             wave: "1"
+          # Waits for no migration: its PreSync Job runs the new image's reports
+          # once (docs/version-checks.md), which needs the database and the feed.
+          - name: schwab-ddowell-go-notify
+            path: k8s/apps/schwab/go-notify
+            namespace: schwab-ddowell
+            wave: "1"
         # Argo CD fills what this leaves out from the template below. The
         # syncPolicy is whole, so it does not rest on how the two merge.
         template:
@@ -109,35 +115,6 @@ spec:
                 # Each retry takes the newest commit. Without this it repeats
                 # the one that failed, and a rollback merged meanwhile waits
                 # until the retries end.
-                refresh: true
-                backoff:
-                  duration: 30s
-                  factor: 2
-                  maxDuration: 3m
-    # Apps whose chart runs the new image once before the sync applies anything
-    # (docs/version-checks.md). Apart from the first list because of `refresh`:
-    # without it a fix or a revert waits until the tries of the failed commit end.
-    - list:
-        elements:
-          - name: schwab-ddowell-go-notify
-            path: k8s/apps/schwab/go-notify
-            namespace: schwab-ddowell
-            wave: "1"
-        template:
-          metadata: {}
-          spec:
-            project: default
-            destination:
-              server: https://kubernetes.default.svc
-              namespace: "{{namespace}}"
-            syncPolicy:
-              automated:
-                prune: true
-                selfHeal: true
-              syncOptions:
-                - CreateNamespace=true
-              retry:
-                limit: 5
                 refresh: true
                 backoff:
                   duration: 30s

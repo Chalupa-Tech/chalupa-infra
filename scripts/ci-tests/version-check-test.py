@@ -4,14 +4,14 @@
 Renders the charts, fills in the shared AnalysisTemplate the way the Argo
 Rollouts controller does, and checks:
   1. every Rollout under k8s/apps/schwab runs it as a step, with its own work,
-     and at most 15 minutes for it;
-  2. the controller would accept it: in v1.9.0 a step's metric needs a count of
-     at least failureLimit + consecutiveSuccessLimit, or the Rollout is
-     InvalidSpec and deploys nothing;
-  3. each query, run by promtool on made-up series, passes a version that works
+     and holds a release for at most 15 minutes;
+  2. it always ends in a pass or a failure. In v1.9.0 a step's metric with no
+     count is refused, and one that reaches its count undecided is inconclusive,
+     which pauses the Rollout, unless failureLimit is -1;
+  3. the query, run by promtool on made-up series, passes a version that works
      and fails one that is up but does nothing or only other work (a retry, another
-     kind of message), one that restarted, one whose predecessor alone did the
-     work, and one with no data at all.
+     kind of message), one that restarted or is down after its work, one whose
+     predecessor alone did the work, and one with a metric missing.
 
 Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 No cluster, no network, no listening port.
@@ -40,7 +40,7 @@ WORK = {
 OTHER_WORK = {
     "go-schwab-feed": 'schwab_feed_nats_publishes_total{%s,type="orders",registration="r"}',
     "go-schwab-auth": 'schwab_auth_token_expiry_timestamp_seconds{%s,token_type="access",registration="r"}',
-    "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify-orders",outcome="retry"}',
+    "go-notify-subscriber": 'natsconn_messages_settled_total{%s,consumer="go-notify",outcome="written"}',
 }
 
 
@@ -86,49 +86,44 @@ for name, rollout in rollouts.items():
     given = {a["name"]: a.get("value") for a in step["args"]}
     assert set(given) == set(defaults), "%s gives %s, the check takes %s" % (name, sorted(given), sorted(defaults))
     assert given["app"] == name, "%s checks the pods of %s" % (name, given["app"])
-    assert 1 <= int(given["work-minutes"]) <= MOST_MINUTES, name
+    assert int(given["readings"]) - 1 <= MOST_MINUTES, name
 
     # The controller validates with the template's own values, then runs with the Rollout's.
+    [raw] = template["metrics"]
     for args in (defaults, {**given, "pod-hash": "new"}):
-        for raw in template["metrics"]:
-            m = fill(raw, args)
-            fails, good = int(m["failureLimit"]), int(m["consecutiveSuccessLimit"])
-            assert m["interval"] == "60s" and fails >= 0 and good >= 1, m["name"]
-            assert int(m["count"]) >= (fails + 1) * good + 1, "%s: count would end it undecided" % m["name"]
+        m = fill(raw, args)
+        assert m["interval"] == "60s" and m["failureLimit"] == -1, m
+        assert int(m["count"]) > int(m["consecutiveSuccessLimit"]) == 3, m
 
     me = 'namespace="schwab-ddowell",pod="%s-%s-abcde"'
     new, old = me % (name, "new"), me % (name, "old")
     other = me % (name + "-else", "new")
-    alive = ['up{%s}' % new, 'kube_pod_container_status_restarts_total{%s}' % new]
-    # case: the series and their values, and the metrics that must fail.
+    did, up, restarts = WORK[name] % new, "up{%s}" % new, "kube_pod_container_status_restarts_total{%s}" % new
+    # case: the series and their values, and whether the reading is good.
     cases = {
-        "works": ({WORK[name] % new: 5, alive[0]: 1, alive[1]: 0}, set()),
-        "is up but does nothing": ({WORK[name] % new: 0, WORK[name] % old: 9, WORK[name] % other: 9, alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
-        "does only other work": ({OTHER_WORK[name] % new: 5, alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
-        "is up with no work metric": ({alive[0]: 1, alive[1]: 0}, {"does-its-work"}),
-        "restarted": ({WORK[name] % new: 5, alive[0]: 1, alive[1]: 1}, {"does-its-work", "does-not-restart"}),
-        "is down": ({WORK[name] % new: 5, alive[0]: 0, alive[1]: 0}, {"stays-up"}),
-        "has no data": ({}, {"does-its-work", "stays-up", "does-not-restart"}),
+        "works": ({did: 5, up: 1, restarts: 0}, True),
+        "is up but does nothing": ({did: 0, WORK[name] % old: 9, WORK[name] % other: 9, up: 1, restarts: 0}, False),
+        "does only other work": ({OTHER_WORK[name] % new: 5, up: 1, restarts: 0}, False),
+        "is up with no work metric": ({up: 1, restarts: 0}, False),
+        "restarted": ({did: 5, up: 1, restarts: 1}, False),
+        "is down": ({did: 5, up: 0, restarts: 0}, False),
+        "has no up metric": ({did: 5, restarts: 0}, False),
+        "has no restart count": ({did: 5, up: 1}, False),
+        "has no data": ({}, False),
     }
-    for case, (series, failing) in cases.items():
-        for raw in template["metrics"]:
-            m = fill(raw, {**given, "pod-hash": "new"})
-            must_pass = m["name"] not in failing
-            # Each reading is decided: exactly one of the two conditions holds.
-            value = {  # what the query must answer, worked out from the case
-                "does-its-work": series.get(WORK[name] % new, 0) if series.get(alive[1]) == 0 else 0,
-                "stays-up": series.get(alive[0], 0),
-                "does-not-restart": series.get(alive[1], -1),
-            }[m["name"]]
-            assert passes(m["successCondition"], value) is must_pass, (name, case, m["name"])
-            assert passes(m["failureCondition"], value) is not must_pass, (name, case, m["name"])
-            tests.append({
-                "name": "%s %s: %s" % (name, case, m["name"]),
-                "interval": "1m",
-                "input_series": [{"series": s, "values": "%dx5" % v} for s, v in series.items()],
-                "promql_expr_test": [{"expr": m["provider"]["prometheus"]["query"], "eval_time": "3m",
-                                      "exp_samples": [{"labels": "{}", "value": value}]}],
-            })
+    m = fill(raw, {**given, "pod-hash": "new"})
+    for case, (series, good) in cases.items():
+        value = series[did] if good else 0  # what the query must answer
+        # Each reading is decided: exactly one of the two conditions holds.
+        assert passes(m["successCondition"], value) is good, (name, case)
+        assert passes(m["failureCondition"], value) is not good, (name, case)
+        tests.append({
+            "name": "%s %s" % (name, case),
+            "interval": "1m",
+            "input_series": [{"series": s, "values": "%dx5" % v} for s, v in series.items()],
+            "promql_expr_test": [{"expr": m["provider"]["prometheus"]["query"], "eval_time": "3m",
+                                  "exp_samples": [{"labels": "{}", "value": value}]}],
+        })
 
 with tempfile.TemporaryDirectory() as work:
     path = pathlib.Path(work, "test.yaml")

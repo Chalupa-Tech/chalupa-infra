@@ -1,12 +1,8 @@
 # What a new version of a Rollout in this namespace must do to stay (platform
 # phase 118; how to read and change it: docs/version-checks.md).
 # A Rollout runs it as a step, after its new pod has taken over, and waits for
-# it: all three pass and the version stays, one fails and the old version comes
+# it: it passes and the version stays, or it fails and the old version comes
 # back by itself.
-#
-# Every query answers 0 (or -1) when there is no data, so missing data is a
-# failed reading and never an open question: an inconclusive check would pause
-# the Rollout with no end.
 #
 # The values of the args are examples. A Rollout gives its own; the controller
 # validates this template with these before it accepts the Rollout.
@@ -27,61 +23,35 @@ spec:
       value: up
     - name: work-labels
       value: 'job!=""'
-    # Minutes the new pod has to do it. 15 is the most, by agreement.
-    - name: work-minutes
-      value: "5"
+    # One reading a minute, the first at once, and the last three must be good:
+    # the minutes the pod has for its work, plus 3.
+    - name: readings
+      value: "8"
   metrics:
-    # Work counts only from a pod that has not restarted: does-not-restart, below,
-    # ends after three good readings, and the work may come later than that.
+    # One query for all of it, so that work done before a restart is not added
+    # to the health after it. Three good readings in a row pass.
     - name: does-its-work
       interval: 60s
-      # One good reading is enough. The first reading is at minute 0, so the
-      # check fails at minute work-minutes.
-      consecutiveSuccessLimit: 1
-      failureLimit: {{ `"{{args.work-minutes}}"` }}
-      # The controller refuses a step's metric without a count. The limits
-      # above always end it first.
-      count: 100
-      consecutiveErrorLimit: 10
+      consecutiveSuccessLimit: 3
+      # No limit on bad readings: a pod is slow at first, and a gap in the
+      # metrics is not its fault. With -1 the count decides, and running out of
+      # readings is a failure. With any other value it would be inconclusive,
+      # which pauses the Rollout with no end.
+      failureLimit: -1
+      count: {{ `"{{args.readings}}"` }}
+      # The metrics store does not answer: after 5 in a row the version goes back.
+      consecutiveErrorLimit: 4
       successCondition: result[0] > 0
+      # No data reads 0, so every reading is good or bad.
       failureCondition: result[0] <= 0
       provider:
         prometheus:
-          address: &address http://vmsingle-vmstack.observability.svc.cluster.local:8428
+          address: http://vmsingle-vmstack.observability.svc.cluster.local:8428
           query: |
             (
-              sum({{ `{{args.work-metric}}` }}{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*", {{ `{{args.work-labels}}` }}})
+              sum({{ `{{args.work-metric}}` }}{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*", {{ `{{args.work-labels}}` }}}) > 0
+              and on ()
+              min(up{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}) == 1
               and on ()
               max(kube_pod_container_status_restarts_total{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}) == 0
             ) or vector(0)
-
-    # Up in three readings in a row. The first readings may come before the
-    # pod's first scrape, hence three allowed misses.
-    - name: stays-up
-      interval: 60s
-      consecutiveSuccessLimit: 3
-      failureLimit: 3
-      count: 100
-      consecutiveErrorLimit: 10
-      successCondition: result[0] >= 1
-      failureCondition: result[0] < 1
-      provider:
-        prometheus:
-          address: *address
-          query: |
-            min(up{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}) or vector(0)
-
-    # A restart stays counted, so one is enough to keep this from ever passing.
-    - name: does-not-restart
-      interval: 60s
-      consecutiveSuccessLimit: 3
-      failureLimit: 3
-      count: 100
-      consecutiveErrorLimit: 10
-      successCondition: result[0] == 0
-      failureCondition: result[0] != 0
-      provider:
-        prometheus:
-          address: *address
-          query: |
-            max(kube_pod_container_status_restarts_total{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}) or vector(-1)

@@ -1820,11 +1820,12 @@ spec:
     - name: failed-jobs-and-rollouts
       rules:
         # A release was aborted and the old version is back (platform phase
-        # 118): a failed check, a pod never ready, or someone's hand. It lasts while git still names the version that failed.
+        # 118): a failed check, a pod never ready, or someone's hand. Held for 15
+        # minutes, so that a quick retry or revert does not end it unsent. It lasts while git still names the version that failed.
         - alert: VersionRolledBack
           expr: >-
             label_replace(
-              max by (exported_namespace, name) (rollout_info{phase="Abort"}) == 1,
+              max by (exported_namespace, name) (max_over_time(rollout_info{phase="Abort"}[15m])) == 1,
               "namespace", "$1", "exported_namespace", "(.+)"
             )
           labels:

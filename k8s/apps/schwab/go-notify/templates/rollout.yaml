@@ -20,7 +20,7 @@ spec:
       maxUnavailable: 0
       steps:
         - setWeight: 100
-        # It has handled a message. The feed publishes the orders every 5 minutes,
+        # It has handled the orders. The feed publishes the orders every 5 minutes,
         # day and night, so with the feed down a good version goes back too.
         - analysis:
             templates:
@@ -34,9 +34,9 @@ spec:
               - name: work-metric
                 value: natsconn_messages_settled_total
               - name: work-labels
-                value: 'outcome="written"'
-              - name: work-minutes
-                value: "10"
+                value: 'consumer="go-notify-orders", outcome="written"'
+              - name: readings  # 10 minutes for its work
+                value: "13"
   template:
     metadata:
       labels:
