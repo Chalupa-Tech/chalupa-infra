@@ -203,7 +203,7 @@ spec:
               Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2) and look at
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
-        # The next four read what wg-tunnel-check writes on each gateway every
+        # The next five read what wg-tunnel-check writes on each gateway every
         # 10 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
         # report it, and vmagent, vmalert and Alertmanager all run at the
         # Dustin site (values.yaml), so a tunnel's failure is
@@ -231,7 +231,26 @@ spec:
               No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes, or none since wg0 started. A peer at
               another endpoint than its configured one has been set back by now, so the cause is likely
               elsewhere. Run `wg show wg0` on both and compare the endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
-              router's port forward. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
+              router's port forward. tpi1 and the Dustin servers reach each other through oracle1 meanwhile, if
+              wireguard_peer_relayed is 1 at both ends. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
+
+        # Both ends go back after five minutes of a working tunnel, and up to two
+        # more for a handshake. A line that comes and goes also keeps it round.
+        - alert: WireGuardTunnelStuckRound
+          expr: |
+            max by (gateway, peer) (wireguard_peer_relayed) == 1
+            and on (gateway, peer)
+            time() - max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds) < 300
+          for: 20m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.gateway {{ "}}" }} still reaches {{ "{{" }} $labels.peer {{ "}}" }} through another gateway, though their own tunnel works"
+            description: >-
+              wg-tunnel-check goes round a dead tunnel and returns when it has worked for 5 minutes. After 20 minutes
+              either the site's line comes and goes, or the check cannot move it back: `journalctl -u wg-tunnel-check` on
+              {{ "{{" }} $labels.gateway {{ "}}" }} says which. "The way round a dead tunnel" in docs/adr/007-cross-site-wireguard-routing.md
+              has how to end it by hand.
 
         - alert: WireGuardTunnelRepaired
           expr: time() - max by (gateway, peer) (wireguard_peer_last_repair_timestamp_seconds) < 900
@@ -1877,6 +1896,7 @@ spec:
               "wireguard_peer_endpoint_as_configured"
               "wireguard_peer_last_handshake_timestamp_seconds"
               "wireguard_peer_last_repair_timestamp_seconds"
+              "wireguard_peer_relayed"
         }}
         - alert: AlertRuleHasNoSeries
           expr: |

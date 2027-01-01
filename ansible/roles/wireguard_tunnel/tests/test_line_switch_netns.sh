@@ -325,7 +325,7 @@ check "cable back: all four return" "$(becomes "$direct4" 75)" "$direct4"
 sleep 4
 kill -INT "$ping"
 wait "$ping" || true
-echo "     $(grep received "$work/ping"), from cable down to back on it"
+echo "     $(grep received "$work/ping"), from while round to back on the direct tunnel"
 check "the return cost at most 5 s" \
   "$(awk '/received/ { print ($1 - $4 <= 25) ? "yes" : "no" }' "$work/ping")" yes
 all_up "direct again"

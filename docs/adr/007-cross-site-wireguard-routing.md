@@ -156,11 +156,11 @@ On every run `wg-tunnel-check` pings such a peer's tunnel address.
 - The peer's own tunnel works, but nothing has answered for 20 seconds: it moves them back at once, because then the other end is not going round (it was restarted, or its check does not run).
 
 WireGuard accepts a packet only from the entry that holds its source address, so the two ends must go the same way.
-They send each other no message: a ping fails at both ends alike, and when they differ, the last rule brings both to their own tunnel.
+They send each other no message: a ping fails at both ends alike, and when they differ, the last rule brings both to their own tunnel once that works.
 A restart or a reload of `wg0` ends the way round at that end.
 
 `wireguard_peer_relayed` is 1 while it is in use, `journalctl -u wg-tunnel-check` has each change, and `sudo wg show wg0 allowed-ips` shows `(none)` at the peer that is reached through `oracle1`.
-`WireGuardTunnelDown` still fires for the dead tunnel.
+`WireGuardTunnelDown` still fires for the dead tunnel, and `WireGuardTunnelStuckRound` when traffic goes round for 20 minutes although the tunnel works.
 Do not apply a changed `wg0.conf` meanwhile: the role sees prefixes that are not where the config has them, and refuses unless both ends are in the batch.
 To turn it off for good, take the `relay:` lines out and run the playbook; to turn it off now, empty `/etc/wireguard/wg0.relay` on both ends, and the next run moves everything back.
 With the check's timer stopped, nothing goes round and nothing comes back.

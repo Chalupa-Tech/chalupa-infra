@@ -27,7 +27,7 @@ import os, re, yaml
 work, root = os.environ["WORK"], os.environ["ROOT"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert", "").startswith("WireGuard")]
-assert len(rules) == 4, len(rules)
+assert len(rules) == 5, len(rules)
 for r in rules:
     assert "$labels.gateway" in r.pop("annotations")["summary"]
 yaml.safe_dump({"groups": [{"name": "wireguard", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)

@@ -308,8 +308,20 @@ def config_waits(w, check):
     check("a config not in force yet: this end does not go round", not w.ends[AWAY].round(HOME))
 
 
+def config_written_while_round(w, check):
+    w.line(False)
+    w.go(60)
+    end = w.ends[AWAY]
+    conf = end.dir / "wg0.conf"
+    conf.write_text(conf.read_text().replace("192.168.2.0/24", "192.168.2.0/24, 192.168.9.0/24"))
+    (end.dir / "written").write_text("200")
+    w.line(True)
+    w.go(STEADY + 50)
+    check("a config written while round: what was moved goes back, not what the file says now", end.holds[HOME] == end.peers[HOME]["allowed_ips"])
+
+
 TOGETHER = [outage, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
-ALONE = [short, switched_off, no_memory, config_waits]
+ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round]
 
 
 def run_case(case, late):

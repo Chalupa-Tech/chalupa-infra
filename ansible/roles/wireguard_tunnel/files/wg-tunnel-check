@@ -21,7 +21,8 @@
 # the ping fails at both ends alike, and it answers only when both take the same
 # way. An end that is round goes back when the peer's own tunnel has worked for
 # 300 s, or after 20 s without an answer if that tunnel works: then the other
-# end is not round. So two ends that differ always meet on the direct tunnel.
+# end is not round. So two ends that differ meet on the direct tunnel once it
+# works.
 # A restart or a reload of wg0 ends the way round too.
 #
 # It never starts an interface: with wg0 down it fails, the metrics stop, and
@@ -116,7 +117,7 @@ go_round() {
   if [ "$via_ips" = "(none)" ]; then via_ips=$ips; else via_ips+=,$ips; fi
   if wg set "$iface" peer "$via_key" allowed-ips "$via_ips"; then
     echo "<4>$name: no answer for $((now - answered)) s; going through $via"
-    round=1 since=$now steady=0
+    round=1 since=$now steady=0 moved=$ips
   else
     echo "<3>$name: cannot go through $via"
     rc=1
@@ -141,16 +142,18 @@ while read -r name key _ ips; do
   round=0
   [ "$has" != "(none)" ] || round=1
   now=$(date +%s)
+  # When this last ran, had an answer, went round, first saw the peer's own
+  # tunnel work again (0: it does not), what that had received, when that last
+  # grew, and the prefixes this moved.
+  ran=0 answered=0 since=0 steady=0 had=0 grew=0 moved=-
+  [ ! -s "$run/$name" ] || read -r ran answered since steady had grew moved <"$run/$name"
+  # Those go back, not what a config that is not in force yet says.
+  [ "$round" = 0 ] || [ "$moved" = - ] || ips=$moved
   if [ -z "$via" ]; then
     [ "$round" = 0 ] || [ "$ips" = - ] || go_direct "no way round is configured"
     continue
   fi
 
-  # When this last ran, had an answer, went round, first saw the peer's own
-  # tunnel work again (0: it does not), and what that had received, and when
-  # that last grew.
-  ran=0 answered=0 since=0 steady=0 had=0 grew=0
-  [ ! -s "$run/$name" ] || read -r ran answered since steady had grew <"$run/$name"
   if [ $((now - ran)) -gt 60 ] || [ "$now" -lt "$ran" ]; then # the first run, one after a pause, or the clock was set
     answered=$now since=$now steady=0 grew=0
   fi
@@ -159,7 +162,9 @@ while read -r name key _ ips; do
   if ping -q -n -c 3 -i 0.2 -w 2 "$address" >/dev/null 2>&1; then answered=$now; fi
 
   if [ "$round" = 0 ]; then
-    if [ $((now - answered)) -ge "$lost_after" ] && [ -z "$staged" ]; then go_round; fi
+    if [ $((now - answered)) -ge "$lost_after" ] && [ -z "$staged" ] && [ "$(stat -c %Y "$conf")" = "$written" ]; then
+      go_round
+    fi
   # The peer's keepalive comes every 25 s while its own tunnel works.
   elif [ $((now - handshake)) -le "$dead_after" ] && [ $((now - grew)) -le 60 ]; then
     [ "$steady" != 0 ] || steady=$now
@@ -177,7 +182,7 @@ while read -r name key _ ips; do
     steady=0
   fi
 
-  if ! { echo "$now $answered $since $steady $received $grew" >"$run/.$name" && mv "$run/.$name" "$run/$name"; }; then
+  if ! { echo "$now $answered $since $steady $received $grew $moved" >"$run/.$name" && mv "$run/.$name" "$run/$name"; }; then
     echo "<3>cannot write $run/$name"
     rc=1
     # Without a memory it could not tell when to go back.
