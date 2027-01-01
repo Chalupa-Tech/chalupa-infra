@@ -79,6 +79,7 @@ stringData:
             - alertname = VersionRolledBack
           receiver: discord-warning
           group_by: ['alertname', 'namespace', 'name']
+          group_interval: 1m
           repeat_interval: 24h
         # This alert says sends are failing, perhaps the critical webhook's
         # own, so the warning channel is told as well.

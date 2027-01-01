@@ -4,7 +4,8 @@
 Renders the charts, fills in the shared AnalysisTemplate the way the Argo
 Rollouts controller does, and checks:
   1. every Rollout under k8s/apps/schwab runs it as a step, with its own work,
-     and holds a release for at most 15 minutes;
+     and holds a release for at most 15 minutes when every query is
+     answered;
   2. it always ends in a pass or a failure. In v1.9.0 a step's metric with no
      count is refused, and one that reaches its count undecided is inconclusive,
      which pauses the Rollout, unless failureLimit is -1;

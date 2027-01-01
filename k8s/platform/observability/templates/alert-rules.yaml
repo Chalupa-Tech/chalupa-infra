@@ -1820,13 +1820,14 @@ spec:
     - name: failed-jobs-and-rollouts
       rules:
         # A release was aborted and the old version is back (platform phase
-        # 118): a failed check, a pod never ready, or someone's hand. Held for 5
-        # minutes, so that a quick retry or revert does not end it unsent; a check
-        # takes 7 or more to fail, so the next one is told again.
+        # 118): a failed check, a pod never ready, or someone's hand. Held for 2
+        # minutes, so that a quick retry or revert does not end it unsent, and no
+        # longer, so that it has ended before the next version can fail: 3 minutes
+        # at the soonest. Its route looks every minute for the same reason.
         - alert: VersionRolledBack
           expr: >-
             label_replace(
-              max by (exported_namespace, name) (max_over_time(rollout_info{phase="Abort"}[5m])) == 1,
+              max by (exported_namespace, name) (max_over_time(rollout_info{phase="Abort"}[2m])) == 1,
               "namespace", "$1", "exported_namespace", "(.+)"
             )
           labels:

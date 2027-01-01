@@ -18,6 +18,7 @@ On a release the new pod takes over, and then the shared check runs (`k8s/apps/s
 There is one reading a minute, and three good ones in a row pass: the pod is up, has never restarted and has done its work, all in the same reading.
 A missing metric makes a bad reading, and when the readings run out the check has failed, 2 minutes after the times above.
 A query that the metrics store does not answer is not a reading: it is asked again after 10 seconds, makes the check longer, and the 21st in a row fails it.
+The three good readings start again after it, so near the end of the readings one such query can fail a good version.
 That is 3 to 4 minutes when the store refuses at once, and up to 14 when it does not answer at all.
 So a gap in the metrics costs a good version nothing unless it lasts for most of that time.
 The times come from the releases of November and December 2026: the slowest good one took 2 minutes for the feed and auth, and 6 for go-notify, of which there were only three to measure.
@@ -37,6 +38,7 @@ kubectl -n schwab-ddowell describe analysisrun <name>   # each reading
 **The first version on a new cluster is not checked.** Argo Rollouts skips the check when there is no older version to go back to: look at it by hand.
 
 **When a good version is rolled back.** The metrics store or kube-state-metrics was away for most of the check, or, for go-notify, the feed was: no orders came.
+Or something the new pod needs was away: the image registry, OpenBao or NATS.
 Once that is mended, retry the same version: `kubectl argo rollouts retry rollout <name> -n schwab-ddowell`.
 
 ## go-notify's reports
@@ -44,6 +46,7 @@ Once that is mended, retry the same version: `kubectl argo rollouts retry rollou
 The close, morning and monthly reports are CronJobs on the same image.
 Before a change of the chart is applied, `go-notify-trial-run` runs each of them once with sending off.
 If one fails, Argo CD applies nothing: the CronJobs and the subscriber keep the old version, and `CronJobFailed` names the Job.
+If a second version fails within about an hour, it sends no new message: look at the app in Argo CD after a fix.
 
 It does not prove the send to Discord, nor the close message itself, which is not built with sending off.
 On a day the market is closed, the close and morning runs stop after reading the calendar.
@@ -53,7 +56,7 @@ Argo CD tries five more times, a few minutes apart at most, and then stops; a fi
 After an outage that outlasted them, start the same version again: `argocd app sync schwab-ddowell-go-notify`.
 If the node that runs the Job dies, the sync can hang with the Job: `argocd app terminate-op schwab-ddowell-go-notify`, then the same `sync`.
 
-Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`:
+Set `trialRun.enabled: false` in `k8s/apps/schwab/go-notify/values.yaml`, and back to `true` once the release is in:
 
 - to deploy while the market database is down, or on a trading day while the feed is, since the close report needs an account snapshot less than 30 minutes old;
 - on a rebuilt cluster, where the reports' Secrets arrive with the first sync, which the Job would hold up.
