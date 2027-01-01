@@ -89,7 +89,7 @@ def read(args):
         look(queues[METADATA]["led"], n, out.get("meta_cluster") or {})
         if n in members and '"ok"' not in text[end:]:
             queues[METADATA]["unhealthy"].append(f"nats-{n}")
-        for account in out["account_details"]:
+        for account in out.get("account_details") or []:  # none when JetStream is off
             for s in account.get("stream_detail", []):
                 q = queues.setdefault(s["name"], empty(s["config"]["retention"] == "workqueue"))
                 if n in members:

@@ -52,7 +52,7 @@ With the strategy `OnDelete` no pod restarts by itself, and a pod that is delete
 This works for any member, at any point of the move:
 
 1. `queues.py check --without nats-N`, with the member that failed, names nothing but handled messages: the other two carry every stream, consumer and the metadata between them. If it names more, stop: a restart could take NATS down.
-2. Merge one change of `k8s/platform/nats/values.yaml` that sets these, and takes the `rollingUpdate` block out. All three images are the ones from before the move, since it may be a sidecar that fails. CI renders this block. No pod restarts.
+2. Merge one change of `k8s/platform/nats/values.yaml` that sets these, and takes the `rollingUpdate` block out. All three images are the ones from before the move, since it may be a sidecar that fails. CI renders this block. No pod restarts. When the member failed on the way back, leave the tag of the program that failed out, so that it returns on the version it came from.
 
    ```yaml
    nats:
@@ -63,10 +63,10 @@ This works for any member, at any point of the move:
    ```
 
 3. Wait until the cluster acts on it: `kubectl -n nats get statefulset nats -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.spec.updateStrategy.type} {.status.updateRevision}'` shows the same number twice, `OnDelete`, and a revision that is new. Note the revision. Sooner, the next step would make the same pod again.
-4. Delete the pod that failed, and never its volume claim. It comes back with the old images, on its own data.
+4. Delete the pod that failed, and never its volume claim. It comes back with the images of step 2, on its own data.
 5. `kubectl -n nats get pods -l app.kubernetes.io/component=nats -L controller-revision-hash` shows it with every container ready and the revision of step 3, and `queues.py check` names nothing but handled messages.
 
 Then find out why.
 To take the other members back as well, `steer` as above and delete their pods one at a time, each after step 5.
-To try the new version again, take the three tags out first, and go through steps 3 to 5 for one pod at a time.
+To try the new version again, take the three tags out first, and go through steps 3 to 5 for one pod at a time, with `steer` after each as in "The steps", and its last step at the end.
 Put `rollingUpdate` back in a change of its own, and only when all three pods are ready and show the StatefulSet's `updateRevision`: one that does not would restart by itself.
