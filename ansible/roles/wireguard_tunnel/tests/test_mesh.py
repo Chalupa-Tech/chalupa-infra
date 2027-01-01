@@ -90,6 +90,7 @@ def problems(inv):
         for other, others in endpoints.items():
             if name < other and used & others:
                 found.append(f"{name} and {other} have the same endpoint: {sorted(used & others)}")
+    short = []  # reported at the end, with the paths that the same mistake breaks
     for host, gateway in gateways.items():
         names = [peer["name"] for peer in gateway["wg_peers"]]
         if len(set(names)) != len(names):  # WireGuard keeps only the last block's AllowedIPs
@@ -119,7 +120,7 @@ def problems(inv):
                 if relay == name or relay not in names or through is None:
                     found.append(f"{host}: {relay} cannot carry {name}: it is not a peer of both")
                 elif not set(peer["allowed_ips"]) <= set(through["allowed_ips"]):
-                    found.append(f"{host}: {relay} does not send {name} all of its prefixes")
+                    short.append(f"{host}: {relay} does not send {name} all of its prefixes")
                 if back and back[0].get("relay") != relay:
                     found.append(f"{host} reaches {name} through {relay}, but {name} does not do the same")
                 if peer["allowed_ips"][0] != f"{tunnel[name]}/32":
@@ -180,7 +181,7 @@ def problems(inv):
                 if out != far or back != mine:
                     found.append(f"{node} ({address}) to {far}: leaves {mine} for {out}, "
                                  f"and {far} answers through {back}; both must be the direct tunnel")
-    return found
+    return found + short
 
 
 def self_test(inv):
