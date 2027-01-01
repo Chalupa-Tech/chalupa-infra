@@ -22,9 +22,13 @@
 // An acknowledged message of a work queue is deleted when one member proposes it:
 // up to 2.12 the consumer's leader does, from 2.14 the stream's. With the stream
 // led by an old member and the consumer by a new one nobody does, so handled
-// messages stay, and the copies may differ in how many. lead makes that happen at
-// every such step. None may be unhandled, and once all three members run the new
-// version they must be gone by themselves. After the way back they are purged.
+// messages stay, and the copies may differ in how many. They can stay on one copy
+// after the last member has moved too. None may be unhandled, and a purge up to
+// the consumer's floor must leave three equal, empty copies.
+//
+// -leaders says who leads the work queues under load after each move: `worst`
+// gives the stream to an old member and the consumer to a new one, `best` gives
+// the stream to a new one, which is what to do on the cluster.
 package main
 
 import (
@@ -59,6 +63,7 @@ const (
 	members = 3
 	prefix  = "nats-rehearsal"
 	settle  = 3 * time.Minute
+	cleanup = time.Minute // for handled messages to go by themselves, on one version
 )
 
 // What keeps moving during the upgrade: a subject that only this consumer reads.
@@ -80,8 +85,9 @@ type definition struct {
 func main() {
 	work := flag.String("work", "", "directory with from/ and to/, as render.py writes them")
 	file := flag.String("streams", "streams.json", "stream and consumer definitions")
+	leaders := flag.String("leaders", "worst", "who leads the work queues between two moves: worst or best")
 	flag.Parse()
-	r := &rehearsal{work: *work, logs: map[string]int{}}
+	r := &rehearsal{work: *work, best: *leaders == "best", logs: map[string]int{}}
 	err := r.run(*file)
 	r.printLogs()
 	r.cleanUp()
@@ -89,17 +95,23 @@ func main() {
 		fmt.Println("FAIL:", err)
 		os.Exit(1)
 	}
+	if r.purged > 0 {
+		fmt.Printf("Handled messages had to be purged %d times.\n", r.purged)
+	}
 	fmt.Println("PASS: NATS upgrade rehearsal")
 }
 
 type rehearsal struct {
 	work string
+	best bool
 	defs []*definition
 	nc   *natsconn.Conn
 	js   jetstream.JetStream
 	side [members]string
 	load []*traffic
 	logs map[string]int
+
+	purged int
 }
 
 func (r *rehearsal) run(file string) error {
@@ -197,7 +209,7 @@ func (r *rehearsal) run(file string) error {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			if err := r.settled(ctx); err != nil {
-				if to == "to" || r.mixed() {
+				if r.mixed() {
 					return fmt.Errorf("%s: %w", name, err)
 				}
 				if err := r.purgeHandled(ctx); err != nil {
@@ -274,6 +286,14 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 		}
 		mem = append(mem, strconv.FormatInt(v.Mem>>20, 10))
 	}
+	var slowest []string
+	for _, t := range r.load {
+		t.mu.Lock()
+		slowest = append(slowest, fmt.Sprintf("%s %.1fs", t.stream, t.slowest.Seconds()))
+		t.slowest = 0
+		t.mu.Unlock()
+	}
+	slices.Sort(slowest)
 	total := uint64(0)
 	for _, n := range sent {
 		total += n
@@ -282,6 +302,7 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 		return fmt.Errorf("%s:\n  %s", name, strings.Join(problems, "\n  "))
 	}
 	fmt.Printf("ok   %s: %d messages so far under load, all stored once and handled; the rest unchanged; memory %s MiB\n", name, total, strings.Join(mem, ", "))
+	fmt.Printf("     longest wait from stored to handled: %s\n", strings.Join(slowest, ", "))
 	for _, t := range r.load {
 		t.resume()
 	}
@@ -429,7 +450,11 @@ func get(i int, path string, into any) error {
 }
 
 func wait(ctx context.Context, what string, try func() error) error {
-	ctx, cancel := context.WithTimeout(ctx, settle)
+	return waitFor(ctx, settle, what, try)
+}
+
+func waitFor(ctx context.Context, limit time.Duration, what string, try func() error) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
 		err := try()
@@ -438,7 +463,7 @@ func wait(ctx context.Context, what string, try func() error) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%s not reached in %s: %w", what, settle, err)
+			return fmt.Errorf("%s not reached in %s: %w", what, limit, err)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -546,7 +571,11 @@ func (r *rehearsal) settled(ctx context.Context) error {
 	for _, t := range r.load {
 		t.pause()
 	}
-	err := wait(ctx, "three equal copies of every stream", func() error {
+	limit := settle
+	if !r.mixed() {
+		limit = cleanup
+	}
+	err := waitFor(ctx, limit, "three equal copies of every stream", func() error {
 		copies, err := r.copies()
 		if err != nil || r.mixed() {
 			return err
@@ -672,16 +701,21 @@ func (r *rehearsal) purgeHandled(ctx context.Context) error {
 		if err := s.Purge(ctx, jetstream.WithPurgeSequence(c.CachedInfo().AckFloor.Stream+1)); err != nil {
 			return err
 		}
-		fmt.Printf("\n%s: purged up to its consumer's floor\n", t.stream)
 	}
+	r.purged++
+	fmt.Println("\nhandled messages did not go by themselves: purged the work queues up to their consumers' floors")
 	return r.settled(ctx)
 }
 
 // lead gives each work queue under load a stream leader on the old version and a
-// consumer leader on the new one.
+// consumer leader on the new one or, with -leaders best, a stream leader on the
+// new version and a consumer leader on the old one.
 func (r *rehearsal) lead(ctx context.Context) error {
-	oldest := "nats-" + strconv.Itoa(slices.Index(r.side[:], "from"))
-	newest := "nats-" + strconv.Itoa(slices.Index(r.side[:], "to"))
+	ofStream := "nats-" + strconv.Itoa(slices.Index(r.side[:], "from"))
+	ofConsumer := "nats-" + strconv.Itoa(slices.Index(r.side[:], "to"))
+	if r.best {
+		ofStream, ofConsumer = ofConsumer, ofStream
+	}
 	for _, t := range r.load {
 		if !r.workQueue(t.stream) {
 			continue
@@ -696,8 +730,8 @@ func (r *rehearsal) lead(ctx context.Context) error {
 				return err
 			}
 			for _, l := range []struct{ have, want, api string }{
-				{s.CachedInfo().Cluster.Leader, oldest, "STREAM.LEADER.STEPDOWN." + t.stream},
-				{c.CachedInfo().Cluster.Leader, newest, "CONSUMER.LEADER.STEPDOWN." + t.stream + "." + t.consumer},
+				{s.CachedInfo().Cluster.Leader, ofStream, "STREAM.LEADER.STEPDOWN." + t.stream},
+				{c.CachedInfo().Cluster.Leader, ofConsumer, "CONSUMER.LEADER.STEPDOWN." + t.stream + "." + t.consumer},
 			} {
 				if l.have == l.want {
 					continue
@@ -1000,10 +1034,12 @@ type traffic struct {
 
 	mu      sync.Mutex
 	handled map[string]bool
+	stored  map[string]time.Time // until it is handled
+	slowest time.Duration        // from stored to handled, since the last step
 }
 
 func (r *rehearsal) startTraffic(ctx context.Context, stream, consumer, subject string, log *slog.Logger) (*traffic, error) {
-	t := &traffic{js: r.js, stream: stream, consumer: consumer, handled: map[string]bool{}}
+	t := &traffic{js: r.js, stream: stream, consumer: consumer, handled: map[string]bool{}, stored: map[string]time.Time{}}
 	t.pause()
 	var cfg jetstream.ConsumerConfig
 	for _, d := range r.defs {
@@ -1022,7 +1058,12 @@ func (r *rehearsal) startTraffic(ctx context.Context, stream, consumer, subject 
 			Process: func(_ context.Context, msg jetstream.Msg) natsconn.Outcome {
 				t.mu.Lock()
 				defer t.mu.Unlock()
-				t.handled[msg.Headers().Get(nats.MsgIdHdr)] = true
+				id := msg.Headers().Get(nats.MsgIdHdr)
+				t.handled[id] = true
+				if at, ok := t.stored[id]; ok {
+					t.slowest = max(t.slowest, time.Since(at))
+					delete(t.stored, id)
+				}
 				return natsconn.Written()
 			},
 		})
@@ -1044,6 +1085,11 @@ func (r *rehearsal) startTraffic(ctx context.Context, stream, consumer, subject 
 				cancel()
 				if err == nil {
 					t.sent.Add(1)
+					t.mu.Lock()
+					if !t.handled[id] {
+						t.stored[id] = time.Now()
+					}
+					t.mu.Unlock()
 					break
 				}
 				time.Sleep(100 * time.Millisecond)

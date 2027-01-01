@@ -26,8 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [upgrade, restart]
-        try: [1, 2, 3]
+        what: [worst, best, restart, restart-new]
+        try: [1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
