@@ -4867,6 +4867,9 @@ grep -qx "has $rows070 marketstore:INSERT marketstore:SELECT rig_reader:SELECT" 
 sql "DELETE FROM annual_report_industry"
 
 echo "== the FINRA tables become compressed hypertables with every row, right and comment; the old copy stays locked away (071, 072)"
+# A new policy's first job starts at once and locks chunks while these sections write, count locks and compress: the two
+# can deadlock. This database runs no job by itself until the last of them (079) is done.
+[ "$(sql "SELECT _timescaledb_functions.stop_background_workers()")" = t ] || fail "071: the job scheduler did not stop"
 hyper071() { sql "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema = 'public' AND hypertable_name = '$1'"; }
 rights071() { sql "SELECT string_agg(a.grantee::regrole || ':' || a.privilege_type || ':' || a.is_grantable, ' ' ORDER BY a.grantee::regrole::text COLLATE \"C\", a.privilege_type)
   FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = '$1'::regclass AND a.grantee <> c.relowner"; }
@@ -5252,6 +5255,7 @@ sql "SELECT compress_chunk(c, true) FROM show_chunks('public.$t') c" >/dev/null
 sql "DELETE FROM $t WHERE source IN ('nasdaqlisted', 'otherlisted'); DELETE FROM migrations.${t}_before_079 WHERE source IN ('nasdaqlisted', 'otherlisted')"
 [ "$(sql "SELECT string_agg(DISTINCT source, ',') FROM (SELECT source FROM $t UNION ALL SELECT source FROM migrations.${t}_before_079) x")" = sec_company_tickers ] || fail "079: a purge left rows"
 sql "SET session_replication_role = replica; DELETE FROM listing_snapshot_runs; DELETE FROM $t; DROP TABLE migrations.${t}_before_079"
+[ "$(sql "SELECT _timescaledb_functions.start_background_workers()")" = t ] || fail "079: the job scheduler did not start again"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
