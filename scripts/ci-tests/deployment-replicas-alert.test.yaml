@@ -195,7 +195,7 @@ tests:
       - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc", phase="Running"}'
         values: '0x14 1x15'
       - series: 'headline_tagger_names_loaded{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc"}'
-        values: '_x16 900x13'
+        values: '_x18 900x11'
     alert_rule_test:
       - eval_time: 9m
         alertname: VersionDoesNoWork
