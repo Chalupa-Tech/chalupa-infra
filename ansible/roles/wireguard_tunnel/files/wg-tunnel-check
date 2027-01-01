@@ -64,12 +64,17 @@ live() { wg show "$iface" dump | awk -v key="$1" 'NR > 1 && $1 == key { print $3
 # A config written after wg0 last started, or was last reloaded by the role, is
 # not in force yet (gateway.yml asks the same), so its endpoints are not where
 # to go back to.
-started=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value "wg-quick@$iface")
-started=${started#@}
-reloaded=$(stat -c %Y "$applied" 2>/dev/null || echo 0)
-[ "$reloaded" -le "${started:-0}" ] || started=$reloaded
+in_force_since() {
+  local started reloaded
+  started=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value "wg-quick@$iface")
+  started=${started#@}
+  reloaded=$(stat -c %Y "$applied" 2>/dev/null || echo 0)
+  [ "$reloaded" -le "${started:-0}" ] || started=$reloaded
+  echo "${started:-0}"
+}
+started=$(in_force_since)
 staged=""
-if [ "$written" -gt "${started:-0}" ]; then
+if [ "$written" -gt "$started" ]; then
   staged=yes
   echo "<4>$conf is newer than the running $iface: no endpoint is set"
 fi
@@ -109,11 +114,13 @@ done <<<"$peers"
 
 # What the next run needs to know of this one. The name is moved into place, so
 # that a run that is cut off leaves the old record or the new one.
-remember() { echo "$now $answered $since $steady $received $grew $moved" >"$run/.$name" && mv "$run/.$name" "$run/$name"; }
+remember() { echo "$now $answered $since $steady $received $grew $mute $moved" >"$run/.$name" && mv "$run/.$name" "$run/$name"; }
 # The role may write a config and start wg0 again during this run: then what was
 # read above is old, and `wg set` would even add a peer that is gone. The next
 # run reads it all anew.
-unchanged() { [ "$(stat -c %Y "$conf")" = "$written" ] && [ -n "$(live "$key")" ]; }
+unchanged() {
+  [ "$(stat -c %Y "$conf")" = "$written" ] && [ "$(in_force_since)" = "$started" ] && [ -n "$(live "$key")" ]
+}
 # These two change $round, which says whether this end goes round for $name.
 go_round() {
   local via_key via_handshake via_ips
@@ -172,9 +179,9 @@ while read -r name key _ ips; do
   now=$(date +%s)
   # When this last ran, had an answer, went round, first saw the peer's own
   # tunnel work again (0: it does not), what that had received, when that last
-  # grew, and the prefixes this moved.
-  ran=0 answered=0 since=0 steady=0 had=0 grew=0 moved=-
-  [ ! -s "$run/$name" ] || read -r ran answered since steady had grew moved <"$run/$name"
+  # grew, whether pings are no proof (below), and the prefixes this moved.
+  ran=0 answered=0 since=0 steady=0 had=0 grew=0 mute=0 moved=-
+  [ ! -s "$run/$name" ] || read -r ran answered since steady had grew mute moved <"$run/$name"
   # Those go back, not what a config that is not in force yet says.
   [ "$round" = 0 ] || [ "$moved" = - ] || ips=$moved
   if [ -z "$via" ]; then
@@ -182,8 +189,9 @@ while read -r name key _ ips; do
     continue
   fi
 
+  fresh=""
   if [ $((now - ran)) -gt 30 ] || [ "$now" -lt "$ran" ]; then # the first run, one after a pause, or the clock was set
-    answered=$now since=$now steady=0 grew=0
+    fresh=yes answered=$now since=$now steady=0 grew=0
   fi
   [ "$received" -le "$had" ] || grew=$now
   case $pinged in
@@ -196,7 +204,14 @@ while read -r name key _ ips; do
   esac
 
   if [ "$round" = 0 ]; then
-    if [ $((now - answered)) -ge "$lost_after" ] && [ -z "$staged" ]; then go_round; fi
+    [ "$pinged" != 0 ] || mute=0
+    # It came back to a tunnel that worked while no ping was answered either
+    # way: the other end may not answer pings at all. So only a handshake that
+    # is too old sends it round again, or there would be a cut every minute.
+    if [ $((now - answered)) -ge "$lost_after" ] && [ -z "$staged" ] &&
+      { [ "$mute" = 0 ] || [ $((now - handshake)) -gt "$dead_after" ]; }; then
+      go_round
+    fi
   # The peer's keepalive comes every 25 s while its own tunnel works. (A
   # handshake in the future is from before the clock was set back.)
   elif [ "$handshake" -le "$now" ] && [ $((now - handshake)) -le "$dead_after" ] && [ $((now - grew)) -le 60 ]; then
@@ -210,6 +225,7 @@ while read -r name key _ ips; do
       go_direct "it has worked for $((now - steady)) s"
     elif [ "$silent" -ge "$split_after" ]; then # nothing to lose, so no handshake is asked for
       go_direct "it works, and there is no answer through $via"
+      mute=1
     fi
   else
     steady=0
@@ -218,8 +234,9 @@ while read -r name key _ ips; do
   if ! remember; then
     echo "<3>cannot write $run/$name"
     rc=1
-    # Without a memory it could not tell when to go back.
-    [ "$round" = 0 ] || go_direct "nowhere to keep the time"
+    # One failure leaves the last record. Without one for 30 s it could never
+    # tell when to go back.
+    [ "$round" = 0 ] || [ -z "$fresh" ] || go_direct "nowhere to keep the time"
   fi
   relayed+="wireguard_peer_relayed{gateway=\"$gateway\",peer=\"$name\"} $round"$'\n'
 done <<<"$peers"

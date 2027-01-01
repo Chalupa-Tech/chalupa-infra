@@ -164,6 +164,8 @@ A restart or a reload of `wg0` ends the way round at that end.
 Do not apply a changed `wg0.conf` meanwhile: the role sees prefixes that are not where the config has them, and refuses unless both ends are in the batch.
 To turn it off for good, take the `relay:` lines out and run the playbook; to turn it off now, empty `/etc/wireguard/wg0.relay` on both ends, and the next run moves everything back.
 With the check's timer stopped, nothing goes round and nothing comes back.
+Before putting back a version of the check from before phase 20, turn it off first and see that `wg show wg0 allowed-ips` has no `(none)`: the old check cannot move anything back, and only a restart of `wg0` would.
+A peer that does not answer pings is not sent round every minute: after one try, only a handshake older than 180 seconds counts.
 
 **A tunnel stuck on a site's backup internet line**
 

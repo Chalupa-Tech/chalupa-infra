@@ -46,7 +46,10 @@ wg() {
 ping() { [ ! -f "$D/broken-ping" ] || return 2; [ -f "$D/answers-${!#}" ]; }
 date() { say clock; }
 hostname() { say name; }
-systemctl() { say started; }
+systemctl() { # with a file "restarts", wg0 starts again after the first look
+  say started
+  if [ -f "$D/restarts" ]; then cat "$D/restarts" >"$D/started"; fi
+}
 stat() { case "$3" in */wg0.conf) say written ;; *) return 1 ;; esac; }
 """
 
@@ -127,6 +130,7 @@ class World:
         self.via = {HOME: True, AWAY: True}  # this end reaches oracle1
         self.shaken = START - 40
         self.via_shaken = {HOME: START - 40, AWAY: START - 40}
+        self.mute = set()  # ends that answer no ping
         self.reached = []  # [seconds since the start, yes or no]
 
     def works(self):
@@ -139,7 +143,7 @@ class World:
         other = AWAY if name == HOME else HOME
         end = self.ends[name]
         if end.on:
-            end.run(self.now, other, {other: self.shaken, VIA: self.via_shaken[name]}, {other: self.works()})
+            end.run(self.now, other, {other: self.shaken, VIA: self.via_shaken[name]}, {other: self.works() and other not in self.mute})
 
     def go(self, seconds):
         for _ in range(seconds // 10):
@@ -343,6 +347,40 @@ def ping_fails(w, check):
     check("a ping that cannot run is no outage, and it says so", w.way() == "direct direct" and w.works() and w.ends[AWAY].rc != 0)
 
 
+def no_echo(w, check):
+    (w.ends[AWAY].dir / "wg0.relay").write_text("")
+    w.mute = {AWAY}
+    w.go(600)
+    check("a far end that answers no ping and cannot go round: one try, no more", w.ends[HOME].log.count("going through") == 1)
+    check("which costs half a minute at most", w.lost(0) <= 3 and w.way() == "direct direct")
+    w.line(False)
+    w.go(200)
+    check("a tunnel that is really dead still counts", w.ends[HOME].round(AWAY))
+
+
+def one_write_fails(w, check):
+    w.line(False)
+    w.go(60)
+    at = w.now - START
+    (w.ends[AWAY].dir / "run/.dpi2").mkdir()
+    w.go(10)
+    check("one failed write while round changes nothing, and it says so", w.way() == "round round" and w.ends[AWAY].rc != 0)
+    (w.ends[AWAY].dir / "run/.dpi2").rmdir()
+    w.go(60)
+    check("and it goes on", not w.lost(at) and w.ends[AWAY].rc == 0)
+
+
+def started_again_midway(w, check):
+    w.line(False)
+    w.go(50)
+    (w.ends[AWAY].dir / "restarts").write_text("@200")
+    w.go(10)
+    check("wg0 started again during the run: nothing is set", w.way() == "round direct" and w.ends[AWAY].rc != 0)
+    (w.ends[AWAY].dir / "restarts").unlink()
+    w.go(10)
+    check("the next run does it", w.way() == "round round" and w.works())
+
+
 def clock_steps(w, check):
     w.go(60)
     w.line(False)
@@ -374,7 +412,7 @@ def cut_off(w, check):
 
 
 TOGETHER = [outage, back_between_the_two, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
-ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round, ping_fails, clock_steps, cut_off]
+ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round, ping_fails, clock_steps, cut_off, no_echo, one_write_fails, started_again_midway]
 
 
 def run_case(case, late):
