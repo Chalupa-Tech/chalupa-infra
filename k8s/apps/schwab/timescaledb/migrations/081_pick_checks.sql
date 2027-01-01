@@ -12,6 +12,11 @@ SET LOCAL lock_timeout = '10s';
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'picks_check') THEN
     CREATE ROLE picks_check NOLOGIN;
+  -- A role of this name from elsewhere would bring its rights along.
+  ELSIF EXISTS (SELECT FROM pg_roles r WHERE r.rolname = 'picks_check' AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
+                  OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+                  OR EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid AND d.deptype = 'o'))) THEN
+    RAISE EXCEPTION '081: a role picks_check exists with rights that are not this file''s';
   END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN
   NULL;
@@ -28,6 +33,7 @@ CREATE TABLE IF NOT EXISTS derived.pick_checks (
   found            text[]      NOT NULL CONSTRAINT pick_checks_found CHECK (array_position(found, NULL) IS NULL),
   still_open       text[]      NOT NULL CONSTRAINT pick_checks_open CHECK (array_position(still_open, NULL) IS NULL),
   headlines_unread integer     NOT NULL CONSTRAINT pick_checks_unread CHECK (headlines_unread >= 0),
+  answers_known    integer     NOT NULL CONSTRAINT pick_checks_answers CHECK (answers_known >= 0),
   code_version     text        NOT NULL CONSTRAINT pick_checks_version CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
   checked_at       timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pick_checks_pkey PRIMARY KEY (run_id, symbol),
@@ -47,12 +53,23 @@ CREATE TABLE IF NOT EXISTS derived.pick_headline_answers (
   CONSTRAINT pick_headline_answers_pkey PRIMARY KEY (symbol, headlines, answered_at)
 );
 
--- `events` holds more than headlines. The login's search path finds this view first, so check.py's own reads see headlines alone.
+-- The login's search path finds these views before the tables of the same names, so check.py's own reads see what they ask for and no more: headlines
+-- alone, entries on free data alone (the names of a list made of licensed data stay withheld: 052, 075), and the exchanges' own symbols.
+-- A barrier, so that no condition of a query is tried on a row the view leaves out.
 CREATE SCHEMA IF NOT EXISTS picks_check;
 REVOKE ALL ON SCHEMA picks_check FROM PUBLIC;
 COMMENT ON SCHEMA picks_check IS 'What the login picks_check sees in place of a wider table.';
-CREATE OR REPLACE VIEW picks_check.events AS
+CREATE OR REPLACE VIEW picks_check.events WITH (security_barrier) AS
 SELECT e.symbol, e.event_type, e.received_at, e.published_at, e.payload FROM public.events e WHERE e.event_type = 'headline';
+CREATE OR REPLACE VIEW picks_check.forward_log_entries WITH (security_barrier) AS
+SELECT e.entry_id, e.period, e.book, e.model, e.horizon_months, e.panels, e.vendor_tags, e.subscription_ids
+  FROM public.forward_log_entries e WHERE public.forward_log_tags_free(e.vendor_tags, e.subscription_ids);
+CREATE OR REPLACE VIEW picks_check.forward_log_lines WITH (security_barrier) AS
+SELECT l.entry_id, l.ref_close_date FROM public.forward_log_lines l JOIN picks_check.forward_log_entries e ON e.entry_id = l.entry_id;
+CREATE OR REPLACE VIEW picks_check.forward_log_rankings WITH (security_barrier) AS
+SELECT k.entry_id, k.rank, k.symbol, k.score, k.security_id FROM public.forward_log_rankings k JOIN picks_check.forward_log_entries e ON e.entry_id = k.entry_id;
+CREATE OR REPLACE VIEW picks_check.security_symbols WITH (security_barrier) AS
+SELECT y.security_id, y.source, y.symbol, y.valid_from, y.valid_to FROM public.security_symbols y WHERE y.source = 'listing' AND y.vendor = 'free';
 
 -- What another role made under these names is refused, and so is a table without its rules.
 DO $$
@@ -63,28 +80,32 @@ BEGIN
     SELECT 'schema ' || nspname AS what FROM pg_namespace WHERE nspname = 'picks_check' AND pg_get_userbyid(nspowner) <> current_user
     UNION ALL
     SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE (n.nspname, c.relname) IN (('derived', 'pick_checks'), ('derived', 'pick_headline_answers'), ('picks_check', 'events'))
+     WHERE (n.nspname = 'picks_check' OR n.nspname = 'derived' AND c.relname IN ('pick_checks', 'pick_headline_answers'))
        AND pg_get_userbyid(c.relowner) <> current_user) x;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '081: % belongs to another role than %', bad, current_user;
   END IF;
   IF (SELECT count(*) FROM pg_constraint WHERE convalidated AND contype IN ('c', 'p')
-         AND conrelid IN ('derived.pick_checks'::regclass, 'derived.pick_headline_answers'::regclass)) <> 15 THEN
+         AND conrelid IN ('derived.pick_checks'::regclass, 'derived.pick_headline_answers'::regclass) AND conname IN (
+           'pick_checks_period', 'pick_checks_symbol', 'pick_checks_second', 'pick_checks_found', 'pick_checks_open', 'pick_checks_unread', 'pick_checks_answers',
+           'pick_checks_version', 'pick_checks_pkey', 'pick_checks_no_word', 'pick_headline_answers_symbol', 'pick_headline_answers_headlines',
+           'pick_headline_answers_kind', 'pick_headline_answers_words', 'pick_headline_answers_by', 'pick_headline_answers_pkey')) <> 16
+     OR (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'derived.pick_checks'::regclass AND conname = 'pick_checks_second')
+        <> 'CHECK ((second_source = ANY (ARRAY[''agrees''::text, ''differs''::text])))' THEN
     RAISE EXCEPTION '081: a table exists without the rules on what it holds';
   END IF;
 END $$;
 
 GRANT USAGE ON SCHEMA derived, picks_check TO picks_check;
-GRANT SELECT ON picks_check.events TO picks_check;
-GRANT SELECT ON public.forward_log_entries, public.forward_log_lines, public.forward_log_rankings,
-  public.price_daily, public.price_fetches, public.corporate_actions, public.listing_snapshots, public.universe_quotes TO picks_check;
-GRANT SELECT (security_id, source, symbol, valid_from, valid_to) ON public.security_symbols TO picks_check;
+GRANT SELECT ON picks_check.events, picks_check.forward_log_entries, picks_check.forward_log_lines, picks_check.forward_log_rankings,
+  picks_check.security_symbols TO picks_check;
+GRANT SELECT ON public.price_daily, public.price_fetches, public.corporate_actions, public.listing_snapshots, public.universe_quotes TO picks_check;
 GRANT EXECUTE ON FUNCTION public.forward_log_tags_free(text[], text[]), public.price_series(text, timestamptz, text),
   public.price_series_fetches(text, timestamptz, text) TO picks_check;
 -- It asks whether a month is checked, and when. When a row was checked is the database's to say.
-GRANT SELECT (period, ranking_read_at, checked_at) ON derived.pick_checks TO picks_check;
+GRANT SELECT (period, ranking_read_at, answers_known, checked_at) ON derived.pick_checks TO picks_check;
 GRANT SELECT (symbol, headlines, kind, words, answered_at) ON derived.pick_headline_answers TO picks_check;
-GRANT INSERT (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, code_version)
+GRANT INSERT (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version)
   ON derived.pick_checks TO picks_check;
 
 ALTER ROLE picks_check SET search_path = picks_check, public;
@@ -98,13 +119,14 @@ COMMENT ON TABLE derived.pick_checks IS
 COMMENT ON COLUMN derived.pick_checks.run_id IS 'one check, written whole or not at all';
 COMMENT ON COLUMN derived.pick_checks.period IS 'the month of the ranking, YYYY-MM';
 COMMENT ON COLUMN derived.pick_checks.ranked_on IS 'the session the ranking stands on';
-COMMENT ON COLUMN derived.pick_checks.ranking_read_at IS 'when the ranking read its prices, which tells one making of a month from another';
+COMMENT ON COLUMN derived.pick_checks.ranking_read_at IS 'when the ranking read its prices, the last time where it was recorded at two attempts; it tells one making of a month from another';
 COMMENT ON COLUMN derived.pick_checks.symbol IS 'the stock';
 COMMENT ON COLUMN derived.pick_checks.second_source IS 'whether a second price source agrees or differs; NULL when it could not be compared';
 COMMENT ON COLUMN derived.pick_checks.being_bought IS 'whether a reader of its headlines said it has agreed to be bought';
 COMMENT ON COLUMN derived.pick_checks.found IS 'what is wrong or worth knowing, in plain words; empty when nothing was found';
 COMMENT ON COLUMN derived.pick_checks.still_open IS 'what could not be settled, in plain words; the stock is checked only when this is empty';
 COMMENT ON COLUMN derived.pick_checks.headlines_unread IS 'headlines about a deal, notice, dividend or split that nobody has read';
+COMMENT ON COLUMN derived.pick_checks.answers_known IS 'how many rows pick_headline_answers held when this check read them: more since means that it is due again';
 COMMENT ON COLUMN derived.pick_checks.code_version IS 'the commit of the image';
 COMMENT ON COLUMN derived.pick_checks.checked_at IS 'the database''s clock';
 COMMENT ON TABLE derived.pick_headline_answers IS

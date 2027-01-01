@@ -142,6 +142,22 @@
       "name": "picks_check.events"
     },
     {
+      "kind": "view",
+      "name": "picks_check.forward_log_entries"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_lines"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_rankings"
+    },
+    {
+      "kind": "view",
+      "name": "picks_check.security_symbols"
+    },
+    {
       "kind": "table",
       "name": "public.account_message_rejects"
     },

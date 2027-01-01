@@ -31,6 +31,7 @@ schema:
       - { name: found, physicalType: "text[]", required: true, description: "what is wrong or worth knowing, in plain words" }
       - { name: still_open, physicalType: "text[]", required: true, description: "what could not be settled, in plain words" }
       - { name: headlines_unread, physicalType: int4, required: true, description: "headlines that ask something and nobody has read" }
+      - { name: answers_known, physicalType: int4, required: true, description: "how many answers there were when this check read them" }
       - { name: code_version, physicalType: text, required: true, description: "the commit of the image" }
       - { name: checked_at, physicalType: timestamptz, required: true, description: "the database's clock" }
 slaProperties:

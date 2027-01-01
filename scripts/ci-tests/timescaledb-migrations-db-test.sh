@@ -5523,7 +5523,7 @@ echo "== the check of a month's picks: reads what it needs, adds checks and chan
 reads081="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
     AND has_any_column_privilege('picks_check', c.oid, 'SELECT')")"
-[ "$reads081" = "derived.pick_checks derived.pick_headline_answers picks_check.events public.corporate_actions public.forward_log_entries public.forward_log_lines public.forward_log_rankings public.listing_snapshots public.price_daily public.price_fetches public.security_symbols public.universe_quotes" ] ||
+[ "$reads081" = "derived.pick_checks derived.pick_headline_answers picks_check.events picks_check.forward_log_entries picks_check.forward_log_lines picks_check.forward_log_rankings picks_check.security_symbols public.corporate_actions public.listing_snapshots public.price_daily public.price_fetches public.universe_quotes" ] ||
   fail "081: picks_check reads $reads081"
 [ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -5533,8 +5533,8 @@ reads081="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('picks_check', oid, 'CREATE')")" = 0 ] || fail "081: picks_check can create in a schema"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'picks_check'")" = 0 ] || fail "081: picks_check is a member of a role"
 row081() { # symbol second_source still_open [period]
-  echo "SET ROLE picks_check; INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, code_version)
-    VALUES ('00000000-0000-0000-0000-000000000081', '${4:-2027-02}', '2027-01-29', '2027-01-30 02:00+00', '$1', $2, false, '{}', '$3', 0, 'unknown')"
+  echo "SET ROLE picks_check; INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version)
+    VALUES ('00000000-0000-0000-0000-000000000081', '${4:-2027-02}', '2027-01-29', '2027-01-30 02:00+00', '$1', $2, false, '{}', '$3', 0, 0, 'unknown')"
 }
 bad081() { # what, constraint or message, statement
   if out="$(sql "$3" 2>&1)"; then fail "081: took $1"; fi
@@ -5554,6 +5554,11 @@ bad081 "a change of the ranking" "permission denied" "SET ROLE picks_check; UPDA
 bad081 "a row in the ranking" "permission denied" "SET ROLE picks_check; INSERT INTO public.forward_log_rankings DEFAULT VALUES"
 bad081 "an answer of its own" "permission denied" "SET ROLE picks_check; INSERT INTO derived.pick_headline_answers (symbol, headlines, kind, words, answered_by) VALUES ('AAA', '1-00000000', 'nothing', 'x', 'x')"
 bad081 "a read of an account table" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.orders"
+bad081 "a read of every entry" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.forward_log_entries"
+bad081 "a read of every symbol" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.security_symbols"
+[ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'picks_check' AND c.reloptions @> ARRAY['security_barrier=true']")" = 5 ] ||
+  fail "081: a view of picks_check is no barrier"
+[ "$(sql "SELECT count(*) FROM picks_check.forward_log_entries e WHERE NOT forward_log_tags_free(e.vendor_tags, e.subscription_ids)")" = 0 ] || fail "081: an entry that is not free is shown"
 bad081 "a read of every event" "permission denied" "SET ROLE picks_check; SELECT count(*) FROM public.events"
 # As the login itself, since SET ROLE takes no role settings: an unqualified `events` is headlines alone, and what check.py asks for can be read.
 sql "INSERT INTO public.events (received_at, symbol, event_type, source, source_event_id, published_at, known_at, payload, content_hash)
@@ -5565,6 +5570,7 @@ as081 "SELECT count(*) FROM price_series('PICKA', now())" >/dev/null || fail "08
 as081 "SELECT count(*) FROM forward_log_entries e WHERE forward_log_tags_free(e.vendor_tags, e.subscription_ids)" >/dev/null || fail "081: the ranking"
 as081 "SELECT string_agg(DISTINCT security_id::text, ' ') FROM security_symbols WHERE source = 'listing' AND valid_from <= now() AND coalesce(valid_to, now()) >= now()" >/dev/null || fail "081: the company ids"
 [ "$(as081 "SELECT count(*) FROM derived.pick_checks WHERE period = '2027-02' AND checked_at IS NOT NULL")" = 2 ] || fail "081: whether a month is checked"
+[ "$(as081 "BEGIN; SELECT pg_advisory_xact_lock(hashtext('picks-check')); SELECT answers_known FROM derived.pick_checks WHERE period = '2027-02' ORDER BY checked_at DESC LIMIT 1; SELECT count(*) FROM derived.pick_headline_answers; COMMIT" | tr -d '\n')" = 00 ] || fail "081: what a check knew of the answers, under its lock"
 [ "$(as081 "SHOW log_min_messages")" = "panic" ] || fail "081: what picks_check has refused would be logged"
 sql "ALTER ROLE picks_check NOLOGIN PASSWORD NULL; DELETE FROM public.events WHERE source = 'test081'"
 # A lost ledger runs 081 again over its own rows; another role's table is refused.
@@ -5578,6 +5584,18 @@ if out="$( (
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took over another role's table"; fi
 grep -q 'derived.pick_checks belongs to another role' <<<"$out" || fail "081: with another role's table: $out"
 sql "DELETE FROM derived.pick_checks"
+if out="$( (
+  echo "BEGIN; ALTER TABLE derived.pick_checks DROP CONSTRAINT pick_checks_second; ALTER TABLE derived.pick_checks ADD CONSTRAINT pick_checks_second CHECK (second_source <> '');"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a table that holds any word"; fi
+grep -q 'without the rules on what it holds' <<<"$out" || fail "081: with a table that holds any word: $out"
+if out="$( (
+  echo "BEGIN; GRANT pg_monitor TO picks_check;"
+  cat "$chart/migrations/081_pick_checks.sql"
+  echo "ROLLBACK;"
+) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role with rights of its own"; fi
+grep -q 'rights that are not this file' <<<"$out" || fail "081: with a role that has rights of its own: $out"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
