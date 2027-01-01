@@ -114,6 +114,20 @@ Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
 In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
 The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
 
+## The monthly rehearsals' writer (data-estate phase 30)
+
+`rig plan` and `rig rehearse` store monthly plans and their rehearsals (migration 080) as `monthly_rehearsal_writer`: INSERT and SELECT on `monthly_plans`, `monthly_rehearsals` and `monthly_rehearsal_results`, and SELECT on the forward log.
+It cannot write the forward log, and each rehearsal asks the database whether that is still so.
+The SecretStore reads it through the policy `ranking-rig-rehearsal-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer`; the timescaledb chart gives CloudNativePG the same value.
+The deploy workflow writes the policy and adds it to `ranking-rig-role` when the change merges; until it has, `monthly-rehearsal-writer-db` does not sync.
+The password is made before the merge, since the timescaledb chart needs it at its first sync of the role:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/monthly_rehearsal_writer password --generate
+```
+
+Rotation and removal follow the practice writer's section above, with this writer's names.
+
 ## Known limits
 
 - `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text), in a transaction it sets read-write create large objects, and execute TimescaleDB's SECURITY DEFINER routines that PUBLIC may execute, among them one that writes continuous-aggregate watermarks (where the candle views switch from materialized to live rows); its default read-only transaction is not a privilege. Every other login role (notify, pricereader, grafana, the services) has the same. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.
