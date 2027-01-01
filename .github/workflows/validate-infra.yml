@@ -938,6 +938,16 @@ jobs:
         env:
           ANSIBLE_VAULT_PASSWORD: dummy
 
+      # ansible-lint leaves these two out: their hosts come from -e.
+      - name: Syntax check, the playbooks that take a node
+        working-directory: ansible
+        run: |
+          for p in rejoin-node demote-server; do
+            ansible-playbook "playbooks/$p.yml" --syntax-check -e target_node=dpi1
+          done
+        env:
+          ANSIBLE_VAULT_PASSWORD: dummy
+
       - name: Syntax check — wireguard
         working-directory: ansible
         run: ansible-playbook playbooks/wireguard.yml --syntax-check

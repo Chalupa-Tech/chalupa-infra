@@ -101,8 +101,8 @@ if command -v kubectl &> /dev/null; then
 
     # Backup existing config
     if [ -f ~/.kube/config ]; then
-        cp ~/.kube/config ~/.kube/config.bak.$(date +%s)
-        export KUBECONFIG="$KUBECONFIG_LIST:~/.kube/config"
+        cp ~/.kube/config ~/".kube/config.bak.$(date +%s)"
+        export KUBECONFIG="$KUBECONFIG_LIST:$HOME/.kube/config"
     else
         export KUBECONFIG="$KUBECONFIG_LIST"
     fi

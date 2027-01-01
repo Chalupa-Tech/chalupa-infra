@@ -272,7 +272,7 @@ def shell() -> bool:
     if not fit("shell", want):
         return False
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(lambda f: run(["shellcheck", "--severity=error", "--format=gcc", f]), want))
+        results = list(pool.map(lambda f: run(["shellcheck", "--severity=warning", "--format=gcc", f]), want))
     read = set()
     for f, r in zip(want, results, strict=True):
         show(r)

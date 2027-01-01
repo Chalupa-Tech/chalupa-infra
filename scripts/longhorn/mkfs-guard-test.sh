@@ -48,7 +48,7 @@ check "a fresh 10 MiB volume is formatted (read capped to its size)" 0 "$bin/mkf
 
 MKFS_GUARD_ACTUAL_SIZE=1158574080 check "Longhorn actualSize > 0 is refused even when the device reads zeros" 1 "$bin/mkfs.ext4" -n -F "$WORK/zeros"
 MKFS_GUARD_ACTUAL_SIZE=abc check "a non-numeric actualSize is refused" 1 "$bin/mkfs.ext4" -n -F "$WORK/zeros"
-MKFS_GUARD_ACTUAL_SIZE= check "an empty actualSize is refused" 1 "$bin/mkfs.ext4" -n -F "$WORK/zeros"
+MKFS_GUARD_ACTUAL_SIZE='' check "an empty actualSize is refused" 1 "$bin/mkfs.ext4" -n -F "$WORK/zeros"
 (unset MKFS_GUARD_ACTUAL_SIZE; check "a non-Longhorn device with no actualSize is refused" 1 "$bin/mkfs.ext4" -n -F "$WORK/zeros") || fail=1
 
 img sb 64

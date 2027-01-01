@@ -151,9 +151,9 @@ echo "$RESULTS"
 
 kubectl delete pod dns-recovery-test --force 2>/dev/null || true
 
-if echo "$RESULTS" | grep -q "RESULTS: internal=0 external=0 direct=0"; then
+if echo "$RESULTS" | grep "RESULTS: internal=0 external=0 direct=0" >/dev/null; then
     log "DNS recovery complete — all checks passed"
-elif echo "$RESULTS" | grep -q "direct=0"; then
+elif echo "$RESULTS" | grep "direct=0" >/dev/null; then
     warn "External DNS (direct) works but ClusterIP may still have issues"
     warn "Try: kubectl rollout restart deployment coredns -n kube-system"
     warn "Then re-run this script"

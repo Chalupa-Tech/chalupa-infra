@@ -1518,7 +1518,7 @@ done
 rows019() { sql "SELECT string_agg(concat_ws('|', source, fetch_id, trade_date, open, high, low, close, volume, adjustment, received_at AT TIME ZONE 'UTC',
                    assumed_known_at AT TIME ZONE 'UTC', encode(row_hash, 'hex'), vendor, quote_nullable(subscription_id)), E'\n' ORDER BY trade_date, fetch_id) FROM price_daily WHERE symbol = 'ECL'"; }
 want019() {  # "fetch date stamp" per row, in rows019's order
-  local out="" line f d t
+  local out="" f d t
   while read -r f d t; do
     [ -n "$out" ] && out+=$'\n'
     out+="schwab|$f|$d|1|2|3|4|5|split|2026-12-01 00:00:00.123456|$d $t|$(printf 'ab%.0s' $(seq 32))|free|NULL"
@@ -2516,7 +2516,8 @@ lv_bar() {  # fetch_id day close adjustment: open, high and low are the close an
       VALUES ('${SRC:-schwab}', '${SYM:-LVL}', '$2', $3 * 1.1, $3 * 1.2, $3 * 0.7, $3, 100, '$4', '$1', now(), (DATE '$2' + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
 }
 lv_split() {  # effective latest(- when exact, ? when not given) ratio recorded previous new
-  local d="'previous_fetch_id', '$5', 'new_fetch_id', '$6', 'effective_date_exact', $([ "$2" = - ] && echo true || echo false)"
+  local d
+  d="'previous_fetch_id', '$5', 'new_fetch_id', '$6', 'effective_date_exact', $([ "$2" = - ] && echo true || echo false)"
   case "$2" in -|'?') ;; *) d="$d, 'effective_date_latest', '$2'" ;; esac
   lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, details, known_at, recorded_at, row_hash)
       VALUES ('${SRC:-inferred}', '${SYM:-LVL}', '${ACTION:-split}', '$1', $3, jsonb_build_object($d), '$1', $(at "$4"), sha256('$1$3$5$6'::bytea))"

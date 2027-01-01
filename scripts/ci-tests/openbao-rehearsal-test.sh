@@ -413,7 +413,7 @@ if called "set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:$DIG
 healthy
 touch "$WORK/state/fail-delete"
 run 1 "roll fails when the member cannot be deleted" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
-if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -q -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1"; then
+if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1" >/dev/null; then
   ok "roll put the old image back when the delete failed"; else bad "roll: no revert"; sed 's/^/     /' "$WORK/calls"; fi
 healthy
 touch "$WORK/state/delete-ambiguous"
