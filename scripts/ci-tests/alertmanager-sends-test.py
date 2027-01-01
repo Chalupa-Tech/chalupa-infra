@@ -29,6 +29,8 @@ def render(work, window):
     (chart / "templates/c.yaml").write_text((OBS / "templates/alertmanager-config.yaml").read_text())
     doc = yaml.safe_load(subprocess.check_output(["helm", "template", "c", str(chart)], text=True))
     config = yaml.safe_load(doc["stringData"]["alertmanager.yaml"])
+    (listed,) = [r for r in config["route"]["routes"] if r["receiver"] == "discord-morning-list"]
+    assert listed["group_interval"] == "10m", "the 15-minute window must be longer than the list's interval"
 
     def shorten(route):
         for k in ("group_wait", "group_interval", "repeat_interval"):
@@ -42,7 +44,7 @@ def render(work, window):
             (work / r["name"]).write_text(f"http://127.0.0.1:{HOOK}/{r['name']}")
             c["webhook_url_file"] = str(work / r["name"])
     (times,) = config["time_intervals"][0]["time_intervals"]
-    assert times == {"times": [{"start_time": "07:00", "end_time": "07:10"}], "location": "America/Denver"}, times
+    assert times == {"times": [{"start_time": "07:00", "end_time": "07:15"}], "location": "America/Denver"}, times
     times["times"] = [window]
     stack = yaml.safe_load((OBS / "values.yaml").read_text())["victoria-metrics-k8s-stack"]
     (work / "discord.tmpl").write_text(stack["alertmanager"]["templateFiles"]["discord.tmpl"])

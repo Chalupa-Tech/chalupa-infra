@@ -12,6 +12,7 @@ stringData:
     # that only the morning list tells: another of its group stood in between,
     # or it ended while it was silenced or inhibited (its node was down, say),
     # which Alertmanager does not record as an end.
+    # So is one that returns within its rule's keep_firing_for: it never ended.
     # A critical or error alert, but for a failed Job's, and a login that runs
     # out keep their reminders and their "ended": a route for one sets
     # repeat_interval: 4h.
@@ -51,8 +52,9 @@ stringData:
         # Jobs are left out: a failure is final, and was told. A run that did
         # not start is in it: that lasts until a run starts.
         # Alertmanager looks at the list every group_interval and sends it only
-        # within the window, which is as long, so once or, when the list
-        # changes at the window's edge, twice. No alert has the label
+        # within the window. The window is longer, or a look just before it and
+        # one just after would miss the day. A second look in it sends again
+        # only when a warning has been added. No alert has the label
         # "morning_list", so all are one group.
         - matchers:
             - severity !~ "critical|error"
@@ -144,7 +146,7 @@ stringData:
         time_intervals:
           - times:
               - start_time: '07:00'
-                end_time: '07:10'
+                end_time: '07:15'
             location: America/Denver
 
     inhibit_rules:

@@ -470,15 +470,17 @@ spec:
         # By app, its sync status and the last sync's phase: a sync that fails is
         # told beside one that is only behind, and a new controller pod is not a
         # new alert. keep_firing_for: on 2026-12-19 two faults made five
-        # alerts, as syncs came and went (alert-triage phase-32).
+        # alerts, as syncs came and went within minutes (alert-triage
+        # phase-32). Kept short: a new fault of the same kind that starts
+        # within it is not told at once.
         - alert: ArgoCDOutOfSync
           expr: max by (namespace, name, sync_status, phase) (argocd_app_info{sync_status!="Synced"}) == 1
           for: 15m
-          keep_firing_for: 1h
+          keep_firing_for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} is {{ "{{" }} $labels.sync_status {{ "}}" }}"
+            summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} is {{ "{{" }} $labels.sync_status {{ "}}" }}{{ "{{" }} if $labels.phase {{ "}}" }}, last sync {{ "{{" }} $labels.phase {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
             description: "App has been out of sync for 15 minutes."
 
         # A paused app (docs/runbooks/argocd-pause-app.md) stays paused: the

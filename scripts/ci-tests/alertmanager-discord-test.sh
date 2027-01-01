@@ -154,12 +154,17 @@ def alert(status, severity, text, summary="A node is down"):
     return {"status": status, "startsAt": "2026-12-30T18:31:00Z", "labels": {"alertname": "NodeDown", "severity": severity},
             "annotations": {"summary": summary, **({"description": text} if text else {})},
             "generatorURL": link}
+def named(summary, **labels):
+    a = alert("firing", "warning", "x", summary)
+    a["labels"].update(labels)
+    return a
 for name, alerts in {
     "mixed": [alert("firing", "critical", "not ready", "dpi1 is down"),
               alert("resolved", "critical", "not ready", "dpi2 is down")],
     "resolved": [alert("resolved", "warning", "")],
     "one": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used")],
     "two": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used"), alert("firing", "warning", "x", "")],
+    "named": [named("One or more targets are unreachable.", service="go-event-feed"), named("Disk on dpi3 is 70% used", node="dpi3")],
 }.items():
     json.dump({"status": alerts[0]["status"], "alerts": alerts},
               open(f"{os.environ['WORK']}/{name}.json", "w"))
@@ -194,6 +199,9 @@ expect one morning-title ':sunrise: 1 warning this morning'
 expect two morning-title ':sunrise: 2 warnings this morning'
 expect two morning-message '- **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM
 - **NodeDown**, since Dec 30, 11:31 AM'
+# A stock summary ("One or more targets are unreachable.") names nothing.
+expect named morning-message '- **One or more targets are unreachable.** (go-event-feed), since Dec 30, 11:31 AM
+- **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM'
 
 # A sample a minute, as Alertmanager is scraped.
 cat >"$work/test.yaml" <<'YAML'

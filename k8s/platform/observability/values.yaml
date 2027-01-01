@@ -456,7 +456,10 @@ victoria-metrics-k8s-stack:
 
         {{ define "discord.chalupa.morning.message" -}}
         {{ range .Alerts.Firing -}}
-        - **{{ or .Annotations.summary .Labels.alertname }}**, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
+        {{ $s := or .Annotations.summary .Labels.alertname -}}
+        {{ $l := .Labels -}}
+        {{ $of := or $l.service $l.pod $l.deployment $l.statefulset $l.daemonset $l.persistentvolumeclaim $l.node $l.job $l.instance $l.namespace -}}
+        - **{{ $s }}**{{ if and $of (not (match $of $s)) }} ({{ $of }}){{ end }}, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
         {{ end -}}
         {{- end }}
 
