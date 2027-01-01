@@ -153,6 +153,33 @@ reconcile:
     limits:
       memory: 1Gi
 
+# The check of each month's picks (data-estate phase 33). Off until the operator turns it on: it needs
+# migration 081, the login's password in OpenBao, and the first release that has scripts/picks/month.py.
+picksCheck:
+  tag: v0.28.0
+  # After the nightly update (10:00 PM to about 1:00 AM Mountain) and through the day, so that a month recorded
+  # at any hour is checked within hours. A start with nothing to do reads a few rows and ends.
+  schedule: "30 5,8,12,17 * * *"
+  timeZone: America/New_York
+  suspend: true
+  # January's took about a minute by hand. Twice it may wait up to ten minutes for the standby to be level with the
+  # primary (BEHIND in month.py).
+  deadline: 1800
+  checksSecret: sharadar-db-checks
+  market:
+    host: timescaledb-rw.schwab-ddowell.svc
+    # The long reads go to the standby.
+    readHost: timescaledb-ro.schwab-ddowell.svc
+    database: market
+    user: picks_check
+    secretPath: secret/data/schwab-ddowell/timescaledb/picks_check
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
 # The checks after each pull (data-estate phase 3zo; py-ranking-rig
 # scripts/sharadar_checks/recurring.py): counts to derived.sharadar_checks, names to this
 # namespace's database, by reconcile's two logins. `closeadj` also reads the pull files, the volume

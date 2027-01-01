@@ -94,6 +94,21 @@ SELECT check_name, finding, symbol, details FROM sharadar_findings.check_finding
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 ```
 
+## picks-check: each month's picks, checked by themselves
+
+`picks-check` (py-ranking-rig `scripts/picks/month.py`, data-estate phase 33) checks the first 20 of each live model once the month's ranking is recorded, and adds one row a stock to `derived.pick_checks` in the market database.
+Four starts a day ask whether there is something to do; the log says what it waits for. It is off (`picksCheck.suspend`) until the operator turns it on.
+Of Sharadar's rows one word a stock leaves, `agrees` or `differs`; the table takes no other.
+
+It logs in to the market database as `picks_check` (market migration 081), which can read the ranking and not write it.
+Seed the password once, **before** the timescaledb chart syncs the role, for the reason under `reconcile`, with chalupa-infra `scripts/openbao/secret.py`:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/picks_check password --generate
+```
+
+This namespace's OpenBao role needs `sharadar-picks-check-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
+
 ## backup: the encrypted copy of the files
 
 `backup` (`files/backup.sh`, platform phase 98b) copies every finished pull but the nightly and weekly ones (the first pulls, `backup.expectPulls`) and every diff to the bucket `sharadar-backup` on MinIO (fw1, whose disk is the NAS), every night at 12:30 UTC. The nightly and weekly pulls are not in it: the diffs rebuild what they brought.
