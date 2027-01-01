@@ -4,7 +4,7 @@
 # 2026-12-model-data-readiness, sections 3 and 6). CI checks them both ways in
 # scripts/ci-tests/timescaledb-migrations-db-test.sh: `tbls lint` fails on a table or column without a
 # comment, and a comparison on a page that is not what the migrations give.
-# To change or add a page: change or add the comment in a new migration, push, and commit the pages the failed
+# To change a page: change or add the comment in a new migration, push, and commit the pages the failed
 # job uploads as the artifact `schema-pages-<distro>`. Its README.md and schema.json are not kept: each holds
 # every table, so two changes would meet there.
 name: market
@@ -12,9 +12,13 @@ desc: What the ranking model reads in the market database. Made by tbls from the
 docPath: docs/schema/market
 requiredVersion: '>= 1.97.0, < 2'
 
-# The tables are those with a page in docs/schema/market: a list here would be one more line every change edits.
-# The same test fails when rig_reader may read a relation without a page, so a new grant brings its page and
-# its comments with it.
+# The tables with a page: these, which the model's login rig_reader does not read itself, and everything it may
+# read, which the test takes from its grants. So a new grant brings its page and its comments with it, and no
+# line here. The pages must be exactly those.
+include:
+  - public.finra_short_interest_latest
+  - public.listing_snapshot_runs
+  - public.listing_snapshots_latest
 
 er:
   skip: true

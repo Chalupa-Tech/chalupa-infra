@@ -352,19 +352,21 @@ import pathlib, sys
 have, read = {p.stem for p in pathlib.Path(sys.argv[1]).glob("*.md")} - {"README"}, set(sys.argv[2].split())
 print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/market" "$(rig_reads)"
 }
-# The tables tbls is asked for: those with a page, and those rig_reader reads, whose page this run then writes.
+# The tables tbls is asked for: those its configuration names, and all that rig_reader reads. Not those with a
+# page: a page that is gone, or left over, must differ from what this run writes.
 python3 -I -c '
-import pathlib, sys, yaml
-config = yaml.safe_load(open(sys.argv[1]))
-assert "include" not in config, "docs/schema/tbls.yml lists tables: the pages are the list"
-config["include"] = sorted({p.stem for p in pathlib.Path(sys.argv[2]).glob("*.md")} - {"README"} | set(sys.argv[3].split()))
-yaml.safe_dump(config, open(sys.argv[4], "w"))' "$root/docs/schema/tbls.yml" "$root/docs/schema/market" "$(rig_reads)" "$work/tbls.yml"
+import sys, yaml
+config, read = yaml.safe_load(open(sys.argv[1])), set(sys.argv[2].split())
+both = read & set(config["include"])
+assert not both, "rig_reader reads these, so docs/schema/tbls.yml need not name them: " + " ".join(sorted(both))
+config["include"] = sorted(read | set(config["include"]))
+yaml.safe_dump(config, open(sys.argv[3], "w"))' "$root/docs/schema/tbls.yml" "$(rig_reads)" "$work/tbls.yml"
 tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # The pages Git keeps, and what this run says they are.
 kept_pages() { diff -rq -x README.md -x schema.json "$1" "$root/docs/schema/market"; }
 stale_pages() { # what is wrong
   if [ -n "${SCHEMA_PAGES_OUT:-}" ]; then
-    mkdir -p "$SCHEMA_PAGES_OUT" && cp "$work"/pages/public.*.md "$SCHEMA_PAGES_OUT/"
+    mkdir -p "$SCHEMA_PAGES_OUT" && cp "$work"/pages/*.md "$SCHEMA_PAGES_OUT/" && rm -f "$SCHEMA_PAGES_OUT/README.md"
   fi
   fail "$1: replace docs/schema/market with the pages of this run (artifact schema-pages): $(kept_pages "$work/pages" | head -c 2000)"
 }
