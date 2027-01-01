@@ -2023,6 +2023,15 @@ for want74 in "2099-09 3|1|1|AAA|-|1|1|one|three|bumpiest|2099-09-01|-,3|1|1|CCC
               "2099-11 1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|FFF|-|1|3|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true" "2099-12 1|1|0|-|-|-|-|-|-|-|-|-"; do
   is74 "${want74%% *}" "$(sql "BEGIN; $months74 SET LOCAL ROLE monthly_report; $said74 '${want74%% *}'; ROLLBACK")" "${want74#* }"
 done
+# A list made of licensed data, in October and November, is no model: the months read as before, and it has no line beside the whole list.
+# Its kind is kept for such entries from 075 on, so that check, where it is there, is off for these transactions alone.
+apart74="ALTER TABLE forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_derived; $months74"
+for at74 in "7 2099-10 d6 d7" "8 2099-11 d7 d8"; do
+  read -r n74 of74 before74 hash74 <<<"$at74"
+  apart74+=" $(entry "$(e74 "$n74")" "$of74" contribution "'sharadar-ideas'" 12 NULL "$(hx "$before74")" "$(hx "$hash74")" "" "'sharadar_ideas', false, ARRAY['split_special'], 101"); $(line "$(e74 "$n74")" 1 GGG 10 "$r0"); $(ranking "$(e74 "$n74")" GGG 1);"
+done
+is74 "a month with a list made of licensed data" "$(sql "BEGIN; $apart74 SET LOCAL ROLE monthly_report; $said74 '2099-11'; ROLLBACK")" "1|0|0|AAA|-|1|1|-|-|-|-|false,1|0|0|FFF|-|1|3|-|-|-|-|false,1|0|0|GGG|-|1|2|-|-|-|-|true"
+is74 "the kinds beside the whole list" "$(sql "BEGIN; $apart74 SELECT string_agg(DISTINCT model, ',') FROM forward_log_against_list_v WHERE starts_with(model, 'sharadar_'); ROLLBACK")" ""
 # A second model in November and one in October: that second one may have picked a stock the month before, had it been there, so nothing is said to be new, however many stocks that month has.
 more74="$(entry "$(e74 7)" 2099-11 contribution "'m74a'" 1 NULL "$(hx d6)" "$(hx d7)"); $(line "$(e74 7)" 1 BBB 10 "$r0"); $(ranking "$(e74 7)" BBB 1); $(msg "$(e74 7)" ranked 1 BBB);
   $(line "$(e74 7)" 2 GGG 10 "$r0"); $(ranking "$(e74 7)" GGG 3); $(msg "$(e74 7)" ranked 2 GGG);

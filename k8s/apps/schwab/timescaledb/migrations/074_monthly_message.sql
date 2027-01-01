@@ -15,7 +15,8 @@ WITH models AS (
          EXISTS (SELECT 1 FROM public.forward_log_reasons r WHERE r.entry_id = m.entry_id AND r.why_none IS NULL) AS explained
     FROM public.forward_log_models_v m
     JOIN public.forward_log_entries e ON e.entry_id = m.entry_id
-   WHERE m.book = 'contribution' AND e.model <> 'equal_weight_mix'
+   -- A list made of licensed data is of a kind sharadar_<name> (075): it is no model of ours, and a month is whole without it.
+   WHERE m.book = 'contribution' AND e.model <> 'equal_weight_mix' AND NOT starts_with(e.model, 'sharadar_')
 ), picks AS (
   SELECT m.period, m.number, p.symbol, p.company, p.rank, p.counted_for LIKE 'no reasons%' AS silent, p.counted_for, p.counted_against, p.fifth, p.reasons_later
     FROM models m

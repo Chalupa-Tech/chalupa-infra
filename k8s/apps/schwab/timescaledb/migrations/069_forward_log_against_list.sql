@@ -65,7 +65,7 @@ $$;
 CREATE OR REPLACE VIEW public.forward_log_against_list_v AS
 WITH kinds AS (
   SELECT DISTINCT e.book, e.model_id, e.model, e.horizon_months FROM public.forward_log_entries e
-   WHERE e.book = 'contribution' AND e.model <> 'equal_weight_mix'
+   WHERE e.book = 'contribution' AND e.model <> 'equal_weight_mix' AND NOT starts_with(e.model, 'sharadar_')   -- nor a list made of licensed data (075)
 ), shown AS (
   SELECT 'contribution'::text AS book, 'all'::text AS model, NULL::integer AS horizon_months
   UNION
