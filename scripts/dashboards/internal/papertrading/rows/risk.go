@@ -51,10 +51,10 @@ func dailyPnLPerBook(y int) *timeseries.PanelBuilder {
 		Id(301).
 		Title("Daily P&L per book (USD, UTC day)").
 		Description(
-			"paper-trading-realism phase-6: paper_daily_pnl_usd resets at " +
-				"UTC midnight. Red threshold line is -paper_daily_loss_limit_usd " +
-				"— the point at which PlaceOrder refuses new orders until the " +
-				"next UTC day. Useful as a pre-halt early warning when a book " +
+			"paper-trading-realism phase-6: paper_daily_pnl_usd resets at "+
+				"UTC midnight. Red threshold line is -paper_daily_loss_limit_usd "+
+				"— the point at which PlaceOrder refuses new orders until the "+
+				"next UTC day. Useful as a pre-halt early warning when a book "+
 				"approaches its floor.").
 		GridPos(layout.Pos(0, y, 12, 9)).
 		Datasource(datasources.Victoria()).

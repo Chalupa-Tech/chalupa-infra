@@ -15,7 +15,7 @@ WF="${WF:-$ROOT/.github/workflows/release-reusable.yml}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
-python3 - "$WF" > "$WORK/step.sh" <<'PY'
+python3 - "$WF" >"$WORK/step.sh" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 steps = [s for s in wf["jobs"]["release"]["steps"] if s.get("id") == "detect_version"]
@@ -25,7 +25,7 @@ print(steps[0]["run"])
 PY
 
 mkdir -p "$WORK/bin"
-cat > "$WORK/bin/gh" <<'EOF'
+cat >"$WORK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$GH_LOG"
 case "$1 $2" in
@@ -80,22 +80,27 @@ new_case() {
 tools() {
   mkdir -p .ci-tools/scripts/ci
   cp "$ROOT/scripts/ci/changelog.py" .ci-tools/scripts/ci/
-  echo .ci-tools >> .git/info/exclude
+  echo .ci-tools >>.git/info/exclude
 }
 
 # changelog <unreleased body> <rest>
 changelog() {
-  printf '# Changelog\n\n## [Unreleased]\n%s\n\n%s\n' "$1" "$2" > CHANGELOG.md
+  printf '# Changelog\n\n## [Unreleased]\n%s\n\n%s\n' "$1" "$2" >CHANGELOG.md
 }
 
-commit() { git add -A; git commit -q --allow-empty -m "$1"; }
+commit() {
+  git add -A
+  git commit -q --allow-empty -m "$1"
+}
 
 run_step() {
-  : > "$CASE_DIR/out"; : > "$CASE_DIR/sum"; : > "$CASE_DIR/gh"
+  : >"$CASE_DIR/out"
+  : >"$CASE_DIR/sum"
+  : >"$CASE_DIR/gh"
   set +e
   GITHUB_OUTPUT="$CASE_DIR/out" GITHUB_STEP_SUMMARY="$CASE_DIR/sum" \
     GH_LOG="$CASE_DIR/gh" REPO=o/r PATH="$WORK/bin:$PATH" \
-    bash -e "$WORK/step.sh" > "$CASE_DIR/log" 2>&1
+    bash -e "$WORK/step.sh" >"$CASE_DIR/log" 2>&1
   RC=$?
   set -e
 }
@@ -103,7 +108,8 @@ run_step() {
 check() {
   local desc="$1"; shift
   if "$@"; then PASS=$((PASS + 1)); else
-    FAIL=$((FAIL + 1)); echo "FAIL [$(basename "$CASE_DIR")] $desc"
+    FAIL=$((FAIL + 1))
+    echo "FAIL [$(basename "$CASE_DIR")] $desc"
     sed 's/^/    /' "$CASE_DIR/log"
   fi
 }
@@ -168,7 +174,7 @@ check "error annotation" has log "::error::HEAD is 'chore: promote Unreleased to
 
 # 6. Tier 1 explicit version is unchanged.
 new_case tier1
-printf '# Changelog\n\n## [0.15.0] - 2026-11-16\n- x\n' > CHANGELOG.md
+printf '# Changelog\n\n## [0.15.0] - 2026-11-16\n- x\n' >CHANGELOG.md
 commit "release: v0.15.0"
 run_step
 check "exit 0" rc_is 0
@@ -216,10 +222,13 @@ check "names the pending version" has sum "v0.13.1 is promoted in CHANGELOG.md a
 
 # 7c. No tags yet, CHANGELOG already has numbered sections, no promotion
 # commit: the first Tier-2 release must still be promoted.
-CASE_DIR="$WORK/tagless"; mkdir -p "$CASE_DIR"
+CASE_DIR="$WORK/tagless"
+mkdir -p "$CASE_DIR"
 git init -q --bare "$CASE_DIR/origin.git"
-git init -q -b main "$CASE_DIR/repo"; cd "$CASE_DIR/repo"
-git config user.email t@example.com; git config user.name test
+git init -q -b main "$CASE_DIR/repo"
+cd "$CASE_DIR/repo"
+git config user.email t@example.com
+git config user.name test
 git remote add origin "$CASE_DIR/origin.git"
 tools
 changelog "- new" "## [0.1.0] - 2026-01-01
@@ -244,7 +253,9 @@ check "not skipped here" has out "skip=false"
 new_case nothing-with-entries
 changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
-git add -A; git commit -q --amend --no-edit; git tag -f -a v0.13.0 -m v0.13.0 >/dev/null
+git add -A
+git commit -q --amend --no-edit
+git tag -f -a v0.13.0 -m v0.13.0 >/dev/null
 run_step
 check "exit 0" rc_is 0
 check "skip" has out "skip=true"
@@ -337,7 +348,7 @@ check "only the --auto attempt" bash -c "[[ \$(grep -c 'gh pr merge' '$CASE_DIR/
 # step must not call it. A setting that cannot be read (null) merges nothing.
 for pair in "false:notice:Auto-merge is off in this repository" \
   "null:warning:The auto-merge setting of this repository could not be read"; do
-  IFS=: read -r setting level why <<< "$pair"
+  IFS=: read -r setting level why <<<"$pair"
   new_case "promote-auto-$setting"
   changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
@@ -394,7 +405,7 @@ changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
 mkdir -p "$CASE_DIR/bin"
-cat > "$CASE_DIR/bin/git" <<EOF
+cat >"$CASE_DIR/bin/git" <<EOF
 #!/usr/bin/env bash
 if [[ "\$1" == describe ]]; then
   echo "fatal: detected dubious ownership in repository at '\$PWD'" >&2
@@ -415,7 +426,7 @@ changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
 mkdir -p "$CASE_DIR/bin"
-cat > "$CASE_DIR/bin/git" <<EOF
+cat >"$CASE_DIR/bin/git" <<EOF
 #!/usr/bin/env bash
 case "\$1" in
   describe) echo "fatal: No tags can describe HEAD." >&2; exit 128 ;;
@@ -435,7 +446,7 @@ changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
 git tag -d v0.13.0 >/dev/null
-echo 1234567890123456789012345678901234567890 > .git/refs/tags/v0.13.0
+echo 1234567890123456789012345678901234567890 >.git/refs/tags/v0.13.0
 run_step
 check "exit 1" rc_is 1
 check "names the tag that does not resolve" has log "::error::Release tag v0.13.0 does not resolve to a commit"
@@ -499,7 +510,7 @@ new_case newer-tag-unreadable
 changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
-echo 1234567890123456789012345678901234567890 > .git/refs/tags/v0.14.0
+echo 1234567890123456789012345678901234567890 >.git/refs/tags/v0.14.0
 run_step
 check "exit 1" rc_is 1
 check "names the tag that does not resolve" has log "::error::Release tag v0.14.0 does not resolve to a commit"
@@ -507,7 +518,10 @@ check "no PR from the older tag" lacks gh "gh pr create"
 
 # --- Entries that are files (platform phase 174) ------------------------------
 
-entry() { mkdir -p changes; printf '%s\n' "$2" > "changes/$1.md"; }
+entry() {
+  mkdir -p changes
+  printf '%s\n' "$2" >"changes/$1.md"
+}
 promoted() { git --git-dir="$CASE_DIR/origin.git" show "ci/promote-v$1:CHANGELOG.md"; }
 today=$(date -u +%Y-%m-%d)
 same() { diff "$CASE_DIR/want" "$CASE_DIR/got"; }
@@ -515,12 +529,17 @@ same() { diff "$CASE_DIR/want" "$CASE_DIR/got"; }
 # F1. Two branches cut from the same main, each with an entry, merge one after
 # the other with no conflict; the promotion holds both and deletes the files.
 new_case files-two-branches
-git switch -qc one; entry one "### Added
+git switch -qc one
+entry one "### Added
 
-- one"; commit "one"
-git switch -q main; git switch -qc two; entry two "### Fixed
+- one"
+commit "one"
+git switch -q main
+git switch -qc two
+entry two "### Fixed
 
-- two"; commit "two"
+- two"
+commit "two"
 git switch -q main
 for b in one two; do
   check "$b merges" git merge -q --squash "$b"
@@ -529,8 +548,8 @@ done
 run_step
 check "exit 0" rc_is 0
 check "this run tags nothing" has out "skip=true"
-promoted 0.14.0 > "$CASE_DIR/got"
-cat > "$CASE_DIR/want" <<EOF2
+promoted 0.14.0 >"$CASE_DIR/got"
+cat >"$CASE_DIR/want" <<EOF2
 # Changelog
 
 ## [Unreleased]
@@ -553,7 +572,8 @@ check "the files are gone" bash -c "! git --git-dir='$CASE_DIR/origin.git' cat-f
 check "nothing else changed" bash -c "[[ \$(git diff --name-only HEAD~1 | sort | tr '\n' ' ') == 'CHANGELOG.md changes/one.md changes/two.md ' ]]"
 
 # F2. The promotion merged: its version is tagged.
-git switch -q main; git merge -q --squash ci/promote-v0.14.0 >/dev/null
+git switch -q main
+git merge -q --squash ci/promote-v0.14.0 >/dev/null
 commit "chore: promote Unreleased to v0.14.0 (#42)"
 run_step
 check "exit 0" rc_is 0
@@ -596,7 +616,7 @@ new_case files-explicit-version
 entry late "### Added
 
 - late"
-printf '# Changelog\n\n## [0.15.0] - 2026-11-16\n- x\n' > CHANGELOG.md
+printf '# Changelog\n\n## [0.15.0] - 2026-11-16\n- x\n' >CHANGELOG.md
 commit "release: v0.15.0"
 run_step
 check "exit 1" rc_is 1
@@ -612,8 +632,8 @@ changelog "- old form" "## [0.13.0] - 2026-05-18
 commit "fix: both"
 run_step
 check "exit 0" rc_is 0
-promoted 0.13.1 | sed -n '3,12p' > "$CASE_DIR/got"
-cat > "$CASE_DIR/want" <<EOF2
+promoted 0.13.1 | sed -n '3,12p' >"$CASE_DIR/got"
+cat >"$CASE_DIR/want" <<EOF2
 ## [Unreleased]
 
 ## [0.13.1] - $today
@@ -659,15 +679,15 @@ check "warns" has log "0 line(s) under [Unreleased] and 1 file(s) in changes/"
 
 # F8. The last release left no [Unreleased] heading: the next one adds it.
 new_case files-no-heading
-printf '# Changelog\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
+printf '# Changelog\n\n## [0.13.0] - 2026-05-18\n- old\n' >CHANGELOG.md
 entry one "### Added
 
 - one"
 commit "feat: thing"
 run_step
 check "exit 0" rc_is 0
-promoted 0.14.0 | grep '^#' > "$CASE_DIR/got"
-cat > "$CASE_DIR/want" <<EOF2
+promoted 0.14.0 | grep '^#' >"$CASE_DIR/got"
+cat >"$CASE_DIR/want" <<EOF2
 # Changelog
 ## [Unreleased]
 ## [0.14.0] - $today

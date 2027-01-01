@@ -1,0 +1,16 @@
+# How `ruff format` lays out this repository's Python. The lint rules, which
+# other repositories use too, are in lint/ruff.toml.
+extend = "lint/ruff.toml"
+required-version = "==0.17.7"
+target-version = "py312"
+line-length = 120
+
+# A change under these two reaches the cluster when it merges: a chart's script
+# is in a ConfigMap, whose change restarts pods or runs a Job again, and
+# ansible/ starts a deploy. Layout is not worth either. .editorconfig leaves
+# out the same two for shfmt.
+extend-exclude = ["k8s", "ansible"]
+
+[format]
+# ruff also lays out the code blocks in Markdown; Markdown is not formatted here.
+exclude = ["*.md"]

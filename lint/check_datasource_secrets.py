@@ -15,6 +15,7 @@ holds the passing and failing fixtures.
 
 Not covered: a `{{ .Values.x }}` whose value is a literal in a values file.
 """
+
 import pathlib
 import re
 import sys
@@ -22,9 +23,13 @@ import sys
 SCAN_ROOT = "k8s"
 SUFFIXES = {".yaml", ".yml", ".tpl", ".json"}
 
-HEADER = re.compile(r'^(?P<indent>\s*)(?:-\s+)?["\']?secureJsonData["\']?\s*:(?P<rest>.*)$')
+HEADER = re.compile(
+    r'^(?P<indent>\s*)(?:-\s+)?["\']?secureJsonData["\']?\s*:(?P<rest>.*)$'
+)
 PAIR = re.compile(r'^\s*(?P<key>"[^"]+"|\'[^\']+\'|[A-Za-z0-9_.\-]+)\s*:(?P<value>.*)$')
-JSON_PAIR = re.compile(r'(?:"(?P<key>[^"]+)"|\'(?P<single>[^\']+)\'|(?P<bare>[A-Za-z_][\w.\-]*)(?=\s*:\s))\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|\'[^\']*\'|\$(?:__\w+)?\{[^}]*\}|\{\{.*?\}\}|[^,}\s][^,}]*)')
+JSON_PAIR = re.compile(
+    r'(?:"(?P<key>[^"]+)"|\'(?P<single>[^\']+)\'|(?P<bare>[A-Za-z_][\w.\-]*)(?=\s*:\s))\s*:\s*(?P<value>"(?:[^"\\]|\\.)*"|\'[^\']*\'|\$(?:__\w+)?\{[^}]*\}|\{\{.*?\}\}|[^,}\s][^,}]*)'
+)
 REFERENCE = re.compile(
     r"""^(
         \$\{[A-Za-z_][A-Za-z0-9_]*\}
@@ -69,7 +74,12 @@ def _flow_literals(lines, i, column):
         segment = lines[j][column:] if j == i else lines[j]
         for pair in JSON_PAIR.finditer(segment):
             if _is_literal(pair.group("value").rstrip(",")):
-                found.append((j + 1, pair.group("key") or pair.group("single") or pair.group("bare")))
+                found.append(
+                    (
+                        j + 1,
+                        pair.group("key") or pair.group("single") or pair.group("bare"),
+                    )
+                )
         depth += segment.count("{") - segment.count("}")
         if depth <= 0:
             break
@@ -124,7 +134,11 @@ def find_literals(text):
 
 def scanned(root):
     """The files this reads."""
-    return [p for p in sorted((pathlib.Path(root) / SCAN_ROOT).rglob("*")) if p.suffix in SUFFIXES and p.is_file()]
+    return [
+        p
+        for p in sorted((pathlib.Path(root) / SCAN_ROOT).rglob("*"))
+        if p.suffix in SUFFIXES and p.is_file()
+    ]
 
 
 def problems(root):
@@ -148,9 +162,11 @@ def main():
     found = problems(".")
     for path, number, key in found:
         # The value is never printed: the report itself must not leak it.
-        print(f"::error file={path},line={number}::secureJsonData.{key} is a literal; "
-              "read it from a Secret through an environment variable "
-              "(docs/runbooks/grafana-database-password.md)")
+        print(
+            f"::error file={path},line={number}::secureJsonData.{key} is a literal; "
+            "read it from a Secret through an environment variable "
+            "(docs/runbooks/grafana-database-password.md)"
+        )
     return 1 if found else 0
 
 

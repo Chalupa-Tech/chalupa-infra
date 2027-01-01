@@ -10,7 +10,9 @@
 # The list is from a private repository and this log is public: it prints differing dates and counts only.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 usage="usage: nyse-closures-match.sh fetch <out> | compare <file>"
 
 fetch() {

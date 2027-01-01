@@ -6,6 +6,7 @@ migrations directories, each listed once, and lint/squawk-excluded.sha256 must n
 same files by their repository path, with the hash each file still has.
 Run from the repository root by shared-rules.yml (Migration Lint).
 """
+
 import hashlib
 import pathlib
 import sys
@@ -18,7 +19,12 @@ SHARADAR = "k8s/apps/sharadar/db/migrations"
 def home(root, name):
     """The migrations directory that has `name`. squawk matches an exclusion by
     file name alone, so a name in both would exclude two files: refused below."""
-    return SHARADAR if (root / SHARADAR / name).is_file() and not (root / MIGRATIONS / name).is_file() else MIGRATIONS
+    return (
+        SHARADAR
+        if (root / SHARADAR / name).is_file()
+        and not (root / MIGRATIONS / name).is_file()
+        else MIGRATIONS
+    )
 
 
 def problems(root):
@@ -29,10 +35,18 @@ def problems(root):
     if len(set(excluded)) != len(excluded):
         found.append("excluded_paths lists a file twice")
     for name in excluded:
-        if not isinstance(name, str) or any(c in name for c in "*?[]{}/\\") or not name.endswith(".sql"):
-            found.append(f"excluded_paths entry {name!r} is not a plain migration file name")
+        if (
+            not isinstance(name, str)
+            or any(c in name for c in "*?[]{}/\\")
+            or not name.endswith(".sql")
+        ):
+            found.append(
+                f"excluded_paths entry {name!r} is not a plain migration file name"
+            )
         elif all((root / d / name).is_file() for d in (MIGRATIONS, SHARADAR)):
-            found.append(f"excluded_paths entry {name!r} names a file in both migrations directories")
+            found.append(
+                f"excluded_paths entry {name!r} names a file in both migrations directories"
+            )
     rows = {}
     for line in (root / "lint/squawk-excluded.sha256").read_text().splitlines():
         digest, _, path = line.partition("  ")
@@ -41,9 +55,13 @@ def problems(root):
         rows[path] = digest
     want = {f"{home(root, name)}/{name}" for name in excluded if isinstance(name, str)}
     for path in sorted(want - rows.keys()):
-        found.append(f"{path} is excluded in lint/squawk.toml but has no hash in lint/squawk-excluded.sha256")
+        found.append(
+            f"{path} is excluded in lint/squawk.toml but has no hash in lint/squawk-excluded.sha256"
+        )
     for path in sorted(rows.keys() - want):
-        found.append(f"{path} has a hash in lint/squawk-excluded.sha256 but is not excluded in lint/squawk.toml")
+        found.append(
+            f"{path} has a hash in lint/squawk-excluded.sha256 but is not excluded in lint/squawk.toml"
+        )
     for path, digest in sorted(rows.items()):
         p = root / path
         if not p.is_file():

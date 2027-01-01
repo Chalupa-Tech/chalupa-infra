@@ -15,7 +15,10 @@ script="$root/k8s/apps/sharadar/jobs/files/db-backup.sh"
 back="${PGDATABASE}_restored"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-dump.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-fail() { echo "FAIL: $*" >&2; [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  [ ! -f "$work/out" ] || cat "$work/out" >&2; exit 1
+}
 sql() { psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$1" -c "$2"; }
 
 if [ -n "${DB_IMAGE:-}" ]; then
@@ -113,7 +116,8 @@ done
 
 # The comparison sees one changed value, a lost index and a grant too many.
 dir="$(newest)"
-drop; run restore || fail "the restore again"
+drop
+run restore || fail "the restore again"
 again() { PGDATABASE="$back" run compare "$dir"; }
 again || fail "an untouched restore does not compare"
 differs() { # what it must name, the change, what undoes it
@@ -139,7 +143,8 @@ sleep 1
 run backup || fail "the second backup"
 [ "$(dumps daily record.bin | wc -l | xargs) $(dumps monthly record.bin | wc -l | xargs)" = "2 1" ] || fail "not two daily dumps and one monthly"
 monthly="$(dumps monthly record.bin | xargs dirname)"
-drop; run restore "$monthly" || fail "the monthly dump does not restore"
+drop
+run restore "$monthly" || fail "the monthly dump does not restore"
 
 # A pg_dump that dies halfway: the backup fails, and no restore takes what it left.
 printf '#!/usr/bin/env bash\n"%s" "$@" | head -c 20000\nexit 1\n' "$real" >"$work/bin/pg_dump"
@@ -150,10 +155,12 @@ grep -qF "the dump did not finish" "$work/out" || fail "a dump cut short failed 
 half="$(comm -13 <(dumps daily record.bin | xargs -n1 dirname) <(dumps daily dump.bin | xargs -n1 dirname))"
 [ -n "$half" ] || fail "the cut dump left nothing in the store, so its refusal was not tried"
 refuse "has no record" restore "$half"
-drop; run restore || fail "what a cut dump left stopped the restore of the one before it"
+drop
+run restore || fail "what a cut dump left stopped the restore of the one before it"
 
 # A database with no verified pull, as one made anew after a loss, is not dumped.
-drop; psql --no-psqlrc -q -d postgres -c "CREATE DATABASE $back TEMPLATE template0"
+drop
+psql --no-psqlrc -q -d postgres -c "CREATE DATABASE $back TEMPLATE template0"
 sql "$back" "CREATE EXTENSION timescaledb; CREATE SCHEMA sharadar; CREATE TABLE sharadar.pulls (verified_at timestamptz)" 2>/dev/null
 PGDATABASE="$back" refuse "holds no verified pull" backup
 [ "$(dumps daily dump.bin | wc -l | xargs)" = 3 ] || fail "an empty database left a dump"
@@ -212,8 +219,10 @@ rm -r "$work/store/monthly"
 sleep 1
 refuse "next number is already taken in the live database" backup
 [ "$(dumps daily rejected.bin | wc -l | xargs) $(dumps daily record.bin | wc -l | xargs)" = "1 $records" ] || fail "the dump was not kept as rejected"
-drop; run restore || fail "a rejected dump stopped the restore of the good one before it"
-drop; refuse "next number is already taken, in the dump as well" restore "$(dumps daily rejected.bin | xargs dirname)"
+drop
+run restore || fail "a rejected dump stopped the restore of the good one before it"
+drop
+refuse "next number is already taken, in the dump as well" restore "$(dumps daily rejected.bin | xargs dirname)"
 [ -z "$(dumps monthly dump.bin)" ] || fail "a dump that no restore takes became the month's"
 sql "$PGDATABASE" "SELECT setval(pg_get_serial_sequence('sharadar_findings.numbered', 'no'), 2)" >/dev/null
 sleep 1
@@ -225,10 +234,12 @@ dir="$(newest)"
 cp "$work/store/$dir/dump.bin" "$work/kept"
 size="$(wc -c <"$work/kept")"
 printf 'XXXX' | dd of="$work/store/$dir/dump.bin" bs=1 seek="$((size / 2))" conv=notrunc 2>/dev/null
-drop; if run restore; then fail "a damaged dump restored"; fi
+drop
+if run restore; then fail "a damaged dump restored"; fi
 [ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname = '$back'")" = 0 ] || fail "a restore that failed left its database"
 cp "$work/kept" "$work/store/$dir/dump.bin"
 printf 'another password' >"$work/creds/crypt_password"
-drop; refuse "the record could not be read" restore
+drop
+refuse "the record could not be read" restore
 drop
 echo "sharadar database dump: ok"

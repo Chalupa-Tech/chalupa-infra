@@ -1,4 +1,5 @@
 """python3 -m unittest lint/test_check_squawk_exclusions.py"""
+
 import hashlib
 import pathlib
 import shutil
@@ -27,11 +28,21 @@ class Exclusions(unittest.TestCase):
         (self.root / path).write_text(text)
 
     def config(self, entries):
-        self.write("lint/squawk.toml", "excluded_paths = [" + ", ".join(entries) + "]\n")
+        self.write(
+            "lint/squawk.toml", "excluded_paths = [" + ", ".join(entries) + "]\n"
+        )
 
     def hashes(self, paths):
-        self.write("lint/squawk-excluded.sha256", "".join(
-            hashlib.sha256((self.root / p).read_bytes()).hexdigest() + "  " + p + "\n" for p in paths))
+        self.write(
+            "lint/squawk-excluded.sha256",
+            "".join(
+                hashlib.sha256((self.root / p).read_bytes()).hexdigest()
+                + "  "
+                + p
+                + "\n"
+                for p in paths
+            ),
+        )
 
     def test_matching_lists_and_hashes_pass(self):
         self.assertEqual(check.problems(self.root), [])
@@ -61,7 +72,9 @@ class Exclusions(unittest.TestCase):
     def test_a_glob_or_path_is_refused(self):
         for entry in ['"00*.sql"', '"../x/001_a.sql"']:
             self.config([entry])
-            self.assertTrue(any("not a plain" in p for p in check.problems(self.root)), entry)
+            self.assertTrue(
+                any("not a plain" in p for p in check.problems(self.root)), entry
+            )
 
     def test_a_hash_of_a_copy_elsewhere_does_not_count(self):
         (self.root / "copy").mkdir()
