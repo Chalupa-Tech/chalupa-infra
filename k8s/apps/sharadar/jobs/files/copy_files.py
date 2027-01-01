@@ -1,21 +1,26 @@
 """The Sharadar files to their smaller volume (data-estate phase 15), once.
 
-    copy_files.py FROM TO PULL...   copy everything in FROM to TO but the pulls named and the working
-                                    folders, then read both sides and compare every file's hash
+    copy_files.py FROM TO PULL...   check FROM against the hashes recorded when its files were made, copy
+                                    everything but the pulls named and the working folders to TO, then
+                                    read both sides and compare every file's hash
 
 The pulls named are the first ones, which stay on the NAS, encrypted (README, "backup"). Nothing in FROM
-is changed or deleted. TO may hold what a stopped run of this left, and nothing else. Started through the
-image's lock.py, so no update or check runs beside it. Prints counts and sizes, never a row.
+is changed or deleted. TO may hold what an earlier run of this left: a nightly or weekly pull there that an
+update has since deleted from FROM is removed, and any other file FROM lacks stops the run, such as a pull
+newer than FROM's, which would mean that the Jobs already use TO. Started through the image's lock.py, so no
+update or check runs beside it. Prints counts and sizes, never a row.
 """
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
 WORKING = {"trash", "incoming", "work", "lost+found"}  # empty between two updates, or the disk's own
 LOCK = Path(".lock")
+SCHEDULED = re.compile(r"[dw][0-9]{8}")
 # What the nightly update needs beside the files kept: tonight's pulls, about 3.6 GB, and its margin of 2.
 ROOM = int(os.environ.get("ROOM_BYTES", 6 * 10**9))
 
@@ -42,6 +47,39 @@ def files(root: Path, leave: set[Path]) -> dict[Path, int]:
     return found
 
 
+def damage(old: Path, leave: list[str]) -> list[str]:
+    """What is wrong in FROM by the backup's own rules (check_files.py): a table that is not the one its pull's
+    manifest records, a diff that is not the one its name says, an index that names a diff that is gone."""
+    os.environ["SHARADAR_DATA_DIR"] = str(old)
+    import check_files
+
+    bad = []
+    for pull in sorted(p.name for p in (old / "pulls").iterdir() if p.name not in leave):
+        if problem := check_files.pull_problem(pull, True):
+            bad.append(f"pulls/{pull}: {problem}")
+    for path in sorted(p for p in (old / "diffs").rglob("*") if p.is_file()):
+        if index := check_files.INDEX.fullmatch(path.name):
+            problem = check_files.index_problem(path, index[1])
+        elif diff := check_files.DIFF.fullmatch(path.name):
+            problem = None if diff[2] == sha256(path) else "does not match its name"
+        else:
+            problem = "is neither a diff nor an index"
+        if problem:
+            bad.append(f"{path.relative_to(old)}: {problem}")
+    return bad
+
+
+def pruned(extra: set[Path], old: Path) -> set[Path]:
+    """The pulls among `extra` that FROM held once and an update deleted: older than its newest of that kind."""
+    gone = {Path(*p.parts[:2]) for p in extra}
+    newest = {k: max((p.name for p in (old / "pulls").glob(f"{k}????????")), default="") for k in "dw"}
+    for pull in gone:
+        ours = pull.parts[0] == "pulls" and SCHEDULED.fullmatch(pull.name) and not (old / pull).exists()
+        if not ours or pull.name > newest[pull.name[0]]:
+            raise Stop(f"the new volume holds {pull}, which the old one lacks and no update deleted: is it in use already?")
+    return gone
+
+
 def sha256(path: Path) -> str:
     with open(path, "rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
@@ -64,12 +102,17 @@ def main(old: Path, new: Path, pulls: list[str]) -> None:
     want = files(old, {Path(w) for w in WORKING} | {Path("pulls") / p for p in pulls})
     if not want:
         raise Stop("the old volume has nothing to copy")
-    size, total = sum(want.values()), shutil.disk_usage(new).total
-    print(f"to copy: {len(want)} files, {size / 1e9:.1f} GB, to a volume of {total / 1e9:.1f} GB", flush=True)
-    if size + ROOM > total:
+    held = files(new, {Path("lost+found")})
+    stale = pruned(held.keys() - want.keys(), old)
+    size, free = sum(want.values()), shutil.disk_usage(new).free + sum(held.values())
+    print(f"to copy: {len(want)} files, {size / 1e9:.1f} GB, to a volume with room for {free / 1e9:.1f} GB", flush=True)
+    if size + ROOM > free:
         raise Stop("too little room would be left for the nightly update: has it pruned to one pull of each kind?")
-    if extra := files(new, {Path("lost+found")}).keys() - want.keys():
-        raise Stop(f"the new volume holds {len(extra)} files that are not among them")
+    if bad := damage(old, pulls):
+        raise Stop("the old volume's files are not as they were recorded:\n" + "\n".join(bad))
+    for pull in sorted(stale):
+        print(f"{pull}: deleted from the old volume since an earlier copy, so removed from the new one")
+        shutil.rmtree(new / pull)
     for path in sorted(want):
         copy(old / path, new / path)
     # Both sides listed and read again, after the last copy.
@@ -77,7 +120,9 @@ def main(old: Path, new: Path, pulls: list[str]) -> None:
         raise Stop("the new volume does not hold the same files")
     if differ := [p for p in sorted(want) if sha256(old / p) != sha256(new / p)]:
         raise Stop(f"{len(differ)} files differ from the ones they were copied from, {differ[0]} the first")
-    print(f"COPIED: {len(want)} files, each equal to the one it was copied from")
+    if (left := shutil.disk_usage(new).free) < ROOM:
+        raise Stop(f"{left / 1e9:.1f} GB are left on the new volume, too few for the nightly update")
+    print(f"COPIED: {len(want)} files, each equal to the one it was copied from; {left / 1e9:.1f} GB left")
 
 
 if __name__ == "__main__":
