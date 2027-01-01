@@ -2297,6 +2297,9 @@ spec:
         # It reads the CronJob's own record alone. A pull loaded by hand (`fix-pull`) does not
         # count, and a CronJob made anew starts the 30 days again: the metrics store keeps 14
         # days, so the older record is gone. SharadarUpdateMissing fires all that time.
+        # A vendor that serves its last files again is no success: `update` fails once its newest
+        # price is 7 days old (py-ranking-rig #277), so this fires about 37 days after the last
+        # price. With the CronJob gone nobody knows how long it has been: SharadarUpdateMissing tells that.
         - alert: SharadarUpdateMissing30Days
           expr: |
             max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
