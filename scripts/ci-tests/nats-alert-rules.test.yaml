@@ -979,8 +979,13 @@ tests:
         values: '0x3 stale'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="0aWDAda3yGYJLlBn5eAJRc_1", is_consumer_leader="true"}'
         values: '39644x3 stale'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="row-check-reconciler", is_consumer_leader="true"}'
+        values: '0x60'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="row-check-reconciler", is_consumer_leader="true"}'
+        values: '5x60'
     alert_rule_test:
       - eval_time: 8m
         alertname: NatsConsumerNotPulling
         exp_alerts:
           - exp_labels: {stream_name: EVENTS, consumer_name: 0aWDAda3yGYJLlBn5eAJRc_1, severity: warning}
+          - exp_labels: {stream_name: EVENTS, consumer_name: row-check-reconciler, severity: warning}

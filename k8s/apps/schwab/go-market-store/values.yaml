@@ -57,6 +57,9 @@ rowCheck:
   suspend: false
   schedule: "15 5 * * *"
   timeZone: America/New_York
+  # Two more than a day: the span ends at the last whole hour before the run, so a late start, a retry or the clock
+  # change in the fall would leave an hour between two runs. The streams hold 48.
+  hours: 26
   databaseHost: timescaledb-ro.schwab-ddowell.svc.cluster.local
   # A day took 37 seconds and 226 MB (2027-01-01).
   activeDeadlineSeconds: 900

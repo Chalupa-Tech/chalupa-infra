@@ -4,7 +4,7 @@ not refused, so that a rollback of the service still renders. */}}
 {{- if not (kindIs "bool" .Values.rowCheck.suspend) }}
 {{- fail (printf "rowCheck.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.rowCheck.suspend)) }}
 {{- end }}
-# Compares the last 24 hours of stored rows with the messages of SCHWAB_MARKET
+# Compares the last day of stored rows with the messages of SCHWAB_MARKET
 # and EVENTS they came from. It writes nothing: a read-only session on the
 # database's replica, and consumers of its own that it deletes. It fails when a
 # row is missing, doubled or wrong, and CronJobFailed then alerts; the pod's log
@@ -51,7 +51,7 @@ spec:
           containers:
             - name: row-check
               image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-              command: ["./row-check", "live"]
+              command: ["./row-check", "live", "-hours", {{ .Values.rowCheck.hours | quote }}]
               env:
                 - name: NATS_URL
                   value: {{ .Values.nats.url | quote }}

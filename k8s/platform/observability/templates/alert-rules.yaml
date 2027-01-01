@@ -865,16 +865,17 @@ spec:
         # leadership returning within 10m to the same set of leaders, which now
         # reports another sequence, reads as advancing and delays the alert;
         # and a window with at most one sample per series reads as stalled.
-        # row-check-* are go-market-store's row-check: it reads a span once and
-        # deletes its consumer, but one scrape of it would stand for 10 minutes.
+        # row-check-<22 characters>_<n> is a reader of go-market-store's
+        # row-check: it reads a span once and deletes its consumer, but one
+        # scrape of it would stand for 10 minutes. No other name is left out.
         - alert: NatsConsumerNotPulling
           expr: |
             (
-              max by (stream_name, consumer_name) (max_over_time(nats_consumer_num_waiting{is_consumer_leader="true",consumer_name!~"row-check-.*"}[10m])) == 0
+              max by (stream_name, consumer_name) (max_over_time(nats_consumer_num_waiting{is_consumer_leader="true",consumer_name!~"row-check-[0-9A-Za-z]{22}_[0-9]+"}[10m])) == 0
               and
               max by (stream_name, consumer_name) (
-                max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true",consumer_name!~"row-check-.*"}[10m])
-                - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true",consumer_name!~"row-check-.*"}[10m])
+                max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true",consumer_name!~"row-check-[0-9A-Za-z]{22}_[0-9]+"}[10m])
+                - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true",consumer_name!~"row-check-[0-9A-Za-z]{22}_[0-9]+"}[10m])
               ) == 0
             )
             or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS",consumer_name="go-notify",is_consumer_leader="true"}[10m])
