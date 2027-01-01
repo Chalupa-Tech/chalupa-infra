@@ -16,6 +16,7 @@ Needs helm and python3 with PyYAML. No cluster, no network.
 import datetime
 import json
 import pathlib
+import re
 import subprocess
 
 import yaml
@@ -100,6 +101,9 @@ for setting, moved in (("image.tag", set(jobs) - LIVE), ("monthly.version", LIVE
 for wrong in ("null", "", "latest", "0.25.0", "v0.25"):
     out = render(f"monthly.version={wrong}")
     assert out.returncode and "monthly.version is the release that records the month" in out.stderr, (wrong, out.stderr)
+# What is run on the release's image takes it from a Job that has it (scripts/fw1/run.py).
+image_of = re.search(r'^IMAGE_OF = "([a-z0-9-]+)"', (ROOT / "scripts/fw1/run.py").read_text(), re.M)[1]
+assert image_of in set(jobs) - LIVE, image_of
 # The release's deploy step (release-reusable.yml) refuses a values file with two of these lines.
 lines = [line for line in (CHART / "values.yaml").read_text().splitlines() if line.startswith("  tag:")]
 assert len(lines) == 1, lines
