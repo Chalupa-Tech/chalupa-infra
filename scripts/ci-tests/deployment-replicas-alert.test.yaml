@@ -87,13 +87,13 @@ tests:
               summary: "schwab-ddowell/go-schwab-feed (Rollout) has zero available replicas"
               description: "All replicas are down for 5 minutes."
 
-  - name: a version that was rolled back is told at once, and for 15 minutes after a retry; a release under way and a finished one are not
+  - name: a version that was rolled back is told at once, and for 5 minutes after a retry, and again when the next version fails; a release under way and a finished one are not
     interval: 1m
     input_series:
       - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts", strategy="canary", phase="Progressing"}'
         values: '1x5 stale'
       - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts", strategy="canary", phase="Abort"}'
-        values: '_x6 1x0 stale'
+        values: '_x6 1x0 stale _x6 1x5'
       - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-auth", namespace="argo-rollouts", strategy="canary", phase="Completed"}'
         values: '1x25'
     alert_rule_test:
@@ -107,11 +107,16 @@ tests:
             exp_annotations: &rolledBack
               summary: "schwab-ddowell/go-schwab-feed: the new version was rolled back, the old one runs"
               description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n schwab-ddowell describe rollout go-schwab-feed` says which. See docs/version-checks.md."
-      - eval_time: 20m
+      - eval_time: 10m
         alertname: VersionRolledBack
         exp_alerts:
           - exp_labels: {severity: warning, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
             exp_annotations: *rolledBack
-      - eval_time: 24m
+      - eval_time: 13m
         alertname: VersionRolledBack
         exp_alerts: []
+      - eval_time: 16m
+        alertname: VersionRolledBack
+        exp_alerts:
+          - exp_labels: {severity: warning, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
+            exp_annotations: *rolledBack

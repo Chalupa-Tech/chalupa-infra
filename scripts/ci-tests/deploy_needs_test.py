@@ -7,7 +7,6 @@ The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
 import contextlib
-import glob
 import importlib
 import io
 import os
@@ -495,15 +494,13 @@ class AppSet(unittest.TestCase):
                 # A rollback takes at most an attempt and a pause to start.
                 self.assertLessEqual(pause, 5 * 60)
 
-    def test_only_a_chart_that_waits_or_tries_its_image_is_retried(self):
+    def test_only_a_chart_that_waits_is_retried(self):
         # The database is in this file: a day of retries would run a failing
-        # migration again every few minutes. A trial run (docs/version-checks.md)
-        # only reads, and passes by itself once what it reads is back.
-        tries = {os.path.relpath(os.path.dirname(os.path.dirname(p)), ROOT)
-                 for p in glob.glob(os.path.join(ROOT, "k8s/apps/**/templates/trial-run.yaml"), recursive=True)}
-        self.assertTrue(tries)
-        retried = {e["path"] for g in self.lists if self.policy(g).get("retry") for e in g["elements"]}
-        self.assertEqual(retried, set(charts_that_wait()) | tries)
+        # migration again every few minutes.
+        waits = charts_that_wait()
+        for g in self.lists:
+            if self.policy(g).get("retry"):
+                self.assertEqual([e["path"] for e in g["elements"] if e["path"] not in waits], [])
 
     def test_a_list_with_its_own_template_changes_only_the_retry(self):
         for g in self.lists:

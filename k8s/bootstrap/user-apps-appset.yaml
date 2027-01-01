@@ -49,6 +49,10 @@ spec:
             path: k8s/apps/schwab/timescaledb
             namespace: schwab-ddowell
             wave: "0"
+          - name: schwab-ddowell-go-notify
+            path: k8s/apps/schwab/go-notify
+            namespace: schwab-ddowell
+            wave: "1"
           - name: schwab-ddowell-go-schwab-auth
             path: k8s/apps/schwab/go-schwab-auth
             namespace: schwab-ddowell
@@ -85,12 +89,6 @@ spec:
         elements:
           - name: schwab-ddowell-go-market-store
             path: k8s/apps/schwab/go-market-store
-            namespace: schwab-ddowell
-            wave: "1"
-          # Waits for no migration: its PreSync Job runs the new image's reports
-          # once (docs/version-checks.md), which needs the database and the feed.
-          - name: schwab-ddowell-go-notify
-            path: k8s/apps/schwab/go-notify
             namespace: schwab-ddowell
             wave: "1"
         # Argo CD fills what this leaves out from the template below. The

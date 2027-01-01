@@ -39,8 +39,9 @@ spec:
       # which pauses the Rollout with no end.
       failureLimit: -1
       count: {{ `"{{args.readings}}"` }}
-      # The metrics store does not answer: after 5 in a row the version goes back.
-      consecutiveErrorLimit: 4
+      # The metrics store does not answer: asked again after 10 s, and only the
+      # 21st time in a row ends the check, so a restart of the store does not.
+      consecutiveErrorLimit: 20
       successCondition: result[0] > 0
       # No data reads 0, so every reading is good or bad.
       failureCondition: result[0] <= 0

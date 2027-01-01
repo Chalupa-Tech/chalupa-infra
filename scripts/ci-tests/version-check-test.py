@@ -93,6 +93,8 @@ for name, rollout in rollouts.items():
     for args in (defaults, {**given, "pod-hash": "new"}):
         m = fill(raw, args)
         assert m["interval"] == "60s" and m["failureLimit"] == -1, m
+        # Asked again every 10 s: a restart of the metrics store is not a failure.
+        assert m["consecutiveErrorLimit"] * 10 >= 180, m
         assert int(m["count"]) > int(m["consecutiveSuccessLimit"]) == 3, m
 
     me = 'namespace="schwab-ddowell",pod="%s-%s-abcde"'
