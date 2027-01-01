@@ -1,5 +1,9 @@
 # How `ruff format` lays out this repository's Python. The lint rules, which
 # other repositories use too, are in lint/ruff.toml.
+#
+#   ruff format --config ruff.toml .
+#
+# With --config, or ruff takes lint/ruff.toml for the files in lint/.
 extend = "lint/ruff.toml"
 required-version = "==0.17.7"
 target-version = "py312"

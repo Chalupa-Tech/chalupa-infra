@@ -19,9 +19,7 @@ class Fixtures(unittest.TestCase):
         self.assertGreaterEqual(len(files), 4)
         for f in files:
             with self.subTest(f.name):
-                self.assertTrue(
-                    check.find_literals(f.read_text()), "no literal reported"
-                )
+                self.assertTrue(check.find_literals(f.read_text()), "no literal reported")
 
     def test_every_passing_fixture_reports_nothing(self):
         files = sorted((FIXTURES / "pass").iterdir())
@@ -69,9 +67,7 @@ class Cases(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.assertEqual(self.keys(text), ["password"])
-        self.assertEqual(
-            self.keys("secureJsonData: *elsewhere\n"), ["(not a mapping this can read)"]
-        )
+        self.assertEqual(self.keys("secureJsonData: *elsewhere\n"), ["(not a mapping this can read)"])
 
     def test_a_reference_passes_however_the_mapping_is_written(self):
         for text in (
@@ -98,10 +94,7 @@ class Command(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(text)
             r = subprocess.run(
-                [sys.executable, str(pathlib.Path(check.__file__).resolve())],
-                cwd=d,
-                capture_output=True,
-                text=True,
+                [sys.executable, str(pathlib.Path(check.__file__).resolve())], cwd=d, capture_output=True, text=True
             )
         return r.returncode, r.stdout
 
@@ -113,10 +106,7 @@ class Command(unittest.TestCase):
                 else "secureJsonData:\n  password: hunter2\n"
             )
             with self.subTest(suffix):
-                self.assertEqual(
-                    self.run_in({f"k8s/x{suffix}": bad.replace("hunter2", "${P}")})[0],
-                    0,
-                )
+                self.assertEqual(self.run_in({f"k8s/x{suffix}": bad.replace("hunter2", "${P}")})[0], 0)
                 code, out = self.run_in({f"k8s/x{suffix}": bad})
                 self.assertEqual(code, 1)
                 self.assertIn(f"file=k8s/x{suffix}", out)

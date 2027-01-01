@@ -42,16 +42,10 @@ SKIPPED = {
             HELM,
             "Helm templates are not YAML until they are rendered; `rendered` reads the output of the app charts, and nothing that of the platform charts",
         ),
-        (
-            r"^ansible/.*\.ya?ml\.j2$",
-            "Jinja templates are not YAML until Ansible fills them in",
-        ),
+        (r"^ansible/.*\.ya?ml\.j2$", "Jinja templates are not YAML until Ansible fills them in"),
     ],
     "ansible": [
-        (
-            r"^ansible/playbooks/demote-server\.yml$",
-            "its hosts come from -e at run time (ansible/.ansible-lint)",
-        ),
+        (r"^ansible/playbooks/demote-server\.yml$", "its hosts come from -e at run time (ansible/.ansible-lint)"),
         (
             r"^ansible/playbooks/rejoin-node\.yml$",
             "its hosts come from -e at run time, so its syntax check fails (ansible/.ansible-lint-ignore)",
@@ -166,9 +160,7 @@ def account(name: str, want: list[str], read: set[str]) -> bool:
     for why, n in left.items():
         print(f"{name}: skipped {n}: {why}")
     for f in unexplained:
-        print(
-            f"::error file={f}::{name}: the linter did not read this file, and lint/run.py gives no reason"
-        )
+        print(f"::error file={f}::{name}: the linter did not read this file, and lint/run.py gives no reason")
     if not count:
         print(f"::error::{name}: the linter read no file")
     return bool(count) and not unexplained
@@ -182,11 +174,7 @@ def show(r: subprocess.CompletedProcess) -> None:
 
 def yaml() -> bool:
     files = tracked()
-    want = [
-        f
-        for f in files
-        if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.(yamllint|ansible-lint)$", f)
-    ]
+    want = [f for f in files if re.search(r"\.ya?ml(\.j2)?$|(^|/)\.(yamllint|ansible-lint)$", f)]
     asked = [f for f in want if not f.endswith(".j2")]
     if not fit("yaml", want):
         return False
@@ -196,9 +184,7 @@ def yaml() -> bool:
     if listed.returncode != 0:
         show(listed)
         return False
-    ok = account(
-        "yaml", want, {f.removeprefix("./") for f in listed.stdout.splitlines()}
-    )
+    ok = account("yaml", want, {f.removeprefix("./") for f in listed.stdout.splitlines()})
     r = run(["yamllint", "-f", "parsable", *asked])
     show(r)
     return ok and r.returncode == 0
@@ -215,9 +201,7 @@ def rendered(folder: str) -> bool:
 
     every = rendered_files(folder)
     files = [str(f) for f in every if f.stat().st_size]
-    print(
-        f"rendered: {len(every) - len(files)} of {len(every)} charts rendered nothing"
-    )
+    print(f"rendered: {len(every) - len(files)} of {len(every)} charts rendered nothing")
     if not files:
         return account("rendered", [], set())
     conf = ["-c", str(LINT / "yamllint-rendered.yml")]
@@ -227,11 +211,7 @@ def rendered(folder: str) -> bool:
     ok = r.returncode == 0 and listed.returncode == 0
     for f in files:
         try:
-            docs = [
-                d
-                for d in pyyaml.safe_load_all(Path(f).read_text())
-                if isinstance(d, dict)
-            ]
+            docs = [d for d in pyyaml.safe_load_all(Path(f).read_text()) if isinstance(d, dict)]
         except pyyaml.YAMLError as e:
             print(f"::error::{f}: {' '.join(str(e).split())}")
             ok = False
@@ -246,11 +226,7 @@ def rendered(folder: str) -> bool:
     ok = account("rendered", files, set(listed.stdout.splitlines())) and ok
     # `yaml` skips the app charts' templates because they are read here, so one
     # that the charts' own values switch off must be named.
-    sources = {
-        m
-        for f in files
-        for m in re.findall(r"^# Source: (\S+)", Path(f).read_text(), re.M)
-    }
+    sources = {m for f in files for m in re.findall(r"^# Source: (\S+)", Path(f).read_text(), re.M)}
     templates = {}
     for f in tracked():
         chart, inside, rest = f.partition("/templates/")
@@ -264,14 +240,7 @@ def rendered(folder: str) -> bool:
             templates[f] = f"{name}/templates/{rest}"
     if templates:
         print("The app charts' templates, by the charts' output:")
-        ok = (
-            account(
-                "rendered",
-                list(templates),
-                {f for f, source in templates.items() if source in sources},
-            )
-            and ok
-        )
+        ok = account("rendered", list(templates), {f for f, source in templates.items() if source in sources}) and ok
     return ok
 
 
@@ -284,11 +253,7 @@ def policies(folder: str) -> bool:
     # With them, every manifest of k8s/apps that no chart renders: what Argo CD
     # applies as it is, and the Jobs a person applies from a chart's jobs/.
     files = tracked()
-    charts = {
-        str(PurePosixPath(f).parent)
-        for f in files
-        if PurePosixPath(f).name == "Chart.yaml"
-    }
+    charts = {str(PurePosixPath(f).parent) for f in files if PurePosixPath(f).name == "Chart.yaml"}
     plain = [
         f
         for f in files
@@ -298,38 +263,22 @@ def policies(folder: str) -> bool:
         and f.partition("/templates/")[0] not in charts
         and re.search(r"^kind:", Path(f).read_text(), re.M)
     ]
-    print(
-        f"policies: the rendered charts and {len(plain)} manifests no chart renders: {' '.join(plain)}"
-    )
+    print(f"policies: the rendered charts and {len(plain)} manifests no chart renders: {' '.join(plain)}")
     # File by file: after a folder, Kyverno ignores every other --resource and
     # says nothing. So what it says it read is compared with what it was given.
     given = [str(f) for f in rendered_files(folder)] + plain
     count = sum(
-        1
-        for f in given
-        for d in pyyaml.safe_load_all(Path(f).read_text())
-        if isinstance(d, dict) and d.get("kind")
+        1 for f in given for d in pyyaml.safe_load_all(Path(f).read_text()) if isinstance(d, dict) and d.get("kind")
     )
-    r = run(
-        [
-            "kyverno",
-            "apply",
-            str(LINT / "kyverno/policies"),
-            *(a for f in given for a in ("--resource", f)),
-        ]
-    )
+    r = run(["kyverno", "apply", str(LINT / "kyverno/policies"), *(a for f in given for a in ("--resource", f))])
     show(r)
     read = re.search(r"to (\d+) resource\(s\)", r.stdout)
     if not read or int(read[1]) != count:
-        print(
-            f"::error::policies: Kyverno says it read {read[1] if read else 'no'} resources, and was given {count}"
-        )
+        print(f"::error::policies: Kyverno says it read {read[1] if read else 'no'} resources, and was given {count}")
         return False
     said = re.search(r"pass: (\d+), fail: (\d+), warn: \d+, error: (\d+)", r.stdout)
     if not said or int(said[1]) < 1:
-        print(
-            "::error::policies: no workload passed a policy, so none may have been read"
-        )
+        print("::error::policies: no workload passed a policy, so none may have been read")
         return False
     return r.returncode == 0 and said[2] == said[3] == "0"
 
@@ -340,23 +289,13 @@ def policy_tests(folder: str) -> bool:
     the case expects, so a policy could lose a kind and keep its tests green."""
     r = run(["kyverno", "test", "--require-tests", folder])
     show(r)
-    lost = [
-        line
-        for line in r.stdout.splitlines()
-        if re.search(r"│\s*Excluded\s*│\s*$", line)
-    ]
+    lost = [line for line in r.stdout.splitlines() if re.search(r"│\s*Excluded\s*│\s*$", line)]
     for line in lost:
         print(
             f"::error::policy-tests: the policy does not cover this workload: {' '.join(line.replace('│', ' ').split())}"
         )
     said = re.search(r"(\d+) tests? passed and (\d+) tests? failed", r.stdout)
-    return (
-        r.returncode == 0
-        and not lost
-        and said is not None
-        and int(said[1]) > 0
-        and said[2] == "0"
-    )
+    return r.returncode == 0 and not lost and said is not None and int(said[1]) > 0 and said[2] == "0"
 
 
 def has_containers(node: object) -> bool:
@@ -371,18 +310,12 @@ def has_containers(node: object) -> bool:
 def shell() -> bool:
     files = tracked()
     want = sorted(
-        {f for f in files if re.search(r"\.(sh|bash|bats)(\.\w+)?$", f)}
-        | set(with_shebang(files, "(?:ba|da|a|k)?sh"))
+        {f for f in files if re.search(r"\.(sh|bash|bats)(\.\w+)?$", f)} | set(with_shebang(files, "(?:ba|da|a|k)?sh"))
     )
     if not fit("shell", want):
         return False
     with ThreadPoolExecutor(4) as pool:
-        results = list(
-            pool.map(
-                lambda f: run(["shellcheck", "--severity=warning", "--format=gcc", f]),
-                want,
-            )
-        )
+        results = list(pool.map(lambda f: run(["shellcheck", "--severity=warning", "--format=gcc", f]), want))
     read = set()
     for f, r in zip(want, results, strict=True):
         show(r)
@@ -392,9 +325,7 @@ def shell() -> bool:
 
 
 def ansible() -> bool:
-    want = [
-        f for f in tracked() if f.startswith("ansible/") and re.search(r"\.ya?ml$", f)
-    ]
+    want = [f for f in tracked() if f.startswith("ansible/") and re.search(r"\.ya?ml$", f)]
     if not fit("ansible", want):
         return False
     # No path: with one, ansible-lint looks at that path alone and not for
@@ -403,29 +334,13 @@ def ansible() -> bool:
     env = {**os.environ, "ANSIBLE_VAULT_PASSWORD": "not-the-password"}
     offline = ["--offline"] if os.environ.get("LINT_OFFLINE") else []
     r = run(
-        [
-            "ansible-lint",
-            "-vv",
-            "--nocolor",
-            "--format=pep8",
-            "--profile",
-            "production",
-            *offline,
-        ],
+        ["ansible-lint", "-vv", "--nocolor", "--format=pep8", "--profile", "production", *offline],
         cwd="ansible",
         env=env,
     )
     lines = (r.stdout + "\n" + r.stderr).splitlines()
-    read = {
-        f"ansible/{m[1]}"
-        for ln in lines
-        if (m := re.search(r"\bExamining (\S+) of type ", ln))
-    }
-    print(
-        "\n".join(
-            ln for ln in lines if ln.strip() and not ln.startswith(("DEBUG", "INFO"))
-        )
-    )
+    read = {f"ansible/{m[1]}" for ln in lines if (m := re.search(r"\bExamining (\S+) of type ", ln))}
+    print("\n".join(ln for ln in lines if ln.strip() and not ln.startswith(("DEBUG", "INFO"))))
     ok = account("ansible", want, read)
     return ok and r.returncode == 0
 
@@ -433,8 +348,7 @@ def ansible() -> bool:
 def python() -> bool:
     files = tracked()
     want = sorted(
-        {f for f in files if f.endswith((".py", ".pyi", ".ipynb"))}
-        | set(with_shebang(files, "(?:python|uv)"))
+        {f for f in files if f.endswith((".py", ".pyi", ".ipynb"))} | set(with_shebang(files, "(?:python|uv)"))
     )
     if not fit("python", want):
         return False
@@ -457,9 +371,7 @@ def python() -> bool:
     if listed.returncode != 0:
         show(listed)
         return False
-    ok = account(
-        "python", want, {os.path.relpath(f) for f in listed.stdout.splitlines()}
-    )
+    ok = account("python", want, {os.path.relpath(f) for f in listed.stdout.splitlines()})
     r = run([*args, "--output-format", "concise", *want])
     show(r)
     return ok and r.returncode == 0
@@ -481,53 +393,26 @@ def sql() -> bool:
     import tomllib
 
     excluded = set(tomllib.loads((LINT / "squawk.toml").read_text())["excluded_paths"])
-    reviewed = {
-        tuple(ln.split("  ", 1))
-        for ln in (LINT / "squawk-excluded.sha256").read_text().splitlines()
-    }
+    reviewed = {tuple(ln.split("  ", 1)) for ln in (LINT / "squawk-excluded.sha256").read_text().splitlines()}
     left_out = [f for f in asked if PurePosixPath(f).name in excluded]
-    changed = [
-        f
-        for f in left_out
-        if (hashlib.sha256(Path(f).read_bytes()).hexdigest(), f) not in reviewed
-    ]
+    changed = [f for f in left_out if (hashlib.sha256(Path(f).read_bytes()).hexdigest(), f) not in reviewed]
     for f in changed:
         print(
             f"::error file={f}::sql: squawk.toml excludes this name, and lint/squawk-excluded.sha256 does not have this file as it is now"
         )
     checked = [f for f in asked if f not in left_out]
-    said = re.search(
-        r"checked (\d+) source file|Found 0 issues in (\d+) file", r.stdout + r.stderr
-    )
+    said = re.search(r"checked (\d+) source file|Found 0 issues in (\d+) file", r.stdout + r.stderr)
     count = int(said[1] or said[2]) if said else 0
     if count != len(checked):
-        print(
-            f"::error::sql: squawk says it checked {count} files, and there are {len(checked)}"
-        )
+        print(f"::error::sql: squawk says it checked {count} files, and there are {len(checked)}")
         return False
-    print(
-        f"sql: skipped {len(left_out)}: applied and reviewed (lint/squawk-excluded.sha256)"
-    )
-    return (
-        account("sql", [f for f in want if f not in left_out], set(checked))
-        and not changed
-        and r.returncode == 0
-    )
+    print(f"sql: skipped {len(left_out)}: applied and reviewed (lint/squawk-excluded.sha256)")
+    return account("sql", [f for f in want if f not in left_out], set(checked)) and not changed and r.returncode == 0
 
 
 def main(argv: list[str]) -> int:
-    checks = {
-        "yaml": yaml,
-        "shell": shell,
-        "ansible": ansible,
-        "python": python,
-        "sql": sql,
-    }
-    of_a_folder = {
-        "rendered": rendered,
-        "policies": policies,
-        "policy-tests": policy_tests,
-    }
+    checks = {"yaml": yaml, "shell": shell, "ansible": ansible, "python": python, "sql": sql}
+    of_a_folder = {"rendered": rendered, "policies": policies, "policy-tests": policy_tests}
     if len(argv) == 2 and argv[0] in of_a_folder:
         return 0 if of_a_folder[argv[0]](argv[1]) else 1
     if len(argv) != 1 or argv[0] not in checks:

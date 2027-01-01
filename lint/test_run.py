@@ -53,15 +53,9 @@ class Repo(unittest.TestCase):
             cwd=self.root,
             capture_output=True,
             text=True,
-            env={
-                **os.environ,
-                "LINT_OFFLINE": "1",
-                "PATH": f"{self.root}/.git/bin:{os.environ['PATH']}",
-            },
+            env={**os.environ, "LINT_OFFLINE": "1", "PATH": f"{self.root}/.git/bin:{os.environ['PATH']}"},
         )
-        return r.returncode, re.sub(
-            r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr
-        )  # squawk colours its output
+        return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)  # squawk colours its output
 
     def passes(self, *args):
         code, out = self.lint(*args)
@@ -77,9 +71,7 @@ class Repo(unittest.TestCase):
     def left_out(self, path, *args, **kw):
         """`path` is the only file the linter did not read and had no reason for."""
         out = self.fails("gives no reason", *args, **kw)
-        self.assertEqual(
-            re.findall(r"::error file=(\S+)::.*did not read", out), [path], out
-        )
+        self.assertEqual(re.findall(r"::error file=(\S+)::.*did not read", out), [path], out)
         return out
 
     def each_fails(self, check, clean, bad, paths, says):
@@ -93,9 +85,7 @@ class Repo(unittest.TestCase):
                 self.write(p, bad)
                 out = self.fails(says, check)
                 self.assertRegex(
-                    out,
-                    rf"(?m)^(.*[ /])?{re.escape(p)}:\d+.*"
-                    + ("" if check == "sql" else re.escape(says)),
+                    out, rf"(?m)^(.*[ /])?{re.escape(p)}:\d+.*" + ("" if check == "sql" else re.escape(says))
                 )  # squawk names the rule on the line above
                 self.assertNotIn("did not read", out)
                 self.write(p, clean)
@@ -129,11 +119,7 @@ class Yaml(Repo):
     def test_a_folder_ignored_without_a_reason_fails(self):
         self.write("x.yaml", "a: 1\n")
         self.write("docs/y.yaml", "a: 1\na: 2\n")
-        text = (
-            (self.root / ".yamllint")
-            .read_text()
-            .replace("  k8s/**/templates/\n", "  k8s/**/templates/\n  docs/\n")
-        )
+        text = (self.root / ".yamllint").read_text().replace("  k8s/**/templates/\n", "  k8s/**/templates/\n  docs/\n")
         self.write(".yamllint", text)
         self.assertIn("read 2 of 3 files", self.left_out("docs/y.yaml", "yaml"))
 
@@ -148,9 +134,7 @@ class Yaml(Repo):
         self.left_out("k8s/fixtures/templates/y.yaml", "yaml")
 
     def test_templates_alone_are_nothing_to_read(self):
-        self.write(
-            ".git/info/exclude", ".yamllint\n"
-        )  # in force, and git does not list it
+        self.write(".git/info/exclude", ".yamllint\n")  # in force, and git does not list it
         self.write("ansible/roles/r/templates/t.yaml.j2", "a: 1\na: 2\n")
         self.assertIn("read 0 of 1 files", self.fails("read no file", "yaml"))
 
@@ -209,12 +193,10 @@ class Names(Repo):
                         (self.root / "tool").unlink()
                     if how == "now a folder":
                         self.write("tool/x", "")
-                    self.assertIn(
-                        "'tool'", self.fails("cannot be read", check, add=False)
+                    self.assertIn("'tool'", self.fails("cannot be read", check, add=False))
+                    shutil.rmtree(self.root / "tool") if how == "now a folder" else (self.root / "tool").unlink(
+                        missing_ok=True
                     )
-                    shutil.rmtree(self.root / "tool") if how == "now a folder" else (
-                        self.root / "tool"
-                    ).unlink(missing_ok=True)
 
     def test_a_link_is_left_to_its_target(self):
         self.write("a.sh", "#!/bin/bash\n")
@@ -246,31 +228,22 @@ class Rendered(Repo):
         self.write("out/b.yml", self.POD)
         self.assertIn("read 2 of 2 files", self.passes("rendered", "out"))
         lint = self.altered("yamllint-rendered.yml", "ignore: ['*.yml']\n")
-        self.assertIn(
-            "read 1 of 2 files",
-            self.left_out("out/b.yml", "rendered", "out", lint=lint),
-        )
+        self.assertIn("read 1 of 2 files", self.left_out("out/b.yml", "rendered", "out", lint=lint))
 
     def test_the_wait_for_migrations_is_excused_only_without_a_needs_file(self):
         self.write("k8s/apps/x/Chart.yaml", "name: chart-x\n")
         for n in ("on", "wait-for-migrations"):
             self.write(f"k8s/apps/x/templates/{n}.yaml", "{{ x }}\n")
-        self.write(
-            "out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD
-        )
+        self.write("out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD)
         self.passes("rendered", "out")
         self.write("k8s/apps/x/needs.yaml", "a: 1\n")
-        self.left_out(
-            "k8s/apps/x/templates/wait-for-migrations.yaml", "rendered", "out"
-        )
+        self.left_out("k8s/apps/x/templates/wait-for-migrations.yaml", "rendered", "out")
 
     def test_an_app_template_its_values_switch_off_is_named(self):
         self.write("k8s/apps/x/Chart.yaml", "name: chart-x\n")
         for t in ("on", "off"):
             self.write(f"k8s/apps/x/templates/{t}.yaml", "{{ x }}\n")
-        self.write(
-            "out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD
-        )
+        self.write("out/a.yaml", "---\n# Source: chart-x/templates/on.yaml\n" + self.POD)
         self.left_out("k8s/apps/x/templates/off.yaml", "rendered", "out")
         self.write(
             "out/a.yaml",
@@ -282,7 +255,9 @@ class Rendered(Repo):
         self.passes("rendered", "out")
 
     def test_a_checked_kind_under_another_api_version_fails(self):
-        job = "apiVersion: batch/v1\nkind: Job\nspec:\n  template:\n    spec:\n      containers:\n        - image: a:1\n"
+        job = (
+            "apiVersion: batch/v1\nkind: Job\nspec:\n  template:\n    spec:\n      containers:\n        - image: a:1\n"
+        )
         self.write("out/a.yaml", job)
         self.passes("rendered", "out")
         self.write("out/b.yaml", job.replace("batch/v1", "batch/v11"))
@@ -325,8 +300,7 @@ class Policies(Repo):
         self.write("k8s/apps/y/list.yaml", "- a\n")
         self.write("out/a.yaml", "kind: Pod\n")
         self.stand_in(
-            "kyverno",
-            "echo \"$@\"; echo 'to 3 resource(s)'; echo 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0'\n",
+            "kyverno", "echo \"$@\"; echo 'to 3 resource(s)'; echo 'pass: 1, fail: 0, warn: 0, error: 0, skip: 0'\n"
         )
         self.assertRegex(
             self.passes("policies", "out"),
@@ -354,29 +328,19 @@ class Policies(Repo):
             for f in (LINT / "kyverno/tests").rglob("kyverno-test.yaml")
             for c in yaml.safe_load(f.read_text())["results"]
         ]
-        failing = {
-            (c["policy"], c["kind"].lower() + "s")
-            for c in cases
-            if c["result"] == "fail"
-        }
+        failing = {(c["policy"], c["kind"].lower() + "s") for c in cases if c["result"] == "fail"}
         covered = {}
         for f in (LINT / "kyverno/policies").iterdir():
             policy = yaml.safe_load(f.read_text())
             rules = policy["spec"]["matchConstraints"]["resourceRules"]
-            covered[policy["metadata"]["name"]] = {
-                r for rule in rules for r in rule["resources"]
-            }
-        self.assertEqual(
-            {(p, r) for p, rs in covered.items() for r in rs} - failing, set()
-        )
+            covered[policy["metadata"]["name"]] = {r for rule in rules for r in rule["resources"]}
+        self.assertEqual({(p, r) for p, rs in covered.items() for r in rs} - failing, set())
         # What `rendered` takes for checked is what these two cover.
         sys.path.insert(0, str(LINT))
         import run
 
         for p in ("disallow-latest-tag", "require-requests-limits"):
-            self.assertEqual(
-                covered[p], {kind.lower() + "s" for _, kind in run.CHECKED}
-            )
+            self.assertEqual(covered[p], {kind.lower() + "s" for _, kind in run.CHECKED})
 
     def test_no_workflow_step_hides_a_failure_before_a_pipe(self):
         text = (LINT.parent / ".github/workflows/shared-rules.yml").read_text()
@@ -398,15 +362,7 @@ class Runner(Repo):
         self.write("a.sh", "#!/bin/bash\n")
         subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
         subprocess.run(
-            [
-                "git",
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                "160000," + "1" * 40 + ",sub.sh",
-            ],
-            cwd=self.root,
-            check=True,
+            ["git", "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub.sh"], cwd=self.root, check=True
         )
         code, out = self.lint("shell", add=False)
         self.assertEqual(code, 0, out)
@@ -425,9 +381,7 @@ class Shell(Repo):
         ]:
             with self.subTest(name):
                 self.write(name, first + "# shellcheck shell=sh\nif [ 1 ]; then\n")
-                self.assertRegex(
-                    self.fails("[SC", "shell"), rf"(?m)^{re.escape(name)}:\d+"
-                )
+                self.assertRegex(self.fails("[SC", "shell"), rf"(?m)^{re.escape(name)}:\d+")
                 (self.root / name).unlink()
 
     def test_a_file_shellcheck_could_not_read_fails(self):
@@ -463,14 +417,7 @@ class Python(Repo):
             "python",
             "#!/usr/bin/env python3\na = 1\n",
             "#!/usr/bin/env python3\n" + self.BAD,
-            [
-                "a.py",
-                "scripts/ci-tests/b_test.py",
-                "scripts/no-extension",
-                "build/c.py",
-                "deploy.prod",
-                "stubs/d.pyi",
-            ],
+            ["a.py", "scripts/ci-tests/b_test.py", "scripts/no-extension", "build/c.py", "deploy.prod", "stubs/d.pyi"],
             "E722",
         )
 
@@ -484,9 +431,7 @@ class Python(Repo):
         config = (LINT / "ruff.toml").read_text()
         lint = self.altered("ruff.toml", "")
         (lint / "ruff.toml").write_text(
-            config.replace(
-                'extend-exclude = ["tests"]', 'extend-exclude = ["tests", "ci-tests"]'
-            )
+            config.replace('extend-exclude = ["tests"]', 'extend-exclude = ["tests", "ci-tests"]')
         )
         self.left_out("ci-tests/b.py", "python", lint=lint)
 
@@ -505,10 +450,7 @@ class Python(Repo):
 
 
 class Sql(Repo):
-    HOMES = (
-        "k8s/apps/schwab/timescaledb/migrations",
-        "k8s/apps/sharadar/db/migrations",
-    )
+    HOMES = ("k8s/apps/schwab/timescaledb/migrations", "k8s/apps/sharadar/db/migrations")
 
     def test_a_dropped_column_fails_in_each_directory(self):
         self.each_fails(
@@ -540,10 +482,7 @@ class Sql(Repo):
         self.assertIn(name, self.fails("does not have this file as it is now", "sql"))
         self.write(f"{self.HOMES[0]}/{name}", real)
         self.write(f"{self.HOMES[1]}/{name}", real)
-        self.assertIn(
-            f"{self.HOMES[1]}/{name}",
-            self.fails("does not have this file as it is now", "sql"),
-        )
+        self.assertIn(f"{self.HOMES[1]}/{name}", self.fails("does not have this file as it is now", "sql"))
 
     def test_nothing_to_read_fails(self):
         self.write("x.txt", "ALTER TABLE t DROP COLUMN c;\n")
@@ -564,38 +503,24 @@ class Ansible(Repo):
     def test_a_fault_fails_in_each_kind_of_file(self):
         for p, text in self.CLEAN.items():
             self.write(p, text)
-        self.assertIn(
-            f"read {len(self.CLEAN)} of {len(self.CLEAN)} files", self.passes("ansible")
-        )
+        self.assertIn(f"read {len(self.CLEAN)} of {len(self.CLEAN)} files", self.passes("ansible"))
         # One run for all of them: each must be reported by name.
         for p, text in self.CLEAN.items():
             self.write(
-                p,
-                text.replace("  changed_when: false\n", "")
-                if "changed_when" in text
-                else text + "b:   [1,2]\n",
+                p, text.replace("  changed_when: false\n", "") if "changed_when" in text else text + "b:   [1,2]\n"
             )
         out = self.fails("no-changed-when", "ansible")
         self.assertIn(f"read {len(self.CLEAN)} of {len(self.CLEAN)} files", out)
         for p, text in self.CLEAN.items():
             with self.subTest(p):
-                rule = (
-                    "no-changed-when" if "changed_when" in text else r"yaml\[commas\]"
-                )
-                self.assertRegex(
-                    out, rf"(?m)^{re.escape(p.removeprefix('ansible/'))}:\d+.*{rule}"
-                )
+                rule = "no-changed-when" if "changed_when" in text else r"yaml\[commas\]"
+                self.assertRegex(out, rf"(?m)^{re.escape(p.removeprefix('ansible/'))}:\d+.*{rule}")
 
     def test_a_file_ansible_lint_leaves_out_fails(self):
         self.write("ansible/look.yml", PLAY)
-        self.write(
-            "ansible/playbooks/look.yml",
-            PLAY.replace("      changed_when: false\n", ""),
-        )
+        self.write("ansible/playbooks/look.yml", PLAY.replace("      changed_when: false\n", ""))
         self.write("ansible/.ansible-lint", "---\nexclude_paths:\n  - playbooks/\n")
-        self.assertIn(
-            "read 1 of 2 files", self.left_out("ansible/playbooks/look.yml", "ansible")
-        )
+        self.assertIn("read 1 of 2 files", self.left_out("ansible/playbooks/look.yml", "ansible"))
 
     def test_nothing_to_read_fails(self):
         self.write("ansible/README.md", "x\n")
