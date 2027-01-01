@@ -226,6 +226,8 @@ jobs:
               - 'scripts/ci-tests/issue-session-cert-test.sh'
               - 'scripts/kubeconfig-api-address.sh'
               - 'scripts/ci-tests/kubeconfig-api-address-test.sh'
+              - 'scripts/raspberrypi-k3s/local/kube-config/fetch-kubeconfig.sh'
+              - 'scripts/ci-tests/fetch-kubeconfig-test.sh'
               - 'ansible/inventory/hosts.yml'
               - '.github/workflows/validate-infra.yml'
             dataregister:
@@ -397,6 +399,9 @@ jobs:
 
       - name: Test the kubeconfig address script
         run: scripts/ci-tests/kubeconfig-api-address-test.sh
+
+      - name: Test the script that fetches the kubeconfig
+        run: scripts/ci-tests/fetch-kubeconfig-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test

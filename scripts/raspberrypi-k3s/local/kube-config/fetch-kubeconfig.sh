@@ -4,10 +4,13 @@
 # - One per server in ansible/inventory/hosts.yml
 # - One for the shared chalupa-k3s.tailbecff0.ts.net
 
+# Every file this writes holds a login: the cluster's admin one, and whatever
+# the existing kubeconfig has.
+umask 077
+
 # Configuration
 SHARED_CONTEXT="chalupa-k3s"
 SHARED_HOST="chalupa-k3s.tailbecff0.ts.net"
-TEMP_CONFIG="/tmp/k3s-kubeconfig.yaml"
 
 # Determine path to inventory (handles running from different directories)
 if [ -f "ansible/inventory/hosts.yml" ]; then
@@ -58,20 +61,19 @@ fi
 # The CA and client certs are the same across all nodes in the same cluster.
 read -r FIRST_HOST FIRST_ADDR <<< "$(echo "$SERVERS" | head -n 1)"
 
+MERGE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/k3s-kubeconfig.XXXXXX") || exit 1
+trap 'rm -rf "$MERGE_DIR"' EXIT
+CLEAN_CONFIG="$MERGE_DIR/base-k3s.yaml"
+
 echo "Fetching base kubeconfig from $FIRST_HOST ($FIRST_ADDR)..."
 # Use ssh with sudo cat to handle permission issues
-ssh "$SSH_USER@$FIRST_ADDR" "sudo cat /etc/rancher/k3s/k3s.yaml" > "$TEMP_CONFIG"
+ssh "$SSH_USER@$FIRST_ADDR" "sudo cat /etc/rancher/k3s/k3s.yaml" > "$CLEAN_CONFIG"
 
-if [ $? -ne 0 ] || [ ! -s "$TEMP_CONFIG" ]; then
+if [ $? -ne 0 ] || [ ! -s "$CLEAN_CONFIG" ]; then
     echo "Error: Failed to fetch kubeconfig from $FIRST_HOST."
     echo "Ensure you have SSH access and sudo privileges."
     exit 1
 fi
-
-# Create a temporary directory for generating context files
-MERGE_DIR=$(mktemp -d)
-CLEAN_CONFIG="$MERGE_DIR/base-k3s.yaml"
-cp "$TEMP_CONFIG" "$CLEAN_CONFIG"
 
 # Build a list of KUBECONFIG paths for merging
 KUBECONFIG_LIST=""
@@ -107,18 +109,22 @@ if command -v kubectl &> /dev/null; then
         export KUBECONFIG="$KUBECONFIG_LIST"
     fi
 
-    # Flatten the configuration into a single file
-    kubectl config view --flatten > ~/.kube/config.new
+    # Flatten the configuration into a single file. One entry of the existing
+    # config that kubectl cannot read fails this, and then nothing is replaced.
+    mkdir -p ~/.kube
+    rm -f ~/.kube/config.new
+    if ! kubectl config view --flatten > ~/.kube/config.new; then
+        rm -f ~/.kube/config.new
+        echo "Error: kubectl could not merge the files. ~/.kube/config is as it was."
+        exit 1
+    fi
     mv ~/.kube/config.new ~/.kube/config
     echo "Success! ~/.kube/config updated."
 else
+    trap - EXIT
     echo "kubectl not found. Context files are preserved in $MERGE_DIR for manual merging."
     exit 1
 fi
-
-# Cleanup
-rm -rf "$MERGE_DIR"
-rm "$TEMP_CONFIG"
 
 echo ""
 echo "Done! Available contexts:"
