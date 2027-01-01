@@ -260,6 +260,7 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 		return err
 	}
 	problems = append(problems, before.compare(now, sent, r.mixed())...)
+	behind := false
 	for _, t := range r.load {
 		if !r.workQueue(t.stream) {
 			continue
@@ -272,8 +273,15 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 			problems = append(problems, fmt.Sprintf("%s holds %d messages nobody handled", t.stream, not))
 		}
 		if handled > 0 {
+			behind = true
 			fmt.Printf("     %s: %d handled messages not deleted yet\n", t.stream, handled)
 		}
+	}
+	if out, err := r.queues("check"); (err != nil) != behind {
+		problems = append(problems, fmt.Sprintf("handled messages left: %t, but queues.py check says %v\n%s", behind, err, out))
+	}
+	if behind && r.best {
+		problems = append(problems, "handled messages stayed with the stream led by a member on the new version")
 	}
 	problems = append(problems, r.declareAgain(ctx)...)
 	var mem []string
@@ -683,27 +691,24 @@ func (r *rehearsal) left(ctx context.Context, t *traffic) (handled, not int, err
 	return handled, not, nil
 }
 
-// purgeHandled deletes what each work queue under load holds up to its
-// consumer's floor: all of it was acknowledged.
+// queues runs queues.py, which is what an operator runs on the cluster.
+func (r *rehearsal) queues(args ...string) (string, error) {
+	args = append([]string{"queues.py", "--exec", "docker exec -i " + prefix + "-{n}"}, args...)
+	out, err := exec.Command("python3", args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w: %s", strings.Join(args[3:], " "), err, bytes.TrimSpace(out))
+	}
+	return string(out), nil
+}
+
+// purgeHandled deletes what the work queues hold and their consumers have
+// acknowledged.
 func (r *rehearsal) purgeHandled(ctx context.Context) error {
-	for _, t := range r.load {
-		if !r.workQueue(t.stream) {
-			continue
-		}
-		c, err := r.js.Consumer(ctx, t.stream, t.consumer)
-		if err != nil {
-			return err
-		}
-		s, err := r.js.Stream(ctx, t.stream)
-		if err != nil {
-			return err
-		}
-		if err := s.Purge(ctx, jetstream.WithPurgeSequence(c.CachedInfo().AckFloor.Stream+1)); err != nil {
-			return err
-		}
+	if _, err := r.queues("purge"); err != nil {
+		return err
 	}
 	r.purged++
-	fmt.Println("\nhandled messages did not go by themselves: purged the work queues up to their consumers' floors")
+	fmt.Println("\nhandled messages did not go by themselves: queues.py purged them")
 	return r.settled(ctx)
 }
 
@@ -714,7 +719,15 @@ func (r *rehearsal) lead(ctx context.Context) error {
 	ofStream := "nats-" + strconv.Itoa(slices.Index(r.side[:], "from"))
 	ofConsumer := "nats-" + strconv.Itoa(slices.Index(r.side[:], "to"))
 	if r.best {
-		ofStream, ofConsumer = ofConsumer, ofStream
+		// The member that moves last, of those on the new version: nats-2 on the
+		// way up, nats-0 on the way back.
+		ofStream, ofConsumer = "nats-2", ofStream
+		if r.side[0] == "to" {
+			ofStream = "nats-0"
+		}
+		if _, err := r.queues("steer", ofStream); err != nil {
+			return err
+		}
 	}
 	for _, t := range r.load {
 		if !r.workQueue(t.stream) {
