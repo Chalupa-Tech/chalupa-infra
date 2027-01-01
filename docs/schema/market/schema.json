@@ -243,7 +243,7 @@
     {
      "name": "listing_snapshots_pkey",
      "type": "PRIMARY KEY",
-     "def": "PRIMARY KEY (run_id, source, symbol)",
+     "def": "PRIMARY KEY (run_id, source, symbol, snapshot_date)",
      "table": "public.listing_snapshots",
      "referenced_table": "",
      "columns": [

@@ -5090,7 +5090,7 @@ got="$(sql "BEGIN; DELETE FROM events WHERE source = 'finnhub' AND source_event_
 echo "== listing_snapshots becomes a compressed hypertable: rows, rights, triggers and view as before, and a store transaction that holds the runs is waited for (079)"
 t=listing_snapshots
 shape079() {
-  [ "$(hyper071 $t)" = 1 ] && [ "$(policy $t)" = "7 days" ] && [ "$(segmentby $t)" = "run_id,source" ] && [[ "$(orderby $t)" == "symbol:true"* ]] \
+  [ "$(hyper071 $t)" = 1 ] && [ "$(policy $t)" = "7 days" ] && [ "$(segmentby $t)" = "run_id,source" ] && [ "$(orderby $t)" = "symbol:true,snapshot_date:true" ] \
     || fail "079, $1: hypertable $(hyper071 $t), policy $(policy $t), segmentby $(segmentby $t), orderby $(orderby $t)"
   [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.$t'::regclass AND contype = 'p'")" = "PRIMARY KEY (run_id, source, symbol, snapshot_date)" ] || fail "079, $1: the key"
   [ "$(sql "SELECT count(*) FROM pg_index WHERE indrelid = 'public.$t'::regclass")" = 1 ] || fail "079, $1: an index beside the key"

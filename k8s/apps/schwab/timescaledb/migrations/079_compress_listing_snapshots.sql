@@ -1,7 +1,8 @@
 -- listing_snapshots becomes a compressed hypertable (market-data phase 53; measured on a full copy of the live table on
 -- 2026-12-31: chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md).
 -- 567,000 rows in 261 MB grow by about 8.7 million a year; compressed the same rows are 92 MB.
--- A chunk is a week, compressed by run and source, since every reader takes whole runs or a source of one.
+-- A chunk is a week, compressed by run and source, since every reader takes whole runs or a source of one. The order is
+-- by symbol; the date is the same in all of a run, and TimescaleDB would add it by itself.
 --
 -- The key gains snapshot_date, which a hypertable's key must hold. A run still has one date: the guard trigger refuses
 -- a row dated otherwise than its run, so the key keeps out what it kept out before.
@@ -160,7 +161,7 @@ BEGIN
     ALTER TABLE public.listing_snapshots_079 SET (
       timescaledb.compress,
       timescaledb.compress_segmentby = 'run_id, source',
-      timescaledb.compress_orderby = 'symbol'
+      timescaledb.compress_orderby = 'symbol, snapshot_date'
     );
 
     CREATE TRIGGER listing_snapshots_guard BEFORE INSERT ON public.listing_snapshots_079
@@ -273,7 +274,7 @@ BEGIN
     UNION ALL SELECT 'its compression' WHERE (
       SELECT string_agg(concat_ws(':', attname, coalesce('segment ' || segmentby_column_index, 'order'), orderby_asc), ',' ORDER BY segmentby_column_index, orderby_column_index)
         FROM timescaledb_information.compression_settings WHERE hypertable_schema = 'public' AND hypertable_name = 'listing_snapshots')
-      IS DISTINCT FROM 'run_id:segment 1,source:segment 2,symbol:order:t'
+      IS DISTINCT FROM 'run_id:segment 1,source:segment 2,symbol:order:t,snapshot_date:order:t'
     UNION ALL SELECT 'its policy' WHERE (
       SELECT string_agg((config ->> 'compress_after') || ' ' || scheduled, ',') FROM timescaledb_information.jobs
        WHERE hypertable_schema = 'public' AND hypertable_name = 'listing_snapshots' AND proc_name = 'policy_compression')
