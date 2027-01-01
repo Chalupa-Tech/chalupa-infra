@@ -29,7 +29,9 @@ work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 names = ["SharadarUpdateMissing", "SharadarUpdateMissing30Days", "SharadarWeeklyCheckNotPassed", "SharadarDatabaseBackupMissing"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
+told = {r["alert"]: r["annotations"]["description"] for r in rules}
 assert [r["alert"] for r in rules] == names and all(r.pop("annotations")["summary"] for r in rules)
+assert all(w in told["SharadarUpdateMissing30Days"] for w in ("more than 30 days ago", "by hand does not count", "phase 7 ", "phase 39 ", "jobs/README.md")), "what the 30-day alert tells"
 yaml.safe_dump({"groups": [{"name": "sharadar-update", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 cron = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(open(os.path.join(work, "jobs.yaml"))) if d and d["kind"] == "CronJob"}
 def minutes(name):

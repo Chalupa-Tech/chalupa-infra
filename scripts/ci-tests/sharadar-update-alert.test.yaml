@@ -64,7 +64,7 @@ tests:
         alertname: SharadarUpdateMissing
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
-  # SharadarUpdateMissing30Days: 30 days after the last success, 06:00 on day 0, and an hour more.
+  # SharadarUpdateMissing30Days: 30 days after the last success, 06:00 on day 0, and an hour more (the rule is true from 726h5m).
   - name: the last success is thirty days old
     interval: 5m
     input_series:
@@ -74,7 +74,8 @@ tests:
         values: '-7776000x9000'
     alert_rule_test:
       - {eval_time: 726h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
-      - eval_time: 728h
+      - {eval_time: 727h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+      - eval_time: 727h5m
         alertname: SharadarUpdateMissing30Days
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
@@ -94,7 +95,8 @@ tests:
         values: '21600x9000'
     alert_rule_test:
       - {eval_time: 726h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
-      - eval_time: 728h
+      - {eval_time: 727h, alertname: SharadarUpdateMissing30Days, exp_alerts: []}
+      - eval_time: 727h5m
         alertname: SharadarUpdateMissing30Days
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
