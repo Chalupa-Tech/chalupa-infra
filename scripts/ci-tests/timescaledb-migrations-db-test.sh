@@ -5810,7 +5810,11 @@ row083() { # [column=value ...]
   for over in "$@"; do local "${over%%=*}"="${over#*=}"; done
   echo "INSERT INTO simple_list_names (list, period, ranked_on, made_at, place, symbol, held, fingerprint) VALUES ($list, $period, $ranked_on, $made_at, $place, $symbol, $held, $fingerprint);"
 }
-list083() { row083 "$@"; row083 place=2 "symbol='BRK.B'" "$@"; row083 place=3 "symbol='CCC'" "$@"; }
+list083() {
+  row083 "$@"
+  row083 place=2 "symbol='BRK.B'" "$@"
+  row083 place=3 "symbol='CCC'" "$@"
+}
 now083="SET CONSTRAINTS ALL IMMEDIATE"
 past083="ALTER TABLE simple_list_names DROP CONSTRAINT IF EXISTS simple_list_names_check1" # made_at <= recorded_at, for the cases whose day is to come
 [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'simple_list_names'::regclass AND conname = 'simple_list_names_check1'")" = "CHECK ((made_at <= recorded_at))" ] ||
