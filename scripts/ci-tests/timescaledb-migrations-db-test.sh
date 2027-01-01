@@ -5433,7 +5433,7 @@ echo "== the symbols a price load did not get: added and never changed, open unt
 # gap078 RUN SYMBOL MISSED-AGO [SOURCE] [STORED-AGO]
 gap078() { echo "INSERT INTO price_gaps (run_id, source, symbol, outcome, last_date, recorded_at, stored_at) VALUES ('00000000-0000-0000-0000-0000000780$1', '${4:-schwab}', '$2', 'no_history', NULL, now() - INTERVAL '$3', now() - INTERVAL '${5:-$3}')"; }
 sql "SET ROLE marketstore; SET ROLE price_writer; $(gap078 01 KEPT '1 hour')" >/dev/null || fail "078: the store cannot add a gap as price_writer"
-for change in "UPDATE price_gaps SET outcome = 'x'" "DELETE FROM price_gaps" "UPDATE price_gaps_open SET outcome = 'x'"; do
+for change in "UPDATE price_gaps SET outcome = 'x'" "DELETE FROM price_gaps"; do
   if out="$(sql "SET ROLE marketstore; $change" 2>&1)"; then fail "078: the store's own login ran $change"; fi
   grep -q 'permission denied for' <<<"$out" || fail "078: $change was refused for another reason: $out"
 done
@@ -5446,6 +5446,8 @@ for bad in "'', 'S', 'x'" "'schwab', '', 'x'" "'schwab', 'S', ''"; do
   if out="$(sql "INSERT INTO price_gaps (run_id, source, symbol, outcome, recorded_at) VALUES (gen_random_uuid(), $bad, now())" 2>&1)"; then fail "078: took a gap of $bad"; fi
   grep -q 'violates check constraint' <<<"$out" || fail "078: a gap of $bad failed for another reason: $out"
 done
+# Asked of the catalog: a view with a WITH refuses a write before its rights are looked at.
+[ "$(sql "SELECT bool_or(has_table_privilege('marketstore', v, 'INSERT, UPDATE, DELETE')) FROM unnest(ARRAY['price_gaps_open', 'price_gaps_told', 'price_series_stopped']) v")" = f ] || fail "078: the store may write a view"
 [ "$(sql "SELECT has_table_privilege('pricereader', 'price_gaps', 'SELECT') AND NOT has_table_privilege('pricereader', 'price_gaps', 'INSERT, UPDATE, DELETE')")" = t ] || fail "078: pricereader's rights"
 sql "SET price.allow_delete = on; DELETE FROM price_gaps" >/dev/null
 [ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid = 'public.price_gaps'::regclass AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] ||
