@@ -7,7 +7,7 @@ k3s_compute_class: oci-arm
 k3s_node_taints:
   - "workload=feeds:NoSchedule"
 
-# The tailscale_install role (bootstrap.yml). Administration only, and one of
+# The tailscale_install role (prepare-oracle-agent.yml). Administration only, and one of
 # the two ways in: docs/runbooks/oracle2-ssh-access.md.
 tailscale_auth_key: "{{ ts_authkey }}"
 tailscale_tags: "tag:k3-node"

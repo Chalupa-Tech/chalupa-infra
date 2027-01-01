@@ -64,7 +64,10 @@
   ansible.builtin.command: tailscale status --json
   register: ts_status_json
   changed_when: false
-  failed_when: false
+  # Without an ID the two API tasks below would be skipped, and the expiry left on.
+  until: ts_status_json.rc == 0 and (ts_status_json.stdout | from_json).Self.ID | default('') | length > 0
+  retries: 10
+  delay: 3
 
 # Self.Tags comes from the network map, so it is read only once the
 # backend is Running; until then an absent Tags key proves nothing. A node

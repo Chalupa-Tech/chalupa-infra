@@ -45,9 +45,9 @@ Nothing on the machine refuses SSH, so that one rule is enough.
 
 Close it again before the end of the sitting, whether or not a private way works by then; opening it again takes a minute:
 
-1. From the address the rule names, and not over Tailscale, `nc -vz -w 5 <public address> 22` must succeed.
-   Otherwise the same command after step 2 proves nothing.
-2. Delete that rule from `oracle2-ssh`. Leave the group attached, and read on the website that it has no rules.
+1. From the address the rule names, and not over Tailscale, `nc -vz -w 5 <public address> 22` should succeed.
+   If it does not, step 3 proves nothing and the website alone shows that it is closed.
+2. Delete that rule, whatever step 1 said, from `oracle2-ssh`. Leave the group attached, and read on the website that it has no rules.
 3. Run the command of step 1 again from the same place: now it must time out.
    An open SSH session goes on after the rule is gone, so this check is the proof, not the session.
 
