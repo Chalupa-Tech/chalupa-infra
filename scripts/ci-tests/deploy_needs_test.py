@@ -6,8 +6,8 @@ PreSync Job of every chart that waits, and the retry in the ApplicationSet.
 The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
-import glob
 import contextlib
+import glob
 import importlib
 import io
 import os
