@@ -5566,11 +5566,16 @@ bad080 "a rehearsal on another image than the plan's" monthly_rehearsals_of_plan
 ran080() {
   echo "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role, began_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$one080', '$image080', '$3', now() - interval '$2')"
   [ -z "${4:-}" ] || echo "; INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at)
-    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '{}', now() - interval '$2' + interval '30 minutes')"
+    VALUES ('00000000-0000-0000-0000-00000000080$1', '$4', '2026-12-31', now(), '{\"entries\": [{}]}', now() - interval '$2' + interval '30 minutes')"
 }
+# What the exporter runs, as the login it runs as.
+query080="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["monthly_plan"]["query"])')"
 state080() { # rows: "passed-hours-ago stopped", rolled back
   sql "BEGIN; SET LOCAL session_replication_role = replica; $1; SET LOCAL session_replication_role = origin; SET LOCAL ROLE pg_monitor;
-    SELECT 'got ' || coalesce(round(extract(epoch FROM now() - passed_at) / 3600, 1)::text, 'never') || ' ' || stopped FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p'
+    SELECT 'got ' || CASE passed_at WHEN 0 THEN 'never' ELSE round(((extract(epoch FROM now()) - passed_at) / 3600)::numeric, 1)::text END || ' ' || stopped::boolean FROM ($query080) q; ROLLBACK" | sed -n 's/^got //p'
 }
 is080() {
   local got
@@ -5584,14 +5589,22 @@ is080 "28.5 false" "a bad night after a pass" "$(ran080 1 '29 hours' live passed
 is080 "28.5 true" "a fault of the plan after a pass" "$(ran080 1 '29 hours' live passed); $(ran080 2 '5 hours' live plan); $(ran080 3 '3 hours' live night)"
 is080 "2.5 false" "a pass after it" "$(ran080 1 '5 hours' live plan); $(ran080 2 '3 hours' live passed)"
 # ended080 N AGO OUTCOME: run N, which ran080 began without an end, ended then.
-ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '{}', now() - interval '$2')"; }
+ended080() { echo "INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document, ended_at) VALUES ('00000000-0000-0000-0000-00000000080$1', '$3', '2026-12-31', now(), '{\"entries\": [{}]}', now() - interval '$2')"; }
 is080 "3.0 false" "a pass that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live plan); $(ended080 1 '3 hours' passed)"
 is080 "4.5 true" "a fault that began first and ended last" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live passed); $(ended080 1 '3 hours' plan)"
 is080 "4.0 true" "a fault and a pass that ended at the same moment" "$(ran080 1 '6 hours' live); $(ran080 2 '5 hours' live); $(ended080 1 '4 hours' plan); $(ended080 2 '4 hours' passed)"
 is080 "28.5 false" "a run that may still be running" "$(ran080 1 '29 hours' live passed); $(ran080 2 '1 hour' live)"
 is080 "28.5 true" "a run that was killed" "$(ran080 1 '29 hours' live passed); $(ran080 2 '3 hours' live)"
-[ "$(sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || (first_open > now()) || ' ' || (first_open = forward_log_first_open(coming_period)) || ' ' || (first_open < now() + interval '35 days') FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true true" ] ||
+[ "$(sql "BEGIN; $(ran080 1 '0 hours' live); SELECT 'got ' || (first_open = forward_log_first_open(coming_period)) || ' ' || (first_open = (SELECT min(o) FROM generate_series(0, 2) k,
+  forward_log_first_open(to_char(now() AT TIME ZONE 'America/New_York' + make_interval(months => k), 'YYYY-MM')) o WHERE o > now())) FROM monthly_plan_state; ROLLBACK" | sed -n 's/^got //p')" = "true true" ] ||
   fail "080: the coming month's first open"
+# The plan that the newest live run is of: another plan, rehearsed later, takes the first one's place, its own state with it.
+as080 "$(store080 "$(plan080 other)")" >/dev/null
+other080="$(sql "SELECT plan_sha256 FROM monthly_plans WHERE plan_sha256 <> '$one080'")"
+second080="$(ran080 2 '3 hours' live)"
+is080 "never true" "a second live plan, killed in its first run" "$(ran080 1 '5 hours' live passed); ${second080/"$one080"/$other080}"
+bad080 "a pass that names no entry" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
+  INSERT INTO monthly_rehearsal_results (run_id, outcome, session, as_of, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '2026-12-31', now(), '{}')"
 bad080 "a pass that ranked nothing" monthly_rehearsal_results_ranked "INSERT INTO monthly_rehearsals (run_id, plan_sha256, image, role) VALUES ('00000000-0000-0000-0000-000000000809', '$one080', '$image080', 'live');
   INSERT INTO monthly_rehearsal_results (run_id, outcome, document) VALUES ('00000000-0000-0000-0000-000000000809', 'passed', '{}')"
 for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM monthly_rehearsals" "TRUNCATE monthly_rehearsal_results"; do
@@ -5601,10 +5614,17 @@ for change in "UPDATE monthly_plans SET from_period = '2027-03'" "DELETE FROM mo
 done
 [ -z "$(sql "SELECT attrelid::regclass || '.' || attname FROM pg_attribute WHERE attrelid IN ('public.monthly_plans'::regclass, 'public.monthly_rehearsals'::regclass, 'public.monthly_rehearsal_results'::regclass)
   AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] || fail "080: a column has no comment"
-# A second run of the file changes nothing it holds.
+# A second run of the file changes nothing it holds, and no right.
+as080 "$(ran080 1 '0 hours' live passed | sed "s/ + interval '30 minutes'//")" >/dev/null || fail "080: the login cannot store a rehearsal"
+held080() {
+  sql "SELECT md5(concat((SELECT string_agg(p::text, '|' ORDER BY plan_sha256) FROM monthly_plans p), (SELECT string_agg(r::text, '|' ORDER BY run_id) FROM monthly_rehearsals r),
+    (SELECT string_agg(x::text, '|' ORDER BY run_id) FROM monthly_rehearsal_results x), (SELECT string_agg(c.relacl::text, '|' ORDER BY c.relname) FROM pg_class c WHERE c.relname ~ '^monthly_(plans|plan_state|rehearsals|rehearsal_results)$')))"
+}
+before080="$(held080)"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '080_monthly_plans.sql'"
 out="$(migrate 2>&1)" || fail "080 re-run: $out"
-[ "$(sql "SELECT count(*) FROM monthly_plans")" = 1 ] || fail "080 re-run changed the rows"
+[ "$(held080)" = "$before080" ] || fail "080 re-run changed the rows or the rights"
+[ "$(sql "SELECT (SELECT count(*) FROM monthly_plans) || ' ' || (SELECT count(*) FROM monthly_rehearsal_results)")" = "2 1" ] || fail "080: the rows are not there"
 
 echo "== the statement contracts say of each column what the database says (047)"
 for f in "$root"/data-contracts/timescaledb/statement_*.yaml; do
