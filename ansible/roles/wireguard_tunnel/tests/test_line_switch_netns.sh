@@ -267,9 +267,8 @@ check "far has only its own prefix on away again" \
   "$(in_ns away wg show wg0 allowed-ips | awk -v k="$(<"$work/far.pub")" '$1 == k { $1 = ""; print }' | tr -d ' ')" 10.100.0.3/32
 }
 
-# From here on wg-tunnel-check runs by itself, as its timer does, in a tenth of
-# the time: every second; round after 5 s, back after 15 s steady, or after 3 s
-# without an answer. The 180 s of a dead handshake are WireGuard's own.
+# From here on wg-tunnel-check runs by itself, as its timer does: by the clock,
+# with every time but WireGuard's own 180 s at a third or less of the real one.
 declare -A watcher=()
 watch_over() { # gateway...
   local n
@@ -278,9 +277,9 @@ watch_over() { # gateway...
     case $n in away) printf 'one far\ntwo far\n' ;; *) echo "away far" ;; esac >"$work/$n.relay"
     while :; do
       in_ns "$n" env WG_CHECK_CONF="$work/$n.conf" WG_CHECK_STATE="$work/state-$n" WG_CHECK_METRICS="$work/metrics-$n" \
-        WG_CHECK_APPLIED=/nonexistent WG_CHECK_RELAYS="$work/$n.relay" WG_CHECK_RUN="$work/run-$n" WG_CHECK_LOST_AFTER=5 \
-        WG_CHECK_SPLIT_AFTER=3 WG_CHECK_STEADY_FOR=15 bash "$here/../files/wg-tunnel-check" wg0 >>"$work/log-$n" 2>&1 || true
-      sleep 1
+        WG_CHECK_APPLIED=/nonexistent WG_CHECK_RELAYS="$work/$n.relay" WG_CHECK_RUN="$work/run-$n" WG_CHECK_LOST_AFTER=13 \
+        WG_CHECK_SPLIT_AFTER=8 WG_CHECK_QUIET_AFTER=7 WG_CHECK_PING_WAIT=1 WG_CHECK_STEADY_FOR=18 bash "$here/../files/wg-tunnel-check" wg0 >>"$work/log-$n" 2>&1 || true
+      sleep $((3 - $(date +%s) % 3))
     done &
     watcher[$n]=$!
   done
@@ -311,7 +310,7 @@ itself_part() {
 echo "== 4. both ends go round by themselves, and back"
 watch_over away one two
 all_up "on cable"
-sleep 8
+sleep 20
 check "on cable: nobody goes round" "$(ways)" "$direct4"
 cable_fails
 check "cable down: all four go round" "$(becomes "$round4" 30)" "$round4"
@@ -332,7 +331,7 @@ echo "     $(grep received "$work/ping"), from while round to back on the direct
 check "the return cost at most 5 s" \
   "$(awk '/received/ { print ($1 - $4 <= 25) ? "yes" : "no" }' "$work/ping")" yes
 all_up "direct again"
-sleep 8
+sleep 20
 check "and they stay" "$(ways)" "$direct4"
 }
 
@@ -376,7 +375,7 @@ ipn one route add 10.100.0.0/24 dev wg0
 ipn one route add 192.168.1.0/24 dev wg0
 watch_over one
 check "one is on again: away reaches it" "$(reach away one 40)" yes
-check "on the direct tunnels" "$(becomes "$direct4" 20)" "$direct4"
+check "on the direct tunnels" "$(becomes "$direct4" 30)" "$direct4"
 }
 
 again_part() {

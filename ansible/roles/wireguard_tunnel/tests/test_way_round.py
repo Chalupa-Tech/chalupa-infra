@@ -352,7 +352,7 @@ def no_echo(w, check):
     w.mute = {AWAY}
     w.go(600)
     check("a far end that answers no ping and cannot go round: one try, no more", w.ends[HOME].log.count("going through") == 1)
-    check("which costs half a minute at most", w.lost(0) <= 3 and w.way() == "direct direct")
+    check("which costs half a minute at most", w.lost(0) <= 4 and w.way() == "direct direct")
     w.line(False)
     w.go(200)
     check("a tunnel that is really dead still counts", w.ends[HOME].round(AWAY))

@@ -153,7 +153,7 @@ On every run `wg-tunnel-check` pings such a peer's tunnel address.
 
 - 45 seconds without an answer: this end moves the peer's prefixes to `oracle1`'s entry with `wg set`, if `oracle1` itself is there. No route, port or address changes.
 - The peer's own tunnel has worked for 5 minutes: it moves them back.
-- The peer's own tunnel works, but nothing has answered for 20 seconds: it moves them back at once, because then the other end is not going round (it was restarted, or its check does not run).
+- The peer's own tunnel works, but nothing has answered for 25 seconds: it moves them back at once, because then the other end is not going round (it was restarted, or its check does not run).
 
 WireGuard accepts a packet only from the entry that holds its source address, so the two ends must go the same way.
 They send each other no message: a ping fails at both ends alike, and when they differ, the other end goes round within seconds too, or the last rule brings both to their own tunnel once that works.
