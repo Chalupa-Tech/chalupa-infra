@@ -17,6 +17,8 @@ line-length = 120
 # In the cases of the Semgrep rules a comment is about the line right under it,
 # so a line that is split is another case.
 extend-exclude = ["k8s", "ansible", "lint/semgrep/rules.py"]
+# Or a file named on the command line is laid out all the same.
+force-exclude = true
 
 [format]
 # ruff also lays out the code blocks in Markdown; Markdown is not formatted here.
