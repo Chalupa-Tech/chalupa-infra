@@ -447,13 +447,15 @@ spec:
             summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} memory > 80%"
             description: "Memory usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}%."
 
+        # 2h: in the two weeks to 2027-01-01 it was true for 40 minutes at the longest,
+        # 10 times over 10 minutes, and nobody had to act (alert-triage phase-32).
         - alert: NodeCPUPressure
           expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
-          for: 10m
+          for: 2h
           labels:
             severity: warning
           annotations:
-            summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} CPU > 80%"
+            summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} CPU > 80% for 2 hours"
             description: "CPU usage is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}%."
 
         - alert: NodeDiskPressure
@@ -465,9 +467,14 @@ spec:
             summary: "Node {{ "{{" }} $labels.instance {{ "}}" }} disk > 85%"
             description: "Filesystem {{ "{{" }} $labels.mountpoint {{ "}}" }} is {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}% full."
 
+        # By app, its sync status and the last sync's phase: a sync that fails is
+        # told beside one that is only behind, and a new controller pod is not a
+        # new alert. keep_firing_for: on 2026-12-19 two faults made five
+        # alerts, as syncs came and went (alert-triage phase-32).
         - alert: ArgoCDOutOfSync
-          expr: argocd_app_info{sync_status!="Synced"} == 1
+          expr: max by (namespace, name, sync_status, phase) (argocd_app_info{sync_status!="Synced"}) == 1
           for: 15m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
@@ -490,6 +497,9 @@ spec:
             summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} has had auto-sync paused for 24h"
             description: "Resume it when the incident is over: docs/runbooks/argocd-pause-app.md in chalupa-infra."
 
+        # Not for a CronJob whose last run failed: ArgoCD is told to leave those
+        # alone (ansible/roles/argocd_setup), since CronJobFailed or a rule of
+        # the Job's own tells of the run.
         - alert: ArgoCDUnhealthy
           expr: argocd_app_info{health_status!~"Healthy|Progressing"} == 1
           for: 15m
@@ -2260,6 +2270,9 @@ spec:
         # others had 32 and 37 at a 25% reserve, and the volumes other than
         # the databases' and vmsingle's are 5 to 10. 30m rides out a replica
         # move, which counts on both disks.
+        # keep_firing_for, here and in the next rule: each deploy of the exporter
+        # leaves 1 to 3 minutes without its series, which ended the alert and
+        # sent it again half an hour later, and a disk stays near its limit for hours.
         # cause no-data: a node whose longhorn-manager reports a disk, but which
         # lacks any of the longhorn_cr_* series this rule and the next one
         # read (k8s/platform/longhorn/templates/state-metrics.yaml).
@@ -2289,6 +2302,7 @@ spec:
               ),
               "cause", "no-data", "", "")
           for: 30m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
@@ -2306,6 +2320,7 @@ spec:
               100 * (1 - max by (node, disk) (longhorn_cr_disk_available_bytes) / (max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0))
             ) > 65
           for: 30m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:

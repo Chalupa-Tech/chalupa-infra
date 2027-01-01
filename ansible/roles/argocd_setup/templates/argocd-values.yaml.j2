@@ -27,6 +27,16 @@ configs:
         - .spec.volumeClaimTemplates[]?.status
         - .spec.volumeClaimTemplates[].spec.volumeMode
 
+    # A CronJob is always healthy. ArgoCD's own check calls one Degraded, and so its
+    # whole app, from a failed run until the next that works, which ArgoCDUnhealthy
+    # then told beside the run's own alert (CronJobFailed, PriceLoadFailed and the
+    # rest; alert-triage phase-32).
+    resource.customizations.health.batch_CronJob: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = "Not judged here: a failed run has an alert of its own"
+      return hs
+
   params:
     reposerver.parallelism.limit: "2"
     controller.status.processors: "20"

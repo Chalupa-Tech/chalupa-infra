@@ -25,7 +25,7 @@ import os, subprocess, yaml
 work = os.environ["WORK"]
 import re
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMissing", "ArgoCDAutoSyncPaused")
+names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMissing", "ArgoCDAutoSyncPaused", "ArgoCDOutOfSync", "NodeCPUPressure")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
@@ -92,6 +92,7 @@ PY
 
 cp "$root/scripts/ci-tests/longhorn-backup-alert.test.yaml" "$work/test.yaml"
 cp "$root/scripts/ci-tests/argocd-pause-alert.test.yaml" "$work/argocd.yaml"
+cp "$root/scripts/ci-tests/quiet-alert.test.yaml" "$work/quiet.yaml"
 "$promtool" check rules "$work/rules.yaml"
-"$promtool" test rules "$work/test.yaml" "$work/argocd.yaml"
-echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 8 claims, NATS range = replicas), SharadarBackupMissing, ArgoCDAutoSyncPaused"
+"$promtool" test rules "$work/test.yaml" "$work/argocd.yaml" "$work/quiet.yaml"
+echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 8 claims, NATS range = replicas), SharadarBackupMissing, ArgoCDAutoSyncPaused, ArgoCDOutOfSync, NodeCPUPressure"
