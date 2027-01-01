@@ -5566,6 +5566,11 @@ bad081 "a read of every symbol" "permission denied" "SET ROLE picks_check; SELEC
       SELECT (SELECT count(*) FROM picks_check.forward_log_entries WHERE entry_id = '$E5'), (SELECT count(*) FROM picks_check.forward_log_lines WHERE entry_id = '$E5'),
         (SELECT count(*) FROM picks_check.forward_log_rankings WHERE entry_id = '$E5');
       ROLLBACK" | paste -sd ' ' -)" = "1|1|2 0|0|0" ] || fail "081: an entry that is not free is shown, or a free one is not"
+[ "$(sql "BEGIN; SET ROLE forward_log_writer; $(entry "$E5" 2099-05 contribution "'m9'" 12 NULL "$(hx 99)" "$(hx ab)"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1);
+      SET ROLE picks_check;
+      SELECT (SELECT count(*) FROM picks_check.forward_log_entries WHERE entry_id = '$E5'), (SELECT count(*) FROM picks_check.forward_log_lines WHERE entry_id = '$E5'),
+        (SELECT string_agg(symbol || rank, ' ') FROM picks_check.forward_log_rankings WHERE entry_id = '$E5');
+      ROLLBACK")" = "1|1|AAA1" ] || fail "081: a free entry is not shown whole"
 [ "$(sql "BEGIN; WITH i AS (INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for)
         VALUES ('PICKS', 'common', '2090-01-01', gen_random_uuid(), 'new_symbol') RETURNING security_id)
       INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT i.security_id, x, 'PICKS', '2090-01-01' FROM i, unnest(ARRAY['listing', 'schwab', 'sec']) x;
@@ -5584,7 +5589,7 @@ as081 "SELECT count(*) FROM price_series('PICKA', now())" >/dev/null || fail "08
 as081 "SELECT count(*) FROM forward_log_entries e WHERE forward_log_tags_free(e.vendor_tags, e.subscription_ids)" >/dev/null || fail "081: the ranking"
 as081 "SELECT string_agg(DISTINCT security_id::text, ' ') FROM security_symbols WHERE source = 'listing' AND valid_from <= now() AND coalesce(valid_to, now()) >= now()" >/dev/null || fail "081: the company ids"
 [ "$(as081 "SELECT count(*) FROM derived.pick_checks WHERE period = '2027-02' AND checked_at IS NOT NULL")" = 2 ] || fail "081: whether a month is checked"
-[ "$(as081 "BEGIN; SELECT CASE WHEN pg_try_advisory_lock(hashtext('picks-check')) AND pg_current_wal_lsn() IS NOT NULL THEN '' END; SELECT answers_known FROM derived.pick_checks WHERE period = '2027-02' ORDER BY checked_at DESC LIMIT 1; SELECT count(*) FROM derived.pick_headline_answers; COMMIT" | tr -d '\n')" = 00 ] || fail "081: what a check knew of the answers, under its lock"
+[ "$(as081 "BEGIN; SELECT pg_try_advisory_lock(hashtext('picks-check')) AND pg_current_wal_insert_lsn() IS NOT NULL; SELECT answers_known FROM derived.pick_checks WHERE period = '2027-02' ORDER BY checked_at DESC LIMIT 1; SELECT count(*) FROM derived.pick_headline_answers; COMMIT" | tr -d '\n')" = t00 ] || fail "081: what a check knew of the answers, under its lock"
 [ "$(as081 "SHOW log_min_messages")" = "panic" ] || fail "081: what picks_check has refused would be logged"
 sql "ALTER ROLE picks_check NOLOGIN PASSWORD NULL; DELETE FROM public.events WHERE source = 'test081'"
 # A lost ledger runs 081 again over its own rows; another role's table is refused.

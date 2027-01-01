@@ -24,7 +24,7 @@ schema:
       - { name: entry_id, physicalType: "uuid", required: false, description: "as public.forward_log_rankings" }
       - { name: rank, physicalType: "int4", required: false, description: "as public.forward_log_rankings" }
       - { name: symbol, physicalType: "text", required: false, description: "as public.forward_log_rankings" }
-      - { name: score, physicalType: "float8", required: false, description: "as public.forward_log_rankings" }
+      - { name: score, physicalType: "numeric", required: false, description: "as public.forward_log_rankings" }
       - { name: security_id, physicalType: "int8", required: false, description: "as public.forward_log_rankings" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job; migration 081 declares none }
