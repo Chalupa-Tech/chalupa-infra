@@ -17,6 +17,7 @@ roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_rig, sharada
 roles_made=0
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
+  psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS ${db}_restored WITH (FORCE)" >/dev/null 2>&1 || true
   if [ "$roles_made" = 1 ]; then psql --no-psqlrc -q -d postgres -c "DROP ROLE IF EXISTS $roles" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
@@ -54,7 +55,7 @@ assert spec["affinity"]["nodeAffinity"] == {
     "requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [on("dpi2", "dpi1")]},
     "preferredDuringSchedulingIgnoredDuringExecution": [{"weight": 100, "preference": on("dpi2")}],
 }, "the nodes it may run on, and the one it prefers"
-assert "backup" not in spec, "licensed rows go to no backup (design section 11)"
+assert "backup" not in spec, "no CloudNativePG backup: it is not encrypted before it leaves the pod (../jobs, db-backup)"
 assert not [d for d in docs if d["kind"] in ("ScheduledBackup", "Service", "Ingress", "PodMonitor")]
 assert all(not r.get("inRoles") for r in spec["managed"]["roles"])
 made = {d["spec"]["target"]["name"] for d in docs if d["kind"] == "ExternalSecret"}
@@ -371,4 +372,6 @@ if out="$(PGDATABASE="$db" EXPECT_DB="$db" PATH="$work/bin:$PATH" bash "$work/pr
 fi
 grep -q "read-only transaction" <<<"$out" || fail "the write failed for another reason: $out"
 [ "$(sql "SELECT to_regclass('public.grants_probe') IS NULL")" = t ] || fail "the check left a table behind"
+echo "== the encrypted dump, and its restore"
+"$root/scripts/ci-tests/sharadar-db-backup-test.sh" "$db"
 echo "sharadar db: ok"

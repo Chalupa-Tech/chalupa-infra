@@ -86,3 +86,155 @@ tests:
             exp_annotations:
               summary: "schwab-ddowell/go-schwab-feed (Rollout) has zero available replicas"
               description: "All replicas are down for 5 minutes."
+
+  - name: a version that was rolled back is told at once, and for 2 minutes after a retry, and again when the next version fails; a release under way and a finished one are not
+    interval: 1m
+    input_series:
+      - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts", strategy="canary", phase="Progressing"}'
+        values: '1x5 stale'
+      - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts", strategy="canary", phase="Abort"}'
+        values: '_x6 1x0 stale _x6 1x5'
+      - series: 'rollout_info{exported_namespace="schwab-ddowell", name="go-schwab-auth", namespace="argo-rollouts", strategy="canary", phase="Completed"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VersionRolledBack
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: VersionRolledBack
+        exp_alerts:
+          - exp_labels: {severity: warning, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
+            exp_annotations: &rolledBack
+              summary: "schwab-ddowell/go-schwab-feed: the new version was rolled back, the old one runs"
+              description: "Git still names the version that failed: revert its deploy in chalupa-infra, or release a fixed one. It failed its check, was not ready in 10 minutes, or was stopped by hand: `kubectl -n schwab-ddowell describe rollout go-schwab-feed` says which. See docs/version-checks.md."
+      - eval_time: 9m
+        alertname: VersionRolledBack
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: VersionRolledBack
+        exp_alerts:
+          - exp_labels: {severity: warning, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
+            exp_annotations: *rolledBack
+
+  - name: a pod of a service that is no Rollout is told after 10 minutes without work, and not once it has done some
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-aaaaa"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-aaaaa", phase="Running"}'
+        values: '1x30'
+      - series: 'eventfeed_events_published_total{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-aaaaa", source="news"}'
+        values: '0 3x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-aaaaa"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-aaaaa", phase="Running"}'
+        values: '1x30'
+      - series: 'headline_tagger_names_loaded{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-aaaaa"}'
+        values: '0 0 900x28'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-aaaaa"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-aaaaa", phase="Running"}'
+        values: '1x30'
+      - series: 'paper_reconcile_healthy_sweeps_total{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-aaaaa", book="1"}'
+        values: '0 0 1x28'
+      - series: 'paper_reconcile_healthy_sweeps_total{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-aaaaa", book="2"}'
+        values: '0x30'
+      - series: 'kube_pod_created{namespace="telemetry-mesh", pod="telemetry-mesh-aaaaa"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="telemetry-mesh", pod="telemetry-mesh-aaaaa", phase="Running"}'
+        values: '1x30'
+      - series: 'telemetry_mesh_probe_total{namespace="telemetry-mesh", pod="telemetry-mesh-aaaaa", result="success"}'
+        values: '0+5x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb", phase="Running"}'
+        values: '1x30'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb", poller="news"}'
+        values: '5x30'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb", poller="calendar"}'
+        values: '9x30'
+      - series: 'eventfeed_events_published_total{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb", source="news"}'
+        values: '0x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-bbbbb", phase="Running"}'
+        values: '1x30'
+      - series: 'headline_tagger_names_loaded{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-bbbbb", phase="Running"}'
+        values: '1x30'
+      - series: 'kube_pod_created{namespace="telemetry-mesh", pod="telemetry-mesh-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="telemetry-mesh", pod="telemetry-mesh-bbbbb", phase="Running"}'
+        values: '1x30'
+      - series: 'telemetry_mesh_probe_total{namespace="telemetry-mesh", pod="telemetry-mesh-bbbbb", result="error"}'
+        values: '0+5x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-event-feed-filings-history-gd26l"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-event-feed-filings-history-gd26l", phase="Running"}'
+        values: '1x30'
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="go-market-store-7b4dfbb8bc-bbbbb"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="go-market-store-7b4dfbb8bc-bbbbb", phase="Running"}'
+        values: '1x30'
+      - series: 'prober_probe_total{namespace="schwab-ddowell", pod="go-event-feed-7b4dfbb8bc-bbbbb", result="successful"}'
+        values: '0+6x30'
+      - series: 'prober_probe_total{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-bbbbb", result="successful"}'
+        values: '0+6x30'
+      - series: 'prober_probe_total{namespace="schwab-ddowell", pod="go-paper-trader-7b4dfbb8bc-bbbbb", result="successful"}'
+        values: '0+6x30'
+      - series: 'prober_probe_total{namespace="telemetry-mesh", pod="telemetry-mesh-bbbbb", result="successful"}'
+        values: '0+6x30'
+      - series: 'prober_probe_total{namespace="schwab-ddowell", pod="go-market-store-7b4dfbb8bc-bbbbb", result="successful"}'
+        values: '0+6x30'
+      # Waited 15 minutes for a node, then started.
+      - series: 'kube_pod_created{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc"}'
+        values: '0x30'
+      - series: 'kube_pod_status_phase{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc", phase="Running"}'
+        values: '0x14 1x15'
+      - series: 'headline_tagger_names_loaded{namespace="schwab-ddowell", pod="headline-tagger-7b4dfbb8bc-ccccc"}'
+        values: '_x18 900x11'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: VersionDoesNoWork
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: VersionDoesNoWork
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-event-feed-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-event-feed-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: &noWork "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: headline-tagger-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/headline-tagger-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-paper-trader-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-paper-trader-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: telemetry-mesh, pod: telemetry-mesh-bbbbb}
+            exp_annotations:
+              summary: "telemetry-mesh/telemetry-mesh-bbbbb runs but has done no work"
+              description: *noWork
+      - eval_time: 16m
+        alertname: VersionDoesNoWork
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-event-feed-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-event-feed-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: "It started more than 10 minutes ago and its metrics show no finished piece of work, or are not collected. Nothing puts the old version back: read its log, and revert its deploy in chalupa-infra if the version is the cause. See docs/version-checks.md."
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: headline-tagger-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/headline-tagger-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: schwab-ddowell, pod: go-paper-trader-7b4dfbb8bc-bbbbb}
+            exp_annotations:
+              summary: "schwab-ddowell/go-paper-trader-7b4dfbb8bc-bbbbb runs but has done no work"
+              description: *noWork
+          - exp_labels: {severity: warning, namespace: telemetry-mesh, pod: telemetry-mesh-bbbbb}
+            exp_annotations:
+              summary: "telemetry-mesh/telemetry-mesh-bbbbb runs but has done no work"
+              description: *noWork

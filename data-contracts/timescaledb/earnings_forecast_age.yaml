@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.earnings_forecast_age
+name: earnings_forecast_age
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How long since a new or changed row of Finnhub's calendar held an earnings forecast, or a sales forecast, whichever is longer ago; the forecast in it need not have changed."
+  usage: "The exporter reads it as pg_monitor."
+  limitations: "It says 14 days when there was none in 14 days, and one row with both is enough to start it again: it does not see that most companies lost theirs, nor a forecast only inside payload.rows (2 of 7,915 rows by 2026-12-31)."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: earnings_forecast_age
+    physicalName: public.earnings_forecast_age
+    physicalType: view # one row
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows events }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/077_store_only_adds.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows events)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "CloudNativePG's exporter: cnpg_earnings_forecast_age_seconds (templates/configmap-metrics.yaml)"
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows events" }]
+  - property: quality
+    value: { completeness: "follows events", timeliness: "none", uniqueness: "none", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose table's signals show a loss", alert: "EarningsForecastsStopped" }
+  - property: alerts
+    value: ["EarningsForecastsStopped (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.earnings_forecast_age }

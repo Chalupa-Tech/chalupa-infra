@@ -1,21 +1,44 @@
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: go-market-store
   labels:
     app: go-market-store
 spec:
   replicas: 1
-  progressDeadlineSeconds: 120
+  revisionHistoryLimit: 3
+  # A new pod that is not ready in 10 minutes ends the release; without this
+  # the Rollout would wait on, half done. The old pod runs until then.
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: true
   minReadySeconds: 10
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
   selector:
     matchLabels:
       app: go-market-store
+  strategy:
+    canary:
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        - setWeight: 100
+        # It has stored a quote, which come day and night: none of a week's
+        # 10-minute spans was without one. 16 of 16 releases showed it within 6
+        # minutes of the pod's start (2026-12).
+        - analysis:
+            templates:
+              - templateName: work-check
+            args:
+              - name: app
+                value: go-market-store
+              - name: pod-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+              - name: work-metric
+                value: marketstore_records_written_total
+              - name: work-labels
+                value: 'type="quote"'
+              - name: readings  # 10 minutes for its work
+                value: "13"
   template:
     metadata:
       labels:

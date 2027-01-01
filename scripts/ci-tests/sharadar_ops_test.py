@@ -299,11 +299,17 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "scratch-up"), 1)
         self.assertEqual(c.s, before)
         # Everything it made is what `delete scratch` names, with the rebuild's Jobs and no other template's.
-        for job, cron in (("r-1", "rebuild"), ("load-first-1", "load-first")):
+        for job, cron in (("r-1", "rebuild"), ("c-1", "db-restore-check"), ("load-first-1", "load-first")):
             c.add("jobs", job, NS, spec=crons[cron]["spec"]["jobTemplate"]["spec"])
+        # A restore into the real server is left alone.
+        live = copy.deepcopy(crons["db-restore-check"]["spec"]["jobTemplate"]["spec"])
+        for e in live["template"]["spec"]["containers"][0]["env"]:
+            if e["name"] == "PGHOST":
+                e["value"] = "sharadar-db-rw"
+        c.add("jobs", "put-back", NS, spec=live)
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
         self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"),
-                                     ("cronjobs", NS, "rebuild"), ("jobs", NS, "load-first-1"), ("nodes.longhorn.io", LH, "n1")])
+                                     ("cronjobs", NS, "rebuild"), ("jobs", NS, "load-first-1"), ("jobs", NS, "put-back"), ("nodes.longhorn.io", LH, "n1")])
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ OWN = re.compile(r"schwab-[a-z0-9]+/.+")          # what policy-user.hcl.j2 lets
 ADMIN = re.compile(r"(sharadar|platform|observability)/.+")
 # Written by Ansible, a Job or a service: a value put there by hand is overwritten, or breaks its writer.
 MACHINE = re.compile(
-    r"schwab-[a-z0-9]+/(tokens|nats)(/.+)?|schwab-[a-z0-9]+/timescaledb/backup|sharadar/backup"
+    r"schwab-[a-z0-9]+/(tokens|nats)(/.+)?|schwab-[a-z0-9]+/(timescaledb/backup|report-texts)|sharadar/backup"
     r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy)")
 # A terminal holds about 1024 bytes that no one has read yet (macOS), so a much longer paste could arrive cut.
 LONGEST = 1000
@@ -471,7 +471,7 @@ def new_password(account: str, *, generate: bool) -> None:
             "The old one you gave is refused, but this run did not see it work before." if repeated else "The old one worked before, and is refused now."))
         bao.end_logins()
         print("4 of 4: the same sign-ins are ended once more, for one that was under way during the change.")
-    except (Exception, KeyboardInterrupt) as e:
+    except (Exception, KeyboardInterrupt) as e:  # noqa: BLE001 - whatever stopped it, the operator must be told the password may be half changed
         what = str(e) if isinstance(e, Refused) else "stopped" if isinstance(e, KeyboardInterrupt) else type(e).__name__
         raise Refused(f"{what.rstrip('. ')}. This did not finish: the password {state}, and the old one, or what was signed in with it, may still work. "
                       "Run the same command again" + ("" if generate else ", with the same new password")) from None

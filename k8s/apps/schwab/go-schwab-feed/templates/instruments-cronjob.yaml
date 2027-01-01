@@ -38,7 +38,7 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      ttlSecondsAfterFinished: 604800
+      ttlSecondsAfterFinished: 259200 # 3 days: a finished pod keeps its image on the node; the log is in VictoriaLogs
       # One retry: a second run publishes only the symbols the day still lacks.
       backoffLimit: 1
       activeDeadlineSeconds: {{ .Values.instruments.activeDeadlineSeconds }}

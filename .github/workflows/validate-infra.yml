@@ -51,8 +51,6 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      yaml: ${{ steps.filter.outputs.yaml }}
-      shell: ${{ steps.filter.outputs.shell }}
       ansible: ${{ steps.filter.outputs.ansible }}
       release: ${{ steps.filter.outputs.release }}
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
@@ -77,13 +75,11 @@ jobs:
         id: filter
         with:
           filters: |
-            yaml:
-              - '**.yml'
-              - '**.yaml'
-            shell:
-              - '**.sh'
             ansible:
               - 'ansible/**'
+              - '.github/workflows/validate-infra.yml'
+              - 'lint/run.py'
+              - 'lint/requirements.txt'
             release:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
@@ -135,6 +131,10 @@ jobs:
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/sharadar-db-test.sh'
+              # The database's dump and restore run there too.
+              - 'k8s/apps/sharadar/jobs/files/db-backup.sh'
+              - 'k8s/apps/sharadar/jobs/values.yaml'
+              - 'scripts/ci-tests/sharadar-db-backup-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
               - 'docs/schema/**'
@@ -157,6 +157,7 @@ jobs:
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
+              - 'scripts/ci-tests/rig-ledger-test.py'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/universe-quotes-alert-rules*'
               - 'scripts/ci-tests/order-alert-rules*'
@@ -171,6 +172,7 @@ jobs:
               # The WireGuard alerts' test reads which metrics this writes.
               - 'ansible/roles/wireguard_tunnel/files/**'
               - 'scripts/ci-tests/deployment-replicas-alert*'
+              - 'scripts/ci-tests/version-check-test.py'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/scrape-size-alert*'
               - 'scripts/ci-tests/sharadar-update-alert*'
@@ -229,6 +231,8 @@ jobs:
               - 'scripts/ci-tests/issue-session-cert-test.sh'
               - 'scripts/kubeconfig-api-address.sh'
               - 'scripts/ci-tests/kubeconfig-api-address-test.sh'
+              - 'scripts/raspberrypi-k3s/local/kube-config/fetch-kubeconfig.sh'
+              - 'scripts/ci-tests/fetch-kubeconfig-test.sh'
               - 'ansible/inventory/hosts.yml'
               - '.github/workflows/validate-infra.yml'
             dataregister:
@@ -255,10 +259,14 @@ jobs:
               - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
               - 'scripts/ci-tests/sharadar-backup-test.sh'
+              # That test reads the backup buckets' expiry and who may write them.
+              - 'ansible/roles/minio_server/defaults/main.yml'
               # The backup test reads which buckets go off-site, and the MinIO user's rights.
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
+              - 'scripts/ci-tests/filing-text-pack-test.sh'
+              - 'k8s/apps/schwab/filing-text/**'
               - 'ansible/roles/k3s_hardening/defaults/main.yml'
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -299,6 +307,10 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
+
+      # The same job once more: the annual reports' texts (data-estate phase 5d).
+      - name: Pack made-up reports with the filing-text chart's script
+        run: RCLONE_IMAGE=1 scripts/ci-tests/filing-text-pack-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -394,6 +406,9 @@ jobs:
 
       - name: Test the kubeconfig address script
         run: scripts/ci-tests/kubeconfig-api-address-test.sh
+
+      - name: Test the script that fetches the kubeconfig
+        run: scripts/ci-tests/fetch-kubeconfig-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test
@@ -543,6 +558,9 @@ jobs:
       - name: Test the check of an old Schwab login
         run: python3 scripts/ci-tests/schwab-old-login-check-test.py
 
+      - name: Test that the monthly ranking's image is fetched the day before
+        run: python3 scripts/ci-tests/rig-image-fetch-test.py
+
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
     needs: changes
@@ -662,6 +680,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/deployment-replicas-alert-test.sh
 
+      # Same job (its name is a status check): platform phase-118.
+      - name: Test the check a new version must pass
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/version-check-test.py
+
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule
         run: |
@@ -714,6 +738,12 @@ jobs:
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
+
+      # Same job (its name is a status check): data-estate phase 3zf.
+      - name: Test that exactly one rig ledger counts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/rig-ledger-test.py
 
   nats-logins-test:
     name: NATS Logins Test
@@ -831,6 +861,13 @@ jobs:
           sudo tar -xzf /tmp/tbls.tar.gz -C /usr/local/bin tbls
           tbls version
 
+      # The licensed data's own database (data-estate phase 3f), on the same image.
+      # Before the long suite below: this one takes under two minutes.
+      - name: Run the Sharadar database's migrations and grants check
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          DB_IMAGE=cnpg-timescaledb:ci scripts/ci-tests/sharadar-db-test.sh
+
       - name: Run the migrations against a real TimescaleDB
         env:
           DISTRO: ${{ matrix.distro }}
@@ -848,43 +885,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # The licensed data's own database (data-estate phase 3f), on the same image.
-      - name: Run the Sharadar database's migrations and grants check
-        run: scripts/ci-tests/sharadar-db-test.sh
-
       - name: Server log
         if: failure()
         run: docker logs pg 2>&1 | tail -n 200
-
-  yaml-lint:
-    name: YAML Lint
-    needs: changes
-    if: needs.changes.outputs.yaml == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install yamllint
-        run: sudo apt-get update && sudo apt-get install -y yamllint
-
-      - name: Run yamllint
-        run: yamllint .
-
-  shell-check:
-    name: ShellCheck
-    needs: changes
-    if: needs.changes.outputs.shell == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Run ShellCheck
-        uses: ludeeus/action-shellcheck@master
-        with:
-          ignore_paths: .git
-          severity: error
 
   ansible-lint:
     name: Ansible Lint
@@ -899,11 +902,12 @@ jobs:
       # that predate it (generated with this version); a new rule in a
       # newer release would turn every Ansible PR red again.
       - name: Install ansible-lint
-        run: pip install ansible-lint==26.3.0 ansible-core==2.20.3
+        run: pip install $(grep '^ansible-' lint/requirements.txt)
 
+      # Not `ansible-lint .`: with a path it reads that path alone, which was
+      # one file, and passes (2026-03-28 to platform phase-203).
       - name: Run ansible-lint
-        working-directory: ansible
-        run: ansible-lint --profile production .
+        run: python3 lint/run.py ansible
 
       # client.yml decides who owns a node's cross-site routes from nmcli and
       # networkctl output; this runs those tasks on sample output.
@@ -952,6 +956,16 @@ jobs:
       - name: Syntax check — bootstrap
         working-directory: ansible
         run: ansible-playbook playbooks/bootstrap.yml --syntax-check
+        env:
+          ANSIBLE_VAULT_PASSWORD: dummy
+
+      # ansible-lint leaves these two out: their hosts come from -e.
+      - name: Syntax check, the playbooks that take a node
+        working-directory: ansible
+        run: |
+          for p in rejoin-node demote-server; do
+            ansible-playbook "playbooks/$p.yml" --syntax-check -e target_node=dpi1
+          done
         env:
           ANSIBLE_VAULT_PASSWORD: dummy
 

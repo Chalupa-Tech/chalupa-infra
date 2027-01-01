@@ -95,8 +95,8 @@ kget() {
 # soon as it has failed or the time is up. It polls instead of watching, and
 # a status it cannot read counts as not done yet, never as success.
 wait_job() {
-  local ns="$1" job="$2" limit="$3" st i
-  for i in $(seq 1 $(( (limit + 4) / 5 ))); do
+  local ns="$1" job="$2" limit="$3" st
+  for _ in $(seq 1 $(( (limit + 4) / 5 ))); do
     st=$(kubectl -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || true)
     case "$st" in
       [1-9]*/*) return 0 ;;
@@ -279,8 +279,8 @@ phase_up() {
   kubectl create -n "$NS" -f "$out"
   rm -f "$out"
   # Sealed members are never Ready, so wait for Running, not for the rollout.
-  local i running=0
-  for i in $(seq 1 60); do
+  local running=0
+  for _ in $(seq 1 60); do
     running=$(kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$RELEASE,component=server" \
           --field-selector=status.phase=Running -o name | wc -l)
     [[ $running -eq 3 ]] && break
@@ -756,8 +756,8 @@ YAML
   kubectl -n "$NS" logs "job/openbao-rh-oidc-$run" 2>&1 || true
 
   # The ExternalSecret: the synced Secret holds this run's marker.
-  local got="" i enc dec
-  for i in $(seq 1 30); do
+  local got="" enc dec
+  for _ in $(seq 1 30); do
     # Only a read and a decode that both succeed count.
     got=""
     if enc=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null) \
@@ -804,7 +804,7 @@ phase_roll() {
         || die "$member is active and $m does not run $digest reporting $version yet: roll the standbys first"
     done <<<"$states"
   fi
-  local prev uid now i
+  local prev uid now
   prev=$(kubectl -n "$NS" get "statefulset/$RELEASE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="openbao")].image}')
   [[ -n "$prev" ]] || die "could not read the StatefulSet's image"
   uid=$(kubectl -n "$NS" get pod "$member" -o jsonpath='{.metadata.uid}')
@@ -823,7 +823,7 @@ phase_roll() {
     echo "The StatefulSet stays on $want: run status before anything else."; exit 1
   fi
   # A new pod under the same name, Running.
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     now=$(kget pod "$member" -n "$NS" -o jsonpath='{.metadata.uid}/{.status.phase}')
     [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] && break
     sleep 5
@@ -852,7 +852,7 @@ print("initialized=%s sealed=%s" % (s["initialized"], s["sealed"]))
 # /v1/sys/unseal through a port-forward to that pod. The key goes on stdin
 # (printf is a builtin, curl reads --data @-): on no command line.
 unseal_member() {
-  local m="$1" port="$2" pf i ok=0
+  local m="$1" port="$2" pf ok=0
   # curl -q reads no ~/.curlrc, and --noproxy '*' keeps every request on
   # loopback whatever proxy the shell sets.
   curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
@@ -861,7 +861,7 @@ unseal_member() {
   # on ::1 while another process answers on the IPv4 port.
   kubectl -n "$NS" port-forward --address 127.0.0.1 "pod/$m" "$port:8200" > /dev/null 2>&1 &
   pf=$!
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     kill -0 "$pf" 2> /dev/null || break
     curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && { ok=1; break; }
     sleep 0.25
@@ -891,7 +891,7 @@ phase_unseal() {
   set +a
   unset UNSEAL_KEY; declare +x UNSEAL_KEY
   require_own_ns
-  local m st port=18210 leader="" i all
+  local m st port=18210 leader="" all
   [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
   IFS= read -r -s UNSEAL_KEY || true
   [[ -t 0 ]] && echo >&2
@@ -906,7 +906,7 @@ phase_unseal() {
     esac
   done
   # A member to join: the first one that reads unsealed.
-  for i in $(seq 1 24); do
+  for _ in $(seq 1 24); do
     for m in "${MEMBERS[@]}"; do
       [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] && { leader="$m"; break 2; }
     done
@@ -930,7 +930,7 @@ phase_unseal() {
   done
   UNSEAL_KEY=""
   # Joined members finish unsealing once their Raft state has caught up.
-  for i in $(seq 1 24); do
+  for _ in $(seq 1 24); do
     all=1
     for m in "${MEMBERS[@]}"; do
       [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] || all=0

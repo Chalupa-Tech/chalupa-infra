@@ -1,0 +1,4 @@
+# Managed by Ansible, k3s_config role. Read when the kubelet starts.
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+imageMaximumGCAge: "{{ k3s_image_max_age }}"

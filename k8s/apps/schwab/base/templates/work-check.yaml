@@ -1,0 +1,59 @@
+# What a new version of a Rollout in this namespace must do to stay (platform
+# phase 118; how to read and change it: docs/version-checks.md).
+# A Rollout runs it as a step, after its new pod has taken over, and waits for
+# it: it passes and the version stays, or it fails and the old version comes
+# back by itself.
+#
+# The values of the args are examples. A Rollout gives its own; the controller
+# validates this template with these before it accepts the Rollout.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: work-check
+spec:
+  args:
+    - name: app
+      value: example
+    - name: pod-hash
+      value: example
+    # The work: a metric, and label matchers that pick it, that is above 0 once
+    # the pod has done what the service is for. Read per pod, so a counter
+    # starts at 0 with the new version.
+    - name: work-metric
+      value: up
+    - name: work-labels
+      value: 'job!=""'
+    # One reading a minute, the first at once, and the last three must be good:
+    # the minutes the pod has for its work, plus 3.
+    - name: readings
+      value: "8"
+  metrics:
+    # One query for all of it, so that work done before a restart is not added
+    # to the health after it. Three good readings in a row pass.
+    - name: does-its-work
+      interval: 60s
+      consecutiveSuccessLimit: 3
+      # No limit on bad readings: a pod is slow at first, and a gap in the
+      # metrics is not its fault. With -1 the count decides, and running out of
+      # readings is a failure. With any other value it would be inconclusive,
+      # which pauses the Rollout with no end.
+      failureLimit: -1
+      count: {{ `"{{args.readings}}"` }}
+      # The metrics store does not answer: asked again after 10 s, and only the
+      # 21st time in a row ends the check, so a restart of the store does not.
+      consecutiveErrorLimit: 20
+      successCondition: result[0] > 0
+      # [90s]: scrapes are 30 s apart, and three readings span 2 minutes, so one
+      # old scrape cannot make them all. No data reads 0, so every reading is good or bad.
+      failureCondition: result[0] <= 0
+      provider:
+        prometheus:
+          address: http://vmsingle-vmstack.observability.svc.cluster.local:8428
+          query: |
+            (
+              sum(last_over_time({{ `{{args.work-metric}}` }}{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*", {{ `{{args.work-labels}}` }}}[90s])) > 0
+              and on ()
+              min(last_over_time(up{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}[90s])) == 1
+              and on ()
+              max(last_over_time(kube_pod_container_status_restarts_total{namespace="schwab-ddowell", pod=~"{{ `{{args.app}}-{{args.pod-hash}}` }}-.*"}[90s])) == 0
+            ) or vector(0)
