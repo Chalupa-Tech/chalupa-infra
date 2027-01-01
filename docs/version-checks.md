@@ -16,7 +16,8 @@ On a release the new pod takes over, and then the shared check runs (`k8s/apps/s
 | go-notify | handle the orders, which the feed publishes every 5 minutes | 10 minutes |
 
 There is one reading a minute, and three good ones in a row pass: the pod is up, has never restarted and has done its work, all in the same reading.
-A missing metric makes a bad reading, and when the readings run out the check has failed, at most 2 minutes after the times above.
+A missing metric makes a bad reading, and when the readings run out the check has failed, 2 minutes after the times above.
+A query that the metrics store does not answer is not a reading: it makes the check longer, and the fifth in a row fails it.
 So a gap in the metrics costs a good version nothing unless it lasts for most of that time.
 The times come from the releases of November and December 2026: the slowest good one took 2 minutes for the feed and auth, and 6 for go-notify, of which there were only three to measure.
 
