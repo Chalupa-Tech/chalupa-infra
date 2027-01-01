@@ -9,13 +9,22 @@ app.kubernetes.io/name: ranking-rig
 app.kubernetes.io/part-of: ranking-rig
 {{- end }}
 
-{{/* The chain in use. Empty is the first chain's directories, which are closed (values.yaml). */}}
+{{/* The chain in use. Empty and -2 are the closed counted chains' directories (values.yaml). */}}
 {{- define "ranking-rig.chainSuffix" -}}
 {{- $suffix := .Values.storage.chainSuffix | toString }}
-{{- if not (regexMatch "^-([2-9]|[1-9][0-9]+)$" $suffix) }}
-{{- fail (printf "storage.chainSuffix is -2, -3, ..., not %q: nothing else names a chain in use, and no suffix is the first one, which is closed" $suffix) }}
+{{- if not (regexMatch "^-([3-9]|[1-9][0-9]+)$" $suffix) }}
+{{- fail (printf "storage.chainSuffix is -3, -4, ..., not %q: nothing else names a chain in use; no suffix and -2 are the closed counted chains" $suffix) }}
 {{- end }}
 {{- $suffix -}}
+{{- end }}
+
+{{/* The ledger's role. Another word would reach the rig, which refuses it in every Job. */}}
+{{- define "ranking-rig.ledger" -}}
+{{- $ledger := .Values.ledger | toString }}
+{{- if not (has $ledger (list "counted" "uncounted")) }}
+{{- fail (printf "ledger is counted or uncounted, not %q" $ledger) }}
+{{- end }}
+{{- $ledger -}}
 {{- end }}
 
 {{- define "ranking-rig.jobSpec" -}}
@@ -64,7 +73,7 @@ template:
         imagePullPolicy: IfNotPresent
         env:
           - name: CHALUPA_RIG_LEDGER
-            value: counted
+            value: {{ include "ranking-rig.ledger" . }}
           - name: CHALUPA_RIG_EVAL_DIR
             value: "{{ .Values.storage.mountPath }}/eval{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_CACHE

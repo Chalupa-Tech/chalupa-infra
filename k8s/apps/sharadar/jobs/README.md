@@ -150,7 +150,8 @@ The rig reads one table with it, FINRA's short interest (py-ranking-rig `rig/sho
 The login itself may read all that the rig reads in the namespace `ranking-rig` (prices, listings, security ids, statement values); it was granted SELECT alone, and holds besides what every login of that database does (`k8s/apps/ranking-rig/README.md`, "Known limits"). A leaked password is rotated for both namespaces, by the steps there.
 After a change here, `kubectl -n sharadar get externalsecret sharadar-rig-market-db` must say `SecretSynced`: until then a Job that reads short interest stops with the name of the missing setting, and every other Job runs as before. `check-login` does not try this login, and a synced Secret does not prove it: before a trial reads short interest, and after a rotation, count it (`RIG_NAMESPACE=sharadar python3 scripts/sharadar_counts/run.py --main --questions short_interest`, from py-ranking-rig), which reads the table through these settings and prints counts alone.
 A trial on free prices still runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway, and refuses one that joins them with Sharadar's. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
-What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
+What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here. Since 2026-12-22 `cache` is open for the full record of a run, and `export` for summary figures: a trial runs, its ledger line is a stub (ids, hashes and its status), its full record stays on the volume, and no row is kept.
+Move `rig.tag` when `main` has criteria files the image does not know: every file of the family goes with a trial, and an older image refuses them all.
 
 The password is seeded once, by hand, **before** the merge that adds the login, for the reason under `reconcile` above:
 
@@ -166,8 +167,12 @@ The volume `sharadar-rig` holds the ledger, the cache and the withheld records, 
 Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
 
 1. Check that `ranking-rig` runs the release this checkout is at, v0.16.0 or later: an earlier one refuses `uncounted`, and its documents are refused by a later checkout.
-2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other before step 5.
+2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other than step 3's before step 5, and set a `database` hold until step 4 is done, so that `rig_job.py trial` starts none for another session.
 3. Publish its ledger a last time, and merge that to py-ranking-rig's `main`. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
+   Then look at every line of that copy: `python3 -c 'import json; print([r["kind"] for r in map(json.loads, open("ledger/trials.jsonl")) if r["kind"] in ("seal", "opening") or r["kind"] == "run" and r.get("counted") is not False])'` must print `[]`.
+   Anything else is a look that was spent: such a chain can never be closed, so stop here, with its ledger still in use.
 4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
-5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
-6. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
+   Then list its Jobs again: one with the old setting and the volume that ended after step 3's publish began may have left a line that Git lacks. If there is one, revert this change and go back to step 2, which is allowed until step 6.
+5. Run `init-ledger` in `ranking-rig`, and one trial on made-up data: free trials can go on there, uncounted, and the trial shows that this release takes all of `main`'s criteria files before step 6 rests on it.
+6. Check that the live `rig-task` here shows `counted` and the release of your checkout (the two charts sync apart), and run `init-ledger` here. In the checkout that will take the copy, move the old chain's `identity.json` and `trials.jsonl` to `ledger/closed/<its id>/` first, and only then publish into it: with the old chain still in `ledger/`, a publish asks for the lines after its last and fails.
+   One pull request brings both, since py-ranking-rig refuses the new chain without the closed one (its README, "A closed chain"). Merge it before the first counted trial.
