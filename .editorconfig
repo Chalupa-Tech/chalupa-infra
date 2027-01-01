@@ -1,7 +1,8 @@
 # How `shfmt` lays out this repository's shell scripts; editors read it too.
 root = true
 
-[*.{sh,bash,bats}]
+# Every shell script, one with no .sh in its name too.
+[[shell]]
 indent_style = space
 indent_size = 2
 switch_case_indent = true
