@@ -1,0 +1,175 @@
+# promtool unit tests for CrossSiteRouteMissing, run by
+# cross-site-route-alert-test.sh.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: nodes with every route are quiet, and so are the gateways, which have none
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="dpi1", internal_ip="192.168.2.6"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="dpi1", instance="192.168.2.6:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="192.168.1.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="10.0.0.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="10.100.0.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.1.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.2.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="10.100.0.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="dpi2", internal_ip="192.168.2.24"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="oracle1", internal_ip="10.100.0.3"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle1", instance="10.100.0.3:9100"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="tpi1", internal_ip="192.168.1.125"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+
+  - name: a node at each site that lost one route fires for itself
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="dpi1", internal_ip="192.168.2.6"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="dpi1", instance="192.168.2.6:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="192.168.1.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="10.0.0.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.2.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="10.100.0.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-dpi, node: dpi1, instance: '192.168.2.6:9100'}
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}
+
+  - name: oracle2 without any route fires, and a healthy dpi1 does not
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="dpi1", internal_ip="192.168.2.6"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="dpi1", instance="192.168.2.6:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="192.168.1.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="10.0.0.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="192.168.2.6:9100", dest="10.100.0.0/24", gw="192.168.2.24", device="eth0"}'
+        values: '1x20'
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}
+
+  - name: a route on another interface, or by another gateway, does not count
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.1.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.2.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="10.100.0.0/24", gw="10.0.0.229", device="tailscale0"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="10.100.0.0/24", gw="10.0.0.1", device="enp0s6"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}
+
+  - name: a node whose node-exporter is gone fires
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}
+
+  - name: a node only node-exporter knows fires
+    interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}
+
+  - name: the home site's route to Oracle is not one of oracle2's
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="oracle2", internal_ip="10.0.0.8"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter", nodename="oracle2", instance="10.0.0.8:9100"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.1.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="192.168.2.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+      - series: 'node_network_route_info{job="node-exporter", instance="10.0.0.8:9100", dest="10.0.0.0/24", gw="10.0.0.229", device="enp0s6"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrossSiteRouteMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CrossSiteRouteMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, site: site-oci, node: oracle2, instance: '10.0.0.8:9100'}

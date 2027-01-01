@@ -128,6 +128,38 @@
         state: restarted
         daemon_reload: true
 
+# k3s_config asks tailscale questions before k3s_install would install it, so a
+# new machine needs this first. The role also turns the login's expiry off: with
+# public SSH closed, an expired login takes one of the two ways in away.
+- name: Prepare Oracle agents (hostname, Tailscale)
+  hosts: k3s_oci_agents
+  become: true
+  pre_tasks:
+    # K3s names the node after the hostname, and Oracle's image takes the
+    # network interface's label for it.
+    - name: Set the hostname
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Keep cloud-init from changing it back
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-preserve-hostname.cfg
+        content: |
+          # Managed by Ansible (bootstrap.yml).
+          preserve_hostname: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Resolve the hostname locally
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ inventory_hostname }}"
+  roles:
+    - preflight
+    - tailscale_install
+
 - name: Provision K3s Agents
   hosts: k3s_agents
   become: true

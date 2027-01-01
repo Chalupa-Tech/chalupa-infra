@@ -8,7 +8,7 @@
 #   pushed range, runs every playbook when the range cannot be resolved, sets
 #   docker=true for a change to any role docker-node.yml applies, and fails
 #   rather than skipping docker1 when the playbook cannot be read;
-# - a scheduled run selects wireguard.yml alone, on the Dustin-site clients.
+# - a scheduled run selects wireguard.yml alone, on the nodes behind a site gateway.
 # Needs python3 with PyYAML. No network, no cluster.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -118,7 +118,7 @@ printf '%s\n' '#!/bin/sh' 'echo INVOKED' 'printf "%s\n" "$@"' > "$D/ansiblebin/a
 chmod +x "$D/ansiblebin/ansible-playbook"
 CI_LIMIT=$(cat "$D/ci_limit")
 lim(){ got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1); [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: --limit '$got' want '$2'"; fail=1; }; }
-lim 1 "$CI_LIMIT:&site_dustin:!dpi2" 'scheduled run is limited to the Dustin-site clients'
+lim 1 "$CI_LIMIT:!dpi2:!oracle1" 'scheduled run leaves out the site gateways'
 got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED=1 LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
 case "$got" in *'-e wg_routes_only=true -e wg_serial=100% -e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml routes only, without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
 [ "$(printf '%s\n' $got | grep -c '^INVOKED$')" = 1 ] && echo "ok   scheduled run calls ansible-playbook once" || { echo "FAIL scheduled run: $got"; fail=1; }

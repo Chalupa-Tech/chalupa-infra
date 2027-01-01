@@ -10,7 +10,7 @@ The K3s cluster spans three physical sites:
 
 - **site_dustin** (192.168.2.0/24): dpi1, dpi2, dpi3, fw1
 - **site_tayven** (192.168.1.0/24): tpi1, tpi2, tpi3
-- **site_oracle** (10.0.0.0/24): oracle1
+- **site_oracle** (10.0.0.0/24): oracle1, oracle2
 
 After migrating from Tailscale CNI to flannel with `wireguard-native` backend (phase 7),
 flannel-wg auto-detects each node's physical LAN IP for WireGuard peer endpoints. These
@@ -63,6 +63,26 @@ No gateway, no double encapsulation, no additional software.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
 - **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
   `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up, and the role refuses to apply until the certificate lists the address.
+
+**A node behind oracle1 (oracle2, fw-infra phase 17)**
+
+oracle2 has no tunnel: like dpi1 at home, it sends the other sites' traffic to its site's gateway, oracle1 (10.0.0.229), and every gateway already sends 10.0.0.0/24 to oracle1.
+It adds no site: losing oracle1 cuts oracle2 off.
+Oracle's network stands between the two, unlike the switch at home, and needs three things on its website:
+
+1. On oracle1's network interface, the source/destination check is off. With it on, Oracle drops every packet that oracle1 forwards.
+2. In the subnet's route table, 192.168.1.0/24, 192.168.2.0/24 and 10.100.0.0/24 lead to oracle1's private address.
+   Oracle's documentation says that its table decides where a packet to an address outside the subnet goes, and does not say whether a route on the machine is enough by itself.
+3. Security rules that admit those three networks and 10.0.0.0/24 to oracle2, and 10.0.0.0/24 to oracle1. They apply between two machines of one subnet too.
+
+Then, with the public address while there is no other (`-e ansible_host=<public>`), from `ansible/`:
+
+1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, and Oracle's own REJECT rules out of the host firewall.
+2. From oracle2, `ping -c 3 192.168.2.24` and `curl -sk -m 5 https://192.168.2.24:6443/ping` (any answer means the path works). Do not go on before both answer.
+3. `ansible-playbook playbooks/bootstrap.yml --limit oracle2`: the hostname, Tailscale, the users, then K3s.
+4. Merge the inventory only after that: CI logs in over Tailscale as `ci`, and both exist only then.
+
+Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
 
 **Adding a gateway or moving a path to another tunnel**
 
@@ -231,12 +251,12 @@ On 2026-11-24 a 72 s carrier loss on dpi1, dpi2 and dpi3 flushed every route thr
 `wg-static-routes` is removed from every client node. The routes now belong to whatever manages the uplink, so a link change restores them:
 
 - NetworkManager (dpi1, dpi3): `ipv4.routes` on the uplink connection (`Wired connection 1`).
-- systemd-networkd (fw1): the drop-in `/etc/systemd/network/10-netplan-eth0.network.d/60-wg-routes.conf`.
+- systemd-networkd (fw1, oracle2): the drop-in `60-wg-routes.conf` in `/etc/systemd/network/10-netplan-<uplink>.network.d/`.
 
 `deploy-infra.yml` runs `wireguard.yml` on any change to the role, a playbook or the inventory, one host at a time.
-It also runs it nightly (09:23 UTC) on the Dustin-site client nodes alone, their routes only (`wg_routes_only`), so a failed post-merge run is retried; GitHub emails a failed scheduled run to whoever last changed the cron line.
+It also runs it nightly (09:23 UTC) on the nodes behind a site gateway (dpi1, dpi3, fw1 and oracle2), their routes only (`wg_routes_only`), so a failed post-merge run is retried; GitHub emails a failed scheduled run to whoever last changed the cron line.
 It never restarts wg0 on a gateway as a side effect: a changed `wg0.conf` is written only on a dispatch with `gateways=true`, and otherwise the run fails, naming that dispatch.
-The `CrossSiteRouteMissing` alert fires when a Dustin-site client node lacks any of the routes via 192.168.2.24 on eth0 for 5 minutes.
+The `CrossSiteRouteMissing` alert fires when such a node lacks any of the routes via its gateway (192.168.2.24 on eth0, 10.0.0.229 on enp0s6) for 5 minutes.
 
 Quick recovery now:
 

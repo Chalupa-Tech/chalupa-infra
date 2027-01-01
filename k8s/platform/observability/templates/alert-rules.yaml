@@ -106,35 +106,42 @@ spec:
             summary: "Multiple nodes NotReady — likely site/power outage"
             description: "{{ "{{" }} $value {{ "}}" }} nodes are NotReady simultaneously."
 
-        # A client node at the Dustin site without all of its cross-site routes
-        # via the site gateway (dpi2, 192.168.2.24). Without them, pods on the
-        # node lose cluster DNS, service IPs and NATS while the node stays
-        # Ready: on 2026-11-24 a carrier loss flushed them and nothing noticed
-        # for 17.5 hours. Mirrors ansible/inventory/group_vars/site_dustin.yml
-        # (wg_local_gateway, wg_remote_subnets); a client at another site
-        # needs its own clause.
+        # A node without all of its cross-site routes via its site's gateway
+        # (Dustin: dpi2, 192.168.2.24; Oracle: oracle1, 10.0.0.229). Without them,
+        # pods on the node lose cluster DNS, service IPs and NATS while the node
+        # stays Ready: on 2026-11-24 a carrier loss flushed them and nothing
+        # noticed for 17.5 hours. One rule per site with nodes behind a gateway,
+        # mirroring ansible/inventory/group_vars/site_*.yml (wg_local_gateway,
+        # wg_remote_subnets); tpi1, the Tayven site's only node, is its gateway.
+        # oracle1 itself is known by its tunnel address, 10.100.0.3, so the
+        # Oracle rule does not select it.
         # The client set is the union of kube-state-metrics' nodes and
         # node-exporter's hosts, so losing either source does not empty it: a
         # node whose node-exporter is gone fires (no route telemetry is no
         # proof of routes), and so does a node seen only by node-exporter. Destinations are counted once each, so a duplicate
         # series cannot stand in for a missing one. node_network_route_info
         # comes from node-exporter's network_route collector (values.yaml).
-        # device=eth0 is the clients' uplink: a route via the gateway on another
+        # `device` is the clients' uplink: a route via the gateway on another
         # interface does not count. A client with another uplink name fires.
         # Carries `node`, so NodeDown/NodeNotReady inhibit it for a downed node.
+        {{- range list
+          (dict "site" "site-dpi" "lan" "192.168.2" "gateway" "192.168.2.24" "device" "eth0" "subnets" (list "192.168.1.0/24" "10.0.0.0/24" "10.100.0.0/24") "far" "192.168.1.125")
+          (dict "site" "site-oci" "lan" "10.0.0" "gateway" "10.0.0.229" "device" "enp0s6" "subnets" (list "192.168.1.0/24" "192.168.2.0/24" "10.100.0.0/24") "far" "192.168.2.24")
+        }}
+        {{- $lan := .lan | replace "." "\\\\." }}
         - alert: CrossSiteRouteMissing
           expr: |
             (
               group by (node, instance) (
                 label_replace(
-                  kube_node_info{internal_ip=~"192\\.168\\.2\\.[0-9]+", internal_ip!="192.168.2.24"},
+                  kube_node_info{internal_ip=~"{{ $lan }}\\.[0-9]+", internal_ip!="{{ .gateway }}"},
                   "instance", "$1:9100", "internal_ip", "(.+)"
                 )
               )
               or
               group by (node, instance) (
                 label_replace(
-                  node_uname_info{job="node-exporter", instance=~"192\\.168\\.2\\.[0-9]+:9100", instance!="192.168.2.24:9100"},
+                  node_uname_info{job="node-exporter", instance=~"{{ $lan }}\\.[0-9]+:9100", instance!="{{ .gateway }}:9100"},
                   "node", "$1", "nodename", "(.+)"
                 )
               )
@@ -143,23 +150,25 @@ spec:
             (
               count by (instance) (
                 group by (instance, dest) (
-                  node_network_route_info{job="node-exporter", device="eth0", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+                  node_network_route_info{job="node-exporter", device="{{ .device }}", gw="{{ .gateway }}", dest=~"{{ join "|" .subnets | replace "." "\\\\." }}"}
                 )
-              ) == 3
+              ) == {{ len .subnets }}
             )
           for: 5m
           labels:
             severity: critical
+            site: {{ .site }}
           annotations:
-            summary: "{{ "{{" }} $labels.node {{ "}}" }} is missing cross-site routes via 192.168.2.24"
+            summary: "{{ "{{" }} $labels.node {{ "}}" }} is missing cross-site routes via {{ .gateway }}"
             description: >-
-              {{ "{{" }} $labels.node {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
-              10.100.0.0/24 on eth0 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
+              {{ "{{" }} $labels.node {{ "}}" }} does not route all of {{ join ", " .subnets }}
+              on {{ .device }} via the site gateway {{ .gateway }} (or its node-exporter reports no routes),
               so its pods may not reach the other sites.
-              Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
-              systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or
-              `networkctl reload && networkctl reconfigure eth0` restores them, and the deploy-infra workflow with
+              Check `ip route get {{ .far }}` on the node; the uplink's manager (NetworkManager or
+              systemd-networkd) owns these routes since phase 16: `nmcli device reapply {{ .device }}` or
+              `networkctl reload && networkctl reconfigure {{ .device }}` restores them, and the deploy-infra workflow with
               playbook=wireguard, limit=<node> re-applies the config.
+        {{- end }}
 
         # No pod on source_node has reached the one on target_node for 15 minutes
         # while target_node is Ready: one wg0 tunnel is down, or flannel between

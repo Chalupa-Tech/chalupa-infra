@@ -5,7 +5,7 @@
 1.  **Ansible**: Used for initial node preparation, K3s installation in HA mode, and bootstrapping ArgoCD.
 2.  **ArgoCD**: Once bootstrapped, ArgoCD manages the lifecycle of core platform services and end-user applications using the `ApplicationSet` (App-of-Apps) pattern.
 
-The cluster nodes are `dpi1`, `dpi2`, `dpi3` and `fw1` at one home, `tpi1` at another, and `oracle1` in Oracle Cloud.
+The cluster nodes are `dpi1`, `dpi2`, `dpi3` and `fw1` at one home, `tpi1` at another, and `oracle1` and `oracle2` in Oracle Cloud.
 Pod and node traffic between the sites runs over WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); **Tailscale** is for administration, for reaching services, and for the address a K3s node joins through (`chalupa-k3s.tailbecff0.ts.net`).
 
 ## Core Technologies

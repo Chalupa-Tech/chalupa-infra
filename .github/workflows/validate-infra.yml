@@ -167,6 +167,11 @@ jobs:
               - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/cross-site-route-alert*'
+              # Its test compares the rules with the sites and nodes here.
+              - 'ansible/inventory/hosts.yml'
+              - 'ansible/inventory/group_vars/site_*.yml'
+              - 'ansible/inventory/host_vars/*/k3s.yml'
               - 'scripts/ci-tests/wireguard-alert*'
               # The WireGuard alerts' test reads which metrics this writes.
               - 'ansible/roles/wireguard_tunnel/files/**'
@@ -667,6 +672,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/mesh-path-alert-test.sh
+
+      # Same job (its name is a status check): fw-infra phase-17.
+      - name: Test the CrossSiteRouteMissing rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/cross-site-route-alert-test.sh
 
       # Same job (its name is a status check): fw-infra phase-19.
       - name: Test the WireGuard tunnel alerts

@@ -1,0 +1,16 @@
+---
+# A worker at the Oracle site: a child group of k3s_agents, whose values these
+# override.
+k3s_compute_class: oci-arm
+# For good: only the market data feed, its NATS buffer and what is put there on
+# purpose run here. Anything else would share one core with them.
+k3s_node_taints:
+  - "workload=feeds:NoSchedule"
+
+# The tailscale_install role (bootstrap.yml). Administration only, and one of
+# the two ways in: docs/runbooks/oracle2-ssh-access.md.
+tailscale_auth_key: "{{ ts_authkey }}"
+tailscale_tags: "tag:k3-node"
+# The other way in is through oracle1's tunnel. A route accepted here from
+# another tailnet machine could carry it over Tailscale without anyone noticing.
+tailscale_accept_routes: false

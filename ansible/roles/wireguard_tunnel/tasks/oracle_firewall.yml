@@ -1,0 +1,23 @@
+---
+# Oracle's images ship REJECT rules that stop WireGuard (wg0 on oracle1, flannel
+# on both) and forwarding. Oracle's own rules are the perimeter. Nothing here
+# may refuse SSH: reopening it on Oracle's website must be enough to get in
+# (docs/runbooks/oracle2-ssh-access.md).
+- name: Ensure iptables-persistent is installed
+  ansible.builtin.apt:
+    name: iptables-persistent
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 600
+
+- name: Remove OCI default REJECT rules (Oracle's security rules are the perimeter)
+  ansible.builtin.iptables:
+    chain: "{{ item }}"
+    jump: REJECT
+    reject_with: icmp-host-prohibited
+    state: absent
+  loop:
+    - INPUT
+    - FORWARD
+  notify: Save iptables

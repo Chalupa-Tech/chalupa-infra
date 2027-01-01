@@ -30,6 +30,13 @@
     - inventory_hostname in groups['wg_gateways']
     - not (wg_routes_only | bool)
 
+# After gateway.yml, which stops the run on a config change nobody asked for.
+- name: Open the host firewall of an Oracle machine
+  ansible.builtin.include_tasks: oracle_firewall.yml
+  when:
+    - "'site_oracle' in group_names"
+    - not (wg_routes_only | bool)
+
 # Every node but its site's gateway, so also a gateway that serves only itself
 # (dpi3): wg0's own routes have the lower metric and win there. These are no
 # fallback by themselves: the other sites answer dpi3 through its own peer until
