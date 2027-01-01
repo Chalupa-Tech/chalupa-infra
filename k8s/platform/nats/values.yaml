@@ -72,9 +72,8 @@ nats:
 
   statefulSet:
     # To upgrade one member at a time, set 2, then 1, then 0. Before each next
-    # step: the last step's pod is Ready on the StatefulSet's
-    # status.updateRevision, and then every stream shows three current replicas.
-    # Streams alone also look healthy before Argo CD has applied the last step.
+    # step, `scripts/nats-upgrade-rehearsal/queues.py after nats-N` says YES for
+    # the last one. Streams alone also look healthy before Argo CD has applied it.
     # 0 rolls all three in one go. Between 2.12 and 2.14 the work queues need a
     # step of their own: docs/runbooks/nats-version-moves.md.
     merge:

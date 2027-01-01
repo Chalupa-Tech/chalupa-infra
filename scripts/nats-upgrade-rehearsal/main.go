@@ -760,18 +760,26 @@ func holders(out, queue string) []string {
 
 // restartHolders restarts, on the version it has, each member that check says
 // still holds handled messages: a 2.14 server deletes them when it starts. why is
-// what is wrong; without such messages it stays wrong.
+// what is wrong; without such messages it stays wrong. As in the runbook, each
+// restart needs a check that finds nothing else.
 func (r *rehearsal) restartHolders(ctx context.Context, why error) error {
-	clean, out, err := r.check()
-	if err != nil {
-		return err
-	}
-	if clean {
-		return why
-	}
-	for i := range members {
-		if !slices.Contains(holders(out, ""), "nats-"+strconv.Itoa(i)) {
-			continue
+	for range members {
+		_, out, err := r.check()
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(out) {
+			if strings.HasPrefix(line, "BAD  ") && !strings.Contains(line, "handled messages not deleted on ") {
+				return fmt.Errorf("%w; no restart, since queues.py check says: %s", why, line)
+			}
+		}
+		on := holders(out, "")
+		if len(on) == 0 {
+			return why
+		}
+		i, err := strconv.Atoi(strings.TrimPrefix(on[0], "nats-"))
+		if err != nil {
+			return err
 		}
 		fmt.Printf("\nnats-%d still holds handled messages: restarting it\n", i)
 		if err := r.stop(i); err != nil {
@@ -784,8 +792,11 @@ func (r *rehearsal) restartHolders(ctx context.Context, why error) error {
 			return err
 		}
 		r.again++
+		if why = r.settled(ctx); why == nil {
+			return nil
+		}
 	}
-	return r.settled(ctx)
+	return why
 }
 
 // everyCopy reads every message from each member's own copy, by giving it the

@@ -16,6 +16,12 @@ to 2.12 the consumer's leader, from 2.14 the stream's. With the stream led by a
                  other two carry everything between them, so that it may restart.
   steer nats-N   makes nats-N, a member on 2.14, lead every work queue's stream, so
                  that none are left. After each member's move, up and on the way back.
+  before nats-N --image T   (read-only) whether nats-N may be restarted now: the
+                 other two carry everything between them, and its pod would come
+                 back on server image tag T.
+  after nats-N --image T    (read-only) whether that restart is done: its pod is
+                 ready, from the newest template, on T, and check finds nothing.
+                 Both print handled messages that are left, and let them pass.
 
 --exec is how to run a command in member {n}; the rehearsal (run.sh) gives docker.
 Once NATS requires a login (data-boundaries phase 3c) steer needs one.
@@ -29,6 +35,7 @@ import sys
 import time
 
 KUBECTL = "kubectl -n nats exec -i nats-{n} -c nats --"
+HANDLED = "handled messages not deleted on "
 
 
 METADATA = "JetStream metadata"
@@ -141,7 +148,7 @@ def problem(q):
         left = next(iter(q["consumers"].values()))["left"]
         held = [m for m, (messages, _, _) in q["copies"].items() if messages > left]
         if held:
-            return f"handled messages not deleted on {', '.join(sorted(held))}"
+            return HANDLED + ", ".join(sorted(held))
     if len(set(q["copies"].values())) != 1:
         return "the copies differ"
     return None
@@ -208,22 +215,80 @@ def steer(args):
         time.sleep(1)
 
 
+def kubernetes(kind, name):
+    out = subprocess.run(["kubectl", "-n", "nats", "get", kind, name, "-o", "json"], capture_output=True, text=True, timeout=30, check=True).stdout
+    return json.loads(out)
+
+
+def tag(pod_spec):
+    return next(c["image"] for c in pod_spec["containers"] if c["name"] == "nats").rpartition(":")[2]
+
+
+def restart_problems(args):
+    """What is wrong in Kubernetes with restarting args.member, or with the
+    restart that was made."""
+    sts = kubernetes("statefulset", "nats")
+    spec, status = sts["spec"], sts["status"]
+    wrong = []
+    if sts["metadata"]["generation"] != status.get("observedGeneration"):
+        wrong.append("the cluster has not acted on the newest change of the StatefulSet yet")
+    if tag(spec["template"]["spec"]) != args.image:
+        wrong.append(f"the StatefulSet's template has {tag(spec['template']['spec'])}, not {args.image}: is the change merged and applied?")
+    if args.what == "before":
+        strategy = spec["updateStrategy"]
+        partition = (strategy.get("rollingUpdate") or {}).get("partition", 0)
+        if strategy["type"] != "OnDelete" and int(args.member.removeprefix("nats-")) < partition:
+            wrong.append(f"partition {partition}: {args.member} would come back from the old template")
+        return wrong
+    pod = kubernetes("pod", args.member)
+    if pod["metadata"].get("deletionTimestamp"):
+        wrong.append(f"{args.member} is still stopping")
+    if pod["metadata"]["labels"].get("controller-revision-hash") != status.get("updateRevision"):
+        wrong.append(f"{args.member} is not from the newest template")
+    if tag(pod["spec"]) != args.image:
+        wrong.append(f"{args.member} runs {tag(pod['spec'])}, not {args.image}")
+    if not any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions") or []):
+        wrong.append(f"{args.member} is not ready")
+    return wrong
+
+
+def restart(args):
+    wrong = restart_problems(args)
+    if args.what == "before":
+        members.remove(int(args.member.removeprefix("nats-")))
+    # A member that is not back cannot answer: say that alone.
+    if args.what == "before" or not wrong:
+        wrong += [f"{name}: {why}" for name, why in check(args)[1].items() if not why.startswith(HANDLED)]
+    for w in wrong:
+        print(f"NO   {w}")
+    if wrong:
+        sys.exit(1)
+    print(f"YES  {args.member} may be restarted now, and comes back on {args.image}" if args.what == "before"
+          else f"YES  {args.member} is back on {args.image}, and every stream, consumer and the metadata is on three members")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", nargs="?", default="check", choices=["check", "steer"])
+    p.add_argument("what", nargs="?", default="check", choices=["check", "steer", "before", "after"])
     p.add_argument("member", nargs="?", choices=["nats-0", "nats-1", "nats-2"])
     p.add_argument("--exec", default=KUBECTL)
     p.add_argument("--without", choices=["nats-0", "nats-1", "nats-2"])
+    p.add_argument("--image", metavar="TAG")
     args = p.parse_args()
     args.via = None
-    if (args.what == "steer") != bool(args.member):
-        p.error("steer takes a member, and check takes none")
+    if (args.what != "check") != bool(args.member):
+        p.error("check takes no member, and the others one")
+    if (args.what in ("before", "after")) != bool(args.image):
+        p.error("before and after take --image, and the others do not")
     if args.without:
-        if args.what == "steer":
+        if args.what != "check":
             p.error("--without is for check")
         members.remove(int(args.without.removeprefix("nats-")))
     if args.what == "steer":
         steer(args)
+        return
+    if args.what != "check":
+        restart(args)
         return
     if check(args)[1]:
         sys.exit(1)

@@ -1069,7 +1069,7 @@ spec:
             severity: warning
           annotations:
             summary: "NATS member {{ "{{" }} $labels.pod {{ "}}" }} reports that it is not healthy"
-            description: "For 10 minutes its /healthz has failed, though the pod looks ready. The server logs the reason at each check: kubectl -n nats logs {{ "{{" }} $labels.pod {{ "}}" }} -c nats --since=10m, lines with \"Healthcheck failed\". A write error is the disk: check the pod's Longhorn volume first, then restart that one member, once scripts/nats-upgrade-rehearsal/queues.py check --without {{ "{{" }} $labels.pod {{ "}}" }} finds the other two well. A stream that is not current is one still catching up, or stuck."
+            description: "For 10 minutes its /healthz has failed, though the pod looks ready. The server logs the reason at each check: kubectl -n nats logs {{ "{{" }} $labels.pod {{ "}}" }} -c nats --since=10m, lines with \"Healthcheck failed\". A write error is the disk: check the pod's Longhorn volume first, then restart that one member, once scripts/nats-upgrade-rehearsal/queues.py before {{ "{{" }} $labels.pod {{ "}}" }} --image with the server tag it runs says YES. A stream that is not current is one still catching up, or stuck."
 
         # A login, publish or subscription NATS refused, counted by Vector from
         # the server's own log lines (data-boundaries phase 3a). A refused
