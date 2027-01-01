@@ -1508,7 +1508,7 @@ reads() { # role privilege
 }
 fl="forward_log_against_list forward_log_chance forward_log_entries forward_log_events forward_log_final_test forward_log_lines forward_log_message_lines forward_log_past_against_list forward_log_rankings forward_log_reason_names forward_log_reasons kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
-[ "$(reads forward_log_writer SELECT)" = "$fl monthly_plans monthly_rehearsal_results monthly_rehearsals nyse_closures security_id_runs security_symbols simple_list_names volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+[ "$(reads forward_log_writer SELECT)" = "$fl monthly_plans monthly_rehearsal_results monthly_rehearsals nyse_closures security_id_runs security_symbols volatility_fifth_outcomes" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl simple_list_names volatility_fifth_outcomes" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
 [ "$(reads monthly_report SELECT)" = "monthly_message_v monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
@@ -5819,8 +5819,8 @@ now083="SET CONSTRAINTS ALL IMMEDIATE"
 past083="ALTER TABLE simple_list_names DROP CONSTRAINT IF EXISTS simple_list_names_check1" # made_at <= recorded_at, for the cases whose day is to come
 [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'simple_list_names'::regclass AND conname = 'simple_list_names_check1'")" = "CHECK ((made_at <= recorded_at))" ] ||
   fail "083: simple_list_names_check1 is another rule"
-[ "$(fw "BEGIN; $(list083 "made_at=now()"); $now083; SELECT string_agg(place || symbol, ' ' ORDER BY place) FROM simple_list_names; ROLLBACK")" = "1AAA 2BRK.B 3CCC" ] || fail "083: a whole list is refused"
-[ "$(fw "BEGIN; $(list083 "made_at=now()"); $(list083 "made_at=now()" "period='2027-02'" "ranked_on='2027-01-29'"); $now083; SELECT count(*) FROM simple_list_names; ROLLBACK")" = 6 ] || fail "083: a second month is refused"
+[ "$(fw "BEGIN; $(list083 "made_at=now()"); $now083; RESET ROLE; SELECT string_agg(place || symbol, ' ' ORDER BY place) FROM simple_list_names; ROLLBACK")" = "1AAA 2BRK.B 3CCC" ] || fail "083: a whole list is refused"
+[ "$(fw "BEGIN; $(list083 "made_at=now()"); $(list083 "made_at=now()" "period='2026-12'" "ranked_on='2026-11-30'"); $now083; SELECT count(*) FROM simple_list_names; ROLLBACK")" = 6 ] || fail "083: a second month is refused"
 whole083="a list is written whole"
 fw_refused "BEGIN; $(row083 "made_at=now()"); $(row083 "made_at=now()" place=3 "symbol='CCC'"); $now083; COMMIT" "083: a list with a gap" "$whole083"
 fw_refused "BEGIN; $(list083 "made_at=now()" held=4); $now083; COMMIT" "083: three names of four" "$whole083"
@@ -5838,6 +5838,9 @@ for bad083 in "list='another'" "ranked_on='-infinity'" "period='2027-13'" "perio
   "held=0" "held=501" "fingerprint='ab'" "fingerprint='${hash083//a/A}'" "made_at=now() + INTERVAL '1 second'" "made_at='infinity'"; do
   fw_refused "$(row083 "made_at=now()" held=1 "$bad083")" "083: a row with $bad083" "check constraint"
 done
+# Only a list the log no longer took: for January 2027 that is from January 1, a Friday and a holiday, at 9:30 in New York.
+[ "$(fw "BEGIN; $(row083 held=1 "made_at='2027-01-01 09:30-05'") $now083; SELECT count(*) FROM simple_list_names; ROLLBACK")" = 1 ] || fail "083: a list made as the log closed is refused"
+fw_refused "$(row083 held=1 "made_at='2027-01-01 09:29:59-05'")" "083: a list the log would have taken" "belongs in the log"
 for none083 in list period ranked_on made_at place symbol held fingerprint; do
   fw_refused "$(row083 "made_at=now()" held=1 "$none083=NULL")" "083: a row without its $none083" "not-null constraint"
 done
@@ -5854,6 +5857,10 @@ for change in "UPDATE simple_list_names SET symbol = 'ZZZ'" "DELETE FROM simple_
 done
 if out="$(sql "BEGIN; GRANT INSERT ON simple_list_names TO marketstore; SET LOCAL ROLE marketstore; $(row083 "made_at=now()" "period='2027-02'" "ranked_on='2027-01-29'" held=1) ROLLBACK" 2>&1)"; then fail "083: the store wrote a list"; fi
 grep -q "is written only by forward_log_writer" <<<"$out" || fail "083: the store was refused for another reason: $out"
+# The writer's login is the ranking rig's too: it sees that a month is there, and no name.
+[ "$(fw "SELECT count(DISTINCT fingerprint) FROM simple_list_names WHERE list = 'three_ideas' AND period = '2027-01'")" = 1 ] || fail "083: the writer cannot see that a month is there"
+fw_refused "SELECT symbol FROM simple_list_names" "083: a name read by the writer" "permission denied"
+fw_refused "SELECT symbol FROM simple_list_v" "083: a name read by the writer through the view" "permission denied"
 for role in marketstore grafana monthly_report rig_reader; do # no message may name it, and nothing ranks with it
   for t in simple_list_names simple_list_v; do
     [ "$(sql "SELECT has_any_column_privilege('$role', '$t', 'SELECT, INSERT, UPDATE') OR has_table_privilege('$role', '$t', 'DELETE, TRUNCATE')")" = f ] || fail "083: $role has a right on $t"
@@ -5877,6 +5884,7 @@ done <<'MADE'
 2027-01|2026-12-31|2027-01-01 15:08-07|t
 2027-01|2026-12-31|2027-01-04 09:29:59-05|t
 2027-01|2026-12-31|2027-01-04 09:30-05|f
+2027-01|2026-12-30|2027-01-01 15:08-07|t
 2027-02|2027-01-29|2027-02-01 09:29:59-05|t
 2027-02|2027-01-29|2027-02-01 09:30-05|f
 MADE
@@ -5896,6 +5904,10 @@ done
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '083'"
 out="$(migrate 2>&1)" || fail "083 re-run: $out"
 [ "$(sql "SELECT count(*) FROM simple_list_names")" = 3 ] || fail "083 re-run changed the rows"
+# A month that has a simple list and no ranking is in the page's list of months.
+months083="$(python3 -I -c 'import json, sys; print(next(v["query"] for v in json.load(open(sys.argv[1]))["templating"]["list"] if v["name"] == "period"))' "$chart/../../../platform/observability/files/private-orgs/monthly-ranking.json")"
+got083="$(sql "BEGIN; ALTER TABLE simple_list_names DISABLE TRIGGER USER; $(row083 "period='2026-12'" "ranked_on='2026-11-30'" held=1) SET LOCAL ROLE grafana_schwab_ddowell; $months083; ROLLBACK")"
+grep -qxF '2026-12' <<<"$got083" || fail "083: the page does not offer a month with a simple list alone: $got083"
 # The page's own queries, with a list and without one.
 {
   echo "SET ROLE grafana_schwab_ddowell;"

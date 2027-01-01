@@ -39,7 +39,7 @@ const (
 	// periodQuery lists the recorded months and always the current one, so
 	// the page opens on the newest of them and says so when it has nothing.
 	periodQuery = "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period" +
-		" UNION SELECT period FROM forward_log_models_v ORDER BY period DESC"
+		" UNION SELECT period FROM forward_log_models_v UNION SELECT period FROM simple_list_v ORDER BY period DESC"
 
 	// answerQuery is the top line, and moreQuery the sentence under it: where
 	// the final test stands (migration 073), from the day of its opening on. They
@@ -186,8 +186,8 @@ const (
 
 	// simpleText stands above the simple list, and simpleQuery says of the month's
 	// when it was made, or that there is none (migration 083).
-	simpleText = "**Not trained, not tested.** Companies from the 1,000 largest, in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
-		"No model was trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple"
+	simpleText = "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
+		"No model is trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple"
 
 	simpleQuery = "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') ||" +
 		" CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END ||" +

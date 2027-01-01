@@ -34,6 +34,10 @@ BEGIN
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'a list is recorded at its transaction''s own time' USING ERRCODE = 'check_violation';
   END IF;
+  -- So the page may say of every list here that it came after the log's deadline (018). A month that is none is for the table's own rule.
+  IF NEW.period ~ '^\d{4}-(0[1-9]|1[0-2])$' AND NEW.made_at < public.forward_log_first_open(NEW.period) THEN
+    RAISE EXCEPTION 'a list made before the forward log closed for its month belongs in the log' USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -56,7 +60,7 @@ CREATE OR REPLACE VIEW public.simple_list_v AS
 SELECT n.list, n.period, n.place, n.symbol,
        nullif(btrim(regexp_replace(y.name, '\s*(\s-\s.*|\(?(Class|Series) [A-Z]\M.*|(Common|Ordinary|Capital|Voting) (Stock|Shares?)\M.*|(American|Global) Depositary.*|Depositary (Shares?|Receipts?)\M.*)$', '', 'i'), ' ,-'), '') AS company,
        n.ranked_on, n.made_at,
-       n.made_at < ((SELECT min(d.day)::date FROM generate_series(n.ranked_on + INTERVAL '1 day', n.ranked_on + INTERVAL '14 days', INTERVAL '1 day') d(day)
+       n.made_at < ((SELECT min(d.day)::date FROM generate_series(to_date(n.period, 'YYYY-MM')::timestamp, to_date(n.period, 'YYYY-MM') + INTERVAL '13 days', INTERVAL '1 day') d(day)
                       WHERE extract(isodow FROM d.day) < 6 AND NOT EXISTS (SELECT 1 FROM public.nyse_closures c WHERE c.closed_on = d.day::date)) + TIME '09:30') AT TIME ZONE 'America/New_York' AS before_trading
   FROM public.simple_list_names n
   LEFT JOIN public.security_symbols s ON s.source = 'listing' AND s.vendor = 'free' AND s.symbol = n.symbol
@@ -94,10 +98,11 @@ DROP TRIGGER IF EXISTS whole ON public.simple_list_names;
 CREATE CONSTRAINT TRIGGER whole AFTER INSERT ON public.simple_list_names
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.simple_list_names_whole();
 
--- 020's default privileges give a new table and view to the store and to the main Grafana's login: neither has these (052). The writer may see
--- what it wrote, to say that a month is there already; the page's login has the view alone.
+-- 020's default privileges give a new table and view to the store and to the main Grafana's login: neither has these (052). The writer may see that
+-- a month is there already, and every column but the symbol: its login is also the ranking rig's, which has no use for these names. The page's login has the view alone.
 REVOKE ALL ON public.simple_list_names, public.simple_list_v FROM marketstore, grafana;
-GRANT SELECT, INSERT ON public.simple_list_names TO forward_log_writer;
+GRANT INSERT ON public.simple_list_names TO forward_log_writer;
+GRANT SELECT (list, period, ranked_on, made_at, place, held, fingerprint, recorded_at) ON public.simple_list_names TO forward_log_writer;
 GRANT SELECT ON public.simple_list_v TO grafana_schwab_ddowell;
 
 COMMENT ON TABLE public.simple_list_names IS

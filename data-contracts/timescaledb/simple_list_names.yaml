@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "A month's simple list: names in order by three fixed ideas, no model and no training, made of licensed data after the forward log had closed for the month."
   usage: "A closed section of the private monthly page, through simple_list_v. Nothing reads it to choose, rank or weigh a stock, and nothing sends it to Discord."
-  limitations: "Names and places alone: no figure, score or return. Not part of the forward log and no proof of it: a month the log took has its list there. That the names are those of the fingerprint is the writer's to check. Empty until a list is written."
+  limitations: "Names and places alone: no figure, score or return. Not part of the forward log and no proof of it: a month the log took has its list there. That the names are those of the fingerprint is the writer's to check. The writer's login, which the ranking rig has too, can read every column but the symbol. Empty until a list is written."
 servers:
   - server: timescaledb
     type: postgresql

@@ -564,7 +564,7 @@
           },
           "id": 9,
           "options": {
-            "content": "**Not trained, not tested.** Companies from the 1,000 largest, in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. No model was trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple",
+            "content": "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. No model is trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple",
             "mode": "markdown"
           },
           "repeatDirection": "h",
@@ -1882,7 +1882,7 @@
         "label": "Month",
         "multi": false,
         "name": "period",
-        "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v ORDER BY period DESC",
+        "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v UNION SELECT period FROM simple_list_v ORDER BY period DESC",
         "refresh": 1,
         "skipUrlSync": false,
         "type": "query"
