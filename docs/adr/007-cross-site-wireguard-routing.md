@@ -136,6 +136,7 @@ When a peer with an `Endpoint` in `/etc/wireguard/wg0.conf` has had no handshake
 180 seconds is WireGuard's own limit for using a session, so a tunnel that still works is never touched, whatever address it runs at.
 It reads the file on the host, not the repo, sets nothing while that file is newer than the running `wg0`, and never starts an interface.
 `journalctl -u wg-tunnel-check` shows each repair; the alerts are `WireGuardTunnelDown`, `WireGuardTunnelRepaired`, `WireGuardTunnelElsewhere` and `WireGuardCheckStopped`.
+`WireGuardTunnelRepaired` is not sent to Discord; `bin/brain health` shows it.
 To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer wg-tunnel-check.service`, and `start` the timer afterwards.
 
 CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ansible-playbook playbooks/wireguard.yml --limit tpi1`.

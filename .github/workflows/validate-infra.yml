@@ -153,7 +153,8 @@ jobs:
               # Reads every rule's metrics, and the controller scrapes (k8s/** below).
               - 'scripts/ci-tests/alert-series*'
               - 'scripts/ci-tests/alert-link-test.sh'
-              - 'scripts/ci-tests/alertmanager-discord-test.sh'
+              - 'scripts/ci-tests/alertmanager-*-test.*'
+              - 'scripts/ci-tests/quiet-alert*'
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
@@ -626,6 +627,10 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/alertmanager-discord-test.sh
+
+      # The image the cluster runs, and a stand-in for Discord: alert-triage phase-32.
+      - name: Test what Alertmanager sends, and how often
+        run: python3 scripts/ci-tests/alertmanager-sends-test.py
 
       - name: Test the nats-consumers alert rules
         run: |

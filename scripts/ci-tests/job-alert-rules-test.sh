@@ -96,16 +96,21 @@ def seconds(d):
     return int(d[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[d[-1]]
 
 routes = am["route"]["routes"]
-route = next(r for r in routes if r["receiver"] == "discord-job-warning")
+route = next(r for r in routes if "CronJobNotStarted" in r["matchers"][0] and "=~" in r["matchers"][0])
+assert route["receiver"] == "discord-warning", route
 matcher = re.fullmatch(r'alertname =~ "([^"]+)"', route["matchers"][0]).group(1)
 assert sorted(matcher.split("|")) == sorted(job_alerts + ["CronJobNotStarted"]), matcher
 assert {"namespace", "job_name", "created_day", "cronjob", "due"} <= set(route["group_by"]), "one group per failure or skipped run, or an old one is repeated beside a new one"
 # The first route that matches wins: none above may take these alerts, but for
-# the one that drops info alerts, which are not sent to Discord.
+# the one that drops info alerts, which are not sent to Discord, and the morning
+# list, which leaves the failed Jobs out by name and goes on to the next route.
 for earlier in routes[:routes.index(route)]:
     drops_info = earlier["matchers"] == ["severity = info"] and earlier["receiver"] == "null"
+    if earlier["receiver"] == "discord-morning-list":
+        assert earlier["continue"] and f'alertname !~ "{"|".join(job_alerts)}"' in earlier["matchers"], "the morning list takes failed Jobs"
+        continue
     assert drops_info or not any(m.startswith("severity") for m in earlier["matchers"]), "a severity route precedes the Job route"
-repeat = seconds(route["repeat_interval"])
+repeat = seconds(route.get("repeat_interval", am["route"]["repeat_interval"]))
 ttls = [int(x) for p in (root / "k8s").rglob("*.yaml") if "charts" not in p.parts
         for x in re.findall(r"ttlSecondsAfterFinished: (\d+)", p.read_text())]
 assert ttls and repeat > max(ttls), "a failed Job would be sent again before its TTL removes it"
