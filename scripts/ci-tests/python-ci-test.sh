@@ -398,7 +398,7 @@ check "both inputs given: the checks before the database pass" rc_is 0
 
 new_case db-migrations-dir
 mkdir -p "$CASE_DIR/repo/.infra-migrations"
-run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true"}' \
+run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true", "fixed_release": false}' \
   --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
 check "a caller with its own .infra-migrations is refused" rc_is 1
 check "  with a message naming the directory" has ".infra-migrations exists"
