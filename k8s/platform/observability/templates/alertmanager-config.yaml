@@ -12,7 +12,8 @@ stringData:
     # that only the morning list tells: another of its group stood in between,
     # or it ended while it was silenced or inhibited (its node was down, say),
     # which Alertmanager does not record as an end.
-    # So is one that returns within its rule's keep_firing_for: it never ended.
+    # So is one that returns within its rule's keep_firing_for or its group's
+    # group_interval: for Alertmanager it never ended.
     # A critical or error alert, but for a failed Job's, and a login that runs
     # out keep their reminders and their "ended": a route for one sets
     # repeat_interval: 4h.

@@ -166,7 +166,7 @@ for name, alerts in {
     "resolved": [alert("resolved", "warning", "")],
     "one": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used")],
     "two": [alert("firing", "warning", "x", "Disk on dpi3 is 70% used"), alert("firing", "warning", "x", "")],
-    "named": [named("One or more targets are unreachable.", namespace="schwab-ddowell", service="go-event-feed", job="go-event-feed"), named("PDB does not have enough healthy pods.", namespace="nats", poddisruptionbudget="nats", service="kube-state-metrics"), named("Disk on dpi3 is 70% used", node="dpi3")],
+    "named": [named("One or more targets are unreachable.", namespace="schwab-ddowell", service="go-event-feed", job="go-event-feed"), named("PDB does not have enough healthy pods.", namespace="nats", poddisruptionbudget="nats", service="kube-state-metrics"), named("ArgoCD app web is Degraded", namespace="argocd", name="web", pod="argocd-application-controller-0"), named("Node dpi1:9100 disk > 85%", job="node-exporter", instance="dpi1:9100", pod="node-exporter-x", mountpoint="/var"), named("Disk on dpi3 is 70% used", node="dpi3")],
 }.items():
     json.dump({"status": alerts[0]["status"], "alerts": alerts},
               open(f"{os.environ['WORK']}/{name}.json", "w"))
@@ -204,6 +204,8 @@ expect two morning-message '- **Disk on dpi3 is 70% used**, since Dec 30, 11:31 
 # A stock summary ("One or more targets are unreachable.") names nothing.
 expect named morning-message '- **One or more targets are unreachable.** (schwab-ddowell/go-event-feed), since Dec 30, 11:31 AM
 - **PDB does not have enough healthy pods.** (nats/nats), since Dec 30, 11:31 AM
+- **ArgoCD app web is Degraded**, since Dec 30, 11:31 AM
+- **Node dpi1:9100 disk > 85%** /var, since Dec 30, 11:31 AM
 - **Disk on dpi3 is 70% used**, since Dec 30, 11:31 AM'
 
 # A sample a minute, as Alertmanager is scraped.

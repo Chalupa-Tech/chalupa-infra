@@ -459,8 +459,8 @@ victoria-metrics-k8s-stack:
         {{ $s := or .Annotations.summary .Labels.alertname -}}
         {{ $l := .Labels -}}
         {{- /* The object before pod and service, which may be those of the exporter that reports it. */ -}}
-        {{ $of := or $l.poddisruptionbudget $l.horizontalpodautoscaler $l.cronjob $l.job_name $l.persistentvolumeclaim $l.deployment $l.statefulset $l.daemonset $l.node (and (eq $l.job "node-exporter") $l.instance) $l.pod $l.service $l.job $l.instance -}}
-        - **{{ $s }}**{{ if and $of (not (match (print "\\b" $of "\\b") $s)) }} ({{ with $l.namespace }}{{ . }}/{{ end }}{{ $of }}){{ end }}, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
+        {{ $of := or $l.poddisruptionbudget $l.horizontalpodautoscaler $l.cronjob $l.job_name $l.persistentvolumeclaim $l.deployment $l.statefulset $l.daemonset $l.name $l.node (and (eq $l.job "node-exporter") $l.instance) $l.pod $l.service $l.job $l.instance -}}
+        - **{{ $s }}**{{ if and $of (not (match (print "\\b" $of "\\b") $s)) }} ({{ with $l.namespace }}{{ . }}/{{ end }}{{ $of }}){{ end }}{{ with $l.mountpoint }} {{ . }}{{ end }}, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
         {{ end -}}
         {{- end }}
 

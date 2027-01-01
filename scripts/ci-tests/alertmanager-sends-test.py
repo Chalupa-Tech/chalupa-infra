@@ -47,6 +47,7 @@ def render(work, window):
             c["webhook_url_file"] = str(work / r["name"])
     (listed,) = [r for r in written["route"]["routes"] if r["receiver"] == "discord-morning-list"]
     assert listed["group_interval"] == "5m", "the 15-minute window has room for three looks at the list"
+    assert listed["repeat_interval"] == "12h", "a list that has not changed is due again the next morning"
     (times,) = config["time_intervals"][0]["time_intervals"]
     assert times == {"times": [{"start_time": "07:00", "end_time": "07:15"}], "location": "America/Denver"}, times
     times["times"] = [window]
