@@ -253,7 +253,7 @@ class Policies(Repo):
         self.assertRegex(self.passes("policies", "out"), r"(?m)^apply \S+ --resource out/a.yaml --resource k8s/apps/x/jobs/once.yaml --resource k8s/apps/y/job.yaml$")
 
     def test_a_case_its_policy_does_not_cover_fails(self):
-        row = "echo '│ 1 │ p │ │ batch/v1/Job/default/x │ Pass │ {} │'; echo 'Test Summary: {} tests passed and {} tests failed'; exit {}\n"
+        row = "echo 'Loading test ( Excluded/kyverno-test.yaml )'; echo '│ 1 │ p │ │ batch/v1/Job/default/x │ Pass │ {} │'; echo 'Test Summary: {} tests passed and {} tests failed'; exit {}\n"
         for answer, code in [(("Ok", 1, 0, 0), 0), (("Excluded", 1, 0, 0), 1), (("Ok", 1, 1, 1), 1), (("Ok", 1, 1, 0), 1), (("Ok", 0, 0, 0), 1)]:
             with self.subTest(answer):
                 self.stand_in("kyverno", row.format(*answer))
@@ -261,12 +261,19 @@ class Policies(Repo):
 
     def test_each_checked_kind_has_a_workload_that_fails_each_policy(self):
         import yaml
-        cases = yaml.safe_load((LINT / "kyverno/tests/kyverno-test.yaml").read_text())["results"]
-        failing = {(c["policy"], c["kind"]) for c in cases if c["result"] == "fail"}
-        policies = {p.stem for p in (LINT / "kyverno/policies").iterdir()}
+        cases = [c for f in (LINT / "kyverno/tests").rglob("kyverno-test.yaml") for c in yaml.safe_load(f.read_text())["results"]]
+        failing = {(c["policy"], c["kind"].lower() + "s") for c in cases if c["result"] == "fail"}
+        covered = {}
+        for f in (LINT / "kyverno/policies").iterdir():
+            policy = yaml.safe_load(f.read_text())
+            rules = policy["spec"]["matchConstraints"]["resourceRules"]
+            covered[policy["metadata"]["name"]] = {r for rule in rules for r in rule["resources"]}
+        self.assertEqual({(p, r) for p, rs in covered.items() for r in rs} - failing, set())
+        # What `rendered` takes for checked is what these two cover.
         sys.path.insert(0, str(LINT))
         import run
-        self.assertEqual({(p, kind) for p in policies for _, kind in run.CHECKED} - failing, set())
+        for p in ("disallow-latest-tag", "require-requests-limits"):
+            self.assertEqual(covered[p], {kind.lower() + "s" for _, kind in run.CHECKED})
 
     def test_no_workflow_step_hides_a_failure_before_a_pipe(self):
         text = (LINT.parent / ".github/workflows/shared-rules.yml").read_text()

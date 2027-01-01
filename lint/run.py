@@ -250,7 +250,7 @@ def policy_tests(folder: str) -> bool:
     the case expects, so a policy could lose a kind and keep its tests green."""
     r = run(["kyverno", "test", "--require-tests", folder])
     show(r)
-    lost = [line for line in r.stdout.splitlines() if "Excluded" in line]
+    lost = [line for line in r.stdout.splitlines() if re.search(r"│\s*Excluded\s*│\s*$", line)]
     for line in lost:
         print(f"::error::policy-tests: the policy does not cover this workload: {' '.join(line.replace('│', ' ').split())}")
     said = re.search(r"(\d+) tests? passed and (\d+) tests? failed", r.stdout)
