@@ -267,8 +267,8 @@ has() { grep -qF -- "$2" "$CASE_DIR/$1"; }
 lacks() { ! grep -qF -- "$2" "$CASE_DIR/$1"; }
 rc_is() { [[ "$RC" == "$1" ]]; }
 no_file() { [[ ! -e "$1" ]]; }
-main_tag_is() { git --git-dir="$CASE_DIR/origin.git" show "main:$VALUES" | grep -qx "  tag: $1"; }
-branch_tag_is() { git --git-dir="$CASE_DIR/origin.git" show "$1:$VALUES" | grep -qx "  tag: $2"; }
+main_tag_is() { git --git-dir="$CASE_DIR/origin.git" show "main:$VALUES" | grep -x "  tag: $1" >/dev/null; }
+branch_tag_is() { git --git-dir="$CASE_DIR/origin.git" show "$1:$VALUES" | grep -x "  tag: $2" >/dev/null; }
 no_branch() { ! git --git-dir="$CASE_DIR/origin.git" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 origin_has_tag() { git --git-dir="$CASE_DIR/origin.git" rev-parse -q --verify "refs/tags/$1" >/dev/null; }
 

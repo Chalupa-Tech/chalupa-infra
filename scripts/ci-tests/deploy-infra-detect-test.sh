@@ -10,6 +10,8 @@
 #   rather than skipping docker1 when the playbook cannot be read;
 # - a scheduled run selects wireguard.yml alone, on the nodes behind a site gateway.
 # Needs python3 with PyYAML. No network, no cluster.
+# `NAME= command` runs it with NAME empty, which is what many cases are about.
+# shellcheck disable=SC1007
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO"
@@ -77,7 +79,7 @@ trig ansible/roles/k3s_install/tasks/main.yml false
 trig k8s/platform/longhorn/values.yaml false
 trig $'k8s/platform/longhorn/values.yaml\nansible/roles/tailscale_install/tasks/main.yml' true
 # A changed public key reaches every host: bootstrap.yml and docker-node.yml.
-out=$(det ansible/ssh_keys/ci.pub); if [ "$(echo "$out" | grep -cE '^(site|docker)=true$')" = 2 ] && echo "$out" | grep -q '^minio=false$' && echo "$out" | grep -q '^wireguard=false$'; then echo "ok   ssh_keys -> site and docker"; else echo "FAIL ssh_keys: $out"; fail=1; fi
+out=$(det ansible/ssh_keys/ci.pub); if [ "$(echo "$out" | grep -cE '^(site|docker)=true$')" = 2 ] && echo "$out" | grep '^minio=false$' >/dev/null && echo "$out" | grep '^wireguard=false$' >/dev/null; then echo "ok   ssh_keys -> site and docker"; else echo "FAIL ssh_keys: $out"; fail=1; fi
 all4(){ out=$(det "$1"); n=$(echo "$out" | grep -cE '^(site|minio|docker|wireguard)=true$' || true); [ "$n" = 4 ] && echo "ok   $2" || { echo "FAIL $2: $out"; fail=1; }; }
 PB=0000000000000000000000000000000000000000 all4 k8s/x 'new-branch push (zero before) runs every playbook'
 PB= all4 k8s/x 'no before commit runs every playbook'

@@ -110,7 +110,7 @@ check() {
 has() { grep -qF -- "$1" "$CASE_DIR/log"; }
 # has_word <text>: in the log with its line breaks and spaces removed, for
 # Semgrep's report, which wraps a long rule id over lines by terminal width.
-has_word() { tr -d ' \n' < "$CASE_DIR/log" | grep -qF -- "$1"; }
+has_word() { tr -d ' \n' < "$CASE_DIR/log" | grep -F -- "$1" >/dev/null; }
 lacks() { ! has "$1"; }
 rc_is() { [ "$RC" -eq "$1" ]; }
 
@@ -169,7 +169,7 @@ check "nor is full with anything after it" lacks "::notice title=ci-tested-tree"
 TEST_MAP=true tests_case map-own-output "echo full=true >> \"\$GITHUB_OUTPUT\"; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
 check "a command's own output is not the verdict" lacks "::notice title=ci-tested-tree"
 check "  and it may write one" rc_is 0
-TEST_MAP=true CONFIG= tests_case map-no-config "$SAY" ''
+TEST_MAP=true CONFIG='' tests_case map-no-config "$SAY" ''
 check "without Change Scope's configuration everything runs" has "select=0"
 MOVES='git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m second; echo x > f; git add f; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm third'
 tests_case tree-before "$MOVES" ''

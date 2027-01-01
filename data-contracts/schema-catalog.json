@@ -190,6 +190,10 @@
       "name": "public.corporate_actions"
     },
     {
+      "kind": "view",
+      "name": "public.earnings_forecast_age"
+    },
+    {
       "kind": "hypertable",
       "name": "public.events"
     },
@@ -215,11 +219,35 @@
     },
     {
       "kind": "table",
+      "name": "public.forward_log_against_list"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_against_list_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_chance"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_chance_v"
+    },
+    {
+      "kind": "table",
       "name": "public.forward_log_entries"
     },
     {
       "kind": "table",
       "name": "public.forward_log_events"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_final_test"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_final_test_v"
     },
     {
       "kind": "view",
@@ -239,11 +267,31 @@
     },
     {
       "kind": "view",
+      "name": "public.forward_log_page_against_list_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_past_against_list"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_picks_v"
+    },
+    {
+      "kind": "view",
       "name": "public.forward_log_ranking_v"
     },
     {
       "kind": "table",
       "name": "public.forward_log_rankings"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_reason_names"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_reasons"
     },
     {
       "kind": "view",
@@ -296,6 +344,10 @@
     {
       "kind": "view",
       "name": "public.listing_snapshots_latest"
+    },
+    {
+      "kind": "view",
+      "name": "public.monthly_message_v"
     },
     {
       "kind": "view",
@@ -472,6 +524,14 @@
     {
       "kind": "hypertable",
       "name": "public.universe_quotes"
+    },
+    {
+      "kind": "view",
+      "name": "public.volatility_fifth_history_v"
+    },
+    {
+      "kind": "table",
+      "name": "public.volatility_fifth_outcomes"
     }
   ],
   "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",

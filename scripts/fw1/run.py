@@ -20,6 +20,7 @@ Python and the rig's libraries, on amd64 where the Mac is arm64, so a last
 digit can differ. Keep runs that are compared with each other on one machine.
 fw1 also holds the backups' storage and shares its host with the CI runners,
 so a run takes 8 of its 12 cores unless told otherwise, and yields to the rest.
+Its --memory is set aside for it: when that is not free, it does not start.
 """
 
 from __future__ import annotations
@@ -118,7 +119,9 @@ def job(name: str, image: str, command: list[str], cores: int, minutes: int, mem
                         "name": "run", "image": image,
                         "command": [literal(w) for w in ("python3", "-c", INSIDE, *command)],
                         "env": [{"name": k, "value": v} for k, v in env.items()],
-                        "resources": {"requests": {"cpu": "1", "memory": "1Gi"}, "limits": {"cpu": few, "memory": memory}},
+                        # All the memory it may take is asked for: with less, it is let in beside other runs and the machine can run out,
+                        # and what is killed then can be one of those.
+                        "resources": {"requests": {"cpu": "1", "memory": memory}, "limits": {"cpu": few, "memory": memory}},
                         "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                                             "capabilities": {"drop": ["ALL"]}},
                         "volumeMounts": [{"name": "work", "mountPath": "/work"}],
@@ -186,7 +189,8 @@ def pod_of(name: str) -> str:
                 return pod["metadata"]["name"]
             if "terminated" in state:
                 raise Stopped(f"it ended before the files were sent: {state['terminated'].get('reason')}")
-            why = state.get("waiting", {}).get("reason") or pod["status"].get("phase", why)
+            no_room = [c.get("message") for c in pod["status"].get("conditions", []) if c["type"] == "PodScheduled" and c["status"] == "False"]
+            why = state.get("waiting", {}).get("reason") or (no_room and no_room[0]) or pod["status"].get("phase", why)
         time.sleep(2)
     raise Stopped(f"it did not start in {STARTS_IN // 60} minutes ({why})")
 

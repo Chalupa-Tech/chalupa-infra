@@ -1,0 +1,42 @@
+name: NATS Upgrade Rehearsal
+
+# Three members on main's server version, moved one at a time to this pull
+# request's version and back, with our streams and consumers on them
+# (scripts/nats-upgrade-rehearsal, docs/runbooks/nats-version-moves.md). It ends
+# at once when the version is the same.
+on:
+  pull_request:
+    paths:
+      - 'k8s/platform/nats/**'
+      - 'scripts/nats-upgrade-rehearsal/**'
+      - 'scripts/ci-tests/nats-config-test.py'
+      - '.github/workflows/nats-upgrade-rehearsal.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nats-upgrade-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    name: NATS Upgrade Rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [worst, best, back] # see run.sh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: scripts/nats-upgrade-rehearsal/go.mod
+          cache-dependency-path: scripts/nats-upgrade-rehearsal/go.sum
+      - name: Rehearse the upgrade and the way back
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/nats-upgrade-rehearsal/run.sh "origin/${{ github.base_ref }}" ${{ matrix.what }}

@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_lines
 name: forward_log_lines
-version: 1.1.0
+version: 1.2.0
 status: active
 domain: data-estate
 description:
@@ -24,7 +24,7 @@ schema:
       - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
       - { name: rank, physicalType: int4, required: true, primaryKey: true }
       - { name: symbol, physicalType: text, required: true }
-      - { name: score, physicalType: numeric }
+      - { name: score, physicalType: numeric, description: "NULL on a fund's line and on a list made of Sharadar's data (migration 075)" }
       - { name: weight, physicalType: numeric, required: true }
       - { name: ref_close, physicalType: numeric, required: true }
       - { name: ref_close_date, physicalType: date, required: true }

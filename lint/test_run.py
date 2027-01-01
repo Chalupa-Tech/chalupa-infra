@@ -317,6 +317,11 @@ class Shell(Repo):
     def test_a_fault_fails_in_each_kind_of_file(self):
         self.each_fails("shell", "#!/bin/bash\necho a\n", "#!/bin/bash\nif [ 1 ]; then\n", ["a.sh", "k8s/files/b.sh", "roles/files/no-extension", "deploy.prod"], "[SC")
 
+    def test_a_warning_fails_too(self):
+        # With pipefail, grep -q can end first and make the pipeline fail at random.
+        self.write("a.sh", "#!/bin/bash\nset -o pipefail\nseq 9 | grep -q 1\n")
+        self.assertRegex(self.fails("[SC2337]", "shell"), r"(?m)^a\.sh:3:\d+: warning")
+
     def test_nothing_to_read_fails(self):
         self.write("a.txt", "x\n")
         self.fails("read no file", "shell")

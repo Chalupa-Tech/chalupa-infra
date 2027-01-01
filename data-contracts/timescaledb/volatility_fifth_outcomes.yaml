@@ -1,0 +1,68 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.volatility_fifth_outcomes
+name: volatility_fifth_outcomes
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "How the stocks of each fifth of volatility turned out over 12 and 36 months: the shares that doubled and that lost half, the middle and the average."
+  usage: "Beside each pick on the monthly page. History of a group, never an input: nothing reads it to choose, rank or weigh a stock."
+  limitations: "Ten rows for each saved result of the rig (the first: 1998 to 2019), and the page shows the one made last. The page's sentence names the years 1998 to 2019: a result of other years changes it too. Empty until a rig that writes them has recorded a month."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: volatility_fifth_outcomes
+    physicalName: public.volatility_fifth_outcomes
+    physicalType: table # plain table: ten rows a result
+    properties:
+      - { name: source, physicalType: text, required: true, primaryKey: true, description: "the rig's saved result it was copied from" }
+      - { name: made_at, physicalType: timestamptz, required: true, description: "when the rig's run that made it started; the page shows the result made last" }
+      - { name: fifth, physicalType: int2, required: true, primaryKey: true, description: "1 the calmest, 5 the most volatile" }
+      - { name: months, physicalType: int2, required: true, primaryKey: true, description: "12 or 36" }
+      - { name: first_month, physicalType: text, required: true, description: "YYYY-MM" }
+      - { name: last_month, physicalType: text, required: true, description: "YYYY-MM" }
+      - { name: doubled, physicalType: numeric, required: true, description: "share, 0 to 1" }
+      - { name: lost_half, physicalType: numeric, required: true, description: "share, 0 to 1" }
+      - { name: middle, physicalType: numeric, required: true, description: "return of the middle twentieth" }
+      - { name: average, physicalType: numeric, required: true, description: "average return" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was copied here" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from the rig's saved result named in source
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/outcomes.py (rig record), as forward_log_writer, from a saved result of scripts/published/returns.py
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the view volatility_fifth_history_v, for the private Grafana organization's Monthly Ranking dashboard
+  - property: clock
+    value: { event: "first_month to last_month", receipt: recorded_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/067_volatility_fifth_outcomes.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "five fifths by two holding periods", timeliness: "with the first month recorded after the rig has a new result", uniqueness: "(source, fifth, months)", validity: "shares from 0 to 1, returns of -1 or more (checks); a result is whole at commit and never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a note in the report of rig record when they could not be written; the page's columns are empty, or still the previous result's", alert: "none" }
+  - property: alerts
+    value: "none: ten rows that do not change"
+  - property: sensitivity
+    value: public market data # figures of whole groups derived from Sharadar's licensed data; kept in our own database, and not in this public repository (operator, 2026-12-30)
+  - property: measure
+    value: { kind: table, target: public.volatility_fifth_outcomes }

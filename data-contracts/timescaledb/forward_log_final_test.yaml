@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_final_test
+name: forward_log_final_test
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What each look of the final test found: the opening and up to five yearly looks of one model, and whether a year of live picks lay in the range the test predicts."
+  usage: "The top line of the private monthly page, through forward_log_final_test_v. Written in the run that made the finding, so the page says it the same day."
+  limitations: "It holds that a look was passed or not, no figure: those are in the run's own record. Empty until the final test is opened."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_final_test
+    physicalName: public.forward_log_final_test
+    physicalType: table # plain table: at most six looks, and a row a year
+    properties:
+      - { name: finding, physicalType: text, required: true, description: "look: a look of the test; live_year: whether 12 live months or more lay in the range the test predicts" }
+      - { name: look, physicalType: int2, description: "0 the opening, 1 to 5 the yearly looks; NULL for live_year" }
+      - { name: found_on, physicalType: date, required: true, description: "the day it was found, New York's" }
+      - { name: read_to, physicalType: date, required: true, description: "the last day of the last month it read; yearly look k reads up to 12k months after the opening" }
+      - { name: model_id, physicalType: text, required: true, description: "the one model the test is of, by its id in the forward log" }
+      - { name: passed, physicalType: bool, required: true, description: "whether it passed" }
+      - { name: source, physicalType: text, required: true, description: "the run's own record" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was added" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # what a look found is not found again
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: the run that opens the final test and each yearly look after it (Chalupa-Tech/py-ranking-rig, data-estate phases 3h and 3i), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the view forward_log_final_test_v, for the private Grafana organization's Monthly Ranking dashboard
+  - property: clock
+    value: { event: "found_on", receipt: recorded_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/073_monthly_page_past_and_verdict.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every look, in turn", timeliness: "the day it was found", uniqueness: "look", validity: "the looks in turn, none before its months are over, of one model, none after one that was passed; a live year only with 12 recorded months; insert-only (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the run that makes a look fails when it cannot add its finding", alert: "none" }
+  - property: alerts
+    value: "none: the run that writes it is watched as it runs"
+  - property: sensitivity
+    value: public market data # whether our own model passed our own test
+  - property: measure
+    value: { kind: table, target: public.forward_log_final_test }

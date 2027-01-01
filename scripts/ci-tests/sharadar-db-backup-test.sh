@@ -67,7 +67,13 @@ cat >"$work/bin/pg_dump" <<SH
 PGOPTIONS= psql --no-psqlrc -q -d "$PGDATABASE" -c "INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'late', 'T9', '{}')" || exit 1
 exec "$real" "\$@"
 SH
-chmod +x "$work/bin/pg_dump"
+# Our MinIO fails to copy a dump within itself (IncompleteBody at 3.8 GB, 2027-01-01), which a directory does not.
+cat >"$work/bin/rclone" <<SH
+#!/usr/bin/env bash
+case "\$*" in "copyto $BACKUP_STORE/"*" $BACKUP_STORE/"*) echo "IncompleteBody" >&2; exit 1 ;; esac
+exec "$(command -v rclone)" "\$@"
+SH
+chmod +x "$work/bin/pg_dump" "$work/bin/rclone"
 before="$(sql "$PGDATABASE" "SELECT count(*) FROM sharadar_findings.check_findings")"
 PATH="$work/bin:$PATH" run backup || fail "the first backup"
 [ "$(sql "$PGDATABASE" "SELECT count(*) FROM sharadar_findings.check_findings")" = "$((before + 1))" ] || fail "the row was not written during the dump"

@@ -286,8 +286,9 @@ SQL
     fi
     echo "$kept is not a whole dump: another is kept for $month"
   done < <(sed -n "s|^\(monthly/$month-[^/]*\)/record\$|\1|p" "$work/held")
-  # The stored object as it is, so MinIO copies it within itself; then read back like the first.
-  rclone copyto "$store/$DIR/dump.bin" "$store/monthly/$stamp/dump.bin"
+  # The stored object as it is, still encrypted, through this pod; then read back like the first. Not
+  # `rclone copyto`: our MinIO fails to copy an object this large within itself (IncompleteBody, 2027-01-01).
+  rclone cat "$store/$DIR/dump.bin" | rclone rcat "$store/monthly/$stamp/dump.bin"
   stored=$(hash_of "dumps:monthly/$stamp/dump")
   [ "$stored" = "$dumped" ] || die "the monthly copy is not what was dumped"
   put_record "monthly/$stamp"
