@@ -398,9 +398,11 @@ func build(root string) (*state, error) {
 		catKind[r.Name] = r.Kind
 	}
 	liveKind := map[string]string{}
+	liveEntries := map[string]int{}
 	for _, r := range s.measured.Relations {
 		if r.Name.State == value.Measured && r.Kind.Known() {
 			liveKind[r.Name.Text] = r.Kind.Text
+			liveEntries[r.Name.Text]++
 		}
 	}
 	ids := map[string]string{}
@@ -418,6 +420,19 @@ func build(root string) (*state, error) {
 				s.problems = append(s.problems, r+": replay rests on "+p)
 			}
 		}
+		// A relation the same change turns into another kind: the last collection
+		// saw the old one, so neither its kind nor its measurement can match yet.
+		// Once a collection sees the new kind the word has to go.
+		changing := ms.ChangingFrom != "" && liveKind[ms.Target] == ms.ChangingFrom && liveEntries[ms.Target] == 1
+		if ms.ChangingFrom != "" && !changing {
+			live := liveKind[ms.Target]
+			if live == "" {
+				live = "relation it does not name"
+			} else if liveEntries[ms.Target] > 1 {
+				live = "relation it names more than once,"
+			}
+			s.problems = append(s.problems, fmt.Sprintf("%s: measure changingFrom %s, but the live database has %s a %s: remove changingFrom", r, ms.ChangingFrom, ms.Target, live))
+		}
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
@@ -430,7 +445,7 @@ func build(root string) (*state, error) {
 			}
 		} else if !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
-		} else if d.Selector != ms.Selector() {
+		} else if d.Selector != ms.Selector() && !(changing && wasSelector(d.Selector, ms)) {
 			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, ms.Selector()))
 		}
 		if prev, ok := ids[c.ID]; ok {
@@ -446,7 +461,7 @@ func build(root string) (*state, error) {
 			// Acceptance case 6: the measure kind is the kind the catalog
 			// and the live database give the target.
 			for from, kinds := range map[string]map[string]string{inventory.CatalogFile: catKind, "the live database": liveKind} {
-				if k, ok := kinds[ms.Target]; ok && k != ms.Kind {
+				if k, ok := kinds[ms.Target]; ok && k != ms.Kind && !(changing && from == "the live database") {
 					s.problems = append(s.problems, fmt.Sprintf("%s: measure kind %s, but %s has %s a %s", r, ms.Kind, from, ms.Target, k))
 				}
 			}
@@ -700,4 +715,16 @@ func replayUnproven(c *contract.Contract, m *snapshot.Snapshot) []string {
 		return out
 	}
 	return append(out, "a stream the collection's stream list does not hold")
+}
+
+// wasSelector says whether a measurement is the changing relation's own, taken
+// while it still had its old kind: the same target, with no time column (a
+// plain table needs none) or the one the contract names.
+func wasSelector(measured string, m contract.Measure) bool {
+	was := contract.Measure{Kind: m.ChangingFrom, Target: m.Target}
+	if measured == was.Selector() {
+		return true
+	}
+	was.TimeColumn = m.TimeColumn
+	return measured == was.Selector()
 }

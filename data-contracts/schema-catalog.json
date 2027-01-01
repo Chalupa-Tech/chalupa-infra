@@ -57,6 +57,20 @@
       "table": "public.events"
     },
     {
+      "interval": "30 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_interest"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_volume"
+    },
+    {
       "interval": "3 days",
       "policy": "compression",
       "scheduled": true,
@@ -188,7 +202,7 @@
       "name": "public.events_current"
     },
     {
-      "kind": "table",
+      "kind": "hypertable",
       "name": "public.finra_short_interest"
     },
     {
@@ -196,7 +210,7 @@
       "name": "public.finra_short_interest_latest"
     },
     {
-      "kind": "table",
+      "kind": "hypertable",
       "name": "public.finra_short_volume"
     },
     {
