@@ -72,7 +72,8 @@ def api(path, token="GH_TOKEN"):
 def refresh():
     """main and the tags as they are now: a run that is repeated checks out the
     commit it was first started for, and main may have withdrawn a release since."""
-    git("fetch", "--quiet", "--force", "--tags", "origin", f"+refs/heads/main:{MAIN}")
+    # Pruned: a tag that was taken off GitHub is not kept from the checkout.
+    git("fetch", "--quiet", "--prune", "origin", f"+refs/heads/main:{MAIN}", "+refs/tags/*:refs/tags/*")
 
 
 def number(version):
@@ -385,6 +386,8 @@ def publish(repo, checks, notes_path):
     if text("rev-parse", "FETCH_HEAD") != head:
         raise Bad(f"Pull request #{pulls[0]['number']} was pushed to after it was merged.")
     commit, named, notes = notes_only(head)
+    if f"`{commit}`" not in (pulls[0].get("body") or ""):
+        raise Bad(f"The merged pull request does not say that it releases {commit}: its commit was replaced.")
     if named != version:
         raise Bad(f"The merged pull request names v{version}, and its notes v{named}.")
     before = {v: c for v, c in done.items() if v != version}

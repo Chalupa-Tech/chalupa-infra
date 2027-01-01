@@ -42,7 +42,7 @@ elif a[:2] == ["pr", "create"]:
                      "state": "open", "title": opt("--title"), "body": opt("--body"), "merged": None})
     print(f"https://x/pull/{n}")
 elif a[0] == "api" and (m := re.fullmatch("repos/o/r/commits/([0-9a-f]+)/pulls[?]per_page=100", a[1])):
-    print(json.dumps([{"number": q["number"], "merge_commit_sha": q["merged"], "base": {"ref": "main"},
+    print(json.dumps([{"number": q["number"], "merge_commit_sha": q["merged"], "body": q["body"], "base": {"ref": "main"},
                        "head": {"ref": q["headRefName"], "sha": q["headRefOid"], "repo": {"full_name": "o/r"}}} for q in s["prs"] if q["merged"] == m[1]]))
 elif a[0] == "api" and (m := re.match("repos/o/r/commits/([0-9a-f]+)/check-runs[?]check_name=ci[+]%2F[+]Full[+]Test[+]Suite&", a[1])):
     got = s["checks"].get(m[1], []); print(json.dumps({"total_count": len(got) + s.get("more", 0), "check_runs": got}))
@@ -115,6 +115,21 @@ class Case(unittest.TestCase):
         if at := env.pop("at", None):
             run("git", "update-ref", "refs/remotes/origin/main", at, cwd=here)
             run("git", "reset", "-q", "--hard", at, cwd=here)
+        if stale := env.pop("stale_tag", None):
+            run(
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "tag",
+                "-a",
+                "v0.2.0",
+                "-m",
+                "release-run: 7",
+                stale,
+                cwd=here,
+            )
         out, summary = self.tmp / f"out{self.runs}", self.tmp / f"sum{self.runs}"
         out.touch()
         p = run(sys.executable, "-I", str(SCRIPT), *args, cwd=here, check=False, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary),
@@ -460,6 +475,26 @@ class Refused(Case):
         self.merge(pr)
         self.publish(ok=False)
         self.assertIn("and stands on", self.log)
+
+    def test_a_release_made_again_by_hand_on_a_newer_commit(self):
+        pr = self.waiting()
+        newer = self.change("two", entry=False)
+        self.git("fetch", "-q", "origin", pr["headRefName"])
+        self.git("switch", "-q", "--detach", "main")
+        self.git("cherry-pick", "FETCH_HEAD")
+        self.git("commit", "-q", "--amend", "-m", pr["title"], "-m", f"Release-Commit: {newer}")
+        pr = self.in_place(pr)
+        self.passed(pr)
+        self.merge(pr)
+        self.publish(ok=False)
+        self.assertIn("its commit was replaced", self.log)
+
+    def test_a_tag_that_github_no_longer_has(self):
+        commit = self.change("one")
+        pr = self.cut()
+        self.passed(pr)
+        self.merge(pr)
+        self.assertEqual(self.publish(stale_tag=commit)["tagged"], "false")
 
     def test_a_tag_set_by_hand(self):
         pr = self.waiting()
