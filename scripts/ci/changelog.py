@@ -24,6 +24,7 @@ with no note.
 change_scope.py uses join() to know a promotion when it sees one.
 How a repository moves to files: docs/changelog-entries.md.
 """
+
 import argparse
 import json
 import os
@@ -126,17 +127,17 @@ def join(changelog, entries, version, date):
     heading = f"## [Unreleased]\n\n## [{version}] - {date}"
     m = UNRELEASED_RE.search(changelog)
     if m:
-        head, rest = changelog[:m.start()], changelog[m.end():]
+        head, rest = changelog[: m.start()], changelog[m.end() :]
     else:
         # A release cut by hand can leave no [Unreleased] heading behind.
         m = SECTION_RE.search(changelog)
         if not m or not entries:
             raise Bad(f"{CHANGELOG} has no '## [Unreleased]' heading.")
-        head, rest = changelog[:m.start()], "\n\n" + changelog[m.start():]
+        head, rest = changelog[: m.start()], "\n\n" + changelog[m.start() :]
     if not entries:
         return head + heading + rest
     m = SECTION_RE.search(rest)
-    waiting, older = (rest[:m.start()], rest[m.start():]) if m else (rest, "")
+    waiting, older = (rest[: m.start()], rest[m.start() :]) if m else (rest, "")
     parts = [heading] + ([waiting.strip("\n")] if waiting.strip() else [])
     parts += [text.strip("\n") for text in entries.values()]
     return head + "\n\n".join(parts) + "\n" + (f"\n{older}" if older else "")
@@ -159,10 +160,11 @@ def newest(changelog):
     if not m:
         return None, ""
     end = SECTION_RE.search(changelog, m.end())
-    return m[1], changelog[m.end():end.start() if end else len(changelog)].partition("\n")[2]
+    return m[1], changelog[m.end() : end.start() if end else len(changelog)].partition("\n")[2]
 
 
 # --- the pull request's check ----------------------------------------------
+
 
 def paths(rev):
     """Every path at or under changes/ at a revision, as `git diff` names them."""
@@ -190,16 +192,23 @@ def check(base, files, release_gate, labels, branch):
     repository whose release does not read changes/ would lose it."""
     # --no-renames lists both sides of a move, so a file moved into .github/
     # still counts as a change to its old path.
-    changed = [p for p in git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", base, "HEAD")
-               .decode("utf-8", "surrogateescape").split("\0") if p]
+    changed = [
+        p
+        for p in git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", base, "HEAD")
+        .decode("utf-8", "surrogateescape")
+        .split("\0")
+        if p
+    ]
     changed = [p for p in changed if not p.startswith(".github/") and p != ".gitignore"]
     if not changed:
         return "Only CI/config files changed, skipping changelog requirement."
 
     before_there, now_there = paths(base), paths("HEAD")
     if not files and any(p in now_there for p in changed):
-        raise Bad(f"This repository's entries go under '## [Unreleased]' in {CHANGELOG}, not in {FOLDER}/ "
-                  "(its CI does not set changelog_files).")
+        raise Bad(
+            f"This repository's entries go under '## [Unreleased]' in {CHANGELOG}, not in {FOLDER}/ "
+            "(its CI does not set changelog_files)."
+        )
     if not files and CHANGELOG not in changed:
         raise Bad(f"{CHANGELOG} must be modified in every PR.")
 
@@ -217,12 +226,19 @@ def check(base, files, release_gate, labels, branch):
 
     # A waiting entry leaves only for that version's notes. Rewording one is a
     # pull request of its own; one with other changes may only add to it.
-    lost = [p for p in changed if p in before_there and text_at(base, p).strip("\n") not in notes
-            and (p not in now_there or (others and text_at(base, p).strip("\n") not in text_at("HEAD", p)))]
+    lost = [
+        p
+        for p in changed
+        if p in before_there
+        and text_at(base, p).strip("\n") not in notes
+        and (p not in now_there or (others and text_at(base, p).strip("\n") not in text_at("HEAD", p)))
+    ]
     if lost and WITHDRAWN not in labels:
-        raise Bad(f"This PR deletes or rewrites {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
-                  "that waits for its tag: the change would be released without its note. Put the text back, or, to "
-                  f"withdraw it on purpose, label the PR '{WITHDRAWN}'.")
+        raise Bad(
+            f"This PR deletes or rewrites {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
+            "that waits for its tag: the change would be released without its note. Put the text back, or, to "
+            f"withdraw it on purpose, label the PR '{WITHDRAWN}'."
+        )
 
     mine = False
     if files:
@@ -233,27 +249,40 @@ def check(base, files, release_gate, labels, branch):
         there = text_at(base, own).split("\n") if own in before_there else []
         mine = says_something("\n".join(line for line in entries.get(own, "").split("\n") if line not in there))
         if added:
-            raise Bad(f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
-                      f"PR that does. Move them to a file of their own in {FOLDER}/.")
+            raise Bad(
+                f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
+                f"PR that does. Move them to a file of their own in {FOLDER}/."
+            )
         if version and version not in VERSION_RE.findall(before) and entries:
-            raise Bad(f"This PR adds version {version} to {CHANGELOG} and leaves {len(entries)} waiting in {FOLDER}/ "
-                      f"({', '.join(entries)}): the release would not name them. Move them under the version.")
+            raise Bad(
+                f"This PR adds version {version} to {CHANGELOG} and leaves {len(entries)} waiting in {FOLDER}/ "
+                f"({', '.join(entries)}): the release would not name them. Move them under the version."
+            )
         # A version is cut in a PR that changes nothing else, so there is no
         # other way for a change to be noted.
         if others and not mine:
-            raise Bad(f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
-                      "'### Added'. If the file is there already, add to what it says.")
+            raise Bad(
+                f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
+                "'### Added'. If the file is there already, add to what it says."
+            )
     if release_gate and (added or mine) and "release-deferred" not in labels:
         here = "" if files else "Put it under a numbered '## [X.Y.Z] - YYYY-MM-DD' heading in this PR. "
-        raise Bad(f"This PR adds a changelog entry that waits for a release, and does not cut one. {here}"
-                  "Label the PR 'release-deferred' if the entry is to wait on purpose.")
+        raise Bad(
+            f"This PR adds a changelog entry that waits for a release, and does not cut one. {here}"
+            "Label the PR 'release-deferred' if the entry is to wait on purpose."
+        )
     return f"Changelog: {own if mine else CHANGELOG}."
 
 
 def check_env(env):
     """check() with what the workflow's step sets."""
-    return check(base_of(env["BASE_REF"]), env["CHANGELOG_FILES"] == "true", env["RELEASE_GATE"] == "true",
-                 json.loads(env["PR_LABELS"]) or [], env.get("GITHUB_HEAD_REF", ""))
+    return check(
+        base_of(env["BASE_REF"]),
+        env["CHANGELOG_FILES"] == "true",
+        env["RELEASE_GATE"] == "true",
+        json.loads(env["PR_LABELS"]) or [],
+        env.get("GITHUB_HEAD_REF", ""),
+    )
 
 
 def main(argv=None):

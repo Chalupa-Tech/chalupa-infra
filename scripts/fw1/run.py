@@ -15,7 +15,7 @@ For made-up data only. The Job holds no credential, reads no database, and its
 output is in the cluster's logs, which every session can read: no licensed row.
 A run on licensed rows has its own runner in the repository that owns it.
 
-The programs are those of the ranking rig's image, as its monthly run has it:
+The programs are those of the ranking rig's image, of its newest release:
 Python and the rig's libraries, on amd64 where the Mac is arm64, so a last
 digit can differ. Keep runs that are compared with each other on one machine.
 fw1 also holds the backups' storage and shares its host with the CI runners,
@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 
 NAMESPACE = "ranking-rig"
-IMAGE_OF = "rig-monthly"  # the CronJob whose image is used
+IMAGE_OF = "rig-task"  # the CronJob whose image is used: the newest release's, which rig-monthly's need not be
 MOST_CORES, MOST_MINUTES = 10, 720
 #: Seconds until the pod runs (a new image is pulled first), and until the files are in it.
 STARTS_IN, SENT_IN = 600, 300
@@ -78,13 +78,17 @@ class Stopped(Exception):
 
 
 def kubectl(*args: str, **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(["kubectl", "-n", NAMESPACE, *args], text=True, capture_output=True, timeout=kw.pop("timeout", 60), **kw)
+    return subprocess.run(
+        ["kubectl", "-n", NAMESPACE, *args], text=True, capture_output=True, timeout=kw.pop("timeout", 60), **kw
+    )
 
 
 def asked(*args: str, **kw) -> str:
     r = kubectl(*args, **kw)
     if r.returncode != 0:
-        raise Stopped(f"kubectl {args[0]} {args[1]}: {(r.stderr or r.stdout).strip()[:300] or f'exit code {r.returncode}'}")
+        raise Stopped(
+            f"kubectl {args[0]} {args[1]}: {(r.stderr or r.stdout).strip()[:300] or f'exit code {r.returncode}'}"
+        )
     return r.stdout
 
 
@@ -95,10 +99,20 @@ def literal(word: str) -> str:
 
 def job(name: str, image: str, command: list[str], cores: int, minutes: int, memory: str) -> dict:
     few = str(cores)  # what each library takes for the number of cores
-    env = {"PYTHON_CPU_COUNT": few, "OMP_NUM_THREADS": few, "OPENBLAS_NUM_THREADS": few, "POLARS_MAX_THREADS": few,
-           "PYTHONUNBUFFERED": "1", "HOME": "/work", "TMPDIR": "/work/tmp", "RUN_SECONDS": str(minutes * 60), "RUN_NAME": name}
+    env = {
+        "PYTHON_CPU_COUNT": few,
+        "OMP_NUM_THREADS": few,
+        "OPENBLAS_NUM_THREADS": few,
+        "POLARS_MAX_THREADS": few,
+        "PYTHONUNBUFFERED": "1",
+        "HOME": "/work",
+        "TMPDIR": "/work/tmp",
+        "RUN_SECONDS": str(minutes * 60),
+        "RUN_NAME": name,
+    }
     return {
-        "apiVersion": "batch/v1", "kind": "Job",
+        "apiVersion": "batch/v1",
+        "kind": "Job",
         "metadata": {"name": name, "namespace": NAMESPACE, "labels": {"app.kubernetes.io/part-of": "session-run"}},
         "spec": {
             "backoffLimit": 0,
@@ -113,19 +127,33 @@ def job(name: str, image: str, command: list[str], cores: int, minutes: int, mem
                     "enableServiceLinks": False,
                     "nodeSelector": {"compute-class": "framework"},
                     "tolerations": [{"key": "workload", "operator": "Equal", "value": "heavy", "effect": "NoSchedule"}],
-                    "securityContext": {"runAsNonRoot": True, "runAsUser": 10001, "runAsGroup": 10001, "fsGroup": 10001,
-                                        "seccompProfile": {"type": "RuntimeDefault"}},
-                    "containers": [{
-                        "name": "run", "image": image,
-                        "command": [literal(w) for w in ("python3", "-c", INSIDE, *command)],
-                        "env": [{"name": k, "value": v} for k, v in env.items()],
-                        # All the memory it may take is asked for: with less, it is let in beside other runs and the machine can run out,
-                        # and what is killed then can be one of those.
-                        "resources": {"requests": {"cpu": "1", "memory": memory}, "limits": {"cpu": few, "memory": memory}},
-                        "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
-                                            "capabilities": {"drop": ["ALL"]}},
-                        "volumeMounts": [{"name": "work", "mountPath": "/work"}],
-                    }],
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 10001,
+                        "runAsGroup": 10001,
+                        "fsGroup": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [
+                        {
+                            "name": "run",
+                            "image": image,
+                            "command": [literal(w) for w in ("python3", "-c", INSIDE, *command)],
+                            "env": [{"name": k, "value": v} for k, v in env.items()],
+                            # All the memory it may take is asked for: with less, it is let in beside other runs and the machine can run out,
+                            # and what is killed then can be one of those.
+                            "resources": {
+                                "requests": {"cpu": "1", "memory": memory},
+                                "limits": {"cpu": few, "memory": memory},
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                            "volumeMounts": [{"name": "work", "mountPath": "/work"}],
+                        }
+                    ],
                     "volumes": [{"name": "work", "emptyDir": {"sizeLimit": "10Gi"}}],
                 },
             },
@@ -160,7 +188,9 @@ def put(tar: tarfile.TarFile, root: int, name: str) -> bool:
     except IsADirectoryError as e:
         raise Stopped(f"{name} is a file in git and a folder here; nothing was sent") from e
     except OSError as e:
-        raise Stopped(f"{name} cannot be read as git tracks it, or a folder above it is a link ({e.strerror}); nothing was sent") from e
+        raise Stopped(
+            f"{name} cannot be read as git tracks it, or a folder above it is a link ({e.strerror}); nothing was sent"
+        ) from e
     finally:
         os.close(at)
 
@@ -173,10 +203,14 @@ def pack(repo: Path, to: Path) -> str:
     root = os.open(repo, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with tarfile.open(to, "w:gz") as tar:
-            put_in = [put(tar, root, os.fsdecode(name)) for about, _, name in entries if not about.startswith(b"160000 ")]
+            put_in = [
+                put(tar, root, os.fsdecode(name)) for about, _, name in entries if not about.startswith(b"160000 ")
+            ]
     finally:
         os.close(root)
-    return f"{sum(put_in)} files of {repo.name}" + (f" ({len(entries) - sum(put_in)} that git tracks are not here)" if len(entries) > sum(put_in) else "")
+    return f"{sum(put_in)} files of {repo.name}" + (
+        f" ({len(entries) - sum(put_in)} that git tracks are not here)" if len(entries) > sum(put_in) else ""
+    )
 
 
 def pod_of(name: str) -> str:
@@ -189,7 +223,11 @@ def pod_of(name: str) -> str:
                 return pod["metadata"]["name"]
             if "terminated" in state:
                 raise Stopped(f"it ended before the files were sent: {state['terminated'].get('reason')}")
-            no_room = [c.get("message") for c in pod["status"].get("conditions", []) if c["type"] == "PodScheduled" and c["status"] == "False"]
+            no_room = [
+                c.get("message")
+                for c in pod["status"].get("conditions", [])
+                if c["type"] == "PodScheduled" and c["status"] == "False"
+            ]
             why = state.get("waiting", {}).get("reason") or (no_room and no_room[0]) or pod["status"].get("phase", why)
         time.sleep(2)
     raise Stopped(f"it did not start in {STARTS_IN // 60} minutes ({why})")
@@ -197,9 +235,23 @@ def pod_of(name: str) -> str:
 
 def send(pod: str, archive: Path) -> None:
     with archive.open("rb") as f:
-        r = subprocess.run(["kubectl", "-n", NAMESPACE, "exec", "-i", pod, "--", "sh", "-c",
-                            "mkdir -p /work/repo /work/tmp && tar -xzf - -C /work/repo && touch /work/.sent"],
-                           stdin=f, capture_output=True, timeout=SENT_IN)
+        r = subprocess.run(
+            [
+                "kubectl",
+                "-n",
+                NAMESPACE,
+                "exec",
+                "-i",
+                pod,
+                "--",
+                "sh",
+                "-c",
+                "mkdir -p /work/repo /work/tmp && tar -xzf - -C /work/repo && touch /work/.sent",
+            ],
+            stdin=f,
+            capture_output=True,
+            timeout=SENT_IN,
+        )
     if r.returncode != 0:
         raise Stopped(f"the files could not be sent: {r.stderr.decode(errors='replace').strip()[:300]}")
 
@@ -213,7 +265,10 @@ def state_of(pod: str) -> dict | None:
 def show(stream, name: str, seen: int) -> tuple[int, list[int] | None]:
     """Pass a log on, but for its first `seen` bytes, which were passed on before. Gives how much
     has been now, and the numbers of its last line, or None when that has not come."""
-    at, held = 0, b""  # `held`: a line's end, passed on only when more follows, since the last line brings one of its own
+    at, held = (
+        0,
+        b"",
+    )  # `held`: a line's end, passed on only when more follows, since the last line brings one of its own
     for line in stream:
         if not line.endswith(b"\n"):
             break  # broken off within a line, maybe the last one
@@ -221,7 +276,7 @@ def show(stream, name: str, seen: int) -> tuple[int, list[int] | None]:
             return seen, [int(n) for n in m.groups()]
         new, held = held + line[:-1], b"\n"
         if at + len(new) > seen:
-            sys.stdout.buffer.write(new[max(seen - at, 0):])
+            sys.stdout.buffer.write(new[max(seen - at, 0) :])
             sys.stdout.buffer.flush()
             seen = at + len(new)
         at += len(new)
@@ -244,13 +299,21 @@ def follow(pod: str, name: str) -> tuple[int, int]:
         if last is not None:
             code, seconds, size = last
             if seen != size:
-                raise Stopped(f"{name} ended with {code} and printed {size} bytes, of which {seen} came: the machine no longer has the rest")
+                raise Stopped(
+                    f"{name} ended with {code} and printed {size} bytes, of which {seen} came: the machine no longer has the rest"
+                )
             return code, seconds
         after_end += bool(done)
         if after_end == 3:  # the first miss can be the connection's
-            why = "it took more memory than --memory allows" if done.get("reason") == "OOMKilled" else f"{done.get('reason')}, exit code {done.get('exitCode')}"
+            why = (
+                "it took more memory than --memory allows"
+                if done.get("reason") == "OOMKilled"
+                else f"{done.get('reason')}, exit code {done.get('exitCode')}"
+            )
             raise Stopped(f"{name} has ended ({why}) and its log has no last line; what is above is not all of it")
-    raise Stopped(f"the log broke off too often, so what is above is not all of it. {name} may still run; {LOOK % {'name': name}}")
+    raise Stopped(
+        f"the log broke off too often, so what is above is not all of it. {name} may still run; {LOOK % {'name': name}}"
+    )
 
 
 def stop(name: str, made: bool) -> str:
@@ -259,7 +322,15 @@ def stop(name: str, made: bool) -> str:
         signal.signal(s, signal.SIG_IGN)
     until = time.monotonic() + GONE_IN
     try:
-        asked("delete", "job", name, "--ignore-not-found", "--cascade=foreground", f"--timeout={GONE_IN}s", timeout=GONE_IN + 30)
+        asked(
+            "delete",
+            "job",
+            name,
+            "--ignore-not-found",
+            "--cascade=foreground",
+            f"--timeout={GONE_IN}s",
+            timeout=GONE_IN + 30,
+        )
         # The Job can be gone before its pod is: someone deleted it otherwise, or it was not seen yet.
         while left := json.loads(asked("get", "pods", "-l", f"job-name={name}", "-o", "json"))["items"]:
             if time.monotonic() > until:
@@ -267,7 +338,11 @@ def stop(name: str, made: bool) -> str:
             time.sleep(1)
     except (Stopped, OSError, ValueError, subprocess.SubprocessError) as e:
         return f"{name} could NOT be stopped and may still run ({e}); {LOOK % {'name': name}}"
-    return f"{name} is stopped and gone" if made else f"{name} was not seen; if it comes up after all, {LOOK % {'name': name}}"
+    return (
+        f"{name} is stopped and gone"
+        if made
+        else f"{name} was not seen; if it comes up after all, {LOOK % {'name': name}}"
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -289,11 +364,16 @@ def main(argv: list[str]) -> int:
     for s in STOPS:
         signal.signal(s, signal.default_int_handler)
     try:
-        image = asked("get", "cronjob", IMAGE_OF, "-o", "jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}")
+        image = asked(
+            "get", "cronjob", IMAGE_OF, "-o", "jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}"
+        )
         with tempfile.TemporaryDirectory() as td:
             archive = Path(td) / "files.tar.gz"
             sent = pack(repo, archive)
-            print(f"fw1: {name}, {sent}, {a.cores} cores, at most {a.minutes} min: {shlex.join(a.command)}", file=sys.stderr)
+            print(
+                f"fw1: {name}, {sent}, {a.cores} cores, at most {a.minutes} min: {shlex.join(a.command)}",
+                file=sys.stderr,
+            )
             asked_for = True  # from here a Job may be there, whatever the answer
             asked("create", "-f", "-", input=json.dumps(job(name, image, a.command, a.cores, a.minutes, a.memory)))
             made = True
@@ -301,7 +381,11 @@ def main(argv: list[str]) -> int:
             send(pod, archive)
         following = True
         code, seconds = follow(pod, name)
-        print(f"fw1: {name} ended with {code}, {seconds} s" + (f": its {a.minutes} min were over" if seconds >= a.minutes * 60 else ""), file=sys.stderr)
+        print(
+            f"fw1: {name} ended with {code}, {seconds} s"
+            + (f": its {a.minutes} min were over" if seconds >= a.minutes * 60 else ""),
+            file=sys.stderr,
+        )
         return code
     except (Stopped, OSError, subprocess.SubprocessError) as e:
         print(f"fw1: no whole result: {e}", file=sys.stderr)

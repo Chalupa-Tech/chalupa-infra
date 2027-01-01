@@ -1,4 +1,5 @@
 """The Backfill Gaps panel's query, as Grafana would send it: gaps-panel-sql.py <symbol> <5m|1h|1d> <from> <to>."""
+
 import json
 import pathlib
 import re
@@ -13,7 +14,9 @@ query = target["rawSql"]
 reads = re.findall(r"FROM candles (\w+) WHERE(.*?)(?=FROM candles|$)", query)
 assert len(reads) == query.count("candles") == 9, "a read of candles this check does not know"
 for alias, where in reads:
-    assert f"$__timeFilter({alias}.time)" in where or f"{alias}.time BETWEEN $__timeFrom()" in where, f"{alias} has no dates"
+    assert f"$__timeFilter({alias}.time)" in where or f"{alias}.time BETWEEN $__timeFrom()" in where, (
+        f"{alias} has no dates"
+    )
 query = query.replace("$recon_freq", frequency).replace("$symbol", symbol)
 query = re.sub(r"\$__timeFilter\(([\w.]+)\)", rf"\1 BETWEEN '{start}' AND '{end}'", query)
 query = query.replace("$__timeFrom()", f"'{start}'").replace("$__timeTo()", f"'{end}'")

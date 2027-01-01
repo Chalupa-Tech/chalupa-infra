@@ -426,6 +426,22 @@
     },
     {
       "kind": "table",
+      "name": "public.price_gaps"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_gaps_open"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_gaps_told"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_series_stopped"
+    },
+    {
+      "kind": "table",
       "name": "public.price_superseded_days"
     },
     {

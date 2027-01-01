@@ -392,7 +392,7 @@ victoria-metrics-k8s-stack:
                     operator: In
                     values: [site-dpi]
       # A sent notification is remembered this long at most (default 120h),
-      # so it must not be shorter than the failed-Job route's repeat_interval.
+      # so it must not be shorter than the repeat_interval of a warning.
       retention: 8784h
       resources:
         requests:
@@ -443,6 +443,24 @@ victoria-metrics-k8s-stack:
         **{{ or .Annotations.summary .Labels.alertname }}**
         {{ end -}}
         ```{{ or .Annotations.description "No description provided" }}```
+        {{ end -}}
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.content" -}}
+        Still standing. `bin/brain health` shows the present state.
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.title" -}}
+        :sunrise: {{ len .Alerts.Firing }} {{ if eq (len .Alerts.Firing) 1 }}warning{{ else }}warnings{{ end }} this morning
+        {{- end }}
+
+        {{ define "discord.chalupa.morning.message" -}}
+        {{ range .Alerts.Firing -}}
+        {{ $s := or .Annotations.summary .Labels.alertname -}}
+        {{ $l := .Labels -}}
+        {{- /* The object before pod and service, which may be those of the exporter that reports it. */ -}}
+        {{ $of := or $l.poddisruptionbudget $l.horizontalpodautoscaler $l.cronjob $l.job_name $l.persistentvolumeclaim $l.deployment $l.statefulset $l.daemonset $l.name $l.node (and (eq $l.job "node-exporter") $l.instance) $l.pod $l.service $l.job $l.instance -}}
+        - **{{ $s }}**{{ if and $of (not (match (print "\\b" (reReplaceAll "[^A-Za-z0-9]" "." $of) "\\b") $s)) }} ({{ with $l.namespace }}{{ . }}/{{ end }}{{ $of }}){{ end }}{{ with $l.mountpoint }} {{ . }}{{ end }}, since {{ .StartsAt | tz "America/Denver" | date "Jan 2, 3:04 PM" }}
         {{ end -}}
         {{- end }}
 
@@ -526,6 +544,12 @@ victoria-metrics-k8s-stack:
       etcd: false                  # K3s-embedded — custom VMNodeScrape handles monitoring
       kubeScheduler: false         # K3s-embedded — custom VMNodeScrape handles monitoring
       kubeControllerManager: false # K3s-embedded — custom VMNodeScrape handles monitoring
+
+      # A target that comes and goes is one alert: on 2026-12-29 one page too
+      # large to read made 9 (alert-triage phase-32).
+      TargetDown:
+        spec:
+          keep_firing_for: 15m
 
       # Tune vmagent alerts — defaults fire on >0 errors which is too sensitive
       # during canary rollouts / pod churn. Thresholds set to tolerate a single

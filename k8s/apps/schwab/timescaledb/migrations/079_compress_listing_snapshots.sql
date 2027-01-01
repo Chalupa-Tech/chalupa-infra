@@ -15,6 +15,8 @@
 --   The view is locked by a change of it that changes nothing, not by LOCK TABLE, which would lock listing_snapshot_runs
 --   as well: the store reads and writes the runs before the rows, in one transaction, so a batch that waits for this
 --   file holds the runs, and the change of names could never have had them.
+--   Two views of 078 read the table as well. Each is made again from its own definition, which keeps its rights and
+--   comments; otherwise they would go on reading the old table.
 --   Its two triggers are made on the new table, after the copy: the guard refuses rows of a run that is complete.
 --   The index listing_snapshots_by_date is not made again: a chunk is a week, and the key finds a run in it.
 --
@@ -42,7 +44,7 @@ BEGIN ATOMIC
   SELECT public.add_compression_policy(target, '7 days'::interval, if_not_exists => true);
 END;
 
--- What this file would leave on the old table or lose: another view or key on it, a trigger but its two (or one of them off), a right on one column,
+-- What this file would leave on the old table or lose: a view it does not know or a key on it, a trigger but its two (or one of them off), a right on one column,
 -- a right one login gave another, row security, a foreign key, an index of another name, a publication, or a view of
 -- the name that reads something else. The chart gives it none of these.
 CREATE FUNCTION migrations.not_carried_079() RETURNS text
@@ -50,12 +52,13 @@ CREATE FUNCTION migrations.not_carried_079() RETURNS text
   SET search_path = pg_catalog, pg_temp
 AS $f$
   SELECT string_agg(what, ', ') FROM (
-    SELECT DISTINCT 'more than its view hangs on it: ' || pg_describe_object(d.classid, d.objid, 0) AS what
+    SELECT DISTINCT 'more than its views hangs on it: ' || pg_describe_object(d.classid, d.objid, 0) AS what
       FROM pg_depend d
       LEFT JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
       LEFT JOIN pg_constraint c ON d.classid = 'pg_constraint'::regclass AND c.oid = d.objid
      WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = 'public.listing_snapshots'::regclass
-       AND d.deptype = 'n' AND r.ev_class IS DISTINCT FROM 'public.listing_snapshots_latest'::regclass
+       AND d.deptype = 'n' AND coalesce(r.ev_class, 0::oid) NOT IN ('public.listing_snapshots_latest'::regclass,
+         'public.price_gaps_open'::regclass, 'public.price_series_stopped'::regclass)
        AND c.conrelid IS DISTINCT FROM 'public.listing_snapshots'::regclass
     UNION ALL SELECT 'it has the trigger ' || tgname FROM pg_trigger
      WHERE tgrelid = 'public.listing_snapshots'::regclass AND NOT (tgname, tgfoid::regproc::text, tgtype, tgenabled) IN (
@@ -117,6 +120,8 @@ DECLARE
   held     boolean := false;
   swapped  boolean := false;
   copied   pg_lsn;
+  stopped  text;
+  gaps     text;
   g        record;
 BEGIN
   FOREACH wrapper IN ARRAY ARRAY['migrations.make_hypertable_079(regclass)', 'migrations.add_policy_079(regclass)'] LOOP
@@ -194,7 +199,9 @@ BEGIN
       IF problem IS NULL THEN
         BEGIN
           SET LOCAL lock_timeout = '500ms';
-          -- The view first: who reads it holds it, and goes on to the table, which is still free to read.
+          -- The views first, in the order a reader takes them: who reads one holds it, and goes on to the table, which is still free to read.
+          ALTER VIEW public.price_series_stopped RESET (security_barrier);
+          ALTER VIEW public.price_gaps_open RESET (security_barrier);
           ALTER VIEW public.listing_snapshots_latest RESET (security_barrier);
           LOCK TABLE public.listing_snapshots IN ACCESS EXCLUSIVE MODE;
           problem := migrations.waits_for_079(copied);
@@ -235,6 +242,10 @@ BEGIN
                      CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE g.grantee::regrole::text END,
                      CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
     END LOOP;
+    -- Read while the old table still has the name, which they then say; the search path makes them say the schema too.
+    stopped := pg_get_viewdef('public.price_series_stopped'::regclass);
+    gaps := pg_get_viewdef('public.price_gaps_open'::regclass);
+
     ALTER TABLE public.listing_snapshots RENAME CONSTRAINT listing_snapshots_pkey TO listing_snapshots_before_079_pkey;
     IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.listing_snapshots_by_date')
                   AND indrelid = 'public.listing_snapshots'::regclass) THEN
@@ -253,6 +264,8 @@ BEGIN
         FROM public.listing_snapshot_complete_runs
         ORDER BY snapshot_date, completed_at DESC, run_id
       ) r ON r.run_id = s.run_id AND r.snapshot_date = s.snapshot_date;
+    EXECUTE 'CREATE OR REPLACE VIEW public.price_gaps_open AS ' || gaps;
+    EXECUTE 'CREATE OR REPLACE VIEW public.price_series_stopped AS ' || stopped;
 
     IF EXISTS (SELECT 1 FROM public.listing_snapshots_before_079) THEN
       FOR g IN SELECT DISTINCT a.grantee FROM pg_class c, aclexplode(c.relacl) a
@@ -291,6 +304,10 @@ BEGIN
       SELECT string_agg((config ->> 'compress_after') || ' ' || scheduled, ',') FROM timescaledb_information.jobs
        WHERE hypertable_schema = 'public' AND hypertable_name = 'listing_snapshots' AND proc_name = 'policy_compression')
       IS DISTINCT FROM '7 days true'
+    UNION ALL SELECT 'its views' WHERE (
+      SELECT count(DISTINCT r.ev_class) FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+       WHERE d.refobjid = 'public.listing_snapshots'::regclass AND r.ev_class IN ('public.listing_snapshots_latest'::regclass,
+         'public.price_gaps_open'::regclass, 'public.price_series_stopped'::regclass)) <> 3
     UNION ALL SELECT 'its triggers' WHERE (SELECT count(*) FROM pg_trigger
       WHERE tgrelid = 'public.listing_snapshots'::regclass AND (tgname, tgfoid::regproc::text, tgtype, tgenabled) IN (
         ('listing_snapshots_guard', 'public.listing_snapshots_guard', 7, 'O'), ('listing_snapshots_no_update', 'public.listing_snapshots_no_update', 19, 'O'))) <> 2
