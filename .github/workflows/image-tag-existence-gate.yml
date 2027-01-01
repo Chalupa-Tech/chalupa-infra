@@ -1,9 +1,10 @@
 ---
 # Image Tag Existence Gate
 #
-# Pre-flight check on PRs that change `image.tag` in any chart values
-# file under `k8s/apps/**/values.yaml`. For each (registry, repository,
-# tag) tuple introduced by the diff, query the registry over Tailscale
+# Pre-flight check on PRs that change `image.tag`, or `monthly.version` (the
+# version of the ranking rig that records the month, platform phase 208), in any
+# chart values file under `k8s/apps/**/values.yaml`. For each (registry,
+# repository, tag) tuple introduced by the diff, query the registry over Tailscale
 # and fail the PR if the tag does not exist.
 #
 # Catches the failure mode that put go-paper-trader into ImagePullBackOff
@@ -71,6 +72,7 @@ jobs:
             head_reg=$(yq -r '.image.registry // ""' "$f")
             head_repo=$(yq -r '.image.repository // ""' "$f")
             head_tag=$(yq -r '.image.tag // ""' "$f")
+            head_live=$(yq -r '.monthly.version // ""' "$f")
 
             # No image.* in this values.yaml — skip (not every chart
             # has one at the top level; subcharts/sidecars are not
@@ -89,7 +91,13 @@ jobs:
             # Compare to the base-side tuple from the same file. If
             # all three fields are unchanged, this PR is not bumping
             # the image — skip (no need to re-verify a live tag).
+            # The second version of the same image is looked at by itself.
             base_blob=$(git show "${BASE}:${f}" 2>/dev/null || true)
+            base_live=$(echo "$base_blob" | yq -r '.monthly.version // ""')
+            if [ -n "$head_live" ] && [ "$head_live" != "$base_live" ]; then
+              echo "  [$f] new monthly.version: ${head_reg}/${head_repo}:${head_live}"
+              echo "${f}|${head_reg}|${head_repo}|${head_live}" >> "$tuples_file"
+            fi
             if [ -n "$base_blob" ]; then
               base_reg=$(echo "$base_blob" | yq -r '.image.registry // ""')
               base_repo=$(echo "$base_blob" | yq -r '.image.repository // ""')

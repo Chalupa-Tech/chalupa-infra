@@ -6,20 +6,36 @@ CronJob for each node rig-monthly may use, that it pulls the image rig-monthly
 runs and asks the registry each time, and that it runs on the day before the ranking's first day in
 every month of ten years.
 
+And that a release of the rig leaves the live ranking alone (platform phase 208):
+another image.tag changes every other Job's image and not rig-monthly's or the
+fetches', monthly.version changes those and no other, and the chart asks for it.
+
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
 
 import datetime
+import json
 import pathlib
 import subprocess
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-out = subprocess.run(
-    ["helm", "template", "rig", str(ROOT / "k8s/apps/ranking-rig")], stdout=subprocess.PIPE, text=True, check=True
-).stdout
-jobs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(out) if d and d["kind"] == "CronJob"}
+CHART = ROOT / "k8s/apps/ranking-rig"
+
+
+def render(*settings):
+    args = [a for s in settings for a in ("--set", s)]
+    return subprocess.run(["helm", "template", "rig", str(CHART), *args], capture_output=True, text=True)
+
+
+def cronjobs(*settings):
+    out = render(*settings)
+    assert out.returncode == 0, out.stderr
+    return {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(out.stdout) if d and d["kind"] == "CronJob"}
+
+
+jobs = cronjobs()
 monthly = jobs["rig-monthly"]
 ranking = monthly["jobTemplate"]["spec"]["template"]["spec"]
 (rig,) = ranking["containers"]
@@ -59,3 +75,32 @@ for node in sorted(NODES):
         need = datetime.date(2027 + n // 12, n % 12 + 1, first)
         assert (need - datetime.timedelta(days=1)).day in days(day), ("no fetch the day before", need)
 print("PASS: rig-monthly's image is pulled on each of its three nodes the day before, in 120 months")
+
+
+def without_image(spec):
+    """The CronJob with its image taken out, and the image."""
+    spec = json.loads(json.dumps(spec))
+    (box,) = spec["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    return spec, box.pop("image").rpartition(":")[2]
+
+
+LIVE = {"rig-monthly", *fetches}
+values = yaml.safe_load((CHART / "values.yaml").read_text())
+here = {"image.tag": values["image"]["tag"], "monthly.version": values["monthly"]["version"]}
+for setting, moved in (("image.tag", set(jobs) - LIVE), ("monthly.version", LIVE)):
+    after = cronjobs(f"{setting}=v99.0.0")
+    assert set(after) == set(jobs), setting
+    for name, spec in jobs.items():
+        was, old = without_image(spec)
+        now, new = without_image(after[name])
+        assert now == was, (setting, name, "changed more than its image")
+        assert old == here["monthly.version" if name in LIVE else "image.tag"], (name, old)
+        assert new == ("v99.0.0" if name in moved else old), (setting, name, new)
+# Left out or no release's name, it is refused: image.tag would not stand in for it unseen.
+for wrong in ("null", "", "latest", "0.25.0", "v0.25"):
+    out = render(f"monthly.version={wrong}")
+    assert out.returncode and "monthly.version is the release that records the month" in out.stderr, (wrong, out.stderr)
+# The release's deploy step (release-reusable.yml) refuses a values file with two of these lines.
+lines = [line for line in (CHART / "values.yaml").read_text().splitlines() if line.startswith("  tag:")]
+assert len(lines) == 1, lines
+print("PASS: a release moves every rig Job but the live ranking, which moves by monthly.version alone")

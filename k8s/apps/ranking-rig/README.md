@@ -47,6 +47,20 @@ Rotation and removal follow the reader's steps above, with the writer's names (`
 
 The monthly CronJob runs `rig record` at 1:30, 6:30 and 8:30 AM New York on days 1 to 3, before the month's first open (a run skips what is recorded, and one after the open does nothing), and stays suspended (`monthly.enabled: false`) until data-estate phase 1u freezes the first production model in the rig's `rig/production.yaml`.
 
+### The version that records the month
+
+`monthly.version` in `values.yaml` is the release `rig-monthly` runs, and the one `rig-image-fetch-*` fetches the day before (platform phase 208).
+A release of the rig moves `image.tag`, which every other Job here runs, and leaves `monthly.version` alone: a release never has to wait for a month's ranking, and a version nobody has rehearsed never records one.
+
+To move it, after a release:
+
+1. Rehearse the new version: `rig_job.py preview` with each criteria file of py-ranking-rig's `rig/production.yaml` runs on `rig-task`, so on `image.tag`, and writes no entry to the forward log.
+2. Open a pull request that changes `monthly.version` alone to that version, with the rehearsal's result in it.
+
+**It has to move before a month whose models change.** The list of each month's models is in the image (`books_from` in `rig/production.yaml`), an entry cannot be taken back, and an older version would record the month with the old list: v0.25.0 has none for February 2027, so that month needs v0.26.0 or later.
+Otherwise it can stay behind. Nobody is told that it is behind, so look at it before each month's first day.
+The rest of the chart is shared. A change to a setting, to the database or to a login reaches the older version too, so rehearse that version again after one: `preview` from a `rig-task` Job with its image set to `monthly.version`.
+
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.

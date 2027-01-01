@@ -27,6 +27,22 @@ app.kubernetes.io/part-of: ranking-rig
 {{- $ledger -}}
 {{- end }}
 
+{{/* The rig's version that records the month (values.yaml, monthly.version). Left out, a release would
+move the live ranking again without a word, so it is asked for. */}}
+{{- define "ranking-rig.monthlyVersion" -}}
+{{- $version := .Values.monthly.version | toString }}
+{{- if not (regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
+{{- fail (printf "monthly.version is the release that records the month, vX.Y.Z, not %q" $version) }}
+{{- end }}
+{{- $version -}}
+{{- end }}
+
+{{/* The values with monthly.version as the image's tag: what jobSpec asks of a version, it asks of that one. */}}
+{{- define "ranking-rig.monthlyContext" -}}
+{{- $image := set (deepCopy .Values.image) "tag" (include "ranking-rig.monthlyVersion" .) }}
+{{- dict "Values" (set (deepCopy .Values) "image" $image) | toYaml }}
+{{- end }}
+
 {{- define "ranking-rig.jobSpec" -}}
 # One submission, one attempt: a retried pod would be a second run of the
 # same trial (or a second deletion) under a new run id.
