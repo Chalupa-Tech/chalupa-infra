@@ -32,7 +32,6 @@ FINRA's twice-monthly consolidated short interest per symbol, every version of e
 | Name | Definition |
 | ---- | ---------- |
 | finra_short_interest_pkey | CREATE UNIQUE INDEX finra_short_interest_pkey ON public.finra_short_interest USING btree (settlement_date, symbol, row_hash) |
-| finra_short_interest_newest | CREATE INDEX finra_short_interest_newest ON public.finra_short_interest USING btree (settlement_date, symbol, received_at DESC) |
 
 ---
 
