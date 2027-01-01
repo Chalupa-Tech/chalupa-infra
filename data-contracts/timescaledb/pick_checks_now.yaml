@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.pick_checks_now
+name: pick_checks_now
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Whether the picks of New York's current month are checked, and how many have a price that a second source does not agree with: one row of counts."
+  usage: "The exporter reads it as pg_monitor, for two alerts. Always one row."
+  limitations: "The current month alone, and its newest check alone. It names no stock."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: pick_checks_now
+    physicalName: public.pick_checks_now
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: period, physicalType: text, description: "New York's current month, YYYY-MM" }
+      - { name: period_number, physicalType: int4, description: "the same month as a number, YYYYMM" }
+      - { name: first_open, physicalType: timestamptz, description: "the month's first open, by which its picks are to be checked" }
+      - { name: stocks, physicalType: int4, description: "how many stocks the newest check looked at; 0 when the month has none" }
+      - { name: differing, physicalType: int4, description: "how many of them have a price that a second source does not agree with" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its table }
+customProperties:
+  - property: replaceability
+    value: derived # from derived.pick_checks
+  - property: replay
+    value: "none (holds no rows of its own: it follows derived.pick_checks)"
+  - property: producer
+    value: none # a view (migrations/082_pick_checks_page.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - "CloudNativePG's exporter: cnpg_pick_checks_* (templates/configmap-metrics.yaml)"
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/082_pick_checks_page.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its table" }]
+  - property: quality
+    value: { completeness: "the current month", timeliness: none, uniqueness: "one row", validity: "a view over an insert-only table (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: ["PicksNotChecked, PicksDifferFromSecondSource (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.pick_checks_now }

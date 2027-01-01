@@ -100,6 +100,7 @@ WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 `picks-check` (py-ranking-rig `scripts/picks/month.py`, data-estate phase 33) checks the first 20 of each live model once the month's ranking is recorded, and adds one row a stock to `derived.pick_checks` in the market database.
 Four starts a day ask whether there is something to do; the log says what it waits for. It is off (`picksCheck.suspend`) until the operator turns it on.
 Of Sharadar's rows one word a stock leaves, `agrees` or `differs`; the table takes no other.
+`PicksNotChecked` fires when the month has opened and its ranking has no check, from February 2027 on; `PicksDifferFromSecondSource` when 3 or more picks differ at once, which points at our prices. One flagged pick is on the private monthly page and sends nothing.
 
 It logs in to the market database as `picks_check` (market migration 081), which can read the ranking and not write it.
 Seed the password once, **before** the timescaledb chart syncs the role, for the reason under `reconcile`, with chalupa-infra `scripts/openbao/secret.py`:

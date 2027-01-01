@@ -146,7 +146,7 @@ assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", 
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
-                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "SecurityIdsNotRead",
+                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "PicksNotChecked", "PicksDifferFromSecondSource", "SecurityIdsNotRead",
                  "EarningsForecastsStopped"], names
 
 # A fixture must exist for every rule, firing and quiet.

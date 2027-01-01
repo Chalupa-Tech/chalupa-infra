@@ -427,6 +427,10 @@
     },
     {
       "kind": "view",
+      "name": "public.pick_checks_now"
+    },
+    {
+      "kind": "view",
       "name": "public.pick_checks_v"
     },
     {

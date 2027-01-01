@@ -1540,6 +1540,39 @@ spec:
             summary: "Nothing says whether the month's ranking is recorded"
             description: "The market database exports no cnpg_forward_log_month_model_entries, so MonthlyRankingNotRecorded cannot fire. The query is in ConfigMap timescaledb-metrics (schwab-ddowell) and reads as pg_monitor, by the grants of migration 034; the postgres container's log names its error."
 
+        # The check of the month's picks (data-estate phase 33) reads the
+        # database and not its CronJob: it fires too while picks-check is
+        # suspended, or ends well each time because it waits for something.
+        # From the month's first open until the check is there. A month with no
+        # ranking has nothing to check: MonthlyRankingNotRecorded tells that.
+        # January 2027 was checked by hand; $firstChecked is the first by the Job.
+        {{- $firstChecked := 202702 }}
+        - alert: PicksNotChecked
+          expr: |
+            max by (namespace, period) (
+              cnpg_pick_checks_stocks{namespace="schwab-ddowell"} == 0
+              and on (pod, period) cnpg_pick_checks_period_number{namespace="schwab-ddowell"} >= {{ $firstChecked }}
+              and on (pod, period) (time() - cnpg_pick_checks_first_open{namespace="schwab-ddowell"}) >= 0
+              and on (pod, period) cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"} > 0
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The picks of {{ "{{" }} $labels.period {{ "}}" }} are not checked, and the month has opened"
+            description: "The ranking is recorded and stays as it is; the monthly page says 'Not checked yet' beside each pick. CronJob picks-check in namespace sharadar makes the check. Read its last Job's log as the operator: 'waiting: ...' says what it waits for (Sharadar's prices of the month's last day, a whole ranking, a standby that is behind), 'failed ...' that it broke. It is also so when the CronJob is suspended. Once that is put right, it checks the month at its next start, or start a Job from it. k8s/apps/sharadar/jobs/README.md, \"picks-check\", in chalupa-infra."
+
+        # One stock that differs is on the page and asks nothing of anybody.
+        # Three at once point at our prices, which every pick rests on.
+        - alert: PicksDifferFromSecondSource
+          expr: max by (namespace, period) (cnpg_pick_checks_differing{namespace="schwab-ddowell"}) >= 3
+          for: 15m
+          labels:
+            severity: error
+          annotations:
+            summary: "{{ "{{" }} $value {{ "}}" }} picks of {{ "{{" }} $labels.period {{ "}}" }} have a price that a second source does not agree with"
+            description: "So many at once point at a fault in our own prices, and not at the stocks. Change nothing in the recorded ranking. The monthly page names them under 'Checked'. Compare their last closes and large moves in price_daily (database market) with a public chart, and look at the last price load and at splits of those days. When our prices are wrong, load them again and run picks-check with --again: this ends when the newest check has fewer than three."
+
         # Two hourly jobs inside the database give each listed stock its id:
         # assign_security_ids, and point_security_ids after it, which joins a
         # renamed stock to its old id (data-estate phase 3zzi). Each refuses a
@@ -1776,6 +1809,10 @@ spec:
               "cnpg_pg_replication_lag"
               "cnpg_pg_replication_slots_pg_wal_lsn_diff"
               "cnpg_pg_replication_streaming_replicas"
+              "cnpg_pick_checks_differing"
+              "cnpg_pick_checks_first_open"
+              "cnpg_pick_checks_period_number"
+              "cnpg_pick_checks_stocks"
               "cnpg_price_gaps_gaps"
               "cnpg_replica_slot_lost"
               "cnpg_security_id_jobs_waiting_seconds"

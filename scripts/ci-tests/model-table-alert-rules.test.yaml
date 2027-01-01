@@ -2131,6 +2131,139 @@ tests:
         alertname: MonthlyRankingNotRecorded
         exp_alerts: []
 
+  - name: 'PicksNotChecked: from 15 minutes after the first open until the check is there'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202702x1200'
+      - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x200 69x1000'
+      - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '4x1200'
+    alert_rule_test:
+      - eval_time: 9h30m
+        alertname: PicksNotChecked
+        exp_alerts: []
+      - eval_time: 9h50m
+        alertname: PicksNotChecked
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: warning
+      - eval_time: 16h
+        alertname: PicksNotChecked
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: warning
+      - eval_time: 17h
+        alertname: PicksNotChecked
+        exp_alerts: []
+
+  - name: 'PicksNotChecked: quiet when the month was checked before its first open, and differing stocks under three ask nothing'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202702x1200'
+      - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x60 69x1140'
+      - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x60 2x1140'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '4x1200'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: PicksNotChecked
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: PicksNotChecked
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: PicksDifferFromSecondSource
+        exp_alerts: []
+
+  - name: 'PicksNotChecked: quiet for January 2027, which was checked by hand'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202701x1200'
+      - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '4x1200'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: PicksNotChecked
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: PicksNotChecked
+        exp_alerts: []
+
+  - name: 'PicksNotChecked: quiet for a month without a ranking, which has an alert of its own'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202703x1200'
+      - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: PicksNotChecked
+        exp_alerts: []
+
+  - name: 'PicksDifferFromSecondSource: three at once, until a newer check has fewer'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202702x1200'
+      - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '69x1200'
+      - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '3x120 2x1080'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '4x1200'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PicksDifferFromSecondSource
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PicksDifferFromSecondSource
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 10h
+        alertname: PicksDifferFromSecondSource
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 11h
+        alertname: PicksDifferFromSecondSource
+        exp_alerts: []
+
   - name: 'MonthlyRankingCheckMissing: the metric is gone for an hour'
     interval: 5m
     input_series:
