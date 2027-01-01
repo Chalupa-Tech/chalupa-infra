@@ -108,6 +108,7 @@ assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
 assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "AssetTypesStale", "PriceFetchFailed", "PriceRowsSkipped",
+                 "PriceGapsOpened", "PriceGapsStillOpen",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
@@ -198,6 +199,10 @@ assert [(k, v["usage"]) for m in forecast["metrics"] for k, v in m.items()] == [
 age = 'cnpg_earnings_forecast_age_seconds{namespace="schwab-ddowell"}'
 assert " ".join([r["expr"] for r in rules if r["alert"] == "EarningsForecastsStopped"][0].split()) == \
     f"( max by (namespace) ({age}) or max by (namespace) (last_over_time({age}[4d])) ) > 7 * 86400"
+
+gaps = yaml.safe_load(metrics["data"]["queries"])["price_gaps"]
+assert gaps["target_databases"] == month["target_databases"] and gaps["primary"] is True, gaps
+assert [(k, v["usage"]) for m in gaps["metrics"] for k, v in m.items()] == [("stage", "LABEL"), ("symbols", "LABEL"), ("gaps", "GAUGE")], gaps["metrics"]
 
 # ListingDayMissing rests on the poll's hour.
 values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-event-feed/values.yaml")))

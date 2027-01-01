@@ -1274,6 +1274,29 @@ spec:
             summary: "go-market-store dropped price rows ({{ "{{" }} $labels.reason {{ "}}" }})"
             description: "Price rows or messages were dropped instead of stored. reason fetch_closed: rows arrived after their fetch was closed, as when a load is stopped part way (61,009 on 2026-12-17, all fetched again later). Check that each symbol concerned has a later complete row in price_fetches; do not read price_daily across all symbols, which has run the database out of memory."
 
+        # A stock a load did not get does not fail the load (market-data phase
+        # 68). The database shows each gap for 3 hours when it opens and for 3
+        # more a week later, so each is one message: a warning that stands is
+        # repeated every 4 hours. One load's gaps are one series. The last
+        # value stands in through a gap in the metric, for 30 minutes.
+        - alert: PriceGapsOpened
+          expr: |
+            max by (namespace, symbols) (last_over_time(cnpg_price_gaps_gaps{namespace="schwab-ddowell",stage="opened"}[30m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "No prices from Schwab for {{ "{{" }} $labels.symbols {{ "}}" }}"
+            description: "The last price load asked for these listed stocks twice and got nothing it could store; it took the others, and asks for these again at each load. A stock listed in the last days may have no prices yet, or Schwab may know it under another name. You are told once more if it lasts 7 days. SELECT * FROM price_gaps_open (database market) gives each one's reason and the last day we have."
+
+        - alert: PriceGapsStillOpen
+          expr: |
+            max by (namespace, symbols) (last_over_time(cnpg_price_gaps_gaps{namespace="schwab-ddowell",stage="week"}[30m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Still no prices from Schwab after 7 days for {{ "{{" }} $labels.symbols {{ "}}" }}"
+            description: "These stocks are still listed and no load has got their prices since. This is the last message about them. Ask Schwab for the name it uses (a dry run of `feed prices` with PRICES_SYMBOLS), or accept the gap: it ends by itself when a load gets them or they leave the exchanges' lists. SELECT * FROM price_gaps_open (database market) lists all that stand."
+
         # CronJobFailed leaves these Jobs to this rule, so a failure is told
         # once. Only a CronJob's own run counts, as in that rule.
         - alert: PriceLoadFailed
@@ -1734,6 +1757,7 @@ spec:
               "cnpg_pg_replication_lag"
               "cnpg_pg_replication_slots_pg_wal_lsn_diff"
               "cnpg_pg_replication_streaming_replicas"
+              "cnpg_price_gaps_gaps"
               "cnpg_replica_slot_lost"
               "cnpg_security_id_jobs_waiting_seconds"
               "cnpg_sync_commit_wait_oldest_seconds"

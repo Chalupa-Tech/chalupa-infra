@@ -1,0 +1,57 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_gaps_open
+name: price_gaps_open
+version: 0.1.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The listed stocks without prices now, and since when."
+  usage: "Read by hand and by price_gaps_told. One row per stock whose newest gap has no complete fetch after it and that is in the newest exchange files."
+  limitations: "A stock that leaves the exchange files is no gap. One whose class left the price universe while it stays listed is not asked for again, and its gap stays."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_gaps_open
+    physicalName: public.price_gaps_open
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # a view (migrations/078_price_gaps.sql)
+  - property: replay
+    value: "none (holds no rows of its own that a message carries: it follows price_gaps, price_fetches and listing_snapshots)"
+  - property: producer
+    value: "none: a view"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "the operator, by hand"
+      - "price_gaps_told and price_series_stopped (migration 078)"
+  - property: clock
+    value: { event: "first_missed_at and last_missed_at, go-schwab-feed's clock", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "follows its tables", timeliness: "none", uniqueness: "one row per symbol", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "derived: a view, whose tables' signals show a loss", alert: none }
+  - property: alerts
+    value: ["PriceGapsOpened, PriceGapsStillOpen (alert-rules.yaml)"]
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.price_gaps_open }
