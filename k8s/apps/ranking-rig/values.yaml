@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.26.0
+  tag: v0.27.0
 
 # The role of the ledger the rig writes here. `uncounted` since data-estate phase
 # 3zf: the one chain of counted trials is on the volume `sharadar-rig` in the
