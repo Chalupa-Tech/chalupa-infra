@@ -18,7 +18,7 @@ spec:
   enableSuperuserAccess: true
   imageName: {{ .Values.image.name }}
 
-  # Onto the claim: the weekly trim and nothing else (data-estate phase 3fb). The nightly loads
+  # Onto the claim: the daily trim and nothing else (data-estate phase 3fb). The nightly loads
   # write and free space, and a volume keeps what is freed until it is trimmed. Never a backup
   # group: the rows are licensed (longhorn chart, `trim-only`).
   inheritedMetadata:

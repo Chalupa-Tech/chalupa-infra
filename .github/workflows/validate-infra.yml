@@ -543,6 +543,9 @@ jobs:
       - name: Test the check of an old Schwab login
         run: python3 scripts/ci-tests/schwab-old-login-check-test.py
 
+      - name: Test that the monthly ranking's image is fetched the day before
+        run: python3 scripts/ci-tests/rig-image-fetch-test.py
+
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
     needs: changes
