@@ -16,6 +16,7 @@ role would go unseen.
 It reads the charts' settings, not a command's own, and not what the cluster runs.
 Needs helm and python3 with PyYAML. No cluster, no network.
 """
+
 import copy
 import glob
 import json
@@ -40,13 +41,19 @@ ROLE = "CHALUPA_RIG_LEDGER"
 DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
 ROOTS = ("CHALUPA_RIG_EVAL_DIR", "CHALUPA_RIG_CACHE", "CHALUPA_RIG_STATE", "CHALUPA_RIG_FILES")
 # Each root's own directory and a chain's number, written out: Kubernetes would expand a $(NAME).
-PLACES = {root: re.compile(rf"/rig/{name}(-[0-9]+)?") for root, name in zip(ROOTS, ("eval", "cache", "state", "files"), strict=True)}
+PLACES = {
+    root: re.compile(rf"/rig/{name}(-[0-9]+)?")
+    for root, name in zip(ROOTS, ("eval", "cache", "state", "files"), strict=True)
+}
 
 
 def render(chart, *settings):
     args = [a for s in settings for a in ("--set", s)]
-    return subprocess.run(["helm", "template", RELEASES[chart], os.path.join(ROOT, CHARTS[chart]), "--namespace", chart, *args],
-                          capture_output=True, text=True)
+    return subprocess.run(
+        ["helm", "template", RELEASES[chart], os.path.join(ROOT, CHARTS[chart]), "--namespace", chart, *args],
+        capture_output=True,
+        text=True,
+    )
 
 
 def manifests(chart, *settings):
@@ -70,17 +77,24 @@ def pods(node):
 
 def containers(doc):
     """[(pod, list it is in, container)] of a manifest."""
-    return [(pod, key, c) for pod in pods(doc) for key in ("containers", "initContainers", "ephemeralContainers") for c in pod.get(key) or []]
+    return [
+        (pod, key, c)
+        for pod in pods(doc)
+        for key in ("containers", "initContainers", "ephemeralContainers")
+        for c in pod.get(key) or []
+    ]
 
 
 def on_a_volume(pod, container, values, claim):
     """Whether the four roots are directories of `claim`, mounted whole and writable, with nothing mounted over them."""
     claims = {v["name"] for v in pod.get("volumes") or [] if v.get("persistentVolumeClaim") == {"claimName": claim}}
     mounts = container.get("volumeMounts") or []
-    if any(set(m) != {"name", "mountPath"} for m in mounts if m["name"] in claims):   # subPath, readOnly
+    if any(set(m) != {"name", "mountPath"} for m in mounts if m["name"] in claims):  # subPath, readOnly
         return False
     mounted = {m["mountPath"] for m in mounts if m["name"] in claims}
-    over = [m["mountPath"] for m in mounts if any(m["mountPath"].startswith(root.rstrip("/") + "/") for root in mounted)]
+    over = [
+        m["mountPath"] for m in mounts if any(m["mountPath"].startswith(root.rstrip("/") + "/") for root in mounted)
+    ]
     return {os.path.dirname(values[root]) for root in ROOTS} == mounted and not over
 
 
@@ -89,17 +103,19 @@ def ledgers(docs, claim):
     found, seen = [], set()
     for doc in docs:
         where = (doc["kind"], doc["metadata"]["name"])
-        if where in seen:   # Argo CD would apply one of the two, and which is not said here
+        if where in seen:  # Argo CD would apply one of the two, and which is not said here
             raise ValueError(f"{where}: the chart has it twice")
         seen.add(where)
         for pod, key, container in containers(doc):
-            if container.get("envFrom"):   # its names are not in the chart, so a role in it would go unseen
+            if container.get("envFrom"):  # its names are not in the chart, so a role in it would go unseen
                 raise ValueError(f"{where}: the container {container['name']} takes settings by envFrom")
             env = container.get("env") or []
             names = [e["name"] for e in env if e["name"].startswith("CHALUPA_RIG_")]
-            if key != "containers" or container["name"] != "rig":   # rig_job.py looks for `rig` there only
+            if key != "containers" or container["name"] != "rig":  # rig_job.py looks for `rig` there only
                 if names or container["name"] == "rig":
-                    raise ValueError(f"{where}: {container['name']} in {key} has {names}, and only a pod's main container `rig` runs on a ledger")
+                    raise ValueError(
+                        f"{where}: {container['name']} in {key} has {names}, and only a pod's main container `rig` runs on a ledger"
+                    )
                 continue
             if sorted(names) != sorted((ROLE, *ROOTS)):
                 raise ValueError(f"{where}: `rig` needs its role and four roots, once each, not {names}")
@@ -135,7 +151,9 @@ def counting(by_chart):
 
 def rig_task(docs):
     """The pod of the CronJob rig-task, to change in place."""
-    return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task"))["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task"))["spec"][
+        "jobTemplate"
+    ]["spec"]["template"]["spec"]
 
 
 def argo_cd_changes(node):
@@ -144,7 +162,9 @@ def argo_cd_changes(node):
         return [found for value in node for found in argo_cd_changes(value)]
     if not isinstance(node, dict):
         return []
-    here = [key for key in node if key in ("helm", "kustomize", "plugin", "sources", "templatePatch", "ignoreDifferences")]
+    here = [
+        key for key in node if key in ("helm", "kustomize", "plugin", "sources", "templatePatch", "ignoreDifferences")
+    ]
     here += ["source"] if "source" in node and node["source"] != SOURCE else []
     return here + [found for value in node.values() for found in argo_cd_changes(value)]
 
@@ -163,7 +183,7 @@ class RigLedger(unittest.TestCase):
     def test_the_one_ledger_that_counts_is_sharadars(self):
         self.assertEqual(counting(self.charts), [COUNTS])
         # On the one chain there: other directories would be a new, empty count.
-        (_, _, values), = ledgers(self.charts[COUNTS], CLAIMS[COUNTS])
+        ((_, _, values),) = ledgers(self.charts[COUNTS], CLAIMS[COUNTS])
         self.assertEqual([values[root] for root in ROOTS], ["/rig/eval", "/rig/cache", "/rig/state", "/rig/files"])
 
     def test_argo_cd_deploys_the_charts_as_this_test_renders_them(self):
@@ -190,21 +210,31 @@ class RigLedger(unittest.TestCase):
             return doc["spec"]["template"]["spec"]
 
         def generator(doc):
-            return next(g["list"] for g in doc["spec"]["generators"] if "template" in g.get("list", {}))["template"]["spec"]
-        for change in (lambda d: template(d)["source"].update(helm={"parameters": [{"name": "ledger", "value": "counted"}]}),
-                       lambda d: generator(d).update(source={**SOURCE, "helm": {"valuesObject": {"ledger": "counted"}}}),
-                       lambda d: generator(d).update(source={**SOURCE, "targetRevision": "v1"}),
-                       lambda d: template(d)["source"].update(targetRevision="859f4fb7"),
-                       lambda d: template(d).update(sources=[template(d).pop("source")]),
-                       lambda d: template(d).update(ignoreDifferences=[{"kind": "CronJob"}]),
-                       lambda d: d["spec"].update(templatePatch="spec: {}")):
+            return next(g["list"] for g in doc["spec"]["generators"] if "template" in g.get("list", {}))["template"][
+                "spec"
+            ]
+
+        for change in (
+            lambda d: template(d)["source"].update(helm={"parameters": [{"name": "ledger", "value": "counted"}]}),
+            lambda d: generator(d).update(source={**SOURCE, "helm": {"valuesObject": {"ledger": "counted"}}}),
+            lambda d: generator(d).update(source={**SOURCE, "targetRevision": "v1"}),
+            lambda d: template(d)["source"].update(targetRevision="859f4fb7"),
+            lambda d: template(d).update(sources=[template(d).pop("source")]),
+            lambda d: template(d).update(ignoreDifferences=[{"kind": "CronJob"}]),
+            lambda d: d["spec"].update(templatePatch="spec: {}"),
+        ):
             doc = copy.deepcopy(whole)
             change(doc)
             self.assertNotEqual(argo_cd_changes(doc), [])
 
     def test_the_rule_sees_two_and_none(self):
-        ours, theirs = (lambda r: manifests("ranking-rig", f"ledger={r}")), (lambda r: manifests("sharadar", f"rig.ledger={r}"))
-        self.assertEqual(counting({"ranking-rig": ours("counted"), "sharadar": theirs("counted")}), ["ranking-rig", "sharadar"])
+        ours, theirs = (
+            (lambda r: manifests("ranking-rig", f"ledger={r}")),
+            (lambda r: manifests("sharadar", f"rig.ledger={r}")),
+        )
+        self.assertEqual(
+            counting({"ranking-rig": ours("counted"), "sharadar": theirs("counted")}), ["ranking-rig", "sharadar"]
+        )
         self.assertEqual(counting({"ranking-rig": ours("uncounted"), "sharadar": theirs("uncounted")}), [])
 
     def test_a_workload_of_the_same_name_does_not_hide_another(self):
@@ -213,6 +243,7 @@ class RigLedger(unittest.TestCase):
             role = next(e for e in template["containers"][0]["env"] if e["name"] == ROLE)
             role["value"] = "counted" if role["value"] == "uncounted" else "uncounted"
             docs.insert(0, {"kind": "Job", "metadata": {"name": "rig-task"}, "spec": {"template": {"spec": template}}})
+
         for chart in CHARTS:
             with self.assertRaisesRegex(ValueError, "different roles", msg=chart):
                 self.changed(chart, add)
@@ -227,11 +258,15 @@ class RigLedger(unittest.TestCase):
                     if "CHALUPA_RIG_" in fh.read():
                         found.append(path)
         self.assertEqual({p for p in found if not p.startswith(ours)}, set())
-        self.assertEqual({c for c in ours if any(p.startswith(c) for p in found)}, set(ours))   # the walk sees what it looks for
+        self.assertEqual(
+            {c for c in ours if any(p.startswith(c) for p in found)}, set(ours)
+        )  # the walk sees what it looks for
 
     def test_every_workload_of_ranking_rig_uses_the_same_volume_and_chain(self):
         def pod(docs, name):
-            return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", name))["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            return next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", name))["spec"][
+                "jobTemplate"
+            ]["spec"]["template"]["spec"]
 
         def another_chain(docs):
             for e in pod(docs, "rig-monthly")["containers"][0]["env"]:
@@ -241,8 +276,12 @@ class RigLedger(unittest.TestCase):
             for volume in pod(docs, "rig-monthly")["volumes"]:
                 if volume.pop("persistentVolumeClaim", None):
                     volume["emptyDir"] = {}
+
         def volume_on_a_check(docs):
-            pod(docs, "rig-verify-log").setdefault("volumes", []).append({"name": "data", "persistentVolumeClaim": {"claimName": "ranking-rig-data"}})
+            pod(docs, "rig-verify-log").setdefault("volumes", []).append(
+                {"name": "data", "persistentVolumeClaim": {"claimName": "ranking-rig-data"}}
+            )
+
         with self.assertRaisesRegex(ValueError, "has a claim"):
             self.changed("ranking-rig", volume_on_a_check)
         with self.assertRaisesRegex(ValueError, "different roots"):
@@ -252,9 +291,12 @@ class RigLedger(unittest.TestCase):
 
     def test_a_second_copy_of_the_template_is_refused(self):
         def again(docs):
-            other = copy.deepcopy(next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task")))
+            other = copy.deepcopy(
+                next(d for d in docs if (d["kind"], d["metadata"]["name"]) == ("CronJob", "rig-task"))
+            )
             rig_task([other])["containers"][0].update(name="main", env=[])
             docs.append(other)
+
         for chart in CHARTS:
             with self.assertRaisesRegex(ValueError, "has it twice", msg=chart):
                 self.changed(chart, again)
@@ -297,7 +339,9 @@ class RigLedger(unittest.TestCase):
 
         def over_a_root(docs):
             rig = rig_task(docs)["containers"][0]
-            rig["volumeMounts"].append({"name": "tmp", "mountPath": next(e["value"] for e in rig["env"] if e["name"] == ROOTS[0])})
+            rig["volumeMounts"].append(
+                {"name": "tmp", "mountPath": next(e["value"] for e in rig["env"] if e["name"] == ROOTS[0])}
+            )
 
         def mount(docs):
             return next(m for m in rig_task(docs)["containers"][0]["volumeMounts"] if m["mountPath"] == "/rig")
@@ -309,7 +353,9 @@ class RigLedger(unittest.TestCase):
             mount(docs)["readOnly"] = True
 
         def another_claim(docs):
-            next(v for v in rig_task(docs)["volumes"] if "persistentVolumeClaim" in v)["persistentVolumeClaim"]["claimName"] = "new"
+            next(v for v in rig_task(docs)["volumes"] if "persistentVolumeClaim" in v)["persistentVolumeClaim"][
+                "claimName"
+            ] = "new"
 
         def root_from_elsewhere(docs):
             root = next(e for e in rig_task(docs)["containers"][0]["env"] if e["name"] == ROOTS[0])
@@ -332,10 +378,29 @@ class RigLedger(unittest.TestCase):
 
         def whole_config_map_beside(docs):
             rig_task(docs)["containers"].append({"name": "sidecar", "envFrom": [{"configMapRef": {"name": "x"}}]})
+
         for chart in CHARTS:
-            for change in (missing, on_a_sidecar, twice, from_elsewhere, beside, ephemeral, first_named_rig, renamed, first_only,
-                           no_volume, over_a_root, part_of_the_volume, read_only, another_claim, expanded_root, root_from_elsewhere, empty_volume,
-                           whole_config_map, whole_config_map_beside):
+            for change in (
+                missing,
+                on_a_sidecar,
+                twice,
+                from_elsewhere,
+                beside,
+                ephemeral,
+                first_named_rig,
+                renamed,
+                first_only,
+                no_volume,
+                over_a_root,
+                part_of_the_volume,
+                read_only,
+                another_claim,
+                expanded_root,
+                root_from_elsewhere,
+                empty_volume,
+                whole_config_map,
+                whole_config_map_beside,
+            ):
                 with self.subTest(chart=chart, change=change.__name__), self.assertRaises(ValueError):
                     self.changed(chart, change)
 

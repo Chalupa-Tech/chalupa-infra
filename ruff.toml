@@ -1,0 +1,25 @@
+# How `ruff format` lays out this repository's Python. The lint rules, which
+# other repositories use too, are in lint/ruff.toml.
+#
+#   ruff format --config ruff.toml .
+#
+# With --config, or ruff takes lint/ruff.toml for the files in lint/.
+extend = "lint/ruff.toml"
+required-version = "==0.17.7"
+target-version = "py312"
+line-length = 120
+
+# A change under the first two reaches the cluster when it merges: a chart's script
+# is in a ConfigMap, whose change restarts pods or runs a Job again, and
+# ansible/ starts a deploy. Layout is not worth either. .editorconfig leaves
+# out the same two for shfmt.
+#
+# In the cases of the Semgrep rules a comment is about the line right under it,
+# so a line that is split is another case.
+extend-exclude = ["k8s", "ansible", "lint/semgrep/rules.py"]
+# Or a file named on the command line is laid out all the same.
+force-exclude = true
+
+[format]
+# ruff also lays out the code blocks in Markdown; Markdown is not formatted here.
+exclude = ["*.md"]

@@ -6,6 +6,7 @@ PreSync Job of every chart that waits, and the retry in the ApplicationSet.
 The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
+
 import contextlib
 import importlib
 import io
@@ -162,7 +163,7 @@ class Check(Tree):
             ("a comment glued to an entry", 'migrations:\n  - "001_first"#x\n', "line 2"),
             ("a second document", one + "---\n" + 'migrations:\n  - "009_x"\n', "line 3"),
             ("two document starts", "---\n---\n" + one, "line 2"),
-            ("not UTF-8", b"migrations:\n  - \"001_first\"\n# \xff\n", "decode"),
+            ("not UTF-8", b'migrations:\n  - "001_first"\n# \xff\n', "decode"),
         ]:
             with self.subTest(what):
                 self.needs(text)
@@ -296,8 +297,12 @@ class PullRequestCheck(Tree):
     """The step of deploy-needs.yml, on a merge commit as GitHub makes one."""
 
     def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-                       cwd=self.dir, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=self.dir,
+            check=True,
+            capture_output=True,
+        )
 
     def test_a_pull_request_answers_for_what_it_changes(self):
         with open(os.path.join(ROOT, ".github/workflows/deploy-needs.yml"), encoding="utf-8") as f:
@@ -318,14 +323,20 @@ class PullRequestCheck(Tree):
             self.git("checkout", "-q", "--detach", "main")
             self.git("merge", "-q", "--no-ff", "-m", "merge", branch)
             with tempfile.TemporaryDirectory() as temp:
-                r = subprocess.run(["bash", "-e", "-c", steps[1]["run"]], cwd=self.dir, capture_output=True, text=True,
-                                   env={**os.environ, "RUNNER_TEMP": temp})
+                r = subprocess.run(
+                    ["bash", "-e", "-c", steps[1]["run"]],
+                    cwd=self.dir,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "RUNNER_TEMP": temp},
+                )
             self.assertEqual(r.returncode, want, r.stdout + r.stderr)
 
 
 class ReleaseRun(unittest.TestCase):
     def test_the_needs_are_those_of_the_commit_that_was_built(self):
         """Both check out the commit of the run: the build by default, the deploy by name."""
+
         def checkouts(workflow, job):
             with open(os.path.join(ROOT, ".github/workflows", workflow), encoding="utf-8") as f:
                 steps = yaml.safe_load(f)["jobs"][job]["steps"]
@@ -367,8 +378,13 @@ class Chart(Temp):
     def jobs(self, chart, needs):
         r = self.render(chart, needs)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return [d for d in yaml.safe_load_all(r.stdout) if d and d["kind"] == "Job"
-                and "PreSync" in d["metadata"].get("annotations", {}).get("argocd.argoproj.io/hook", "")]
+        return [
+            d
+            for d in yaml.safe_load_all(r.stdout)
+            if d
+            and d["kind"] == "Job"
+            and "PreSync" in d["metadata"].get("annotations", {}).get("argocd.argoproj.io/hook", "")
+        ]
 
     def test_go_market_store_waits(self):
         self.assertIn("k8s/apps/schwab/go-market-store", charts_that_wait())
@@ -401,7 +417,9 @@ class Chart(Temp):
     def test_the_chart_refuses_what_the_check_refuses(self):
         for chart in charts_that_wait():
             for what, needs in [
-                ("empty", ""), ("no entry", "migrations:\n"), ("an empty list", "migrations: []\n"),
+                ("empty", ""),
+                ("no entry", "migrations:\n"),
+                ("an empty list", "migrations: []\n"),
                 ("a typo in the key", 'migration:\n  - "001_first"\n'),
                 ("another key", 'migrations:\n  - "001_first"\nservices: {}\n'),
                 ("a word for a list", "migrations: 001_first\n"),
@@ -424,9 +442,12 @@ class Chart(Temp):
         for i, (code, text) in enumerate(answers, 1):
             write(f"{stub}/answer{i}", text)
             write(f"{stub}/code{i}", str(code))
-        write(f"{stub}/psql", '#!/bin/sh\nd=$(dirname "$0"); echo x >> "$d/calls"\n'
-              'n=$(grep -c x "$d/calls"); [ -f "$d/answer$n" ] || n=$(ls "$d" | grep -c "^answer")\n'
-              'cat "$d/answer$n"; exit "$(cat "$d/code$n")"\n')
+        write(
+            f"{stub}/psql",
+            '#!/bin/sh\nd=$(dirname "$0"); echo x >> "$d/calls"\n'
+            'n=$(grep -c x "$d/calls"); [ -f "$d/answer$n" ] || n=$(ls "$d" | grep -c "^answer")\n'
+            'cat "$d/answer$n"; exit "$(cat "$d/code$n")"\n',
+        )
         write(f"{stub}/sleep", "#!/bin/sh\nexit 0\n")
         for name in ("psql", "sleep"):
             os.chmod(f"{stub}/{name}", 0o755)
@@ -446,7 +467,9 @@ class Chart(Temp):
                 self.assertNotEqual(code, 0)
                 self.assertIn("not applied yet: 002_second", out)
             with self.subTest("a longer name is another migration", chart=chart):
-                self.assertNotEqual(self.wait(chart, [(0, "001_first.sql\n002_second_x.sql\n1002_second.sql\n")], 0)[0], 0)
+                self.assertNotEqual(
+                    self.wait(chart, [(0, "001_first.sql\n002_second_x.sql\n1002_second.sql\n")], 0)[0], 0
+                )
             with self.subTest("nothing applied", chart=chart):
                 self.assertNotEqual(self.wait(chart, [(0, "")], 0)[0], 0)
             with self.subTest("the login may not read the list: not yet, not a pass", chart=chart):

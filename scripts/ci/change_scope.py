@@ -72,6 +72,7 @@ GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_API_URL, GH_TOKEN, PR_HEAD_SHA, and
 the configuration: SCOPE_INPUTS (toJSON(inputs)), SCOPE_RUNNER (the runner
 label, or labels), SCOPE_HAS_TOKEN (whether a private-module token was given).
 """
+
 import argparse
 import difflib
 import hashlib
@@ -92,7 +93,9 @@ SCOPE_NAME = "Change Scope"  # the job's name in all three workflows
 RECORD_RE = re.compile(r"^(?P<job>[a-z][a-z0-9_]*) tree=(?P<tree>[0-9a-f]{40}) config=(?P<config>[0-9a-f]{64})$")
 
 # A version heading, as the release workflow reads it, or the Unreleased one.
-HEADING_RE = re.compile(r"^##[ \t]+\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]([ \t]+-[ \t]+[0-9]{4}-[0-9]{2}-[0-9]{2})?[ \t]*$")
+HEADING_RE = re.compile(
+    r"^##[ \t]+\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]([ \t]+-[ \t]+[0-9]{4}-[0-9]{2}-[0-9]{2})?[ \t]*$"
+)
 # A Keep a Changelog link reference for one of those headings.
 LINK_RE = re.compile(r"^\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]:[ \t]+\S+[ \t]*$")
 # The first version heading under [Unreleased], as changelog.py writes it.
@@ -109,6 +112,7 @@ class Unknown(Exception):
 
 
 # --- git -------------------------------------------------------------------
+
 
 def git(*args, check=True):
     p = subprocess.run(["git", *args], capture_output=True)
@@ -129,8 +133,9 @@ def mode(rev, path):
 
 def changed_paths(base, head):
     # --ignore-submodules=none: a gitlink .gitmodules marks `ignore` still counts.
-    out = git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none",
-              base, head).stdout.decode()
+    out = git(
+        "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", base, head
+    ).stdout.decode()
     return [p for p in out.split("\0") if p]
 
 
@@ -145,6 +150,7 @@ def blob_lines(rev, path):
 
 
 # --- classes ---------------------------------------------------------------
+
 
 def is_version_only(base, head, paths):
     """CHANGELOG.md, a regular file on both sides, is the only changed file,
@@ -202,6 +208,7 @@ def classify(base, head):
 
 # --- configuration ---------------------------------------------------------
 
+
 def config_id(rules_dir, rules_paths, env):
     """sha256 over the named files and directories of the workflow's own
     commit and the call's configuration: a change to any of them makes every
@@ -244,16 +251,20 @@ def config_id(rules_dir, rules_paths, env):
 
 # --- GitHub ----------------------------------------------------------------
 
+
 class GitHub:
     def __init__(self, api_url, repo, token):
         self.api_url, self.repo, self.token = api_url.rstrip("/"), repo, token
 
     def get(self, path):
-        req = urllib.request.Request(f"{self.api_url}/repos/{self.repo}/{path}", headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {self.token}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
+        req = urllib.request.Request(
+            f"{self.api_url}/repos/{self.repo}/{path}",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
@@ -327,9 +338,13 @@ def caller_prefix(gh, head_sha, run_id, check_run_id=""):
     not a Change Scope check run of this run on the head."""
     if not re.fullmatch(r"[0-9]+", check_run_id or ""):
         raise Unknown("no check run id for this job (job.check_run_id)")
-    mine = [c for c in actions_runs(gh, head_sha)
-            if own_run(c, run_id) and str(c.get("id")) == check_run_id
-            and ((c.get("name") or "") == SCOPE_NAME or (c.get("name") or "").endswith(" / " + SCOPE_NAME))]
+    mine = [
+        c
+        for c in actions_runs(gh, head_sha)
+        if own_run(c, run_id)
+        and str(c.get("id")) == check_run_id
+        and ((c.get("name") or "") == SCOPE_NAME or (c.get("name") or "").endswith(" / " + SCOPE_NAME))
+    ]
     if len(mine) != 1:
         raise Unknown(f"check run {check_run_id} is not a {SCOPE_NAME} check run of this run on the head")
     # Another caller job of this run with the same name would share the
@@ -343,8 +358,10 @@ def caller_prefix(gh, head_sha, run_id, check_run_id=""):
 def deciding(gh, sha, name, check_run_id):
     """Whether another Change Scope of this caller on a commit is unfinished:
     a job it runs could land after this run's skipped check run."""
-    return any(c.get("name") == name and c.get("status") != "completed" and str(c.get("id")) != check_run_id
-               for c in actions_runs(gh, sha))
+    return any(
+        c.get("name") == name and c.get("status") != "completed" and str(c.get("id")) != check_run_id
+        for c in actions_runs(gh, sha)
+    )
 
 
 def job_runs(gh, sha, name, run_id):
@@ -411,6 +428,7 @@ def squash_pr_head(base):
 
 
 # --- decision --------------------------------------------------------------
+
 
 def decide(env, jobs, config, gh):
     """{job: (decision, reason)}, class, class reason."""
@@ -488,7 +506,9 @@ def main(argv=None):
     config = ""
     try:
         config = config_id(a.rules_dir, a.rules_path, env)
-        gh = GitHub(env.get("GITHUB_API_URL", "https://api.github.com"), env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""))
+        gh = GitHub(
+            env.get("GITHUB_API_URL", "https://api.github.com"), env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", "")
+        )
         decisions, klass, why = decide(env, jobs, config, gh)
     except (Unknown, KeyError, ValueError) as e:
         print(f"::notice title=Change Scope::Running every job: {e}")

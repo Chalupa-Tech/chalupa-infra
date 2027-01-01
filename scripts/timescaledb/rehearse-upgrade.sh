@@ -54,49 +54,84 @@ CHART="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
 # Only the database's own image (base-images/cnpg-timescaledb) runs beside the
 # copied archive credentials.
 ref_re='^gitea\.tailbecff0\.ts\.net/chalupa-tech/cnpg-timescaledb:[0-9]+[a-z0-9._-]*@sha256:[0-9a-f]{64}$'
-[[ "$IMAGE" =~ $ref_re ]] \
-  || { echo "IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
-[[ -z "${TRIXIE_IMAGE:-}" || "$TRIXIE_IMAGE" =~ $ref_re ]] \
-  || { echo "TRIXIE_IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
-[[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "TARGET must be a version, e.g. 2.32.3" >&2; exit 2; }
-[[ -z "${TRIXIE_IMAGE:-}" || "${TRIXIE_IMAGE%@*}" != "${IMAGE%@*}" ]] \
-  || { echo "TRIXIE_IMAGE must be another image than IMAGE" >&2; exit 2; }
+[[ "$IMAGE" =~ $ref_re ]] ||
+  {
+    echo "IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2
+  }
+[[ -z "${TRIXIE_IMAGE:-}" || "$TRIXIE_IMAGE" =~ $ref_re ]] ||
+  {
+    echo "TRIXIE_IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2
+  }
+[[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "TARGET must be a version, e.g. 2.32.3" >&2; exit 2
+}
+[[ -z "${TRIXIE_IMAGE:-}" || "${TRIXIE_IMAGE%@*}" != "${IMAGE%@*}" ]] ||
+  {
+    echo "TRIXIE_IMAGE must be another image than IMAGE" >&2; exit 2
+  }
 # A namespace the run creates and owns: it must not exist yet, so everything
 # the cleanup deletes in it is this run's.
-[[ "$NS" =~ ^db-upgrade-[a-z0-9-]+$ ]] || { echo "NS must start with db-upgrade-" >&2; exit 2; }
-case "$NODE" in dpi1|dpi2|dpi3) ;; *) echo "NODE must be dpi1, dpi2 or dpi3 (Longhorn does not place strict-local replicas on tpi1)" >&2; exit 2 ;; esac
-[[ -z "$MIGRATION" || -f "$MIGRATION" ]] || { echo "MIGRATION $MIGRATION is not a file" >&2; exit 2; }
+[[ "$NS" =~ ^db-upgrade-[a-z0-9-]+$ ]] || {
+  echo "NS must start with db-upgrade-" >&2; exit 2
+}
+case "$NODE" in dpi1 | dpi2 | dpi3) ;; *)
+  echo "NODE must be dpi1, dpi2 or dpi3 (Longhorn does not place strict-local replicas on tpi1)" >&2; exit 2
+  ;;
+esac
+[[ -z "$MIGRATION" || -f "$MIGRATION" ]] || {
+  echo "MIGRATION $MIGRATION is not a file" >&2; exit 2
+}
 
 T0=$(date +%s)
 now() { date +%s; }
 log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 rep() { printf '%s\n' "$*" >>"$REPORT"; }
-step() { rep "| $1 | $2 s |"; log "$1: $2 s"; }
-die() { log "STOP: $*"; rep ""; rep "**Stopped:** $*"; exit 1; }
+step() {
+  rep "| $1 | $2 s |"
+  log "$1: $2 s"
+}
+die() {
+  log "STOP: $*"
+  rep ""
+  rep "**Stopped:** $*"; exit 1
+}
 # What the run leaves for the operator, said on every way out (the EXIT trap).
 leftovers() {
   [[ -n "${NS_OURS:-}" ]] || return 0
-  local pvs; pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}" 2>/dev/null || echo '(could not list)')"
-  rep ""; rep "Left for the operator: namespace \`$NS\` and what is in it; PVs \`${pvs:-none}\` (Retain, and the Longhorn volume of each)."
+  local pvs
+  pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}" 2>/dev/null || echo '(could not list)')"
+  rep ""
+  rep "Left for the operator: namespace \`$NS\` and what is in it; PVs \`${pvs:-none}\` (Retain, and the Longhorn volume of each)."
   log "left for the operator: namespace $NS, PVs ${pvs:-none}"
 }
 failed=()
 # check <name> <result text> <command...>: the command decides pass or fail.
 rows=""
-check() { local name="$1" result="$2"; shift 2
-  if "$@"; then rows+="| $name | pass | $result |"$'\n'
-  else rows+="| $name | **FAIL** | $result |"$'\n'; failed+=("$name"); log "FAIL: $name: $result"; fi; }
+check() {
+  local name="$1" result="$2"; shift 2
+  if "$@"; then
+    rows+="| $name | pass | $result |"$'\n'
+  else
+    rows+="| $name | **FAIL** | $result |"$'\n'
+    failed+=("$name")
+    log "FAIL: $name: $result"
+  fi
+}
 eq() { [[ "$1" == "$2" ]]; }
 nonempty_file() { [[ -s "$1" ]]; }
 
 # psql in a pod. -X and one -c per call: each call is its own session.
-q() { local ns="$1" pod="$2"; shift 2
-  kubectl -n "$ns" exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
+q() {
+  local ns="$1" pod="$2"; shift 2
+  kubectl -n "$ns" exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"
+}
 # mark <pod>: writes a line to the instance log and sets m to its text, the
 # positive control for a log read (a quiet log is a clean one, an unread one
 # is not).
-mark() { m="rehearse-upgrade marker $(date +%s)-$RANDOM"
-  q "$NS" "$1" -c "DO \$\$BEGIN RAISE WARNING '$m'; END\$\$" >/dev/null 2>&1 || die "cannot write a marker to $1's log"; }
+mark() {
+  m="rehearse-upgrade marker $(date +%s)-$RANDOM"
+  q "$NS" "$1" -c "DO \$\$BEGIN RAISE WARNING '$m'; END\$\$" >/dev/null 2>&1 || die "cannot write a marker to $1's log"
+}
 # Live reads run in read-only transactions: a statement that would write fails.
 live() { kubectl -n "$LIVE_NS" exec "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
   psql -X -v ON_ERROR_STOP=1 -At -d "$DB" -c "$1"; }
@@ -104,9 +139,12 @@ live() { kubectl -n "$LIVE_NS" exec "$LIVE_POD" -c postgres -- env PGOPTIONS='-c
 # catalog_checks <label> live|<pod>: each statement of catalog-checks.sql is a
 # check that must count 0; the number of answers is the positive control.
 CATALOG_SQL="$(cd "$(dirname "$0")" && pwd)/catalog-checks.sql"
-[[ -f "$CATALOG_SQL" ]] || { echo "missing $CATALOG_SQL" >&2; exit 2; }
+[[ -f "$CATALOG_SQL" ]] || {
+  echo "missing $CATALOG_SQL" >&2; exit 2
+}
 n_catalog="$(grep -c '^SELECT' "$CATALOG_SQL")"
-catalog_checks() { local label="$1" where="$2" out rc=0 got what n
+catalog_checks() {
+  local label="$1" where="$2" out rc=0 got what n
   if [[ "$where" == live ]]; then
     out="$(kubectl -n "$LIVE_NS" exec -i "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
       psql -X -v ON_ERROR_STOP=1 -At -d "$DB" <"$CATALOG_SQL" 2>&1)" || rc=$?
@@ -114,7 +152,7 @@ catalog_checks() { local label="$1" where="$2" out rc=0 got what n
     out="$(kubectl -n "$NS" exec -i "$where" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" <"$CATALOG_SQL" 2>&1)" || rc=$?
   fi
   got="$(grep -c '|' <<<"$out" || true)"
-  if (( rc != 0 )) || [[ "$got" != "$n_catalog" ]]; then
+  if ((rc != 0)) || [[ "$got" != "$n_catalog" ]]; then
     check "catalog consistent ($label)" "answered $got of $n_catalog (exit $rc): $(tail -n 1 <<<"$out")" false
     return 0
   fi
@@ -131,36 +169,43 @@ catalog_checks() { local label="$1" where="$2" out rc=0 got what n
 # is live's, in its own session (the update must be the first command of the
 # next one). Sets record_fix.
 record_fix="not needed"
-fix_record() { local pod="$1" rec cur out start
+fix_record() {
+  local pod="$1" rec cur out start
   rec="$(q "$NS" "$pod" -c "SELECT value FROM _timescaledb_catalog.metadata WHERE key = 'timescaledb_version'")"
   cur="$(ext "$pod")"
-  [[ "$rec" != "$cur" ]] || { record_fix="not needed (record $rec)"; return 0; }
-  [[ "$rec" == "$live_rec" && "$cur" == "$live_v" ]] \
-    || die "$pod's version record is '$rec' over $cur; live's is '$live_rec' over $live_v"
+  [[ "$rec" != "$cur" ]] || {
+    record_fix="not needed (record $rec)"; return 0
+  }
+  [[ "$rec" == "$live_rec" && "$cur" == "$live_v" ]] ||
+    die "$pod's version record is '$rec' over $cur; live's is '$live_rec' over $live_v"
   [[ "$cur" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$rec" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected versions '$rec', '$cur'"
   start=$(now)
   out="$(q "$NS" "$pod" -c "UPDATE _timescaledb_catalog.metadata SET value = '$cur' WHERE key = 'timescaledb_version' AND value = '$rec'")"
   [[ "$out" == "UPDATE 1" ]] || die "the version record update on $pod said '$out'"
-  step "hand step on $pod: version record $rec set back to $cur" "$(( $(now) - start ))"
+  step "hand step on $pod: version record $rec set back to $cur" "$(($(now) - start))"
   record_fix="$rec set back to $cur, one row"
 }
 
 # Waits until the Cluster reports healthy; prints the seconds taken.
-wait_healthy() { local name="$1" limit="${2:-1800}" start; start=$(now)
+wait_healthy() {
+  local name="$1" limit="${2:-1800}" start
+  start=$(now)
   while :; do
     phase="$(kubectl -n "$NS" get cluster "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
     [[ "$phase" == "Cluster in healthy state" ]] && break
-    (( $(now) - start < limit )) || die "$name not healthy after ${limit}s (phase: $phase)"
+    (($(now) - start < limit)) || die "$name not healthy after ${limit}s (phase: $phase)"
     sleep 3
   done
-  echo $(( $(now) - start ))
+  echo $(($(now) - start))
 }
-wait_pod_running() { local pod="$1" limit="${2:-900}" start; start=$(now)
+wait_pod_running() {
+  local pod="$1" limit="${2:-900}" start
+  start=$(now)
   until [[ "$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == Running ]]; do
-    (( $(now) - start < limit )) || die "$pod not running after ${limit}s"
+    (($(now) - start < limit)) || die "$pod not running after ${limit}s"
     sleep 2
   done
-  echo $(( $(now) - start ))
+  echo $(($(now) - start))
 }
 
 # The scratch Cluster: the chart's rendered Cluster for what the database runs
@@ -231,19 +276,23 @@ PY
 }
 
 # Restores a copy named $1 and records its timings.
-restore() { local name="$1" start json; start=$(now)
+restore() {
+  local name="$1" start json
+  start=$(now)
   json="$(cluster_json "$name")" || die "could not build the scratch Cluster from the chart"
   kubectl apply -f - >/dev/null <<<"$json"
   local t_pod=""
   for _ in $(seq 300); do
     pod="$(kubectl -n "$NS" get pod -l "cnpg.io/cluster=$name" -o name 2>/dev/null | head -n 1)"
-    if [[ -n "$pod" ]]; then t_pod=$(wait_pod_running "${pod#pod/}"); break; fi
+    if [[ -n "$pod" ]]; then
+      t_pod=$(wait_pod_running "${pod#pod/}"); break
+    fi
     sleep 2
   done
   [[ -n "$t_pod" ]] || die "$name: no pod after 10 minutes"
-  step "$name: apply to first pod running" "$(( $(now) - start ))"
+  step "$name: apply to first pod running" "$(($(now) - start))"
   wait_healthy "$name" >/dev/null
-  step "$name: apply to cluster healthy (restore and WAL replay)" "$(( $(now) - start ))"
+  step "$name: apply to cluster healthy (restore and WAL replay)" "$(($(now) - start))"
 }
 
 ext() { q "$NS" "$1" -c "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"; }
@@ -253,31 +302,47 @@ image_digest() { kubectl -n "$NS" get pod "$1" -o jsonpath='{.status.containerSt
 # Hypertables and their time column, user schemas only, from a file (so a
 # failed query stops the script instead of reading as an empty list).
 HT_SQL="SELECT format('%I.%I|%I', hypertable_schema, hypertable_name, column_name) FROM timescaledb_information.dimensions WHERE dimension_number = 1 AND hypertable_schema NOT LIKE '\_timescaledb%' ORDER BY 1"
-counts() { local pod="$1" out="$2" line t c
+counts() {
+  local pod="$1" out="$2" line t c
   q "$NS" "$pod" -c "$HT_SQL" >"$out.ht"
   cmp -s "$out.ht" "$REPORT.live-ht" || die "the hypertables on $pod differ from live's (see $out.ht)"
   : >"$out"
-  while IFS= read -r line; do t="${line%|*}"; c="${line#*|}"
+  while IFS= read -r line; do
+    t="${line%|*}"
+    c="${line#*|}"
     r="$(q "$NS" "$pod" -c "SELECT count(*) || '|' || coalesce(max($c)::text, '') FROM $t")"
     printf '%s|%s\n' "$t" "$r" >>"$out"
   done <"$out.ht"
   [[ "$(wc -l <"$out")" -eq "$(wc -l <"$REPORT.live-ht")" ]] || die "counted $(wc -l <"$out") hypertables on $pod, live has $(wc -l <"$REPORT.live-ht")"
 }
-run_job() { local pod="$1" id="$2" s out; s=$(now)
-  [[ "$id" =~ ^[0-9]+$ ]] || { echo "no job id ('$id')"; return 1; }
-  if out="$(q "$NS" "$pod" -c "CALL run_job($id)" 2>&1)"; then echo "job $id ok in $(( $(now) - s )) s"
-  else echo "job $id failed: $(tail -n 1 <<<"$out")"; return 1; fi; }
+run_job() {
+  local pod="$1" id="$2" s out
+  s=$(now)
+  [[ "$id" =~ ^[0-9]+$ ]] || {
+    echo "no job id ('$id')"; return 1
+  }
+  if out="$(q "$NS" "$pod" -c "CALL run_job($id)" 2>&1)"; then
+    echo "job $id ok in $(($(now) - s)) s"
+  else
+    echo "job $id failed: $(tail -n 1 <<<"$out")"; return 1
+  fi
+}
 # The migration, read once; psql exits 3 on an SQL error with ON_ERROR_STOP,
 # anything else (kubectl, transport) is not the database's answer.
 if [[ -n "$MIGRATION" ]]; then
   MIGRATION_SQL="$(cat "$MIGRATION")"
-  [[ -n "${MIGRATION_SQL//[[:space:]]/}" ]] || { echo "MIGRATION $MIGRATION is empty" >&2; exit 2; }
+  [[ -n "${MIGRATION_SQL//[[:space:]]/}" ]] || {
+    echo "MIGRATION $MIGRATION is empty" >&2; exit 2
+  }
 fi
 mig_rc=0
-migration() { local out; mig_rc=0
-  out="$(printf 'BEGIN;\n%s\nROLLBACK;\n' "$MIGRATION_SQL" \
-    | kubectl -n "$NS" exec -i "$1" -c postgres -- psql -X -v ON_ERROR_STOP=1 -q -d "$DB" 2>&1)" || mig_rc=$?
-  printf '%s' "$out"; }
+migration() {
+  local out
+  mig_rc=0
+  out="$(printf 'BEGIN;\n%s\nROLLBACK;\n' "$MIGRATION_SQL" |
+    kubectl -n "$NS" exec -i "$1" -c postgres -- psql -X -v ON_ERROR_STOP=1 -q -d "$DB" 2>&1)" || mig_rc=$?
+  printf '%s' "$out"
+}
 
 # ---------------------------------------------------------------------------
 : >"$REPORT"
@@ -310,12 +375,12 @@ import json, sys
 s = json.load(sys.stdin)
 print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": s.get("type", "Opaque"),
                   "metadata": {"name": s["metadata"]["name"], "namespace": sys.argv[1]},
-                  "data": {k: s["data"][k] for k in ("ACCESS_KEY_ID", "ACCESS_SECRET_KEY")}}))' "$NS" \
-  | kubectl apply -f - >/dev/null; }
+                  "data": {k: s["data"][k] for k in ("ACCESS_KEY_ID", "ACCESS_SECRET_KEY")}}))' "$NS" |
+  kubectl apply -f - >/dev/null; }
 # Confirmed gone, or the run stops and says so.
-creds_out() { kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found --wait=true >/dev/null \
-  && [[ -z "$(kubectl -n "$NS" get secret "$S3_SECRET" --ignore-not-found -o name)" ]] \
-  || die "the copied backup credentials ($NS/$S3_SECRET) could not be confirmed deleted: delete them by hand"; }
+creds_out() { kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found --wait=true >/dev/null &&
+  [[ -z "$(kubectl -n "$NS" get secret "$S3_SECRET" --ignore-not-found -o name)" ]] ||
+  die "the copied backup credentials ($NS/$S3_SECRET) could not be confirmed deleted: delete them by hand"; }
 
 rep "## Timings"
 rep ""
@@ -365,10 +430,14 @@ shape="$(q "$NS" "$P" -c "SELECT (SELECT count(*) FROM timescaledb_information.h
 # update. Reported, not judged.
 mig_before="n/a"
 if [[ -n "$MIGRATION" ]]; then
-  migration "$P" >"$REPORT.mig-before"; out="$(cat "$REPORT.mig-before")"
+  migration "$P" >"$REPORT.mig-before"
+  out="$(cat "$REPORT.mig-before")"
   ok=""
-  if (( mig_rc == 0 )); then mig_before="applies (rolled back)"
-  elif (( mig_rc == 3 )) && grep -q 'ERROR:' <<<"$out"; then mig_before="refused: $(grep -m1 'ERROR:' <<<"$out")"; ok=1
+  if ((mig_rc == 0)); then
+    mig_before="applies (rolled back)"
+  elif ((mig_rc == 3)) && grep -q 'ERROR:' <<<"$out"; then
+    mig_before="refused: $(grep -m1 'ERROR:' <<<"$out")"
+    ok=1
   else mig_before="no answer from the database (exit $mig_rc): $(tail -n 1 <<<"$out")"; fi
   check "migration $(basename "$MIGRATION") is refused at $installed (the reason for the update)" "$mig_before" test -n "$ok"
 fi
@@ -387,7 +456,7 @@ record_fix_main="$record_fix"
 update_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 start=$(now)
 if out="$(q "$NS" "$P" -c "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" 2>&1)"; then upd=ok; else upd="failed: $out"; fi
-t_update=$(( $(now) - start ))
+t_update=$(($(now) - start))
 step "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" "$t_update"
 after_update="$(ext "$P")"
 [[ "$upd" == ok ]] || die "the update failed ($upd); the copy is at $after_update"
@@ -407,8 +476,8 @@ grep -qF "$m" <<<"$podlog" || die "$P's log since the update lacks this run's ma
 portal_pre="$(grep -c 'cannot drop portal' <<<"$podlog" || true)"
 # The update stops the old library's background workers: those FATAL lines
 # are expected.
-errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' \
-  | grep -vE '"message":"terminating background worker [^"]*(\\"[^"]*)*due to administrator command' || true)"
+errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' |
+  grep -vE '"message":"terminating background worker [^"]*(\\"[^"]*)*due to administrator command' || true)"
 pre_restart_errors="$(grep -c . <<<"$errlines" || true)"
 rep_pre_errors="$(grep -oE '"message":"[^"]{0,160}' <<<"$errlines" | sort | uniq -c | head -n 5 | tr '\n' ';' || true)"
 check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre) and its workers' termination" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
@@ -420,13 +489,16 @@ start=$(now)
 kubectl -n "$NS" annotate cluster "$C" --overwrite "kubectl.kubernetes.io/restartedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
 # CloudNativePG restarts the instance (a new pod, or postgres in place): wait
 # for the postmaster's start time to change, then for the cluster to be healthy.
-until s="$(started)"; [[ -n "$s" && "$s" != "$was" ]]; do
-  (( $(now) - start < 600 )) || die "$P did not restart within 600 s"
+until
+  s="$(started)"
+  [[ -n "$s" && "$s" != "$was" ]]
+do
+  (($(now) - start < 600)) || die "$P did not restart within 600 s"
   sleep 1
 done
-t_up=$(( $(now) - start ))
+t_up=$(($(now) - start))
 wait_healthy "$C" >/dev/null
-step "instance restart after the update (annotate to postgres up; healthy)" "$t_up; $(( $(now) - start ))"
+step "instance restart after the update (annotate to postgres up; healthy)" "$t_up; $(($(now) - start))"
 
 # The scheduler, not run_job: wait for the shortest-interval job's next
 # scheduled run to finish after the restart, and require it to succeed.
@@ -434,13 +506,14 @@ restart_at="$(started)"
 [[ -n "$restart_at" ]] || die "cannot read $P's postmaster start time after the restart"
 sched_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE scheduled AND hypertable_name IS NOT NULL ORDER BY schedule_interval, job_id LIMIT 1")"
 [[ "$sched_job" =~ ^[0-9]+$ ]] || die "no scheduled job to watch"
-sched_res=""; start=$(now)
-while (( $(now) - start < 900 )); do
+sched_res=""
+start=$(now)
+while (($(now) - start < 900)); do
   sched_res="$(q "$NS" "$P" -c "SELECT last_run_status FROM timescaledb_information.job_stats WHERE job_id = $sched_job AND last_run_started_at > '$restart_at' AND job_status <> 'Running'")"
   [[ -n "$sched_res" ]] && break
   sleep 10
 done
-check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(( $(now) - start )) s)" eq "$sched_res" Success
+check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(($(now) - start)) s)" eq "$sched_res" Success
 mark "$P"
 postlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)")" || die "cannot read $P's log"
 grep -qF "$m" <<<"$postlog" || die "$P's log since the restart lacks this run's marker; cannot judge it"
@@ -455,15 +528,17 @@ check "row count per hypertable unchanged by the update and restart" "$(wc -l <"
 
 comp_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' ORDER BY job_id LIMIT 1")"
 ret_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE proc_name LIKE '%retention%' ORDER BY job_id LIMIT 1")"
-res="$(run_job "$P" "$comp_job")" && ok=1 || ok=""; check "a compression job runs" "$res" test -n "$ok"
-res="$(run_job "$P" "$ret_job")" && ok=1 || ok=""; check "a retention job runs" "$res" test -n "$ok"
+res="$(run_job "$P" "$comp_job")" && ok=1 || ok=""
+check "a compression job runs" "$res" test -n "$ok"
+res="$(run_job "$P" "$ret_job")" && ok=1 || ok=""
+check "a retention job runs" "$res" test -n "$ok"
 q "$NS" "$P" -c "SELECT format('%I.%I', view_schema, view_name) FROM timescaledb_information.continuous_aggregates ORDER BY 1" >"$REPORT.caggs"
 n_caggs="$(live "SELECT count(*) FROM timescaledb_information.continuous_aggregates")"
 check "the copy has live's continuous aggregates" "$(wc -l <"$REPORT.caggs" | tr -d ' ') on the copy, $n_caggs live" eq "$(wc -l <"$REPORT.caggs" | tr -d ' ')" "$n_caggs"
 while IFS= read -r v; do
   s=$(now)
   if out="$(q "$NS" "$P" -c "CALL refresh_continuous_aggregate('$v', now() - INTERVAL '3 days', now())" 2>&1)"; then
-    check "refresh $v (3 days)" "$(( $(now) - s )) s" true
+    check "refresh $v (3 days)" "$(($(now) - s)) s" true
   else
     check "refresh $v (3 days)" "$(tail -n 1 <<<"$out")" false
   fi
@@ -473,8 +548,9 @@ check "no job errors since the restart" "$job_errors" eq "$job_errors" 0
 
 mig_after="n/a"
 if [[ -n "$MIGRATION" ]]; then
-  migration "$P" >"$REPORT.mig-after"; out="$(cat "$REPORT.mig-after")"
-  if (( mig_rc == 0 )); then ok=1; else ok=""; fi
+  migration "$P" >"$REPORT.mig-after"
+  out="$(cat "$REPORT.mig-after")"
+  if ((mig_rc == 0)); then ok=1; else ok=""; fi
   mig_after="$([[ -n "$ok" ]] && echo "applies (rolled back)" || echo "refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")")"
   check "migration $(basename "$MIGRATION") applies at $TARGET (rolled back)" "$mig_after" test -n "$ok"
 fi
@@ -485,20 +561,24 @@ if [[ -n "${TRIXIE_IMAGE:-}" ]]; then
   was="$(started)"
   start=$(now)
   kubectl -n "$NS" patch cluster "$C" --type merge -p "{\"spec\":{\"imageName\":\"$TRIXIE_IMAGE\"}}" >/dev/null
-  until s="$(started)"; [[ -n "$s" && "$s" != "$was" ]]; do
-    (( $(now) - start < 900 )) || die "$P did not restart onto $TRIXIE_IMAGE within 900 s"
+  until
+    s="$(started)"
+    [[ -n "$s" && "$s" != "$was" ]]
+  do
+    (($(now) - start < 900)) || die "$P did not restart onto $TRIXIE_IMAGE within 900 s"
     sleep 1
   done
-  t_switch=$(( $(now) - start ))
+  t_switch=$(($(now) - start))
   wait_healthy "$C" >/dev/null
-  step "image change to the next release (patch to postgres up; healthy)" "$t_switch; $(( $(now) - start ))"
+  step "image change to the next release (patch to postgres up; healthy)" "$t_switch; $(($(now) - start))"
   check "copy runs a trixie image" "$(codename "$P")" eq "$(codename "$P")" trixie
   check "copy runs the next release's digest" "$(image_digest "$P")" eq "$(image_digest "$P")" "${TRIXIE_IMAGE##*@}"
   check "extension still at $TARGET on the next release" "$(ext "$P")" eq "$(ext "$P")" "$TARGET"
   counts "$P" "$REPORT.trixie"
   check "row count per hypertable unchanged by the image change" "$(wc -l <"$REPORT.trixie") hypertables" \
     cmp -s <(cut -d'|' -f1,2 "$REPORT.after") <(cut -d'|' -f1,2 "$REPORT.trixie")
-  res="$(run_job "$P" "$comp_job")" && ok=1 || ok=""; check "a compression job runs on the next release" "$res" test -n "$ok"
+  res="$(run_job "$P" "$comp_job")" && ok=1 || ok=""
+  check "a compression job runs on the next release" "$res" test -n "$ok"
   catalog_checks "copy on the next release" "$P"
 fi
 
@@ -555,27 +635,29 @@ spec:
 EOF
   # Until the operator reports it applied, or reports an error: a Database
   # that fails shows applied=false with a message.
-  applied=""; msg=""
+  applied=""
+  msg=""
   for _ in $(seq 100); do
     applied="$(kubectl -n "$NS" get database "$C2-market" -o jsonpath='{.status.applied}' 2>/dev/null || true)"
     msg="$(kubectl -n "$NS" get database "$C2-market" -o jsonpath='{.status.message}' 2>/dev/null || true)"
     [[ "$applied" == true || -n "$msg" ]] && break
     sleep 3
   done
-  t_db=$(( $(now) - start ))
+  t_db=$(($(now) - start))
   v2="$(ext "$P2")"
   # Works or not is the measurement; no answer at all is a failure.
   check "the Database resource gave an answer (applied, or an error)" "applied=${applied:-unset} ${msg:+message: $msg}" test -n "$applied$msg"
   step "Database resource: apply to applied=${applied:-unset}" "$t_db"
   ext_status="$(kubectl -n "$NS" get database "$C2-market" -o jsonpath='{.status.extensions}' 2>/dev/null || true)"
-  if [[ "$applied" == true && "$v2" == "$TARGET" ]]; then db_res="works: extension at $v2 after ${t_db} s"
+  if [[ "$applied" == true && "$v2" == "$TARGET" ]]; then
+    db_res="works: extension at $v2 after ${t_db} s"
   else db_res="does not work as is: applied=${applied:-unset}, extension at $v2 after ${t_db} s; message: ${msg:-none}; extensions: ${ext_status:-none}"; fi
 fi
 
 # ---------------------------------------------------------------------------
-rep "| **Total** | **$(( $(now) - T0 )) s** |"
+rep "| **Total** | **$(($(now) - T0)) s** |"
 rep ""
-if (( ${#failed[@]} )); then verdict="**FAIL**: ${failed[*]}"; else verdict="**PASS**"; fi
+if ((${#failed[@]})); then verdict="**FAIL**: ${failed[*]}"; else verdict="**PASS**"; fi
 rep "## Verdict: $verdict"
 rep ""
 rep "| Check | | Result |"
@@ -600,7 +682,7 @@ rep "| Hypertable | Rows | Newest (copy) | Newest (live) |"
 rep "|---|---|---|---|"
 rep "$lag_rows"
 
-if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
+if [[ -z "${KEEP:-}" ]] && ((${#failed[@]} == 0)); then
   log "deleting the scratch clusters"
   kubectl -n "$NS" delete databases.postgresql.cnpg.io --all --wait=true >/dev/null
   kubectl -n "$NS" delete clusters.postgresql.cnpg.io --all --wait=true >/dev/null
@@ -612,4 +694,4 @@ else
 fi
 log "report: $REPORT"
 log "verdict: $verdict"
-(( ${#failed[@]} == 0 ))
+((${#failed[@]} == 0))

@@ -18,6 +18,7 @@ digest. It is allowed only so pinned.
 
 Usage: check.py CHART_DIR...
 """
+
 import os
 import re
 import shutil
@@ -91,15 +92,20 @@ def problems(chart):
     try:
         own = own_images(chart)
         base = {ref for ref in own if base_image(ref)[0]}
-        unpinned = [f"runs the base image {ref}, which must be pinned by digest (@sha256:...)"
-                    for ref in sorted(base) if not base_image(ref)[1]]
+        unpinned = [
+            f"runs the base image {ref}, which must be pinned by digest (@sha256:...)"
+            for ref in sorted(base)
+            if not base_image(ref)[1]
+        ]
         if unpinned:
             return unpinned
         own -= base
         if not own:
             return []
         if image_values(chart) is None:
-            return [f"runs {ref}, but values.yaml does not set image.registry, .repository and .tag" for ref in sorted(own)]
+            return [
+                f"runs {ref}, but values.yaml does not set image.registry, .repository and .tag" for ref in sorted(own)
+            ]
         with tempfile.TemporaryDirectory() as tmp:
             released = release(chart, tmp)
             image = image_values(released)

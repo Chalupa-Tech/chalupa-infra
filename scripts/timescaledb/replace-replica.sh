@@ -31,16 +31,20 @@ NS="${NS:-schwab-ddowell}"
 CLUSTER="${CLUSTER:-timescaledb}"
 TICK="${TICK:-2}"
 mode="${1:-}"
-[[ "$mode" == restart || "$mode" == rebuild ]] || { echo "usage: $0 restart|rebuild" >&2; exit 2; }
+[[ "$mode" == restart || "$mode" == rebuild ]] || {
+  echo "usage: $0 restart|rebuild" >&2; exit 2
+}
 k() { "${KUBECTL_CMD[@]}" -n "$NS" "$@"; }
-refuse() { echo "REFUSED, nothing deleted: $*" >&2; exit 1; }
+refuse() {
+  echo "REFUSED, nothing deleted: $*" >&2; exit 1
+}
 sql() { k exec "$primary" -c postgres -- psql -X -At -U postgres -d postgres -v ON_ERROR_STOP=1 -c "$1"; }
 
 read_state() { k get cluster "$CLUSTER" -o jsonpath='{.status.currentPrimary} {.status.targetPrimary} {.status.instanceNames[*]}'; }
 state="$(read_state)" || refuse "cannot read the cluster"
 read -r primary target names <<<"$state"
-[[ -n "${primary:-}" && "$primary" == "${target:-}" ]] \
-  || refuse "a failover or switchover is under way (primary ${primary:-none}, target ${target:-none}); look again in a minute"
+[[ -n "${primary:-}" && "$primary" == "${target:-}" ]] ||
+  refuse "a failover or switchover is under way (primary ${primary:-none}, target ${target:-none}); look again in a minute"
 read -ra all <<<"${names:-}"
 replicas=() seen=""
 for i in "${all[@]}"; do if [[ "$i" == "$primary" ]]; then seen=1; else replicas+=("$i"); fi; done
@@ -48,16 +52,16 @@ for i in "${all[@]}"; do if [[ "$i" == "$primary" ]]; then seen=1; else replicas
 replica="${replicas[0]}"
 [[ "$(sql 'SELECT pg_is_in_recovery()')" == f ]] || refuse "$primary does not say that it takes writes"
 slot="_cnpg_${replica//-/_}"
-lost="$(sql "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$slot' AND wal_status = 'lost'")" \
-  || refuse "cannot read the replica's slot on $primary"
-[[ "$lost" == 0 || "$mode" == rebuild ]] \
-  || refuse "the slot of $replica is lost, so a restart would not bring it back: use rebuild"
+lost="$(sql "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$slot' AND wal_status = 'lost'")" ||
+  refuse "cannot read the replica's slot on $primary"
+[[ "$lost" == 0 || "$mode" == rebuild ]] ||
+  refuse "the slot of $replica is lost, so a restart would not bring it back: use rebuild"
 
 pv=""
 if [[ "$mode" == rebuild ]]; then
   quorum="$(k get failoverquorum "$CLUSTER" --ignore-not-found -o jsonpath='{.status.primary} {.status.standbyNames[*]} ')" || refuse "cannot read which replica may be promoted"
-  [[ "$lost" != 0 || "$quorum" != "$primary "*" $replica "* && "$quorum" != "$primary $replica "* ]] \
-    || refuse "$replica is whole and may be promoted at any moment: it needs no rebuild"
+  [[ "$lost" != 0 || "$quorum" != "$primary "*" $replica "* && "$quorum" != "$primary $replica "* ]] ||
+    refuse "$replica is whole and may be promoted at any moment: it needs no rebuild"
   # Empty when the volume went in an earlier, unfinished run.
   pv="$(k get pvc "$replica" --ignore-not-found -o jsonpath='{.spec.volumeName}')" || refuse "cannot read the volume of $replica"
 fi
@@ -68,17 +72,21 @@ echo "primary $primary stays; $mode of the replica $replica"
 # The volume first, as `kubectl cnpg destroy` does: the operator must not find
 # it unused and start a pod on it again. It goes once its pod is gone.
 if [[ "$mode" == rebuild ]]; then
-  [[ -z "$pv" ]] || k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' \
-    || refuse "cannot mark the volume $pv to go with its claim"
+  [[ -z "$pv" ]] || k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' ||
+    refuse "cannot mark the volume $pv to go with its claim"
   k delete pvc "$replica" --wait=false --ignore-not-found
 fi
 k delete pod "$replica" --grace-period=0 --force --ignore-not-found 2>/dev/null
 # The new replica may take the old one's name, and with it the lost slot.
 if [[ "$lost" != 0 ]]; then
   for _ in $(seq 30); do
-    if sql "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '$slot' AND wal_status = 'lost'" >/dev/null 2>&1; then lost=0; break; fi
+    if sql "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '$slot' AND wal_status = 'lost'" >/dev/null 2>&1; then
+      lost=0; break
+    fi
     sleep "$TICK"
   done
-  [[ "$lost" == 0 ]] || { echo "the lost slot $slot is still there; drop it on $primary: SELECT pg_drop_replication_slot('$slot')" >&2; exit 1; }
+  [[ "$lost" == 0 ]] || {
+    echo "the lost slot $slot is still there; drop it on $primary: SELECT pg_drop_replication_slot('$slot')" >&2; exit 1
+  }
 fi
 echo "done; watch: kubectl -n $NS get cluster $CLUSTER"

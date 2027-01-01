@@ -20,14 +20,14 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/image-check-inputs-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/bin"
-printf '#!/bin/sh\necho amd64\n' > "$WORK/bin/dpkg"
+printf '#!/bin/sh\necho amd64\n' >"$WORK/bin/dpkg"
 chmod +x "$WORK/bin/dpkg"
 # docker answers as DOCKER_STUB says: absent (the default: no such image),
 # loaded (every tag is there until an rm names exactly it; the names removed
 # go to $DOCKER_STATE), down (the daemon does not answer), context (the CLI
 # fails before reaching a daemon, with "no such file" in its error), stuck
 # (rm fails and the image is still there). The tag is the last argument.
-cat > "$WORK/bin/docker" <<'SH'
+cat >"$WORK/bin/docker" <<'SH'
 #!/bin/bash
 TAG="${*: -1}"
 NO="Error response from daemon: No such image: $TAG"
@@ -55,7 +55,7 @@ exit 2
 SH
 chmod +x "$WORK/bin/docker"
 # The removal retries after a pause; the tests need not wait for it.
-printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/sleep"
 chmod +x "$WORK/bin/sleep"
 
 PASS=0
@@ -69,10 +69,10 @@ json() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 case_() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR/repo/app" "$CASE_DIR/elsewhere"
-  printf 'FROM scratch\n' > "$CASE_DIR/repo/app/Dockerfile"
-  printf 'FROM scratch\n' > "$CASE_DIR/elsewhere/Dockerfile"
+  printf 'FROM scratch\n' >"$CASE_DIR/repo/app/Dockerfile"
+  printf 'FROM scratch\n' >"$CASE_DIR/elsewhere/Dockerfile"
   ln -s "$CASE_DIR/elsewhere" "$CASE_DIR/repo/outside"
-  cat > "$CASE_DIR/ctx.json" <<EOF
+  cat >"$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6"),
             "placeholder_commit_arg": $(json "${CASE_ARG:-}")},
@@ -96,7 +96,7 @@ PY
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
     RUNNER_TEMP="$CASE_DIR/temp" \
     python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
-    > "$CASE_DIR/log" 2>&1
+    >"$CASE_DIR/log" 2>&1
   RC=$?
   set -e
 }
@@ -104,14 +104,15 @@ PY
 check() {
   local desc="$1"; shift
   if "$@"; then PASS=$((PASS + 1)); else
-    FAIL=$((FAIL + 1)); echo "FAIL [$(basename "$CASE_DIR")] $desc"
+    FAIL=$((FAIL + 1))
+    echo "FAIL [$(basename "$CASE_DIR")] $desc"
     sed 's/^/    /' "$CASE_DIR/log"
   fi
 }
 has() { grep -qF -- "$1" "$CASE_DIR/log"; }
 rc_is() { [[ "$RC" == "$1" ]]; }
 
-refused() {  # refused <name> <expected error text> <context> <dockerfile> <platforms> <build_args> <test_command>
+refused() { # refused <name> <expected error text> <context> <dockerfile> <platforms> <build_args> <test_command>
   local name="$1" want="$2"; shift 2
   case_ "$name" "$@"
   check "exit 1" rc_is 1
@@ -137,8 +138,9 @@ placeholder placeholder-timestamp "ending in _COMMIT" SOURCE_DATE_EPOCH
 placeholder placeholder-reserved "the build sets it" BUILDKIT_SOURCE_COMMIT
 placeholder placeholder-twice "sets RIG_COMMIT twice" RIG_COMMIT "$ARGS"
 
-CASE_DIR="$WORK/placeholder-wired"; mkdir -p "$CASE_DIR"
-cat > "$CASE_DIR/wired.py" <<'PY'
+CASE_DIR="$WORK/placeholder-wired"
+mkdir -p "$CASE_DIR"
+cat >"$CASE_DIR/wired.py" <<'PY'
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]
 builds = [s for s in job["steps"] if str(s.get("uses", "")).startswith("docker/build-push-action@")]
@@ -150,7 +152,7 @@ if job["env"]["PLACEHOLDER_COMMIT"] != "0" * 40:
 print(len(builds), bad)
 sys.exit(1 if bad or len(builds) != 3 else 0)
 PY
-python3 -B "$CASE_DIR/wired.py" "$WF" > "$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
+python3 -B "$CASE_DIR/wired.py" "$WF" >"$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
 check "all three builds get the constant placeholder and build_args" rc_is 0
 
 case_ good-dockerfile . app/Dockerfile "linux/amd64" "" ""
@@ -176,16 +178,17 @@ refused args-proxy "may not set HTTPS_PROXY" app "" "linux/amd64" "HTTPS_PROXY=h
 refused args-proxy-lower "may not set no_proxy" app "" "linux/amd64" "no_proxy=*" ""
 refused args-cr "double quote or a carriage return" app "" "linux/amd64" $'A=1\rTARGETARCH=arm64' ""
 for key in TARGETPLATFORM TARGETOS TARGETOSVERSION TARGETARCH TARGETVARIANT BUILDPLATFORM BUILDOS BUILDOSVERSION \
-           BUILDARCH BUILDVARIANT BUILDKIT_SYNTAX BUILDKIT_INLINE_CACHE GITHUB_PAT TARGETSTAGE HTTP_PROXY \
-           HTTPS_PROXY FTP_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy; do
+  BUILDARCH BUILDVARIANT BUILDKIT_SYNTAX BUILDKIT_INLINE_CACHE GITHUB_PAT TARGETSTAGE HTTP_PROXY \
+  HTTPS_PROXY FTP_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy; do
   refused "args-reserved-$key" "may not set $key" app "" "linux/amd64" "$key=x" ""
 done
 case_ dockerfile-symlink app "" "linux/amd64" "" ""
-rm "$CASE_DIR/repo/app/Dockerfile"; printf 'FROM scratch\n' > "$CASE_DIR/repo/real.Dockerfile"
+rm "$CASE_DIR/repo/app/Dockerfile"
+printf 'FROM scratch\n' >"$CASE_DIR/repo/real.Dockerfile"
 ln -s ../real.Dockerfile "$CASE_DIR/repo/app/Dockerfile"
 (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
   python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
-  > "$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
+  >"$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
 check "a symlinked Dockerfile is refused" rc_is 1
 check "says why" has "a symlink is refused"
 refused test-two-lines "more than one line" app "" "linux/amd64" "" $'python\n-m pytest'
@@ -208,8 +211,9 @@ check "exit 0" rc_is 0
 
 # No run: block expands an expression, and no job env is named INPUT_*:
 # every value comes in through env.
-CASE_DIR="$WORK/static"; mkdir -p "$CASE_DIR"
-python3 - "$WF" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+CASE_DIR="$WORK/static"
+mkdir -p "$CASE_DIR"
+python3 - "$WF" >"$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 bad = 0
@@ -265,9 +269,10 @@ check "no \${{ }} in run:, no INPUT_* env, no push, no PAT build argument" rc_is
 
 # The build_args check is one block, the same text in all three workflows that
 # hand build_args to a build, so a fix to one is a fix to all (review class reserved-build-arg-override).
-CASE_DIR="$WORK/same-check"; mkdir -p "$CASE_DIR"
+CASE_DIR="$WORK/same-check"
+mkdir -p "$CASE_DIR"
 python3 - "$WF" "$ROOT/.github/workflows/release-reusable.yml" "$ROOT/.github/workflows/build-push-reusable.yml" \
-  > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+  >"$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
 import sys
 def block(path, first, last):
     text = open(path).read()
@@ -291,8 +296,9 @@ check "image-check, release and build-push check build_args, paths and platforms
 # The secret scan, run as the workflow runs it, on images a docker save could
 # produce: it finds the secret in a gzipped layer's file and in the config,
 # and passes an image without it.
-CASE_DIR="$WORK/secret-scan"; mkdir -p "$CASE_DIR"
-python3 - "$WF" "$CASE_DIR" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+CASE_DIR="$WORK/secret-scan"
+mkdir -p "$CASE_DIR"
+python3 - "$WF" "$CASE_DIR" >"$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
 import gzip, io, json, os, subprocess, sys, tarfile, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 step = next(st for st in wf["jobs"]["image-check"]["steps"] if st.get("name") == "Check the secret is in no layer")
@@ -333,7 +339,7 @@ case_ tag-first app "" "linux/amd64" "" "python run_tests.py"
 FIRST=$(tag_of "$CASE_DIR")
 case_ tag-second app "" "linux/amd64" "" "python run_tests.py"
 SECOND=$(tag_of "$CASE_DIR")
-check "the tag names the run and attempt ($SECOND)" grep -qE '^image-check-local:1-1-[0-9a-f]{16}$' <<< "$SECOND"
+check "the tag names the run and attempt ($SECOND)" grep -qE '^image-check-local:1-1-[0-9a-f]{16}$' <<<"$SECOND"
 check "two jobs of one attempt get different tags ($FIRST, $SECOND)" test "$FIRST" != "$SECOND"
 
 # Removing the image is done only when Docker says the tag does not exist
@@ -353,8 +359,9 @@ check "it took the retry" test "$(grep -c . "$WORK/flaky.state")" = 2
 
 # The archive goes before anything that waits on Docker, and the Docker
 # removal has a time limit of its own (review class R10).
-CASE_DIR="$WORK/cleanup-order"; mkdir -p "$CASE_DIR"
-python3 - "$WF" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+CASE_DIR="$WORK/cleanup-order"
+mkdir -p "$CASE_DIR"
+python3 - "$WF" >"$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
 import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]["steps"]
 names = [s.get("name") for s in steps]

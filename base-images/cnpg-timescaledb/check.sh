@@ -13,7 +13,9 @@ set -eu
 base="$1" distro="$2" target="$3" from="$4"
 lib=/usr/lib/postgresql/16/lib
 ext=/usr/share/postgresql/16/extension
-fail() { echo "check.sh: $*" >&2; exit 1; }
+fail() {
+  echo "check.sh: $*" >&2; exit 1
+}
 
 tag="${base%@*}"
 tag="${tag##*:}"
@@ -30,8 +32,8 @@ done
 
 need() { for f in "$@"; do [ -f "$f" ] || fail "missing $f"; done; }
 need "$lib/timescaledb.so" "$lib/timescaledb-$target.so" "$lib/timescaledb-tsl-$target.so" "$ext/timescaledb--$target.sql"
-grep -qx "default_version = '$target'" "$ext/timescaledb.control" \
-  || fail "timescaledb.control does not name $target: $(cat "$ext/timescaledb.control")"
+grep -qx "default_version = '$target'" "$ext/timescaledb.control" ||
+  fail "timescaledb.control does not name $target: $(cat "$ext/timescaledb.control")"
 if [ "$from" != "$target" ]; then
   need "$lib/timescaledb-$from.so" "$lib/timescaledb-tsl-$from.so" "$ext/timescaledb--$from.sql" "$ext/timescaledb--$from--$target.sql"
 fi
