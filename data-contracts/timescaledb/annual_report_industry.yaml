@@ -35,7 +35,7 @@ customProperties:
   - property: replaceability
     value: derived # from the headers in the reports packed in the MinIO bucket report-texts, or from the SEC's public files in about a day
   - property: replay
-    value: "none (loaded once; to make it again, bring back the chart k8s/apps/schwab/filing-text and its ApplicationSet entry from git history, unpack the tars of the MinIO bucket report-texts into its empty volume as the README.md there says, and run py-ranking-rig scripts/filing_text: fetch, which counts the words of what is there again, then load-codes once the table is emptied)"
+    value: "none (loaded once by `load-codes` of py-ranking-rig scripts/filing_text; docs/annual-report-texts.md says how to make it again from the packed reports)"
   - property: producer
     value: "py-ranking-rig scripts/filing_text/collect.py, as the Job filing-text-17 of 2026-12-31; its chart was removed once the numbers were stored and the reports packed into the MinIO bucket report-texts"
   - property: transport

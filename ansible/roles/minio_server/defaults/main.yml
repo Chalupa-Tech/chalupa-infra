@@ -127,7 +127,7 @@ minio_server_scoped_users:
         Resource: ["arn:aws:s3:::sharadar-backup/*"]
   # The annual reports' texts (data-estate phase 5d): reads its own bucket and
   # nothing else. The texts were packed on 2027-01-01 and this is the only copy
-  # once the volume is deleted, so no login may write over them. The policy keeps its first name:
+  # once the volume is deleted, so this login may not write over them. The policy keeps its first name:
   # a new one would be attached beside the old, which could still write.
   - access_key: "{{ minio_report_texts_access_key }}"
     policy: report-texts-put

@@ -3,7 +3,7 @@
 #
 # One path holds the key that can read the report-texts bucket, for a Job that
 # needs the texts again. Nothing reads it now: the filing-text chart packed them
-# on 2027-01-01 and was removed. It goes with the bucket (README.md there).
+# on 2027-01-01 and was removed (docs/annual-report-texts.md).
 # The namespace's own policy and role cover the path.
 #
 # Included from main.yml, and on its own from
