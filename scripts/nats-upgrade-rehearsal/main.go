@@ -17,6 +17,14 @@
 //     is accepted and changes nothing.
 //
 // At the end it deletes one message and one consumer, which the checks must see.
+//
+// One thing is allowed while the members run two versions (platform phase 180).
+// An acknowledged message of a work queue is deleted when one member proposes it:
+// up to 2.12 the consumer's leader does, from 2.14 the stream's. With the stream
+// led by an old member and the consumer by a new one nobody does, so handled
+// messages stay, and the copies may differ in how many. lead makes that happen at
+// every such step. None may be unhandled, and once all three members run the new
+// version they must be gone by themselves. After the way back they are purged.
 package main
 
 import (
@@ -189,9 +197,23 @@ func (r *rehearsal) run(file string) error {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			if err := r.settled(ctx); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				if to == "to" || r.mixed() {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				if err := r.purgeHandled(ctx); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
 			}
 			fmt.Printf("\n%s: stopped in %.0fs, all current %.0fs after it began\n", name, stopped.Seconds(), time.Since(began).Seconds())
+			if r.mixed() {
+				if err := r.lead(ctx); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				for _, t := range r.load {
+					t.resume()
+				}
+				time.Sleep(5 * time.Second)
+			}
 			if err := r.step(ctx, name, before); err != nil {
 				return err
 			}
@@ -225,7 +247,22 @@ func (r *rehearsal) step(ctx context.Context, name string, before *state) error 
 	if err != nil {
 		return err
 	}
-	problems = append(problems, before.compare(now, sent)...)
+	problems = append(problems, before.compare(now, sent, r.mixed())...)
+	for _, t := range r.load {
+		if !r.workQueue(t.stream) {
+			continue
+		}
+		handled, not, err := r.left(ctx, t)
+		if err != nil {
+			return err
+		}
+		if not > 0 {
+			problems = append(problems, fmt.Sprintf("%s holds %d messages nobody handled", t.stream, not))
+		}
+		if handled > 0 {
+			fmt.Printf("     %s: %d handled messages not deleted yet\n", t.stream, handled)
+		}
+	}
 	problems = append(problems, r.declareAgain(ctx)...)
 	var mem []string
 	for i := range members {
@@ -278,7 +315,7 @@ func (r *rehearsal) control(ctx context.Context, before *state) error {
 	for _, t := range r.load {
 		sent[t.stream] = t.sent.Load()
 	}
-	got := strings.Join(before.compare(now, sent), "\n")
+	got := strings.Join(before.compare(now, sent, false), "\n")
 	for _, want := range []string{fmt.Sprintf("FINRA message %d", info.State.LastSeq), "SCHWAB_MARKET/market-store-options"} {
 		if !strings.Contains(got, want) {
 			return fmt.Errorf("the checks do not see the loss of %s; they say: %q", want, got)
@@ -486,7 +523,7 @@ func (r *rehearsal) copies() (map[string]copyState, error) {
 						return nil, fmt.Errorf("%s has %d followers", s.Name, len(s.Cluster.Replicas))
 					}
 				}
-				if was, ok := out[s.Name]; ok && was != s.State {
+				if was, ok := out[s.Name]; ok && was != s.State && (!r.mixed() || !r.workQueue(s.Name) || was.LastSeq != s.State.LastSeq) {
 					return nil, fmt.Errorf("%s: copies differ: %+v and, on nats-%d, %+v", s.Name, was, i, s.State)
 				}
 				out[s.Name] = s.State
@@ -502,15 +539,24 @@ func (r *rehearsal) copies() (map[string]copyState, error) {
 	return out, nil
 }
 
-// settled waits for three equal, current copies. With traffic on, the copies
+// settled waits for three equal, current copies, and on one version for the work
+// queues under load to be empty. With traffic on, the copies
 // differ while messages are on their way, so it pauses the traffic to look.
 func (r *rehearsal) settled(ctx context.Context) error {
 	for _, t := range r.load {
 		t.pause()
 	}
 	err := wait(ctx, "three equal copies of every stream", func() error {
-		_, err := r.copies()
-		return err
+		copies, err := r.copies()
+		if err != nil || r.mixed() {
+			return err
+		}
+		for _, t := range r.load {
+			if n := copies[t.stream].Messages; n > 0 && r.workQueue(t.stream) {
+				return fmt.Errorf("%s still holds %d messages", t.stream, n)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		r.dump(ctx)
@@ -562,30 +608,112 @@ func (r *rehearsal) dump(ctx context.Context) {
 				}
 			}
 		}
-		s, err := r.js.Stream(ctx, t.stream)
+		if !r.workQueue(t.stream) {
+			continue
+		}
+		handled, not, err := r.left(ctx, t)
 		if err != nil {
 			fmt.Println(" ", err)
 			continue
 		}
-		if s.CachedInfo().Config.Retention != jetstream.WorkQueuePolicy {
-			continue
-		}
-		handled, not := 0, 0
-		for seq := s.CachedInfo().State.FirstSeq; seq <= s.CachedInfo().State.LastSeq; seq++ {
-			m, err := s.GetMsg(ctx, seq)
-			if err != nil {
-				continue
-			}
-			t.mu.Lock()
-			if t.handled[m.Header.Get(nats.MsgIdHdr)] {
-				handled++
-			} else {
-				not++
-			}
-			t.mu.Unlock()
-		}
 		fmt.Printf("  the leader still holds %d messages that were handled and %d that were not\n", handled, not)
 	}
+}
+
+func (r *rehearsal) mixed() bool { return r.side[0] != r.side[1] || r.side[1] != r.side[2] }
+
+func (r *rehearsal) workQueue(stream string) bool {
+	return slices.ContainsFunc(r.defs, func(d *definition) bool {
+		return d.stream.Name == stream && d.stream.Retention == jetstream.WorkQueuePolicy
+	})
+}
+
+// left counts what a work queue under load still holds: handled, and not.
+func (r *rehearsal) left(ctx context.Context, t *traffic) (handled, not int, err error) {
+	s, err := r.js.Stream(ctx, t.stream)
+	if err != nil {
+		return 0, 0, err
+	}
+	st := s.CachedInfo().State
+	for seq := st.FirstSeq; seq <= st.LastSeq; seq++ {
+		m, err := s.GetMsg(ctx, seq)
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		t.mu.Lock()
+		if t.handled[m.Header.Get(nats.MsgIdHdr)] {
+			handled++
+		} else {
+			not++
+		}
+		t.mu.Unlock()
+	}
+	return handled, not, nil
+}
+
+// purgeHandled deletes what each work queue under load holds up to its
+// consumer's floor: all of it was acknowledged.
+func (r *rehearsal) purgeHandled(ctx context.Context) error {
+	for _, t := range r.load {
+		if !r.workQueue(t.stream) {
+			continue
+		}
+		c, err := r.js.Consumer(ctx, t.stream, t.consumer)
+		if err != nil {
+			return err
+		}
+		s, err := r.js.Stream(ctx, t.stream)
+		if err != nil {
+			return err
+		}
+		if err := s.Purge(ctx, jetstream.WithPurgeSequence(c.CachedInfo().AckFloor.Stream+1)); err != nil {
+			return err
+		}
+		fmt.Printf("\n%s: purged up to its consumer's floor\n", t.stream)
+	}
+	return r.settled(ctx)
+}
+
+// lead gives each work queue under load a stream leader on the old version and a
+// consumer leader on the new one.
+func (r *rehearsal) lead(ctx context.Context) error {
+	oldest := "nats-" + strconv.Itoa(slices.Index(r.side[:], "from"))
+	newest := "nats-" + strconv.Itoa(slices.Index(r.side[:], "to"))
+	for _, t := range r.load {
+		if !r.workQueue(t.stream) {
+			continue
+		}
+		if err := wait(ctx, t.stream+"'s leaders", func() error {
+			c, err := r.js.Consumer(ctx, t.stream, t.consumer)
+			if err != nil {
+				return err
+			}
+			s, err := r.js.Stream(ctx, t.stream)
+			if err != nil {
+				return err
+			}
+			for _, l := range []struct{ have, want, api string }{
+				{s.CachedInfo().Cluster.Leader, oldest, "STREAM.LEADER.STEPDOWN." + t.stream},
+				{c.CachedInfo().Cluster.Leader, newest, "CONSUMER.LEADER.STEPDOWN." + t.stream + "." + t.consumer},
+			} {
+				if l.have == l.want {
+					continue
+				}
+				m, err := r.nc.Request("$JS.API."+l.api, fmt.Appendf(nil, `{"placement":{"preferred":%q}}`, l.want), 3*time.Second)
+				if err != nil {
+					return err
+				}
+				return fmt.Errorf("%s led by %s, not %s: %s", l.api, l.have, l.want, m.Data)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type state struct {
@@ -677,12 +805,16 @@ func (st *state) read(ctx context.Context, s jetstream.Stream, name string, c co
 }
 
 // compare lists what differs, given how many messages the traffic has added.
-func (st *state) compare(now *state, sent map[string]uint64) []string {
+// With two versions running, the work queues under load may hold handled messages.
+func (st *state) compare(now *state, sent map[string]uint64, mixed bool) []string {
 	var out []string
 	for name, was := range st.streams {
 		is := now.streams[name]
 		if is.LastSeq != was.LastSeq+sent[name] {
 			out = append(out, fmt.Sprintf("%s: last sequence %d, not %d + %d sent", name, is.LastSeq, was.LastSeq, sent[name]))
+		}
+		if mixed && (name == "EDGAR" || name == "SCHWAB_TOKENS") {
+			continue
 		}
 		want := was.Messages
 		if b := busy[name]; b.consumer != "" && (name == "SCHWAB_MARKET" || name == "EVENTS") {
