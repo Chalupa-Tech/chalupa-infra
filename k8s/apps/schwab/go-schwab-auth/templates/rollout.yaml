@@ -70,7 +70,7 @@ spec:
             - name: VAULT_ROLE
               value: "{{ .Release.Namespace }}-auth-role"
             - name: NATS_URL
-              value: ""  # platform phase 118, live test: starts, is healthy, never reads the login
+              value: {{ .Values.nats.url | quote }}
             - name: NATS_STREAM_REPLICAS
               value: {{ .Values.nats.streamReplicas | quote }}
             - name: EXTERNAL_URL
