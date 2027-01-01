@@ -1053,6 +1053,24 @@ spec:
             summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
             description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, a first message (jsz) younger than max_age is a clue that the cap truncates the stream: check the stream's history (bytes and first sequence over the last days) before attributing it. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
 
+        # A member whose full /healthz fails, from the exporter's -healthz
+        # (platform phase 180). From 2.14 a stream or the cluster's metadata
+        # that meets a disk error stops on that member until it restarts, and
+        # says so only here: the pod's readiness and liveness probes ask about
+        # the server alone, and the other members take over, so nothing else
+        # changes. A restarted member is unhealthy while it catches up: 15 to 45
+        # seconds on 2026-12-22. Ten minutes is where the upgrade steps stop too.
+        # The exporter puts the state in a label, so an unhealthy member is one
+        # with no series at 1. Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsServerUnhealthy
+          expr: max by (pod) (nats_healthz_status_value) == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS member {{ "{{" }} $labels.pod {{ "}}" }} reports that it is not healthy"
+            description: "For 10 minutes its /healthz has failed, though the pod looks ready. The server logs the reason at each check: kubectl -n nats logs {{ "{{" }} $labels.pod {{ "}}" }} -c nats --since=10m, lines with \"Healthcheck failed\". A write error is the disk: check the pod's Longhorn volume first, then restart that one member, once scripts/nats-upgrade-rehearsal/queues.py before {{ "{{" }} $labels.pod {{ "}}" }} --image with the server tag it runs says YES. A stream that is not current is one still catching up, or stuck."
+
         # A login, publish or subscription NATS refused, counted by Vector from
         # the server's own log lines (data-boundaries phase 3a). A refused
         # JetStream request is a timeout to its client, so this is the signal
@@ -1755,6 +1773,7 @@ spec:
               "nats_consumer_num_ack_pending"
               "nats_consumer_num_pending"
               "nats_consumer_num_waiting"
+              "nats_healthz_status_value"
               "nats_stream_limit_bytes"
               "nats_stream_total_bytes"
               "nats_varz_jetstream_config_max_storage"
@@ -2012,7 +2031,7 @@ spec:
             severity: warning
           annotations:
             summary: "StatefulSet {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.statefulset {{ "}}" }} not rolled out for a day"
-            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
+            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0 or, with OnDelete, pods not been deleted: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
 
     # ── Storage and log pipeline (platform phase-95) ─────────────────
     # On 2026-11-17 a longhorn-manager on tpi1 replayed an old engine log
@@ -2192,6 +2211,24 @@ spec:
           annotations:
             summary: "The check for a held weekly Sharadar pull has not passed in 50h"
             description: "CronJob sharadar/weekly-held has not succeeded in 50 hours, never has, or is gone. Either a weekly pull has waited all that time (CronJobFailed names the failed run) or the check is not running, and then a waiting one may be reported by nothing. `kubectl -n sharadar describe cronjob weekly-held`. k8s/apps/sharadar/jobs/README.md, \"weekly-held\", in chalupa-infra."
+
+        # The Sharadar database's own backup (data-estate phase 15): the CronJob dumps it, reads the
+        # dump back from MinIO and writes the dump's record last, so a success is a whole backup.
+        # 50h and the shape are SharadarWeeklyCheckNotPassed's: quiet for a new CronJob's first two days.
+        - alert: SharadarDatabaseBackupMissing
+          expr: |
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+            or (
+              (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="db-backup"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Sharadar database has had no whole backup in 50h"
+            description: "CronJob sharadar/db-backup has not succeeded in 50 hours, never has, or is gone. MinIO deletes the daily dumps after 35 days, so without a new one they run out. Read the newest `db-backup` Job as the operator: its FAIL line says whether the dump, MinIO on fw1 or the read back failed. k8s/apps/sharadar/jobs/README.md, \"db-backup\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

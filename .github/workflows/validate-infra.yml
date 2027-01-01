@@ -131,6 +131,10 @@ jobs:
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/sharadar-db-test.sh'
+              # The database's dump and restore run there too.
+              - 'k8s/apps/sharadar/jobs/files/db-backup.sh'
+              - 'k8s/apps/sharadar/jobs/values.yaml'
+              - 'scripts/ci-tests/sharadar-db-backup-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
               - 'docs/schema/**'
@@ -153,6 +157,7 @@ jobs:
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
+              - 'scripts/ci-tests/rig-ledger-test.py'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/universe-quotes-alert-rules*'
               - 'scripts/ci-tests/order-alert-rules*'
@@ -254,6 +259,8 @@ jobs:
               - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
               - 'scripts/ci-tests/sharadar-backup-test.sh'
+              # That test reads the backup buckets' expiry and who may write them.
+              - 'ansible/roles/minio_server/defaults/main.yml'
               # The backup test reads which buckets go off-site, and the MinIO user's rights.
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
@@ -732,6 +739,12 @@ jobs:
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
 
+      # Same job (its name is a status check): data-estate phase 3zf.
+      - name: Test that exactly one rig ledger counts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/rig-ledger-test.py
+
   nats-logins-test:
     name: NATS Logins Test
     needs: changes
@@ -848,6 +861,13 @@ jobs:
           sudo tar -xzf /tmp/tbls.tar.gz -C /usr/local/bin tbls
           tbls version
 
+      # The licensed data's own database (data-estate phase 3f), on the same image.
+      # Before the long suite below: this one takes under two minutes.
+      - name: Run the Sharadar database's migrations and grants check
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          DB_IMAGE=cnpg-timescaledb:ci scripts/ci-tests/sharadar-db-test.sh
+
       - name: Run the migrations against a real TimescaleDB
         env:
           DISTRO: ${{ matrix.distro }}
@@ -864,10 +884,6 @@ jobs:
           path: ${{ runner.temp }}/schema-pages
           if-no-files-found: ignore
           retention-days: 7
-
-      # The licensed data's own database (data-estate phase 3f), on the same image.
-      - name: Run the Sharadar database's migrations and grants check
-        run: scripts/ci-tests/sharadar-db-test.sh
 
       - name: Server log
         if: failure()
