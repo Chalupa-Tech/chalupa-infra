@@ -343,6 +343,12 @@ def eligible(name: str, want: list[str]) -> list[str]:
     return [f for f in want if reason(name, f, files) is None]
 
 
+def nearer_settings(files: list[str]) -> str:
+    """An .editorconfig, tracked or not, in a folder between a file and the root."""
+    folders = {d for f in files for d in PurePosixPath(f).parents if d != PurePosixPath(".")}
+    return next((str(d / ".editorconfig") for d in sorted(folders) if Path(d, ".editorconfig").exists()), "")
+
+
 def layout(write: bool = False) -> bool:
     """Whether each file is laid out as its formatter does it; `write` does it."""
     files = tracked()
@@ -365,6 +371,10 @@ def layout(write: bool = False) -> bool:
         if not want:
             continue  # a language this repository has no file of
         asked = eligible(name, want)
+        if check[0] == "shfmt" and (nested := nearer_settings(asked)):
+            print(f"::error::{name}: {nested} would be used instead of the .editorconfig at the root")
+            ok = False
+            continue
         r = run([*(change if write else check), *asked], env=env if check[0] == "shfmt" else None) if asked else None
         if r is None:
             read = set()
@@ -456,7 +466,10 @@ def python(write: bool = False) -> bool:
     ok = account("python", want, {os.path.relpath(f) for f in listed.stdout.splitlines()})
     args += ["--output-format", "concise", "--no-unsafe-fixes", "--no-fix-only"]
     if write and (mine := eligible("layout of python", want)):
-        run([*args, "--fix", *mine])  # what is left is said by the check below
+        fixed = run([*args, "--fix", *mine])
+        if fixed.returncode not in (0, 1):  # 1: a finding is left, which the check below says
+            show(fixed)
+            ok = False
     r = run([*args, "--no-fix", *want])
     show(r)
     return ok and r.returncode == 0
@@ -511,6 +524,12 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0] not in checks:
         print(__doc__, file=sys.stderr)
         return 2
+    # git lists paths from the folder it is run in, and SKIPPED has them from the root.
+    top = run(["git", "rev-parse", "--show-toplevel"])
+    if top.returncode != 0:
+        show(top)
+        return 1
+    os.chdir(top.stdout.removesuffix("\n"))
     return 0 if checks[argv[0]]() else 1
 
 

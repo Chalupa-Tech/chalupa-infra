@@ -488,6 +488,29 @@ class Layout(Repo):
                 self.write("ruff.toml", config.replace(option.split("\n")[-1], option.split("\n")[-1] + ', "a.py"'))
                 self.fails("ruff read 2 of the 3 files it was given", "layout")
 
+    def test_it_does_the_same_from_a_folder_below(self):
+        """git lists paths from where it is run, and SKIPPED has them from the root."""
+        bad = self.KINDS["a.sh"][1]
+        self.write("k8s/x/a.sh", bad)
+        self.write("b.sh", bad)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        r = subprocess.run(
+            [sys.executable, str(LINT / "run.py"), "layout"], cwd=self.root / "k8s/x", capture_output=True, text=True
+        )
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^b\.sh$")
+        self.assertIn("layout of shell: read 3 of 4 files", r.stdout)
+        subprocess.run([sys.executable, str(LINT / "run.py"), "fix"], cwd=self.root / "k8s/x", capture_output=True)
+        self.assertEqual(self.read(["k8s/x/a.sh"])["k8s/x/a.sh"], bad)
+        self.assertNotEqual(self.read(["b.sh"])["b.sh"], bad)
+
+    def test_only_the_settings_at_the_root_count(self):
+        self.write("scripts/a.sh", self.KINDS["a.sh"][0])
+        self.passes("layout")
+        self.write("scripts/.editorconfig", "[*]\nminify = true\n")
+        self.fails("scripts/.editorconfig would be used", "fix", add=False)
+        self.assertEqual(self.read(["scripts/a.sh"])["scripts/a.sh"], self.KINDS["a.sh"][0])
+
     def test_every_shell_is_laid_out(self):
         """ShellCheck reads no zsh, and shfmt by itself passes over `deploy.prod`."""
         bad = "if :; then\n      echo a\nfi\n"
