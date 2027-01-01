@@ -35,7 +35,7 @@ git config --global init.defaultBranch main
 MIGRATIONS=k8s/apps/schwab/timescaledb/migrations
 
 mkdir -p "$WORK/bin"
-cat > "$WORK/bin/gh" <<'STUB'
+cat >"$WORK/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "gh $*" >> "$CASE/gh"
@@ -72,7 +72,9 @@ FAIL=0
 check() {
   local what="$1"; shift
   if "$@"; then PASS=$((PASS + 1)); else
-    FAIL=$((FAIL + 1)); echo "FAIL [$(basename "$CASE")] $what"; sed 's/^/    /' "$CASE/log"
+    FAIL=$((FAIL + 1))
+    echo "FAIL [$(basename "$CASE")] $what"
+    sed 's/^/    /' "$CASE/log"
   fi
 }
 rc_is() { [[ "$RC" == "$1" ]]; }
@@ -85,7 +87,10 @@ on_main() { git --git-dir="$CASE/origin.git" show "main:$1" 2>/dev/null; }
 tag_is() { [[ "$(on_main "k8s/apps/schwab/$1/values.yaml")" == "tag: $2" ]]; }
 no_worktree_left() { [[ "$(git -C "$CASE/repo" worktree list | wc -l)" -eq 1 ]]; }
 
-put() { mkdir -p "$(dirname "$1")"; printf '%b' "$2" > "$1"; }
+put() {
+  mkdir -p "$(dirname "$1")"
+  printf '%b' "$2" >"$1"
+}
 
 # new_case <name>: an origin with charts a and b at v0.1.0, migration 001, and
 # a checkout of main in $CASE/repo.
@@ -93,7 +98,10 @@ new_case() {
   CASE="$WORK/$1"
   export CASE
   mkdir -p "$CASE"
-  echo '[]' > "$CASE/prs"; : > "$CASE/gh"; : > "$CASE/summary"; : > "$CASE/log"
+  echo '[]' >"$CASE/prs"
+  : >"$CASE/gh"
+  : >"$CASE/summary"
+  : >"$CASE/log"
   git init -q --bare "$CASE/origin.git"
   git init -q "$CASE/dev"
   cd "$CASE/dev"
@@ -104,7 +112,9 @@ new_case() {
     put "k8s/apps/schwab/$s/templates/w.yaml" '"needs.yaml"\n'
   done
   put "$MIGRATIONS/001_first.sql" ""
-  git add -A; git commit -qm base; git push -q origin main
+  git add -A
+  git commit -qm base
+  git push -q origin main
   git clone -q "$CASE/origin.git" "$CASE/repo"
   cd "$CASE/repo"
 }
@@ -118,11 +128,12 @@ deploy_pr() {
   [[ "${ONLY:--}" == - ]] || put "$ONLY" "x\n"
   [[ "$4" == - ]] || put "k8s/apps/schwab/$2/needs.yaml" "migrations:\n  - \"$4\"\n"
   [[ -z "${ALSO:-}" ]] || put "$ALSO" "x\n"
-  git add -A; git commit -q --allow-empty -m "deploy: $2 $3"
+  git add -A
+  git commit -q --allow-empty -m "deploy: $2 $3"
   git push -q origin "HEAD:refs/pull/$1/head"
   jq --arg b "${5:-ci/$2-$3}" --arg l "${6:-waiting}" --arg c "$(git rev-parse HEAD)" --argjson f "${7:-false}" \
     ". + [{number: $1, headRefName: \$b, headRefOid: \$c, isCrossRepository: \$f, state: \"open\", label: \$l}]" \
-    "$CASE/prs" > "$CASE/prs.new"
+    "$CASE/prs" >"$CASE/prs.new"
   mv "$CASE/prs.new" "$CASE/prs"
   cd "$CASE/repo"
 }
@@ -130,15 +141,19 @@ deploy_pr() {
 # land <path> <text>: somebody else's merge to main.
 land() {
   cd "$CASE/dev"
-  git fetch -q origin; git switch -q --detach origin/main
+  git fetch -q origin
+  git switch -q --detach origin/main
   put "$1" "$2"
-  git add -A; git commit -qm "land $1"; git push -q origin HEAD:main; git fetch -q origin
+  git add -A
+  git commit -qm "land $1"
+  git push -q origin HEAD:main
+  git fetch -q origin
   cd "$CASE/repo"
 }
 
 run() {
   set +e
-  REPO=o/r GITHUB_STEP_SUMMARY="$CASE/summary" MERGE_PAUSE=0 PATH="$WORK/bin:$PATH" "$MERGE" > "$CASE/log" 2>&1
+  REPO=o/r GITHUB_STEP_SUMMARY="$CASE/summary" MERGE_PAUSE=0 PATH="$WORK/bin:$PATH" "$MERGE" >"$CASE/log" 2>&1
   RC=$?
   set -e
 }
@@ -148,7 +163,7 @@ run() {
 # ---------------------------------------------------------------------------
 on_main_rc() {
   set +e
-  "$ON_MAIN" "$1" > "$CASE/log" 2>&1
+  "$ON_MAIN" "$1" >"$CASE/log" 2>&1
   RC=$?
   set -e
 }
@@ -255,7 +270,8 @@ case_two_at_once() {
 # One that cannot be judged does not hold up the others.
 case_one_bad() {
   new_case one-bad
-  deploy_pr 1 a v0.2.0 - ; land k8s/apps/schwab/a/values.yaml "tag: v0.1.5\n"
+  deploy_pr 1 a v0.2.0 -
+  land k8s/apps/schwab/a/values.yaml "tag: v0.1.5\n"
   deploy_pr 2 b v0.2.0 001_first
   run
   check "exit 1" rc_is 1

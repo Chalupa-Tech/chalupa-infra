@@ -22,12 +22,29 @@ trap 'rm -rf "$D"' EXIT
 # 2b. The role reader behind the docker trigger. Fixtures: a playbook in
 # $P/playbooks and roles in $P/roles, built fresh for each case.
 PR="$REPO/.github/scripts/playbook-roles.py"
-mkrole(){ mkdir -p "$P/roles/$1/tasks"; body='- debug: {msg: x}'; [ $# -ge 2 ] && body=$2; printf '%s\n' "$body" > "$P/roles/$1/tasks/main.yml"; }
-pr(){ P=$(mktemp -d "$D/pbt.XXXX"); mkdir -p "$P/playbooks"; for r in a b c; do mkrole $r; done
+mkrole() {
+  mkdir -p "$P/roles/$1/tasks"
+  body='- debug: {msg: x}'
+  [ $# -ge 2 ] && body=$2
+  printf '%s\n' "$body" >"$P/roles/$1/tasks/main.yml"
+}
+pr() {
+  P=$(mktemp -d "$D/pbt.XXXX")
+  mkdir -p "$P/playbooks"
+  for r in a b c; do mkrole $r; done
   eval "${4:-:}"
-  printf '%s\n' "$1" > "$P/playbooks/pb.yml"; got=$(python3 "$PR" "$P/playbooks/pb.yml" 2>/dev/null) && rc=0 || rc=$?
-  if [ "$2" = FAIL ]; then [ $rc -ne 0 ] && echo "ok   $3" || { echo "FAIL $3: read '$got'"; fail=1; }
-  else [ $rc -eq 0 ] && [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: got '$got' rc=$rc want '$2'"; fail=1; }; fi; }
+  printf '%s\n' "$1" >"$P/playbooks/pb.yml"
+  got=$(python3 "$PR" "$P/playbooks/pb.yml" 2>/dev/null) && rc=0 || rc=$?
+  if [ "$2" = FAIL ]; then
+    [ $rc -ne 0 ] && echo "ok   $3" || {
+      echo "FAIL $3: read '$got'"
+      fail=1
+    }
+  else [ $rc -eq 0 ] && [ "$got" = "$2" ] && echo "ok   $3" || {
+    echo "FAIL $3: got '$got' rc=$rc want '$2'"
+    fail=1
+  }; fi
+}
 pr $'- hosts: x\n  roles:\n    - role: a\n    - b\n    - {name: c, tags: [t]}\n    - role: a' 'a|b|c' 'role:, shorthand and name: forms, duplicates once'
 pr $'- hosts: x\n  roles: [a]\n  tasks:\n    - debug: {msg: hi}' FAIL 'tasks: refused'
 pr $'- hosts: x\n  roles:\n    - role: "{{ r }}"' FAIL 'templated role name refused'
@@ -41,11 +58,15 @@ pr $'- hosts: x\n  roles: [a]' 'a|d' 'include_role inside a block in another tas
 pr $'- hosts: x\n  roles: [a]' 'a|d' 'import_role followed' 'mkrole d "- import_role: {name: d}"; mkrole a "- import_role: {name: d}"'
 pr $'- hosts: x\n  roles: [a]' FAIL 'templated include_role refused' 'mkrole a "- include_role: {name: \"{{ r }}\"}"'
 pr $'- hosts: x\n  roles: [a]' FAIL 'unparsable role task file refused' 'printf "%s\n" "- a" " - b" > "$P/roles/a/tasks/bad.yml"'
-got=$(python3 "$PR" "$REPO/ansible/playbooks/docker-node.yml"); [ "$got" = 'preflight|user_setup|tailscale_install|docker_install|gitea_setup' ] && echo "ok   docker-node.yml reads all five roles" || { echo "FAIL docker-node.yml: $got"; fail=1; }
+got=$(python3 "$PR" "$REPO/ansible/playbooks/docker-node.yml")
+[ "$got" = 'preflight|user_setup|tailscale_install|docker_install|gitea_setup' ] && echo "ok   docker-node.yml reads all five roles" || {
+  echo "FAIL docker-node.yml: $got"
+  fail=1
+}
 # 3. The deploy trigger, run from the workflow text itself with a fake git:
 # `fetch` exits $FAKE_FETCH_RC, `diff` prints $TEST_CHANGED.
 mkdir -p "$D/gitbin"
-cat > "$D/gitbin/git" <<'SH'
+cat >"$D/gitbin/git" <<'SH'
 #!/bin/sh
 # Skip `-c key=value` options; diff must be asked for --no-renames.
 while [ "$1" = "-c" ]; do shift 2; done
@@ -67,8 +88,14 @@ body = body.replace('"${{ github.event_name }}"', '"push"').replace('"${{ github
 assert "${{" not in body, "unexpected expression left in the step"
 open(sys.argv[2], "w").write('GITHUB_OUTPUT=$(mktemp "$TMPDIR/out.XXXX")\nGITHUB_SHA=after\n' + body + '\ncat "$GITHUB_OUTPUT"\n')
 PY
-det(){ PATH="$D/gitbin:$PATH" PUSH_BEFORE="${PB-before}" FAKE_FETCH_RC="${FR:-0}" TEST_CHANGED="$1" bash "$D/detect.sh" 2>&1; }
-trig(){ got=$(det "$1" | grep -E '^docker=' ); if [ "$got" = "docker=$2" ]; then echo "ok   $1 -> docker=$2"; else echo "FAIL $1: $got want docker=$2"; fail=1; fi; }
+det() { PATH="$D/gitbin:$PATH" PUSH_BEFORE="${PB-before}" FAKE_FETCH_RC="${FR:-0}" TEST_CHANGED="$1" bash "$D/detect.sh" 2>&1; }
+trig() {
+  got=$(det "$1" | grep -E '^docker=')
+  if [ "$got" = "docker=$2" ]; then echo "ok   $1 -> docker=$2"; else
+    echo "FAIL $1: $got want docker=$2"
+    fail=1
+  fi
+}
 trig ansible/roles/tailscale_install/tasks/main.yml true
 trig ansible/roles/docker_install/tasks/main.yml true
 trig ansible/roles/preflight/tasks/main.yml true
@@ -79,8 +106,19 @@ trig ansible/roles/k3s_install/tasks/main.yml false
 trig k8s/platform/longhorn/values.yaml false
 trig $'k8s/platform/longhorn/values.yaml\nansible/roles/tailscale_install/tasks/main.yml' true
 # A changed public key reaches every host: bootstrap.yml and docker-node.yml.
-out=$(det ansible/ssh_keys/ci.pub); if [ "$(echo "$out" | grep -cE '^(site|docker)=true$')" = 2 ] && echo "$out" | grep '^minio=false$' >/dev/null && echo "$out" | grep '^wireguard=false$' >/dev/null; then echo "ok   ssh_keys -> site and docker"; else echo "FAIL ssh_keys: $out"; fail=1; fi
-all4(){ out=$(det "$1"); n=$(echo "$out" | grep -cE '^(site|minio|docker|wireguard)=true$' || true); [ "$n" = 4 ] && echo "ok   $2" || { echo "FAIL $2: $out"; fail=1; }; }
+out=$(det ansible/ssh_keys/ci.pub)
+if [ "$(echo "$out" | grep -cE '^(site|docker)=true$')" = 2 ] && echo "$out" | grep '^minio=false$' >/dev/null && echo "$out" | grep '^wireguard=false$' >/dev/null; then echo "ok   ssh_keys -> site and docker"; else
+  echo "FAIL ssh_keys: $out"
+  fail=1
+fi
+all4() {
+  out=$(det "$1")
+  n=$(echo "$out" | grep -cE '^(site|minio|docker|wireguard)=true$' || true)
+  [ "$n" = 4 ] && echo "ok   $2" || {
+    echo "FAIL $2: $out"
+    fail=1
+  }
+}
 PB=0000000000000000000000000000000000000000 all4 k8s/x 'new-branch push (zero before) runs every playbook'
 PB= all4 k8s/x 'no before commit runs every playbook'
 FR=1 all4 k8s/x 'before commit that cannot be fetched runs every playbook'
@@ -114,23 +152,49 @@ assert job["if"].split() == ("!cancelled() && needs.detect-changes.result == 'su
                              "needs.detect-changes.outputs.run_wireguard == 'true'").split(), job["if"]
 PY
 got=$(PATH="$D/gitbin:$PATH" PUSH_BEFORE= TEST_CHANGED= bash "$D/scheduled.sh" 2>&1 | tr '\n' ' ')
-[ "$got" = 'site=false minio=false backups=false docker=false wireguard=true ' ] && echo "ok   schedule selects wireguard alone" || { echo "FAIL schedule: $got"; fail=1; }
+[ "$got" = 'site=false minio=false backups=false docker=false wireguard=true ' ] && echo "ok   schedule selects wireguard alone" || {
+  echo "FAIL schedule: $got"
+  fail=1
+}
 mkdir -p "$D/ansiblebin"
-printf '%s\n' '#!/bin/sh' 'echo INVOKED' 'printf "%s\n" "$@"' > "$D/ansiblebin/ansible-playbook"
+printf '%s\n' '#!/bin/sh' 'echo INVOKED' 'printf "%s\n" "$@"' >"$D/ansiblebin/ansible-playbook"
 chmod +x "$D/ansiblebin/ansible-playbook"
 CI_LIMIT=$(cat "$D/ci_limit")
-lim(){ got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1); [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: --limit '$got' want '$2'"; fail=1; }; }
+lim() {
+  got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1)
+  [ "$got" = "$2" ] && echo "ok   $3" || {
+    echo "FAIL $3: --limit '$got' want '$2'"
+    fail=1
+  }
+}
 lim 1 "$CI_LIMIT:!dpi2:!oracle1" 'scheduled run leaves out the site gateways'
 got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED=1 LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
-case "$got" in *'-e wg_routes_only=true -e wg_serial=100% -e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml routes only, without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
-[ "$(printf '%s\n' $got | grep -c '^INVOKED$')" = 1 ] && echo "ok   scheduled run calls ansible-playbook once" || { echo "FAIL scheduled run: $got"; fail=1; }
+case "$got" in *'-e wg_routes_only=true -e wg_serial=100% -e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml routes only, without gateway writes" ;; *)
+  echo "FAIL scheduled command: $got"
+  fail=1
+  ;;
+esac
+[ "$(printf '%s\n' $got | grep -c '^INVOKED$')" = 1 ] && echo "ok   scheduled run calls ansible-playbook once" || {
+  echo "FAIL scheduled run: $got"
+  fail=1
+}
 lim '' "$CI_LIMIT" 'a push keeps CI_LIMIT'
 got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED= LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
-case "$got" in *wg_routes_only*|*wg_serial*) echo "FAIL a push run is routes only: $got"; fail=1 ;; *) echo "ok   a push runs the whole role, one host at a time" ;; esac
+case "$got" in *wg_routes_only* | *wg_serial*)
+  echo "FAIL a push run is routes only: $got"
+  fail=1
+  ;;
+*) echo "ok   a push runs the whole role, one host at a time" ;; esac
 # 3b. A playbook the reader cannot resolve fails detection, never skips docker1.
-B=$(mktemp -d "$D/broken.XXXX"); mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
+B=$(mktemp -d "$D/broken.XXXX")
+mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
 cp "$REPO/.github/scripts/playbook-roles.py" "$B/.github/scripts/"
-printf '%s\n' '- hosts: docker_nodes' '  tasks:' '    - include_role: {name: gitea_setup}' > "$B/ansible/playbooks/docker-node.yml"
-if (cd "$B" && det ansible/roles/gitea_setup/x >/dev/null); then echo "FAIL unreadable playbook passed detection"; fail=1; else echo "ok   unreadable playbook fails detection"; fi
-if [ $fail -ne 0 ]; then echo "FAIL: deploy-infra detect"; exit 1; fi
+printf '%s\n' '- hosts: docker_nodes' '  tasks:' '    - include_role: {name: gitea_setup}' >"$B/ansible/playbooks/docker-node.yml"
+if (cd "$B" && det ansible/roles/gitea_setup/x >/dev/null); then
+  echo "FAIL unreadable playbook passed detection"
+  fail=1
+else echo "ok   unreadable playbook fails detection"; fi
+if [ $fail -ne 0 ]; then
+  echo "FAIL: deploy-infra detect"; exit 1
+fi
 echo "PASS: deploy-infra detect"

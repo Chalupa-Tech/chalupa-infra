@@ -56,9 +56,9 @@ func orphanedPositionsTable(y int) *table.PanelBuilder {
 		Id(1202).
 		Title("Orphaned positions by (book, symbol)").
 		Description(
-			"paper-trading-realism phase-3: one row per (book, symbol) where " +
-				"the strategy no longer trades the symbol but the position map " +
-				"still holds inventory. MarkValue = qty × current_mid from the " +
+			"paper-trading-realism phase-3: one row per (book, symbol) where "+
+				"the strategy no longer trades the symbol but the position map "+
+				"still holds inventory. MarkValue = qty × current_mid from the "+
 				"adapter's cached quote. Empty table = healthy.").
 		GridPos(layout.Pos(8, y, 16, 7)).
 		Datasource(datasources.Victoria()).

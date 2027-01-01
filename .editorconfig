@@ -1,0 +1,13 @@
+# How `shfmt` lays out this repository's shell scripts; editors read it too.
+root = true
+
+# Every shell script, one with no .sh in its name too.
+[[shell]]
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+
+# For shfmt, which reads `ignore` only when it walks a folder or is given
+# --apply-ignore. ruff.toml says why.
+[{k8s,ansible}/**]
+ignore = true

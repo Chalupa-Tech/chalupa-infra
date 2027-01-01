@@ -137,13 +137,13 @@ func workingOrdersTable(y int) *table.PanelBuilder {
 		Id(873).
 		Title("Working orders").
 		Description(
-			"paper-trading-realism phase-10: every paper_orders row in " +
-				"state='acknowledged' for the selected books. Age is " +
-				"NOW() - created_at — a working order whose age exceeds the " +
-				"strategy's expected fill window means either (a) the limit is " +
-				"badly priced or (b) the EOD-cancel pass missed a DAY order. " +
-				"The view excludes filled/canceled/rejected so it doesn't " +
-				"flood with terminal rows; for full lifecycle history, query " +
+			"paper-trading-realism phase-10: every paper_orders row in "+
+				"state='acknowledged' for the selected books. Age is "+
+				"NOW() - created_at — a working order whose age exceeds the "+
+				"strategy's expected fill window means either (a) the limit is "+
+				"badly priced or (b) the EOD-cancel pass missed a DAY order. "+
+				"The view excludes filled/canceled/rejected so it doesn't "+
+				"flood with terminal rows; for full lifecycle history, query "+
 				"paper_order_events directly.").
 		GridPos(layout.Pos(16, y, 8, 8)).
 		Datasource(datasources.Timescale()).

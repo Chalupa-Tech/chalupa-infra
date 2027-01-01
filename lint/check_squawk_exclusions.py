@@ -6,6 +6,7 @@ migrations directories, each listed once, and lint/squawk-excluded.sha256 must n
 same files by their repository path, with the hash each file still has.
 Run from the repository root by shared-rules.yml (Migration Lint).
 """
+
 import hashlib
 import pathlib
 import sys
