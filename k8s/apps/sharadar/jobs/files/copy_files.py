@@ -80,8 +80,9 @@ def pruned(extra: set[Path], old: Path) -> set[Path]:
     newest = {k: max((p.name for p in (old / "pulls").glob(f"{k}????????")), default="") for k in "dw"}
     for pull in gone:
         ours = pull.parts[0] == "pulls" and SCHEDULED.fullmatch(pull.name) and not (old / pull).exists()
-        # An update keeps the nightly pull of a weekly one that stays, so it did not delete that.
-        kept = pull.name[0] == "d" and (old / "pulls" / f"w{pull.name[1:]}").exists()
+        # An update keeps the nightly pull of a weekly one that stays, but for one rejected by its own file.
+        weekly = old / "pulls" / f"w{pull.name[1:]}"
+        kept = pull.name[0] == "d" and weekly.exists() and not (weekly / "rejected.json").exists()
         if not ours or kept or pull.name > newest[pull.name[0]]:
             raise Stop(f"the new volume holds {pull}, which the old one lacks and no update deleted: is it in use already?")
     return gone

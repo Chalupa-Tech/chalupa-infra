@@ -116,6 +116,8 @@ class Copy(unittest.TestCase):
         self.copy()
         shutil.rmtree(self.old / "pulls/d20261230")
         self.refuses("no update deleted")
+        self.write(self.old, "pulls/w20261230/rejected.json", "{}")
+        self.assertIn("pulls/d20261230: deleted from the old volume", self.copy())
 
     def test_a_half_written_diff_is_passed_over(self):
         self.write(self.old, "diffs/p2/stocks.1.writing", "half")
