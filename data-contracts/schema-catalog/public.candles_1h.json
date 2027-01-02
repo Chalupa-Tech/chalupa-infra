@@ -1,0 +1,24 @@
+{
+  "policies": [
+    {
+      "interval": "01:00:00",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "end_offset",
+      "table": "public.candles_1h"
+    },
+    {
+      "interval": "3 days",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "start_offset",
+      "table": "public.candles_1h"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "cagg",
+      "name": "public.candles_1h"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "table",
+      "name": "public.practice_ranking_models"
+    }
+  ]
+}

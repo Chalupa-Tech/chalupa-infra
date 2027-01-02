@@ -1,12 +1,15 @@
 ---
 # The monthly ranking: `rig record` (data-estate phase 1z). Suspended until
-# monthly.enabled; it refuses to run without a command.
+# monthly.enabled; it refuses to run without a command. Its image is
+# monthly.version, not image.tag (platform phase 208). With monthly.plan it records
+# by that plan alone, and only after a pass of rig-rehearse (data-estate phase 30).
 {{- if and .Values.monthly.enabled (not .Values.monthly.args) }}
 {{- fail "monthly.enabled needs monthly.args: data-estate phase 1z sets the command" }}
 {{- end }}
-{{- if and .Values.monthly.enabled (semverCompare "<0.12.0-0" .Values.image.tag) }}
-{{- fail (printf "monthly.enabled needs rig v0.12.0 or later, not %s: an earlier one fails every run after the month's first open, and the forward log refuses its model entries" .Values.image.tag) }}
+{{- if and .Values.monthly.enabled (not .Values.monthly.plan) }}
+{{- fail "monthly.enabled needs monthly.plan: nothing starts by itself without an approved plan that was rehearsed (data-estate phase 30)" }}
 {{- end }}
+{{- $image := include "ranking-rig.monthlyImage" . }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -23,7 +26,12 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- $spec := dict }}
+      {{- if .Values.monthly.plan }}
+      {{- $spec = include "ranking-rig.planSpec" . | fromYaml }}
+      {{- else }}
+      {{- $spec = include "ranking-rig.jobSpec" (include "ranking-rig.monthlyContext" . | fromYaml) | fromYaml }}
+      {{- end }}
       {{- $_ := set $spec "activeDeadlineSeconds" .Values.monthly.activeDeadlineSeconds }}
       {{- if .Values.monthly.args }}
       {{- $_ := set (index $spec.template.spec.containers 0) "args" .Values.monthly.args }}

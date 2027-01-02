@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.sec_companies_to_read"
+    }
+  ]
+}

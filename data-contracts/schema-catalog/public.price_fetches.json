@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "table",
+      "name": "public.price_fetches"
+    }
+  ]
+}

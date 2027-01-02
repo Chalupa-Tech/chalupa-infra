@@ -12,6 +12,7 @@ on:
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'docs/schema/**'
+      - 'docs/timescaledb-migrations.md'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -34,6 +35,7 @@ on:
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'docs/schema/**'
+      - 'docs/timescaledb-migrations.md'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -60,6 +62,7 @@ jobs:
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
       pythonci: ${{ steps.filter.outputs.pythonci }}
+      cidatabase: ${{ steps.filter.outputs.cidatabase }}
       changescope: ${{ steps.filter.outputs.changescope }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
@@ -84,6 +87,11 @@ jobs:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci/changelog.py'
+              - 'scripts/ci/release_fixed.py'
+              - 'scripts/ci-tests/release_fixed_test.py'
+              - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/image-check-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
@@ -118,14 +126,27 @@ jobs:
               - 'lint/ruff.toml'
               - 'lint/semgrep/**'
               - '.github/workflows/validate-infra.yml'
+            cidatabase:
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/go-ci-reusable.yml'
+              - 'scripts/ci-tests/ci-database-start-test.sh'
+              - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations-files-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations/**'
+              # The ShellCheck that reads the files joined.
+              - 'lint/requirements.txt'
+              # What the files read beside the chart.
+              - 'docs/timescaledb-migrations.md'
+              - 'data-contracts/timescaledb/statement_*.yaml'
+              - 'k8s/platform/observability/files/private-orgs/monthly-ranking.json'
+              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
               - 'scripts/ci-tests/gaps-panel-sql.py'
               # The DB test runs the register's catalog queries too.
-              - 'scripts/data-register/internal/collect/**'
-              - 'scripts/data-register/internal/source/**'
+              - 'scripts/data-register/**'
               - 'k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json'
               # The DB test runs this dashboard's queries as its login.
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
@@ -136,7 +157,7 @@ jobs:
               - 'k8s/apps/sharadar/jobs/values.yaml'
               - 'scripts/ci-tests/sharadar-db-backup-test.sh'
               - 'base-images/cnpg-timescaledb/**'
-              - 'data-contracts/schema-catalog.json'
+              - 'data-contracts/schema-catalog/**'
               - 'docs/schema/**'
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
@@ -238,6 +259,8 @@ jobs:
               - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
+              # Each table's purpose is read from its page.
+              - 'docs/schema/market/**'
               - 'scripts/data-register/**'
               - 'scripts/ci-tests/data-register-test.sh'
               # Every application is rendered, for the alert rules in it.
@@ -266,8 +289,6 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
-              - 'scripts/ci-tests/filing-text-pack-test.sh'
-              - 'k8s/apps/schwab/filing-text/**'
               - 'ansible/roles/k3s_hardening/defaults/main.yml'
               - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
@@ -308,10 +329,6 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
-
-      # The same job once more: the annual reports' texts (data-estate phase 5d).
-      - name: Pack made-up reports with the filing-text chart's script
-        run: RCLONE_IMAGE=1 scripts/ci-tests/filing-text-pack-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -356,6 +373,9 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           git config --global init.defaultBranch main
           scripts/ci-tests/release-detect-version-test.sh
+
+      - name: Test a release made from one commit of main
+        run: python3 scripts/ci-tests/release_fixed_test.py
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
@@ -517,6 +537,29 @@ jobs:
       - name: Test python-ci-reusable.yml
         run: scripts/ci-tests/python-ci-test.sh
 
+  # The step both reusable CIs start their test database with, run with the
+  # images the callers name.
+  ci-database-start-test:
+    name: CI Test Database Start Test (${{ matrix.image }})
+    needs: changes
+    if: needs.changes.outputs.cidatabase == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # py-ranking-rig and go-market-store; go-schwab-accounts-and-trading.
+        image: ['timescale/timescaledb:2.32.3-pg16', 'timescale/timescaledb-ha:pg16']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start the test database as the workflows do
+        env:
+          DATABASE_IMAGE: ${{ matrix.image }}
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/ci-database-start-test.sh "$DATABASE_IMAGE"
+
   session-access-test:
     name: Session Access Probe Test
     needs: changes
@@ -575,6 +618,11 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-test.sh
+
+      - name: Every migration has a test, and the tests' files are one clean script
+        run: |
+          pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
+          scripts/ci-tests/timescaledb-migrations-files-test.sh
 
   grafana-private-org-test:
     name: Grafana Private Organization Test
@@ -788,8 +836,19 @@ jobs:
           go-version-file: scripts/data-register/go.mod
           cache-dependency-path: scripts/data-register/go.sum
 
-      - name: Every stream and table has a contract, and REPORT.md is current
+      - name: Every stream and table has a contract
+        env:
+          PAGES_OUT: ${{ runner.temp }}/data-register
         run: scripts/ci-tests/data-register-test.sh
+
+      # Git does not keep them (data-contracts/README.md): this is where to read a change's without Go.
+      - name: Keep the pages the register writes
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-register-pages
+          path: ${{ runner.temp }}/data-register
+          if-no-files-found: error
+          retention-days: 30
 
   # On the database's own images, built here from base-images/cnpg-timescaledb
   # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes

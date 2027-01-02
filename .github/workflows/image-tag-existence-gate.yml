@@ -1,9 +1,10 @@
 ---
 # Image Tag Existence Gate
 #
-# Pre-flight check on PRs that change `image.tag` in any chart values
-# file under `k8s/apps/**/values.yaml`. For each (registry, repository,
-# tag) tuple introduced by the diff, query the registry over Tailscale
+# Pre-flight check on PRs that change `image.tag`, or `monthly.version` (the
+# version of the ranking rig that records the month, platform phase 208), in any
+# chart values file under `k8s/apps/**/values.yaml`. For each (registry,
+# repository, tag) tuple introduced by the diff, query the registry over Tailscale
 # and fail the PR if the tag does not exist.
 #
 # Catches the failure mode that put go-paper-trader into ImagePullBackOff
@@ -71,6 +72,12 @@ jobs:
             head_reg=$(yq -r '.image.registry // ""' "$f")
             head_repo=$(yq -r '.image.repository // ""' "$f")
             head_tag=$(yq -r '.image.tag // ""' "$f")
+            head_live=""
+            head_digest=""
+            if [ "$f" = k8s/apps/ranking-rig/values.yaml ]; then
+              head_live=$(yq -r '.monthly.version // ""' "$f")
+              head_digest=$(yq -r '.monthly.digest // ""' "$f")
+            fi
 
             # No image.* in this values.yaml — skip (not every chart
             # has one at the top level; subcharts/sidecars are not
@@ -86,10 +93,24 @@ jobs:
               *) continue ;;
             esac
 
+            # These go into a list of lines and then into a URL that gets the
+            # registry's password: no line break, no `|`, no `..`, only what an
+            # image reference takes.
+            if [[ "$f" == *"|"* || ! "$head_repo" =~ ^[a-z0-9]+((\.|__?|-+|/)[a-z0-9]+)*$ || ! "$head_tag" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ || ! "${head_live:-v0}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ || ! "$head_digest" =~ ^(sha256:[0-9a-f]{64})?$ ]]; then
+              echo "::error file=${f}::the path, image.repository, image.tag, monthly.version or monthly.digest is not a plain name."
+              exit 1
+            fi
+
             # Compare to the base-side tuple from the same file. If
             # all three fields are unchanged, this PR is not bumping
             # the image — skip (no need to re-verify a live tag).
             base_blob=$(git show "${BASE}:${f}" 2>/dev/null || true)
+            # The second version of the same image, looked at whatever image.tag does.
+            live() { yq -r '[.image.registry, .image.repository, .monthly.version, .monthly.digest // ""] | join("|")'; }
+            if [ -n "$head_live" ] && [ "$(live < "$f")" != "$(live <<< "$base_blob")" ]; then
+              echo "  [$f] new monthly.version: ${head_reg}/${head_repo}:${head_live}${head_digest:+@$head_digest}"
+              echo "${f}|${head_reg}|${head_repo}|${head_live}|${head_digest}" >> "$tuples_file"
+            fi
             if [ -n "$base_blob" ]; then
               base_reg=$(echo "$base_blob" | yq -r '.image.registry // ""')
               base_repo=$(echo "$base_blob" | yq -r '.image.repository // ""')
@@ -144,21 +165,35 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          while IFS='|' read -r file registry repository tag; do
+          headers=$(mktemp "${TMPDIR:-/tmp}/headers.XXXXXX")
+          while IFS='|' read -r file registry repository tag digest; do
             [ -z "$file" ] && continue
+            if [ "$registry" != gitea.tailbecff0.ts.net ]; then
+              echo "::error::'$registry' is not our registry: it does not get its password."
+              exit 1
+            fi
             url="https://${registry}/v2/${repository}/manifests/${tag}"
             # OCI manifest GET requires the v2 manifest Accept header.
             # 200 = exists; 404 = missing; anything else is treated
             # as missing-with-warning so the gate fails loud.
-            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            status=$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' \
               -u "${GITEA_USER}:${GITEA_PASS}" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json' \
               -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
               -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
               -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
               "$url" || echo "000")
             case "$status" in
               200)
-                echo "OK  [$file] ${registry}/${repository}:${tag}"
+                # A node pulls by the digest and does not look at the tag beside
+                # it: one that is another image's, or nobody's, has to fail here.
+                found=$(tr -d '\r' < "$headers" | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+                if [ -n "$digest" ] && [ "$found" != "$digest" ]; then
+                  echo "::error file=${file}::${registry}/${repository}:${tag} is ${found:-without a digest} in the registry, not ${digest}. monthly.digest is the digest of monthly.version, as the plan names it."
+                  fail=1
+                  continue
+                fi
+                echo "OK  [$file] ${registry}/${repository}:${tag}${digest:+@$digest}"
                 ;;
               404)
                 echo "::error file=${file}::image ${registry}/${repository}:${tag} does not exist in registry. ArgoCD will sync this chart and the resulting pod will be in ImagePullBackOff. Cut a release in the source repo first, then merge this bump."

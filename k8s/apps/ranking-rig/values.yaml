@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.25.0
+  tag: v0.29.0
 
 # The role of the ledger the rig writes here. `uncounted` since data-estate phase
 # 3zf: the one chain of counted trials is on the volume `sharadar-rig` in the
@@ -54,7 +54,12 @@ storage:
 # through the rig's own SecretStore; the timescaledb chart gives CloudNativePG
 # the same value for the managed role.
 database:
-  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  # Reads: the read replica's service (platform phase 144a). Each connection the
+  # rig reads with first waits until the replica has what the primary had.
+  host: "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+  # The primary's service: both writers, a purge's count and the monthly entry's
+  # reads. The same name in both sends everything to the primary.
+  writeHost: "timescaledb.schwab-ddowell.svc.cluster.local"
   port: 5432
   name: market
   user: rig_reader
@@ -74,6 +79,12 @@ database:
   # policy ranking-rig-practice-policy.
   practiceWriter:
     secretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
+  # The monthly plan's rehearsals (data-estate phase 30): INSERT and SELECT on
+  # the plans and rehearsals, SELECT on the forward log. Seeded as above;
+  # policy ranking-rig-rehearsal-policy.
+  rehearsalWriter:
+    user: monthly_rehearsal_writer
+    secretPath: "secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb
@@ -120,10 +131,20 @@ job:
 # and again from 04:15, which takes about 3 hours if every quote failed;
 # alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
 # Suspended until data-estate phase 1u freezes the first production model
-# (rig/production.yaml). Needs rig v0.12.0 or later: an earlier one exits with
-# an error on a run after the first open (py-ranking-rig #50), and migration 035
-# refuses its model entries.
+# (rig/production.yaml).
 monthly:
+  # The release that records the month, and the one imageFetch fetches. A release of the rig moves
+  # image.tag above and leaves this alone (platform phase 208). Move it by a pull request of its own,
+  # once a rehearsal of the new version has passed, and always before a month whose models change:
+  # README.md, "The version that records the month". The chart refuses one before v0.26.0. Not named
+  # `tag`: the release's deploy step refuses a file with two such lines.
+  version: v0.26.0
+  # The plan that records the month (data-estate phase 30): its sha256, which `rig plan` printed, and the digest
+  # of the image it names. Merging the two approves the plan, for its month and each one after it until another
+  # is merged; version, plan and digest move together. Empty: nothing is rehearsed, and a month recorded by hand
+  # takes the list in the image. README.md, "The plan that records the month".
+  plan: ""
+  digest: ""
   enabled: false
   schedule: "30 1,6,8 1-3 * *"
   # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is
@@ -133,7 +154,18 @@ monthly:
   timeZone: America/New_York
   args: ["record"]
 
-# Fetches the rig's image on every node the monthly ranking may land on, the
+# The nightly rehearsal of monthly.plan (data-estate phase 30). 5:00 AM New York is after the night's prices
+# (00:05 to 02:15) and, in the last and first days of a month, after the 04:15 load; 1:00 PM is the second try,
+# and does nothing after a pass. A run over 50 minutes is no pass (rig/rehearse.py, SECONDS), and nothing but the deadline ends one. The
+# deadline has to stay under 2 hours: after that a run with no result counts as killed and stops the recording.
+# 05:10 and 75 minutes is 06:25, before the recording's 06:30.
+rehearse:
+  schedule: "0 5,13 * * *"
+  timeZone: America/New_York
+  startingDeadlineSeconds: 600
+  activeDeadlineSeconds: 4500
+
+# Fetches the image of `monthly.version` on every node the monthly ranking may land on, the
 # day before it is needed (platform phase 199): an unused image leaves a node
 # after 8 days, and the ranking cannot be recorded late. Cron has no "last day of the
 # month", so it runs at noon on each day from the 28th; the last one is the day before

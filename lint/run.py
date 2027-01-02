@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Run a linter over this repository and say what it read.
 
-    python3 lint/run.py yaml|shell|ansible|python|sql
+    python3 lint/run.py fix
+    python3 lint/run.py layout|yaml|shell|ansible|python|sql
     python3 lint/run.py rendered <folder of `helm template` output>
     python3 lint/run.py policies <the same folder>
     python3 lint/run.py policy-tests <folder of a kyverno-test.yaml>
+
+`fix` is the one to run before a commit: it lays out Python, shell and Go
+(ruff format, shfmt, gofmt; the settings are ruff.toml and .editorconfig at the
+root), makes the fixes ruff itself calls safe, and then runs the other five. A
+second run changes nothing. Every other command changes nothing either; `layout`
+is what CI runs, and fails on a file `fix` would change.
 
 A linter that is pointed at nothing passes: from 2026-03-28 to 2026-12-31
 `ansible-lint --profile production .` read one file, and said "passed". So the
@@ -35,8 +42,16 @@ NAME = re.compile(r"[\w.@+=~,][\w.@+=~,/-]*", re.ASCII)
 #: A template is skipped only inside a chart: a folder with a Chart.yaml.
 HELM = "a chart's templates/"
 
+DEPLOYED = "a change there reaches the cluster when it merges, and layout is not worth that (ruff.toml)"
+
 #: Files a linter leaves out on purpose: a pattern of the path, and why.
 SKIPPED = {
+    "layout of python": [
+        (r"^(k8s|ansible)/", DEPLOYED),
+        (r"^lint/semgrep/rules\.py$", "a case of a Semgrep rule is a comment and the line right under it"),
+    ],
+    "layout of shell": [(r"^(k8s|ansible)/", DEPLOYED)],
+    "layout of go": [(r"^(k8s|ansible)/", DEPLOYED)],
     "yaml": [
         (
             HELM,
@@ -53,8 +68,16 @@ SKIPPED = {
     ],
     "rendered": [
         (
+            r"^k8s/apps/ranking-rig/templates/cronjob-rehearse\.yaml$",
+            "rendered only while monthly.plan is set; model-table-alert-rules-test.sh renders it and holds its pod to rig-monthly's, which is read",
+        ),
+        (
             r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$",
             "a one-time load, rendered only while earningsHistory.run is set",
+        ),
+        (
+            r"^k8s/apps/schwab/go-market-store/templates/row-check-cronjob\.yaml$",
+            "rendered only beside go-market-store v0.36.0 or later, whose image holds the program; read from that release on",
         ),
     ],
     "sql": [
@@ -110,6 +133,9 @@ def unfit(f: str) -> str:
     """Why no linter's answer about this file could be trusted, or ""."""
     if not NAME.fullmatch(f):
         return "its name could be taken for an option, a pattern or more than one path: rename it"
+    # A tool follows a link, and would write to what is behind it.
+    if Path(f).resolve() != Path.cwd().resolve() / f:
+        return "git tracks it as a file, and here it is behind a link"
     try:
         with open(f, "rb") as h:
             h.read(1)
@@ -307,11 +333,88 @@ def has_containers(node: object) -> bool:
     return isinstance(node, list) and any(has_containers(v) for v in node)
 
 
-def shell() -> bool:
-    files = tracked()
-    want = sorted(
+def shell_files(files: list[str]) -> list[str]:
+    return sorted(
         {f for f in files if re.search(r"\.(sh|bash|bats)(\.\w+)?$", f)} | set(with_shebang(files, "(?:ba|da|a|k)?sh"))
     )
+
+
+def python_files(files: list[str]) -> list[str]:
+    return sorted(
+        {f for f in files if f.endswith((".py", ".pyi", ".ipynb"))} | set(with_shebang(files, "(?:python|uv)"))
+    )
+
+
+def eligible(name: str, want: list[str]) -> list[str]:
+    """The files a formatter is given: SKIPPED decides, not the tool's settings."""
+    files = set(tracked())
+    return [f for f in want if reason(name, f, files) is None]
+
+
+def nearer_settings(files: list[str]) -> str:
+    """An .editorconfig, tracked or not, in a folder between a file and the root."""
+    folders = {d for f in files for d in PurePosixPath(f).parents if d != PurePosixPath(".")}
+    return next((str(d / ".editorconfig") for d in sorted(folders) if Path(d, ".editorconfig").exists()), "")
+
+
+def layout(write: bool = False) -> bool:
+    """Whether each file is laid out as its formatter does it; `write` does it."""
+    files = tracked()
+    zsh = {f for f in files if re.search(r"\.(zsh|mksh)$", f)} | set(with_shebang(files, "(?:z|mk)sh"))
+    # --config, or ruff takes lint/ruff.toml for the files in lint/. shfmt takes
+    # .editorconfig only while it is given no option about the layout.
+    ruff = ["ruff", "format", "--no-cache", "--force-exclude", "--config", "ruff.toml"]
+    tools = [
+        ("layout of python", python_files(files), [*ruff, "--check", "--output-format", "concise"], ruff),
+        ("layout of shell", sorted({*shell_files(files), *zsh}), ["shfmt", "-l"], ["shfmt", "-w"]),
+        ("layout of go", [f for f in files if f.endswith(".go")], ["gofmt", "-l"], ["gofmt", "-w"]),
+    ]
+    # shfmt also reads a settings file in the home folder, root = true or not.
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CONFIG_HOME")}
+    ok = True
+    for name, want, check, change in tools:
+        if not fit(name, want):
+            ok = False
+            continue
+        if not want:
+            continue  # a language this repository has no file of
+        asked = eligible(name, want)
+        if check[0] == "shfmt" and (nested := nearer_settings(asked)):
+            print(f"::error::{name}: {nested} would be used instead of the .editorconfig at the root")
+            ok = False
+            continue
+        r = run([*(change if write else check), *asked], env=env if check[0] == "shfmt" else None) if asked else None
+        if r is None:
+            read = set()
+        elif check[0] == "ruff":
+            # Its settings can leave out a file it was given, and its count says so.
+            count = sum(int(n) for n in re.findall(r"(\d+) files? (?:already|left|would be|reformatted)", r.stdout))
+            read = set(asked) if count == len(asked) else set()
+            if count != len(asked) and r.returncode in (0, 1):
+                print(f"::error::{name}: ruff read {count} of the {len(asked)} files it was given")
+        else:
+            read = set(asked)  # both read every file they are given by name
+        ok = (account(name, want, read) if asked else True) and ok
+        if r is None:
+            continue
+        show(r)
+        # gofmt ends in 0 when it lists a file.
+        if r.returncode != 0 or (check[0] == "gofmt" and r.stdout.strip()):
+            ok = False
+            if not write:
+                print(f"::error::{name}: the files above are not laid out. Run: python3 lint/run.py fix")
+    return ok
+
+
+def fix() -> bool:
+    ok = layout(write=True)
+    ok = python(write=True) and ok
+    ok = layout(write=True) and ok  # a fix can leave a line to be laid out
+    return all([ok, yaml(), shell(), sql(), ansible()])
+
+
+def shell() -> bool:
+    want = shell_files(tracked())
     if not fit("shell", want):
         return False
     with ThreadPoolExecutor(4) as pool:
@@ -345,11 +448,8 @@ def ansible() -> bool:
     return ok and r.returncode == 0
 
 
-def python() -> bool:
-    files = tracked()
-    want = sorted(
-        {f for f in files if f.endswith((".py", ".pyi", ".ipynb"))} | set(with_shebang(files, "(?:python|uv)"))
-    )
+def python(write: bool = False) -> bool:
+    want = python_files(tracked())
     if not fit("python", want):
         return False
     if not want:
@@ -372,7 +472,13 @@ def python() -> bool:
         show(listed)
         return False
     ok = account("python", want, {os.path.relpath(f) for f in listed.stdout.splitlines()})
-    r = run([*args, "--output-format", "concise", *want])
+    args += ["--output-format", "concise", "--no-unsafe-fixes", "--no-fix-only"]
+    if write and (mine := eligible("layout of python", want)):
+        fixed = run([*args, "--fix", *mine])
+        if fixed.returncode not in (0, 1):  # 1: a finding is left, which the check below says
+            show(fixed)
+            ok = False
+    r = run([*args, "--no-fix", *want])
     show(r)
     return ok and r.returncode == 0
 
@@ -411,13 +517,27 @@ def sql() -> bool:
 
 
 def main(argv: list[str]) -> int:
-    checks = {"yaml": yaml, "shell": shell, "ansible": ansible, "python": python, "sql": sql}
+    checks = {
+        "fix": fix,
+        "layout": layout,
+        "yaml": yaml,
+        "shell": shell,
+        "ansible": ansible,
+        "python": python,
+        "sql": sql,
+    }
     of_a_folder = {"rendered": rendered, "policies": policies, "policy-tests": policy_tests}
     if len(argv) == 2 and argv[0] in of_a_folder:
         return 0 if of_a_folder[argv[0]](argv[1]) else 1
     if len(argv) != 1 or argv[0] not in checks:
         print(__doc__, file=sys.stderr)
         return 2
+    # git lists paths from the folder it is run in, and SKIPPED has them from the root.
+    top = run(["git", "rev-parse", "--show-toplevel"])
+    if top.returncode != 0:
+        show(top)
+        return 1
+    os.chdir(top.stdout.removesuffix("\n"))
     return 0 if checks[argv[0]]() else 1
 
 

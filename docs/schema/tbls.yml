@@ -3,37 +3,22 @@
 # the migrations build, never from the live one (data-estate phase 1zj; chalupa-brain brief
 # 2026-12-model-data-readiness, sections 3 and 6). CI checks them both ways in
 # scripts/ci-tests/timescaledb-migrations-db-test.sh: `tbls lint` fails on a table or column without a
-# comment, `tbls diff` on a page that is not what the migrations give.
+# comment, and a comparison on a page that is not what the migrations give.
 # To change a page: change or add the comment in a new migration, push, and commit the pages the failed
-# job uploads as the artifact `schema-pages-<distro>`.
+# job uploads as the artifact `schema-pages-<distro>`. Its README.md and schema.json are not kept: each holds
+# every table, so two changes would meet there.
 name: market
 desc: What the ranking model reads in the market database. Made by tbls from the migrations; do not edit by hand.
 docPath: docs/schema/market
 requiredVersion: '>= 1.97.0, < 2'
 
-# What the model reads. The same test fails when rig_reader may read a relation that is not here, so a
-# new grant brings its page and its comments with it.
+# The tables with a page: these, which the model's login rig_reader does not read itself, and everything it may
+# read, which the test takes from its grants. So a new grant brings its page and its comments with it, and no
+# line here. The pages must be exactly those. Run by hand with this file alone, tbls knows only the three.
 include:
-  - public.annual_report_industry
-  - public.annual_report_wording
-  - public.corporate_actions
-  - public.finra_short_interest
   - public.finra_short_interest_latest
-  - public.listing_snapshot_complete_runs
   - public.listing_snapshot_runs
-  - public.listing_snapshots
   - public.listing_snapshots_latest
-  - public.price_daily
-  - public.price_fetch_fingerprints
-  - public.price_fetches
-  - public.price_fetches_complete
-  - public.price_superseded_days
-  - public.securities
-  - public.security_id_pointers
-  - public.security_id_runs
-  - public.security_symbols
-  - public.statement_facts
-  - public.statement_fetch_counts
 
 er:
   skip: true

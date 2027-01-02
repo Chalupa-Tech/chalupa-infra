@@ -26,13 +26,14 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-// CatalogFile is the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
+// CatalogFile is the folder of the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
 // takes from a fresh database after the chart's bootstrap SQL and every
 // migration ran, and keeps current: PostgreSQL, not a scanner, says what
 // the SQL creates.
-const CatalogFile = "data-contracts/schema-catalog.json"
+const CatalogFile = "data-contracts/schema-catalog"
 
-// Catalog is CatalogFile's content.
+// Catalog is the content of CatalogFile's files together: one a relation, with
+// its policies, so that two changes meet in none, and catalog.json for the rest.
 type Catalog struct {
 	Source      string        `json:"source"`
 	TimescaleDB string        `json:"timescaledb"`
@@ -99,20 +100,24 @@ func (c *Catalog) Names() []string {
 }
 
 func LoadCatalog(root string) (*Catalog, error) {
-	b, err := os.ReadFile(filepath.Join(root, CatalogFile))
+	files, err := os.ReadDir(filepath.Join(root, CatalogFile))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w (the TimescaleDB migrations DB test writes it: OUT=%s scripts/ci-tests/timescaledb-migrations-db-test.sh)", CatalogFile, err, CatalogFile)
 	}
-	// one document whose every object has unique keys: Go's decoder keeps
-	// the last of two keys and stops after the first value
-	if err := oneDocument(b, catalogKeys); err != nil {
-		return nil, fmt.Errorf("%s: %w", CatalogFile, err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var c Catalog
-	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("%s: %w", CatalogFile, err)
+	for _, f := range files {
+		part, err := loadCatalogPart(filepath.Join(root, CatalogFile, f.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", CatalogFile, f.Name(), err)
+		}
+		if len(part.Relations) == 0 && f.Name() != "catalog.json" {
+			return nil, fmt.Errorf("%s/%s: no relation in it", CatalogFile, f.Name())
+		}
+		if part.Source != "" {
+			c.Source, c.TimescaleDB = part.Source, part.TimescaleDB
+		}
+		c.Relations = append(c.Relations, part.Relations...)
+		c.Policies = append(c.Policies, part.Policies...)
 	}
 	if len(c.Relations) == 0 {
 		return nil, fmt.Errorf("%s: no relations", CatalogFile)
@@ -157,6 +162,29 @@ func LoadCatalog(root string) (*Catalog, error) {
 			return nil, fmt.Errorf("%s: %s has two %s policies", CatalogFile, p.Table, p.Policy)
 		}
 		pols[k] = true
+	}
+	return &c, nil
+}
+
+// loadCatalogPart reads one file of the catalog.
+func loadCatalogPart(path string) (*Catalog, error) {
+	if filepath.Ext(path) != ".json" {
+		return nil, fmt.Errorf("not a file of the catalog")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	// one document whose every object has unique keys: Go's decoder keeps
+	// the last of two keys and stops after the first value
+	if err := oneDocument(b, catalogKeys); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var c Catalog
+	if err := dec.Decode(&c); err != nil {
+		return nil, err
 	}
 	return &c, nil
 }

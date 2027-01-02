@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.finra_short_interest_latest"
+    }
+  ]
+}

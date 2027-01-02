@@ -27,6 +27,66 @@ app.kubernetes.io/part-of: ranking-rig
 {{- $ledger -}}
 {{- end }}
 
+{{/* The rig's version that records the month (values.yaml, monthly.version). Left out, a release would
+move the live ranking again without a word, so it is asked for. */}}
+{{- define "ranking-rig.monthlyVersion" -}}
+{{- $version := .Values.monthly.version | toString }}
+{{- if not (regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
+{{- fail (printf "monthly.version is the release that records the month, vX.Y.Z, not %q" $version) }}
+{{- end }}
+{{- /* Raise it with each release that changes a coming month's models (books_from in the rig's production.yaml).
+Asked for while rig-monthly is suspended too: a person starts the month's Job from it. */}}
+{{- if semverCompare "<0.26.0-0" $version }}
+{{- fail (printf "monthly.version %s has no list of models for February 2027 and would record the month with the old one: v0.26.0 or later" $version) }}
+{{- end }}
+{{- $version -}}
+{{- end }}
+
+{{/* The image that records the month: by its digest once a plan is approved, since a tag can be moved to another image
+after its rehearsal. The rig compares this whole text with the one in the plan (RIG_IMAGE). */}}
+{{- define "ranking-rig.monthlyImage" -}}
+{{- $version := include "ranking-rig.monthlyVersion" . }}
+{{- $plan := .Values.monthly.plan | default "" | toString }}
+{{- $digest := .Values.monthly.digest | default "" | toString }}
+{{- if or $plan $digest }}
+{{- if not (and (regexMatch "^[0-9a-f]{64}$" $plan) (regexMatch "^sha256:[0-9a-f]{64}$" $digest)) }}
+{{- fail (printf "monthly.plan (the plan's sha256, 64 characters) and monthly.digest (sha256:...) are set together, not %q and %q" $plan $digest) }}
+{{- end }}
+{{- if semverCompare "<0.29.0-0" $version }}
+{{- fail (printf "monthly.plan needs rig v0.29.0 or later, the first that records by a plan, not %s: an older one would record by its own list and never say so" $version) }}
+{{- end }}
+{{- end }}
+{{- printf "%s/%s:%s" .Values.image.registry .Values.image.repository $version }}{{ if $digest }}@{{ $digest }}{{ end }}
+{{- end }}
+
+{{/* The pod that works by the approved plan, to record (rig-monthly) or to rehearse (rig-rehearse): jobSpec on the
+plan's image, told which plan. Both keep their storage in /tmp, so neither waits for the rig's volume, which another Job
+may hold on another node. */}}
+{{- define "ranking-rig.planSpec" -}}
+{{- $spec := include "ranking-rig.jobSpec" (include "ranking-rig.monthlyContext" . | fromYaml) | fromYaml }}
+{{- $pod := $spec.template.spec }}
+{{- $rig := index $pod.containers 0 }}
+{{- $image := include "ranking-rig.monthlyImage" . }}
+{{- $_ := set $rig "image" $image }}
+{{- $_ := set $rig "env" (concat $rig.env (list (dict "name" "RIG_PLAN" "value" .Values.monthly.plan) (dict "name" "RIG_IMAGE" "value" $image))) }}
+{{- $mounts := list }}
+{{- range $rig.volumeMounts }}{{ if ne .name "data" }}{{ $mounts = append $mounts . }}{{ end }}{{ end }}
+{{- $_ := set $rig "volumeMounts" $mounts }}
+{{- $volumes := list }}
+{{- range $pod.volumes }}{{ if ne .name "data" }}{{ $volumes = append $volumes . }}{{ end }}{{ end }}
+{{- $_ := set $pod "volumes" $volumes }}
+{{- toYaml $spec }}
+{{- end }}
+
+{{/* The values with monthly.version as the image's tag: what jobSpec asks of a version, it asks of that one.
+PGHOST stays on the primary (platform phase 144a): the month's record reads it, and so asks nothing of that
+version for the replica. */}}
+{{- define "ranking-rig.monthlyContext" -}}
+{{- $image := set (deepCopy .Values.image) "tag" (include "ranking-rig.monthlyVersion" .) }}
+{{- $database := set (deepCopy .Values.database) "host" .Values.database.writeHost }}
+{{- dict "Values" (set (set (deepCopy .Values) "image" $image) "database" $database) | toYaml }}
+{{- end }}
+
 {{- define "ranking-rig.jobSpec" -}}
 # One submission, one attempt: a retried pod would be a second run of the
 # same trial (or a second deletion) under a new run id.
@@ -87,8 +147,16 @@ template:
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
           # so the password is never part of a URL. Optional: a Job that reads
           # no database dataset still starts when the secret is missing.
+          {{- if not (regexMatch (printf "^%s(-rw)?\\." .Values.database.cluster) (toString .Values.database.writeHost)) }}
+          {{- fail (printf "database.writeHost is the primary's service (the cluster's name or its -rw), not %q" (toString .Values.database.writeHost)) }}
+          {{- end }}
+          {{- if and (ne .Values.database.host .Values.database.writeHost) (not (semverCompare ">=0.27.0" .Values.image.tag)) }}
+          {{- fail (printf "database.host is not database.writeHost: rig %s writes where PGHOST says and waits for no replica, so it needs v0.27.0 (platform phase 144a)" .Values.image.tag) }}
+          {{- end }}
           - name: PGHOST
             value: {{ .Values.database.host | quote }}
+          - name: RIG_WRITE_PGHOST
+            value: {{ .Values.database.writeHost | quote }}
           - name: PGPORT
             value: {{ .Values.database.port | quote }}
           - name: PGDATABASE

@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_plans
+name: monthly_plans
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Which models record a month, and on which image: one text per plan, named by its sha256 (data-estate phase 30)."
+  usage: "The chart k8s/apps/ranking-rig names the plan that records, by plan_sha256. A row here approves nothing."
+  limitations: "Created by migration 080_monthly_plans.sql. Any Job with the login can store a plan. Holds the models' texts, which are in a private repository."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_plans
+    physicalName: public.monthly_plans
+    physicalType: table # plain table: a row or two per release of the rig
+    properties:
+      - { name: plan_sha256, physicalType: text, required: true, primaryKey: true, description: "sha256 of document, in hex: the plan's name" }
+      - { name: from_period, physicalType: text, required: true, description: "the first month it holds for, YYYY-MM; it holds until another is approved" }
+      - { name: image, physicalType: text, required: true, description: "the rig's image, by its digest" }
+      - { name: document, physicalType: text, required: true, description: "the plan as the rig writes it: the books' criteria files in order, each whole, the comparison funds, the image and the rig's commit" }
+      - { name: stored_at, physicalType: timestamptz, required: true, description: "when it was stored" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # it can be written again from the rig's commit, by the same image alone
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "Chalupa-Tech/py-ranking-rig rig/plan.py (rig plan), as monthly_rehearsal_writer"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - "rig record, as forward_log_writer (rig/plan.py)"
+      - "rig rehearse, as monthly_rehearsal_writer (rig/rehearse.py)"
+      - "monthly_plan_state (migration 080)"
+  - property: clock
+    value: { event: "none", receipt: "stored_at, the database's clock" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/080_monthly_plans.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one text, whole", timeliness: "written when a plan is made, on no schedule", uniqueness: "the primary key is the text's own hash", validity: "the database checks the hash, the month and the image against the text; never updated or deleted (trigger)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a recording or a rehearsal of a plan that is not there is refused by its name", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: internal
+  - property: measure
+    value: { kind: table, target: public.monthly_plans, timeColumn: stored_at }

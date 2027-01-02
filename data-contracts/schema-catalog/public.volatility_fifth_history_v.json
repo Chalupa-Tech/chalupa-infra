@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.volatility_fifth_history_v"
+    }
+  ]
+}

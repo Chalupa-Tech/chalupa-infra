@@ -125,10 +125,10 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject"]
         Resource: ["arn:aws:s3:::sharadar-backup/*"]
-  # The annual reports' texts (data-estate phase 5d): adds and reads objects in
-  # its own bucket and cannot delete one. It could write over one, so the pull
-  # request that removes the filing-text chart takes PutObject away as well,
-  # before the volume with the originals is deleted.
+  # The annual reports' texts (data-estate phase 5d): reads its own bucket and
+  # nothing else. The texts were packed on 2027-01-01 and this is the only copy
+  # once the volume is deleted, so this login may not write over them. The policy keeps its first name:
+  # a new one would be attached beside the old, which could still write.
   - access_key: "{{ minio_report_texts_access_key }}"
     policy: report-texts-put
     statements:
@@ -136,5 +136,5 @@ minio_server_scoped_users:
         Action: ["s3:GetBucketLocation", "s3:ListBucket"]
         Resource: ["arn:aws:s3:::report-texts"]
       - Effect: Allow
-        Action: ["s3:GetObject", "s3:PutObject"]
+        Action: ["s3:GetObject"]
         Resource: ["arn:aws:s3:::report-texts/*"]

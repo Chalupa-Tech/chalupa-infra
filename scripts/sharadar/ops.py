@@ -290,6 +290,11 @@ def remembers(mode: str, status: str | dict | None) -> bool:
     return in_scope(mode, note.get("namespace", ""), note.get("pvcName", ""))
 
 
+def never_placed(replica: dict) -> bool:
+    """A second copy Longhorn found no room for: no node, and never healthy, so it held nothing."""
+    return not any(replica["spec"].get(k) for k in ("nodeID", "healthyAt", "lastHealthyAt"))
+
+
 def remember(mode: str) -> dict[str, dict]:
     """Every Longhorn volume this deletion is for, {handle: uid, bytes}, kept in a ConfigMap so that a run
     that stops still knows them. Written before anything on the list is deleted."""
@@ -303,14 +308,21 @@ def remember(mode: str) -> dict[str, dict]:
         mine = name(vol) in handles or (
             name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus"))
         )
-        if mine and name(vol) not in known:
+        if not mine:
+            continue
+        nodes = {
+            r["spec"].get("nodeID") or "unknown"
+            for r in replicas
+            if r["spec"]["volumeName"] == name(vol) and not never_placed(r)
+        }
+        if name(vol) not in known:
             new[name(vol)] = {
                 "uid": vol["metadata"]["uid"],
                 "bytes": int(vol["status"].get("actualSize") or 0),
-                "nodes": sorted(
-                    {r["spec"].get("nodeID") or "unknown" for r in replicas if r["spec"]["volumeName"] == name(vol)}
-                ),
+                "nodes": sorted(nodes),
             }
+        elif nodes - set(known[name(vol)].get("nodes", [])):  # a copy placed or moved since it was listed
+            new[name(vol)] = known[name(vol)] | {"nodes": sorted(nodes | set(known[name(vol)].get("nodes", [])))}
     for handle in handles - known.keys() - new.keys():  # a PV whose volume is gone: its backup may not be
         new[handle] = {"uid": "", "bytes": 0}
     known |= new

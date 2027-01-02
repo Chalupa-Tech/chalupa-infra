@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.candle_source_variance_1h"
+    }
+  ]
+}

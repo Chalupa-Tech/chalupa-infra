@@ -1,8 +1,9 @@
 ---
+# The tag: not below v0.34.0 once timescaledb's migration 079 has run. An older version names a key listing_snapshots no longer has.
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-market-store
-  tag: v0.34.0
+  tag: v0.36.0
 
 metrics:
   port: 9090
@@ -49,3 +50,23 @@ resources:
     memory: 64Mi
   limits:
     memory: 256Mi
+
+# The daily check that the stored rows are what the messages said (platform phase 205). It reads the replica.
+# 5:15 AM New York: after the night's loads, before the market's first quotes.
+rowCheck:
+  enabled: true
+  suspend: false
+  schedule: "15 5 * * *"
+  timeZone: America/New_York
+  # Two more than a day: the span ends at the last whole hour before the run, so a late start, a retry or the clock
+  # change in the fall would leave an hour between two runs. The streams hold 48.
+  hours: 26
+  databaseHost: timescaledb-ro.schwab-ddowell.svc.cluster.local
+  # A day took 37 seconds and 226 MB (2027-01-01).
+  activeDeadlineSeconds: 900
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

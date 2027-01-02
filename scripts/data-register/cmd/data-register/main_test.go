@@ -103,13 +103,13 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 			t.Fatal(err)
 		}
 	}
-	put(inventory.CatalogFile, `{"source":"s","timescaledb":"x","relations":[{"name":"public.x","kind":"table"}]}`)
+	put(inventory.CatalogFile+"/catalog.json", `{"source":"s","timescaledb":"x","relations":[{"name":"public.x","kind":"table"}]}`)
 	names, err := os.ReadFile("../../../../" + inventory.NamesFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	put(inventory.NamesFile, string(names))
-	put(checks.SchemaPath, `{"tables":[{"name":"public.x","comment":"Used for: a test."}]}`)
+	put(checks.PagesDir+"/public.x.md", "# public.x\n\n## Description\n\nUsed for: a test.\n")
 	put(inventory.KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")
 	put(inventory.BootstrapDir+"/apps.yaml", "kind: Application\nmetadata: {name: rules}\nspec: {source: {repoURL: "+inventory.RepoURL+", targetRevision: HEAD, path: k8s/platform/rules}, destination: {server: "+inventory.ThisCluster+", namespace: rules}}\n")
 	put("k8s/platform/rules/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")

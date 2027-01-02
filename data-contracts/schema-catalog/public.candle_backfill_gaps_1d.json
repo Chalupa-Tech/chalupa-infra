@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.candle_backfill_gaps_1d"
+    }
+  ]
+}
