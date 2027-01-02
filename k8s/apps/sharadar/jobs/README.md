@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup`, `db-backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup`, `db-backup` and `recurring`, every day, `daily`, on Saturdays, `reconcile`, on Sundays, and `picks-check`, four times a day once it is turned on; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -93,6 +93,32 @@ To see what a run found, as the owner of this namespace's database, who could al
 SET default_transaction_read_only = on;
 SELECT check_name, finding, symbol, details FROM sharadar_findings.check_findings
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
+```
+
+## picks-check: each month's picks, checked by themselves
+
+`picks-check` (py-ranking-rig `scripts/picks/month.py`, data-estate phase 33) checks the first 20 of each live model once the month's ranking is recorded, and adds one row a stock to `derived.pick_checks` in the market database.
+Four starts a day ask whether there is something to do; the log says what it waits for. No start is beside the month's recording or the nightly update; start none by hand while `rig-monthly`, `update` or `update-retry` runs.
+Nothing keeps a load started by hand from running beside it: start `update-retry` just after one of its starts (10:30 AM, 12:30, 5:30 and 8:30 PM New York), or suspend it for that time.
+It reads Sharadar's rows as `sharadar_rig`, which only reads. It is off (`picksCheck.suspend`) until the operator turns it on.
+Of Sharadar's rows one word a stock leaves, `agrees` or `differs`; the table takes no other.
+`PicksNotChecked` fires four hours after the month's recording closes (9:30 AM New York on its first weekday, a holiday too) when a ranking is recorded and has no check, from February 2027 on; `PicksDifferFromSecondSource` when 3 or more picks differ at once, which is more likely a fault of one source than of the stocks. One flagged pick is on the private monthly page and sends nothing.
+
+It logs in to the market database as `picks_check` (market migration 081), which can read the ranking and not write it.
+Seed the password once, **before** the timescaledb chart syncs the role, for the reason under `reconcile`, with chalupa-infra `scripts/openbao/secret.py`:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/picks_check password --generate
+```
+
+This namespace's OpenBao role needs `sharadar-picks-check-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
+
+To check the newest recorded month again, and no older one (`create job --from` alone takes no argument):
+
+```bash
+kubectl -n sharadar create job --from=cronjob/picks-check "picks-check-again-$(date +%s)" --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--again"]' \
+  | kubectl create -f -
 ```
 
 ## backup: the encrypted copy of the files
@@ -216,3 +242,23 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 5. Run `init-ledger` in `ranking-rig`, and one trial on made-up data: free trials can go on there, uncounted, and the trial shows that this release takes all of `main`'s criteria files before step 6 rests on it.
 6. Check that the live `rig-task` here shows `counted` and the release of your checkout (the two charts sync apart), and run `init-ledger` here. In the checkout that will take the copy, move the old chain's `identity.json` and `trials.jsonl` to `ledger/closed/<its id>/` first, and only then publish into it: with the old chain still in `ledger/`, a publish asks for the lines after its last and fails.
    One pull request brings both, since py-ranking-rig refuses the new chain without the closed one (its README, "A closed chain"). Merge it before the first counted trial.
+
+## record-list: the month's list into the permanent record
+
+`record-list` (data-estate phase 22) makes the list of three ideas and writes its ticker symbols and their places, and nothing else of Sharadar's, to the forward log in the market database.
+It is suspended until the operator has said yes to it, to the rig's gate (`rig/gates.yaml`, `sharadar: database`) and to a release that holds both (`recordList.tag`).
+The schedule fires twice on each of the first three mornings of a month, and the script works on the first weekday alone, before 7:30 AM Mountain; a second run finds the list recorded.
+A run prints one line: `recorded`, `held` (this very list was there), `not_due`, or `failed` with the kind of error and counts, and `CronJobFailed` fires on the last.
+A month not recorded by then cannot be made up.
+Nothing says yet that a month's list is missing when its run ended well or never began: `MonthlyRankingNotRecorded` leaves Sharadar's models out.
+So an alert for a missing `sharadar-three-ideas` entry comes before `recordList.suspend: false`.
+
+`rehearse-list` does everything but write, for the last month that has closed: it reads the month's closes and the ids, and asks the rig's gate, as the recording does. It is given no login that could write:
+
+```bash
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-list rehearse-list-1
+```
+
+The writer's password is asked for once `recordList.suspend` is false, and `sharadar-role` may not read it yet.
+So before that a change of its own gives the role the policy (`ansible/roles/openbao_setup/tasks/platform_setup.yml`): merging anything under `ansible/` runs the playbook by itself, so that merge is the grant.
+Once `record-list` is on, `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.

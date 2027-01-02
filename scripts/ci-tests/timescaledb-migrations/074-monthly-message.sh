@@ -75,7 +75,7 @@ page74() { # month, more statements, each stock with what the page says of new: 
     page_sql "$1"
     echo "ROLLBACK;"
   } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
-  [ "$(awk -F'|' 'NF == 7 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
+  [ "$(awk -F'|' 'NF == 8 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
 }
 page74 2099-11 "" "AAA:,GGG:new,FFF:" # the page's tables say the same
 page74 2099-11 "$prior74" "AAA:,GGG:,FFF:,HHH:new,JJJ:new"
@@ -86,7 +86,7 @@ grep -q "^\*\*This month's reasons were added later,\*\* the last of them on Nov
 page74 2099-11 "$two74 $first74" "GGG:new,AAA:,BBB:,FFF:"
 grep -q "^\*\*Some of this month's reasons were added later,\*\* on November 3, 2099, " "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
 page74 2099-09 "" "CCC:,AAA:,BBB:"
-grep -qxF 'CCC||2 of 3|nothing stands out||calmest|' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
+grep -qxF 'CCC||2 of 3|nothing stands out||calmest||No check on record' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 done

@@ -1,0 +1,169 @@
+{{- /*
+The month's list of three ideas into the permanent record, the forward log (data-estate phase 22; py-ranking-rig
+scripts/published/threerecord.py). `record-list` writes it on the morning of the month's first weekday; `rehearse-list` does all
+but that and has no login that could. They print counts and checks, never a name. README: "record-list".
+*/}}
+{{- define "sharadar.listPod" -}}
+{{- $v := .root.Values }}
+{{- $l := .root.Values.recordList }}
+{{- $m := .root.Values.rig.market }}
+template:
+  metadata:
+    labels:
+      app.kubernetes.io/name: sharadar
+      sharadar/template: {{ .name }}
+  spec:
+    restartPolicy: Never
+    serviceAccountName: sharadar-jobs
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    nodeSelector:
+      {{- toYaml $v.nodeSelector | nindent 6 }}
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                # 8 GB, about half of it in use.
+                - {key: kubernetes.io/hostname, operator: NotIn, values: [dpi1]}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      runAsGroup: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: list
+        image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $l.tag }}"
+        imagePullPolicy: IfNotPresent
+        # The script makes the rig's folders beside the one it is started in.
+        command: ["sh", "-c", "mkdir -p /tmp/list/app && cd /tmp/list/app && exec python /app/scripts/published/threerecord.py {{ if .writes }}now{{ else }}rehearse{{ end }}"]
+        env:
+          - name: TMPDIR
+            value: /tmp
+          - name: OPENBLAS_NUM_THREADS
+            value: "1"
+          - name: SHARADAR_PGHOST
+            value: {{ $v.database.host }}
+          - name: SHARADAR_PGPORT
+            value: "5432"
+          - name: SHARADAR_PGDATABASE
+            value: {{ $v.database.name }}
+          - name: SHARADAR_PGUSER
+            valueFrom:
+              secretKeyRef:
+                name: {{ $v.rig.loginSecret }}
+                key: username
+          - name: SHARADAR_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: {{ $v.rig.loginSecret }}
+                key: password
+          # The market database, for our ticker symbols (FINRA_*) and, under libpq's own names, for
+          # Schwab's closes and the forward log, as in ranking-rig. This Job deletes nothing.
+          - name: FINRA_PGHOST
+            value: {{ $m.host }}
+          - name: FINRA_PGDATABASE
+            value: {{ $m.database }}
+          - name: FINRA_PGUSER
+            value: {{ $m.user }}
+          - name: FINRA_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: sharadar-rig-market-db
+                key: password
+          - name: PGHOST
+            value: {{ $m.host }}
+          - name: PGDATABASE
+            value: {{ $m.database }}
+          - name: PGSSLMODE
+            value: require
+          - name: PGUSER
+            value: {{ $m.user }}
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: sharadar-rig-market-db
+                key: password
+          {{- if .writes }}
+          - name: RIG_LOG_PGUSER
+            value: {{ $l.writer.user }}
+          - name: RIG_LOG_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: sharadar-forward-log-writer
+                key: password
+          {{- end }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          {{- toYaml $l.resources | nindent 10 }}
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+    volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 2Gi
+{{- end }}
+{{- $v := .Values }}
+{{- $l := .Values.recordList }}
+{{- /* An empty `suspend:` is false to Kubernetes, and the text "false" is true to Helm: the one would start it, the other leave it without its password. */}}
+{{- if not (kindIs "bool" $l.suspend) }}
+{{- fail "recordList.suspend is true or false, without quotes" }}
+{{- end }}
+{{- if not $l.suspend }}
+---
+# forward_log_writer's password, the value ranking-rig has: the role may only insert into the forward log and the Kalshi
+# trade log, and read them back. Not there while `record-list` is suspended: nothing would read it.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: sharadar-forward-log-writer
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"   # there, or the sync stops, before the CronJob that needs it is on
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: sharadar-forward-log-writer
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ $l.writer.secretPath }}
+        property: password
+{{- end }}
+{{- range $name := list "record-list" "rehearse-list" }}
+{{- $records := eq $name "record-list" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ if $records }}{{ $l.suspend }}{{ else }}true{{ end }}
+  schedule: {{ $l.schedule | quote }}
+  timeZone: {{ $l.timeZone }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300   # with recordList.deadline: both tries end before 7:30 AM
+  successfulJobsHistoryLimit: 6
+  failedJobsHistoryLimit: 6
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      # The schedule has a second try, which finds the list recorded or records it.
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $l.deadline }}
+      {{- include "sharadar.listPod" (dict "root" $ "name" $name "writes" $records) | nindent 6 }}
+{{- end }}

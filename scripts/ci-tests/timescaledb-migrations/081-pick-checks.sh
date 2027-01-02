@@ -93,7 +93,7 @@ out="$( (
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" 2>&1)" || fail "081: over rules of the same names: $out"
 [[ "$(grep '^def ' <<<"$out" | paste -sd ' ' -)" = *cardinality*agrees*differs* ]] || fail "081: rules that have only the names were kept: $out"
 if out="$( (
-  echo "BEGIN; DROP TABLE derived.pick_checks; GRANT SELECT ON public.orders TO picks_check;"
+  echo "BEGIN; DROP TABLE derived.pick_checks CASCADE; GRANT SELECT ON public.orders TO picks_check;"
   cat "$chart/migrations/081_pick_checks.sql"
   echo "ROLLBACK;"
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role that could read already"; fi

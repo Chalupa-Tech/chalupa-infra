@@ -387,6 +387,29 @@ class Ops(unittest.TestCase):
         c.drop(("backupvolumes.longhorn.io", LH, "b"))
         self.assertEqual(self.go(c, "delete", "all"), 0)
 
+    def test_the_months_list_is_recorded_only_on_a_plain_false(self):
+        """No value is false to Kubernetes, and the text "false" is true to Helm."""
+        chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/jobs"
+
+        def render(*words):
+            done = subprocess.run(
+                ["helm", "template", "j", str(chart), *words], capture_output=True, text=True, check=False
+            )
+            return done.returncode, [d for d in yaml.safe_load_all(done.stdout) if d]
+
+        for words, off in (((), True), (("--set", "recordList.suspend=false"), False)):
+            code, docs = render(*words)
+            self.assertEqual(code, 0)
+            crons = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "CronJob"}
+            self.assertIs(crons["record-list"]["suspend"], off)
+            self.assertIs(crons["rehearse-list"]["suspend"], True)
+            secrets = [d["metadata"]["name"] for d in docs if d["kind"] == "ExternalSecret"]
+            self.assertEqual("sharadar-forward-log-writer" in secrets, not off)
+            named = {n for n in ("record-list", "rehearse-list") if "forward-log-writer" in yaml.safe_dump(crons[n])}
+            self.assertEqual(named, {"record-list"})  # a rehearsal has no login that could write
+        for words in (("--set", "recordList.suspend=null"), ("--set-string", "recordList.suspend=false")):
+            self.assertNotEqual(render(*words)[0], 0, words)
+
     def test_scratch_up(self):
         chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/jobs"
         text = subprocess.run(
