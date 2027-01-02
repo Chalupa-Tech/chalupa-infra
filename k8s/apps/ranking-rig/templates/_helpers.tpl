@@ -42,6 +42,42 @@ Asked for while rig-monthly is suspended too: a person starts the month's Job fr
 {{- $version -}}
 {{- end }}
 
+{{/* The image that records the month: by its digest once a plan is approved, since a tag can be moved to another image
+after its rehearsal. The rig compares this whole text with the one in the plan (RIG_IMAGE). */}}
+{{- define "ranking-rig.monthlyImage" -}}
+{{- $version := include "ranking-rig.monthlyVersion" . }}
+{{- $plan := .Values.monthly.plan | default "" | toString }}
+{{- $digest := .Values.monthly.digest | default "" | toString }}
+{{- if or $plan $digest }}
+{{- if not (and (regexMatch "^[0-9a-f]{64}$" $plan) (regexMatch "^sha256:[0-9a-f]{64}$" $digest)) }}
+{{- fail (printf "monthly.plan (the plan's sha256, 64 characters) and monthly.digest (sha256:...) are set together, not %q and %q" $plan $digest) }}
+{{- end }}
+{{- if semverCompare "<0.29.0-0" $version }}
+{{- fail (printf "monthly.plan needs rig v0.29.0 or later, the first that records by a plan, not %s: an older one would record by its own list and never say so" $version) }}
+{{- end }}
+{{- end }}
+{{- printf "%s/%s:%s" .Values.image.registry .Values.image.repository $version }}{{ if $digest }}@{{ $digest }}{{ end }}
+{{- end }}
+
+{{/* The pod that works by the approved plan, to record (rig-monthly) or to rehearse (rig-rehearse): jobSpec on the
+plan's image, told which plan. Both keep their storage in /tmp, so neither waits for the rig's volume, which another Job
+may hold on another node. */}}
+{{- define "ranking-rig.planSpec" -}}
+{{- $spec := include "ranking-rig.jobSpec" (include "ranking-rig.monthlyContext" . | fromYaml) | fromYaml }}
+{{- $pod := $spec.template.spec }}
+{{- $rig := index $pod.containers 0 }}
+{{- $image := include "ranking-rig.monthlyImage" . }}
+{{- $_ := set $rig "image" $image }}
+{{- $_ := set $rig "env" (concat $rig.env (list (dict "name" "RIG_PLAN" "value" .Values.monthly.plan) (dict "name" "RIG_IMAGE" "value" $image))) }}
+{{- $mounts := list }}
+{{- range $rig.volumeMounts }}{{ if ne .name "data" }}{{ $mounts = append $mounts . }}{{ end }}{{ end }}
+{{- $_ := set $rig "volumeMounts" $mounts }}
+{{- $volumes := list }}
+{{- range $pod.volumes }}{{ if ne .name "data" }}{{ $volumes = append $volumes . }}{{ end }}{{ end }}
+{{- $_ := set $pod "volumes" $volumes }}
+{{- toYaml $spec }}
+{{- end }}
+
 {{/* The values with monthly.version as the image's tag: what jobSpec asks of a version, it asks of that one.
 PGHOST stays on the primary (platform phase 144a): the month's record reads it, and so asks nothing of that
 version for the replica. */}}
