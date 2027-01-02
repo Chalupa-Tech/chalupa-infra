@@ -102,6 +102,9 @@ To replace the plan, or to take a newer version:
 3. After the merge, start a Job from its `rig-rehearse-...` at once rather than wait for the night: in the last 8 days before a month an alert comes after 3 hours without a pass.
 
 The way back is a revert of that pull request and a rehearsal of the older plan.
+The first plan (February 2027) has no older one: its revert takes away the CronJob `rig-rehearse-...`, and with it what the three alerts read.
+A person then records the month with a Job from `rig-monthly`, by the list of models in the image of `monthly.version`, which no rehearsal has tried: compare that version and its list with what is wanted first.
+`monthly.digest` is also the image that the `rig-image-fetch-...` CronJobs fetch, with `rig-monthly` suspended or not; without one they fetch the version's tag.
 Do not change the plan while a month is recorded in part: the rig refuses to finish a month with another plan than the one that began it.
 
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.

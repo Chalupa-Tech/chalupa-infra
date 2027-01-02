@@ -306,11 +306,17 @@ class RigLedger(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not on the claim"):
             self.changed("ranking-rig", lambda docs: scratch(docs, "rig-task"))
         # A month recorded by hand is on the volume; by a plan it has no claim (the test above).
-        by_hand = manifests("ranking-rig", "monthly.plan=", "monthly.digest=")
+        # v0.26.0: what a revert of the first plan brings back.
+        by_hand = manifests("ranking-rig", "monthly.version=v0.26.0", "monthly.plan=", "monthly.digest=")
         self.assertEqual(counting({**self.charts, "ranking-rig": by_hand}), [COUNTS])
-        scratch(by_hand, "rig-monthly")
-        with self.assertRaisesRegex(ValueError, "not on the claim"):
-            counting({**self.charts, "ranking-rig": by_hand})
+        for change, said in (
+            (another_chain, "different roots"),
+            (lambda docs: scratch(docs, "rig-monthly"), "not on the claim"),
+        ):
+            changed = copy.deepcopy(by_hand)
+            change(changed)
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                counting({**self.charts, "ranking-rig": changed})
 
     def test_a_second_copy_of_the_template_is_refused(self):
         def again(docs):

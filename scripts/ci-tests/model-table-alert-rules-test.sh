@@ -98,8 +98,8 @@ for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local timescaledb-r.sc
 done
 helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost=timescaledb-rw.schwab-ddowell.svc.cluster.local >/dev/null || fail "the -rw service refused as writeHost"
 # rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
-# The same holds for the rehearsal of its plan, which is there only with a plan: both charts are read, whatever values.yaml has.
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 --set monthly.plan= --set monthly.digest= >"$work/rig-replica.yaml"
+# The same holds for the rehearsal of its plan, which is there only with a plan: both charts are read, whatever values.yaml has, and the one without on the version a revert of the first plan brings back.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 --set monthly.version=v0.26.0 --set monthly.plan= --set monthly.digest= >"$work/rig-replica.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 --set monthly.version=v0.29.0 --set monthly.plan="$(printf 'cd%.0s' {1..32})" --set monthly.digest="sha256:$(printf 'ab%.0s' {1..32})" >"$work/rig-replica-plan.yaml"
 for case in "rig-replica.yaml rig-monthly" "rig-replica-plan.yaml rig-monthly rig-rehearse-cdcdcdcdcdcd"; do
   read -r file onprimary <<<"$case"
