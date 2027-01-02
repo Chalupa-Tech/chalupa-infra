@@ -110,6 +110,7 @@ LIVE='gitea.example/chalupa-tech/svc:{{ .Values.monthly.version }}'
 HELD_VALUES="$VALUES
 monthly:
   version: v1.0.0
+  plan: 0123456789abcdef
 imageFetch:
   nodes: [dpi1]"
 # held <case> <chart's folder under k8s/apps> <CronJob name> <image> <exit code> <text in the output>
@@ -126,9 +127,19 @@ held() {
 held live-ranking ranking-rig rig-monthly "$LIVE" 0 "ok "
 held live-fetch ranking-rig rig-image-fetch-dpi1 "$LIVE" 0 "ok "
 held fetch-on-no-node ranking-rig rig-image-fetch-dpi9 "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held live-rehearsal ranking-rig rig-rehearse-0123456789ab "$LIVE" 0 "ok "
+held another-plans-rehearsal ranking-rig rig-rehearse-ba9876543210 "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held live-pinned-unasked ranking-rig rig-monthly "$LIVE@$DIGEST" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0@$DIGEST"
 held other-job ranking-rig rig-task "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
 held same-name-elsewhere copy rig-monthly "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
 held other-version ranking-rig rig-monthly "gitea.example/chalupa-tech/svc:v0.9.0" 1 "still runs gitea.example/chalupa-tech/svc:v0.9.0"
+# With monthly.digest set, that image and no other: a tag can be moved after the rehearsal (data-estate phase 30).
+HELD_VALUES="${HELD_VALUES/version: v1.0.0/version: v1.0.0
+  digest: $DIGEST}"
+held live-pinned ranking-rig rig-monthly "$LIVE@$DIGEST" 0 "ok "
+held live-rehearsal-pinned ranking-rig rig-rehearse-0123456789ab "$LIVE@$DIGEST" 0 "ok "
+held live-not-pinned ranking-rig rig-monthly "$LIVE" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+held other-job-pinned ranking-rig rig-task "$LIVE@$DIGEST" 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0@$DIGEST"
 chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
 expect broken 1 "helm template failed"
 
