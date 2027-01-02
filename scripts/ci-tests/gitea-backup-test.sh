@@ -51,7 +51,7 @@ case "$*" in
     [ "${FAIL:-}" != ssh ] || exit 1
     tar -C "$WORK/data" -cf - ssh
     ;;
-  "inspect -f {{.Id}} gitea")
+  "inspect -f {{.Id}} {{.State.StartedAt}} gitea")
     [ "${FAIL:-}" != replaced ] || echo x >>"$WORK/ids"
     echo "id$(cat "$WORK/ids" 2>/dev/null | wc -l | tr -d ' ')"
     ;;
@@ -152,7 +152,7 @@ refused "$work/edit.tar" "a changed dump"
 reseal() {
   cp "$work/manifest" "$work/edit/manifest"
   tar -xf "$work/good.tar" -C "$work/edit" db.dump opt-gitea.tar data-ssh.tar
-  mkdir -p "$work/none/ssh" && tar -C "$work/none" -cf "$work/edit/$1" "$2"
+  tar -C "$work/none" -cf "$work/edit/$1" "$2"
   python3 -I - "$work/edit" "$1" <<'PY'
 import hashlib, pathlib, sys
 d, part = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -162,10 +162,20 @@ lines = [f"part\t{part}\t{hashlib.sha256(b).hexdigest()}\t{len(b)}" if l.startsw
 PY
   pack db.dump opt-gitea.tar data-ssh.tar manifest
 }
+mkdir -p "$work/none/ssh" "$work/none/data/conf"
 reseal opt-gitea.tar .
 refused "$work/edit.tar" "settings without app.ini"
+ln -s /etc/hosts "$work/none/data/conf/app.ini"
+reseal opt-gitea.tar .
+refused "$work/edit.tar" "a link in place of app.ini"
 reseal data-ssh.tar ssh
 refused "$work/edit.tar" "an SSH folder with no host key"
+: >"$work/none/ssh/ssh_host_ed25519_key"
+reseal data-ssh.tar ssh
+refused "$work/edit.tar" "an empty host key"
+echo "a key" >"$work/none/ssh/ssh_host_ed25519_key"
+reseal data-ssh.tar ssh
+sh "$check" "$work/edit.tar" "$work/bad" >/dev/null || fail "the checker refused a resealed good backup"
 
 restore() { PATH="$bin:$PATH" bash "$root/scripts/gitea/restore-check.sh" "$1" >"$work/out" 2>&1; }
 removed() { grep -q '^rm -f -v gitea-restore-check-' "$work/docker.log" || fail "$1: the container was not removed"; }

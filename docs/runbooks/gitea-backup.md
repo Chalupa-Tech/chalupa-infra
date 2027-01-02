@@ -114,19 +114,23 @@ export RCLONE_CONFIG_BACKUPS_FILENAME_ENCRYPTION=off RCLONE_CONFIG_BACKUPS_DIREC
 read -rs p; export RCLONE_CONFIG_BACKUPS_PASSWORD="$(printf '%s' "$p" | rclone obscure -)"
 read -rs s; export RCLONE_CONFIG_BACKUPS_PASSWORD2="$(printf '%s' "$s" | rclone obscure -)"
 rclone lsf backups:daily --include '*.ok'   # only a NAME.tar with a NAME.tar.ok beside it is a backup
+dir=$(mktemp -d) && cd "$dir"   # a new folder: an older gitea.tar must not be taken for this one
 rclone copyto backups:daily/NAME.tar ./gitea.tar
+[ "$(shasum -a 256 gitea.tar | cut -c1-64)" = "$(rclone cat backups:daily/NAME.tar.ok)" ] && echo "the one that was stored" || echo "STOP: not the same file"
 ```
 
 Prove that it restores (needs Docker; publishes no port and removes what it makes):
 
 ```bash
-scripts/gitea/restore-check.sh ./gitea.tar
+/path/to/chalupa-infra/scripts/gitea/restore-check.sh "$dir/gitea.tar"
 ```
 
 To restore for real, on a host set up by `docker-node.yml`, with the same Gitea version as the manifest says:
 
 1. `sh k8s/platform/gitea-backup/files/check-backup.sh gitea.tar parts`
-2. Stop Gitea: `docker stop gitea`.
+2. On the server, open a root shell that holds the backup's lock, and do the rest in it: `sudo flock /run/gitea-backup.lock bash`.
+   A nightly run then stops instead of reading a half restored Gitea.
+   Stop Gitea: `docker stop gitea`.
 3. Unpack the settings: `tar -C /opt/gitea -xpf parts/opt-gitea.tar`, then `restorecon -R /opt/gitea` where SELinux is on.
 4. Restore into an empty database:
 

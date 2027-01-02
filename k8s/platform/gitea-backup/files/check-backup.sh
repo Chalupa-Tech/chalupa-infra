@@ -38,8 +38,14 @@ for table in user access_token package package_version package_file package_blob
   esac
 done
 [ "$(head -c 5 "$dir/db.dump")" = PGDMP ] || die "db.dump is not a pg_dump custom-format file"
-settings=$(tar -tf "$dir/opt-gitea.tar") || die "opt-gitea.tar cannot be read"
+tar -tf "$dir/opt-gitea.tar" >/dev/null || die "opt-gitea.tar cannot be read"
 keys=$(tar -tf "$dir/data-ssh.tar") || die "data-ssh.tar cannot be read"
-echo "$settings" | grep -qx './data/conf/app.ini' || die "app.ini is not in the backup"
-echo "$keys" | grep -q '^ssh/ssh_host_.*_key$' || die "no SSH host key is in the backup"
+# By content: a link or an empty file has the right name and nothing in it.
+holds() { [ "$(tar -xOf "$dir/$1" "$2" 2>/dev/null | wc -c)" -gt 0 ]; }
+holds opt-gitea.tar ./data/conf/app.ini || die "app.ini is not in the backup"
+found=
+for key in $(echo "$keys" | grep '^ssh/ssh_host_[a-z0-9_]*_key$'); do
+  holds data-ssh.tar "$key" && found=1
+done
+[ -n "$found" ] || die "no SSH host key is in the backup"
 echo "backup: whole"
