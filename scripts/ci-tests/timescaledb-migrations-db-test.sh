@@ -2147,8 +2147,8 @@ done <<'ROWS'
 1 stock
 Simple model, 1 year ahead|1 of its 2 mainly because: one
 Tree model, 1 month ahead|no reasons recorded
-AAA||2 of 2|one|x|bumpiest||Not checked yet
-CCC||1 of 2|three||calmest|new|Not checked yet
+AAA||2 of 2|one|x|bumpiest||No check on record
+CCC||1 of 2|three||calmest|new|No check on record
 ROWS
 grep -qE '^Live\|1 month later\|0\.0600*\|0\.0500*\|1\.00*\|2\|1 of 20 picks; 7 of 200 on the list\|taken over: 1, failed: 0, not known: 0$' "$work/page069" || fail "069: the page's record: $(cat "$work/page069")"
 grep -qxF 'Live|3 years later||||0||' "$work/page069" || fail "069: an age nothing has reached: $(cat "$work/page069")"
@@ -2168,7 +2168,7 @@ if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without an
   page_sql 2099-01
   echo "ROLLBACK;"
 } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
-grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||Not checked yet' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||No check on record' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
 if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
 # What the check of a pick found, what is open and of which day it is stand beside the pick, and a takeover in the table above too (082).
 {
@@ -2455,7 +2455,7 @@ grep -q "^\*\*This month's reasons were added later,\*\* the last of them on Nov
 page74 2099-11 "$two74 $first74" "GGG:new,AAA:,BBB:,FFF:"
 grep -q "^\*\*Some of this month's reasons were added later,\*\* on November 3, 2099, " "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
 page74 2099-09 "" "CCC:,AAA:,BBB:"
-grep -qxF 'CCC||2 of 3|nothing stands out||calmest||Not checked yet' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
+grep -qxF 'CCC||2 of 3|nothing stands out||calmest||No check on record' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 done
@@ -5841,7 +5841,7 @@ check082 03 2027-01 '2027-01-31 04:00+00' AAA "'agrees'" false '{late}' '{}'
   "2027-01/AAA/t/f/late/- | 2027-02/AAA/t/f/-/- | 2027-02/BBB/f/t/one; two/not compared; three" ] || fail "082: what the page is shown"
 if sql "SET ROLE grafana_schwab_ddowell; SELECT 1 FROM derived.pick_checks" >/dev/null 2>&1; then fail "082: the page's login reads every check"; fi
 for r in marketstore grafana; do
-  [ "$(sql "SELECT bool_or(has_any_column_privilege('$r', v, 'SELECT')) FROM unnest(ARRAY['public.pick_checks_v', 'public.pick_checks_now']) v")" = f ] || fail "082: $r reads the check"
+  [ "$(sql "SELECT bool_or(has_any_column_privilege('$r', v, 'SELECT, INSERT, UPDATE') OR has_table_privilege('$r', v, 'DELETE, TRUNCATE')) FROM unnest(ARRAY['public.pick_checks_v', 'public.pick_checks_now']) v")" = f ] || fail "082: $r reads or writes the check"
 done
 # The exporter's counts, as it runs them: the chart's query, as pg_monitor. The newest check alone, and one row with no check too.
 query082="$(RENDER="$work/render.yaml" python3 -I -c '

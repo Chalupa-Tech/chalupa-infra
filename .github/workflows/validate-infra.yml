@@ -138,8 +138,10 @@ jobs:
               - 'scripts/data-register/internal/collect/**'
               - 'scripts/data-register/internal/source/**'
               - 'k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json'
-              # The DB test runs this dashboard's queries as its login.
+              # The DB test runs these dashboards' queries as their login, and compares what their Job asks for.
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
+              - 'k8s/platform/observability/files/private-orgs/monthly-ranking.json'
+              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/sharadar-db-test.sh'
               # The database's dump and restore run there too.

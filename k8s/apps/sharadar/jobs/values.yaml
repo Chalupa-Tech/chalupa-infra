@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
 # moved here from k8s/apps/schwab/sharadar. Only `update`, `weekly-held`, `backup` and `recurring`
-# (daily), `daily` (Saturdays) and `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
+# (daily), `daily` (Saturdays), `reconcile` (Sundays) and, once turned on, `picks-check` run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.

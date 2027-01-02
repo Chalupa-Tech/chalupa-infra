@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "Whether the data behind each pick of a month was checked, and what was found: one row per month and stock, of the month's newest check."
   usage: "The monthly page, beside each pick. It changes no pick and is no forecast."
-  limitations: "A stock without a row was not checked. Only the newest check of a month is shown; derived.pick_checks keeps them all."
+  limitations: "A stock without a row has no check on record. Only the newest check of a month is shown; derived.pick_checks keeps them all."
 servers:
   - server: timescaledb
     type: postgresql

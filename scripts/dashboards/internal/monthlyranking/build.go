@@ -248,7 +248,7 @@ func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
 // checked, and a stock that its check left out, have no row.
 //
 // It says of which day it is: news since then is in no check.
-const checkedWords = "CASE WHEN k.symbol IS NULL THEN 'Not checked yet' ELSE concat_ws('. '," +
+const checkedWords = "CASE WHEN k.symbol IS NULL THEN 'No check on record' ELSE concat_ws('. '," +
 	" CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END" +
 	" || ' (as of ' || to_char(k.checked_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD') || ')'," +
 	" 'Found: ' || k.found, 'Still open: ' || k.still_open) END"
@@ -407,9 +407,9 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(words(3, "", underText, 11, 5)).
 		WithPanel(words(2, "The picks for $period", whyText+" $late", 16, 4)).
 		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 20, 5).
-			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
+			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
 			Description("Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
-				"The monthly check finds the headlines that could tell of a takeover and does not read them: it says beside the pick how many nobody has read.")).
+				"The monthly check finds the headlines that name the stock and use the words of a deal, and does not read them: it says beside the pick how many nobody has read. A headline in other words can be missed.")).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).
 			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. " +
 				"Checked is about the data behind a pick: its prices, who the company is, and its headlines. It says nothing of whether the price will rise.")).

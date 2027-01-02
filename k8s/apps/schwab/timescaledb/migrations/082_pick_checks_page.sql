@@ -36,7 +36,7 @@ GRANT SELECT ON public.pick_checks_v TO grafana_schwab_ddowell;
 GRANT SELECT ON public.pick_checks_now TO pg_monitor;   -- CloudNativePG's exporter
 
 COMMENT ON VIEW public.pick_checks_v IS
-'Used for: whether the data behind each pick of a month was checked, and what was found, on the private monthly page. One row per month and stock, of the month''s newest check. No row: not checked.';
+'Used for: whether the data behind each pick of a month was checked, and what was found, on the private monthly page. One row per month and stock, of the month''s newest check. No row: no check on record.';
 COMMENT ON COLUMN public.pick_checks_v.period IS 'the month of the ranking, YYYY-MM';
 COMMENT ON COLUMN public.pick_checks_v.symbol IS 'the stock';
 COMMENT ON COLUMN public.pick_checks_v.checked IS 'whether every part of the check could be made; what it found is in found';
