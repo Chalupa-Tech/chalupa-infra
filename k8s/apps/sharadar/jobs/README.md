@@ -231,23 +231,6 @@ A month not recorded by then cannot be made up.
 sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-list rehearse-list-1
 ```
 
-The writer's password is asked for once `recordList.suspend` is false.
-Run the OpenBao playbook first, which gives `sharadar-role` its policy (`sharadar-log-writer-policy`); then `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.
-
-## write-list-names: one past list's names for the private page
-
-December 2026's list of three ideas was made after the forward log had closed for January, so its names go to a table of their own, `simple_list_names`, by a program of its own (py-ranking-rig `scripts/published/threenames.py`, data-estate phase 11).
-It makes the list again and writes it only where its fingerprint is the one on record; it prints counts and never a name.
-Later months' lists are `record-list`'s, and this touches none of them.
-
-- `rehearse-names` does everything but write, and is given no login that could. Like `rehearse-list` it is always suspended and started by hand:
-
-```bash
-sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-names rehearse-names-1
-```
-
-- `write-list-names-<listNames.run>` is the one Job that writes. It is in the chart only while `listNames.run` is set: one merge sets it and ArgoCD runs it once, and the next merge clears it once the result was read.
-  Clear it before `recordList.tag` changes, since a Job's template cannot be changed.
-  `record-list` stays suspended by it: the writer's password is there for this Job too.
-
-Before the run, each with the operator's yes: the table's migration, the release that holds the program and its line in `rig/gates.yaml` (`recordList.tag`), and the OpenBao playbook as above.
+The writer's password is asked for once `recordList.suspend` is false, and `sharadar-role` may not read it yet.
+So before that a change of its own gives the role the policy (`ansible/roles/openbao_setup/tasks/platform_setup.yml`): merging anything under `ansible/` runs the playbook by itself, so that merge is the grant.
+Once `record-list` is on, `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.

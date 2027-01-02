@@ -2,9 +2,6 @@
 The month's list of three ideas into the permanent record, the forward log (data-estate phase 22; py-ranking-rig
 scripts/published/threerecord.py). `record-list` writes it on the morning of the month's first weekday; `rehearse-list` does all
 but that and has no login that could. They print counts and checks, never a name. README: "record-list".
-
-`write-list-names-<listNames.run>` and `rehearse-names` do the same with threenames.py, for the one list made after the
-log had closed (data-estate phase 11): the first is there only while `listNames.run` is set. README: "write-list-names".
 */}}
 {{- define "sharadar.listPod" -}}
 {{- $v := .root.Values }}
@@ -40,7 +37,7 @@ template:
         image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $l.tag }}"
         imagePullPolicy: IfNotPresent
         # The script makes the rig's folders beside the one it is started in.
-        command: ["sh", "-c", "mkdir -p /tmp/list/app && cd /tmp/list/app && exec python /app/scripts/published/{{ .script }} {{ if .writes }}now{{ else }}rehearse{{ end }}"]
+        command: ["sh", "-c", "mkdir -p /tmp/list/app && cd /tmp/list/app && exec python /app/scripts/published/threerecord.py {{ if .writes }}now{{ else }}rehearse{{ end }}"]
         env:
           - name: TMPDIR
             value: /tmp
@@ -114,18 +111,20 @@ template:
 {{- end }}
 {{- $v := .Values }}
 {{- $l := .Values.recordList }}
-{{- $once := .Values.listNames.run }}
-{{- if and $once (not (regexMatch "^20[0-9]{2}-[0-9]{2}$" (toString $once))) }}
-{{- fail "listNames.run is the list's month, as \"2026-12\", or empty" }}
+{{- /* An empty `suspend:` is false to Kubernetes, and the text "false" is true to Helm: the one would start it, the other leave it without its password. */}}
+{{- if not (kindIs "bool" $l.suspend) }}
+{{- fail "recordList.suspend is true or false, without quotes" }}
 {{- end }}
-{{- if or (not $l.suspend) $once }}
+{{- if not $l.suspend }}
 ---
 # forward_log_writer's password, the value ranking-rig has: the role may only insert into the forward log and the Kalshi
-# trade log, and read them back. Not there while neither `record-list` nor the one-time Job is on: nothing would read it.
+# trade log, and read them back. Not there while `record-list` is suspended: nothing would read it.
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
   name: sharadar-forward-log-writer
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"   # there, or the sync stops, before the CronJob that needs it is on
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -140,7 +139,7 @@ spec:
         key: {{ $l.writer.secretPath }}
         property: password
 {{- end }}
-{{- range $name, $script := dict "record-list" "threerecord.py" "rehearse-list" "threerecord.py" "rehearse-names" "threenames.py" }}
+{{- range $name := list "record-list" "rehearse-list" }}
 {{- $records := eq $name "record-list" }}
 ---
 apiVersion: batch/v1
@@ -166,19 +165,5 @@ spec:
       backoffLimit: 0
       ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
       activeDeadlineSeconds: {{ $l.deadline }}
-      {{- include "sharadar.listPod" (dict "root" $ "name" $name "script" $script "writes" $records) | nindent 6 }}
-{{- end }}
-{{- if $once }}
----
-# Runs once, when the merge that sets `listNames.run` syncs. No ttlSecondsAfterFinished: selfHeal would make a deleted Job again.
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: write-list-names-{{ $once }}
-  labels:
-    app.kubernetes.io/name: sharadar
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: {{ $l.deadline }}
-  {{- include "sharadar.listPod" (dict "root" $ "name" "write-list-names" "script" "threenames.py" "writes" true) | nindent 2 }}
+      {{- include "sharadar.listPod" (dict "root" $ "name" $name "writes" $records) | nindent 6 }}
 {{- end }}

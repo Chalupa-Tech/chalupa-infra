@@ -231,18 +231,18 @@ rig:
 
 # The month's list of three ideas into the forward log (data-estate phase 22, templates/record-list.yaml).
 recordList:
-  # The first release with scripts/published/threerecord.py, which reads three years of prices for a list. It has no
-  # threenames.py (py-ranking-rig #287), so `rehearse-names` ends at once until a later one is named here.
+  # The first release with scripts/published/threerecord.py, which reads three years of prices for a list.
   tag: v0.29.0
-  # `false` once the operator has said yes, after a rehearsal and the OpenBao playbook.
+  # `false` once the operator has said yes, after a rehearsal, and once `sharadar-role` may read the writer's password.
   suspend: true
   # 6:05 and 6:50 AM Mountain on the first three days of a month: the script works on the first weekday alone, before
   # 7:30, when the log takes no more. `update` has ended by then (12:00 UTC at the latest).
   schedule: "5,50 6 1-3 * *"
   timeZone: America/Denver
-  # Over by 7:20 when the first try starts on time; the second is skipped while the first still runs. The same read
-  # took 8 to 13 minutes on the Framework (2026-12-31 and 2027-01-01) and is not measured on a Pi: `rehearse-list` says.
-  deadline: 4500
+  # 40 minutes: a first try that hangs is over at 6:45, so the second starts on time, and it is over by 7:30. The same
+  # read took 8 to 13 minutes on the Framework (2026-12-31 and 2027-01-01) and is not measured on a Pi: `rehearse-list`
+  # says, and has the same limit.
+  deadline: 2400
   writer:
     user: forward_log_writer
     secretPath: secret/data/schwab-ddowell/timescaledb/forward_log_writer
@@ -253,12 +253,6 @@ recordList:
       memory: 4Gi
     limits:
       memory: 6Gi
-
-# The names of the one list made after the log had closed, for the private page (data-estate phase 11, the same template).
-# Its image, memory, deadline and writer are recordList's.
-listNames:
-  # The list's month, "2026-12", for the one merge that runs it, once the operator has said yes; cleared by the next.
-  run: ""
 
 nodeSelector:
   compute-class: pi5
