@@ -113,10 +113,10 @@ python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/picks_c
 
 This namespace's OpenBao role needs `sharadar-picks-check-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
-To check a month again that has its check (`create job --from` alone takes no argument):
+To check the newest recorded month again, and no older one (`create job --from` alone takes no argument):
 
 ```bash
-kubectl -n sharadar create job --from=cronjob/picks-check picks-check-again --dry-run=client -o json \
+kubectl -n sharadar create job --from=cronjob/picks-check "picks-check-again-$(date +%s)" --dry-run=client -o json \
   | jq '.spec.template.spec.containers[0].command += ["--again"]' \
   | kubectl create -f -
 ```
