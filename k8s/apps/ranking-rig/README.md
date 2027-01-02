@@ -104,6 +104,9 @@ To replace the plan, or to take a newer version:
 The way back is a revert of that pull request and a rehearsal of the older plan.
 The first plan (February 2027) has no older one: its revert takes away the CronJob `rig-rehearse-...`, and with it what the three alerts read.
 A person then records the month with a Job from `rig-monthly`, by the list of models in the image of `monthly.version`, which no rehearsal has tried: compare that version and its list with what is wanted first.
+**Do that only for a month with no entry yet.** v0.26.0 knows no plan: it skips what is recorded and adds the rest from its own list, so it would finish a month that the plan began, and no entry can be taken back.
+Before it, see that Argo CD has synced the revert, that no Job of `rig-monthly` runs, and that this counts 0 (database `market`): `SELECT count(*) FROM forward_log_entries WHERE period = '<YYYY-MM>'`.
+When the plan wrote entries of that month, put version, plan and digest back and let the plan finish it.
 `monthly.digest` is also the image that the `rig-image-fetch-...` CronJobs fetch, with `rig-monthly` suspended or not; without one they fetch the version's tag.
 Do not change the plan while a month is recorded in part: the rig refuses to finish a month with another plan than the one that began it.
 
