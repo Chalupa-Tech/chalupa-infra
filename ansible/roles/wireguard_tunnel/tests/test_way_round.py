@@ -5,7 +5,10 @@ Runs files/wg-tunnel-check for dpi2 and tpi1 in turn, every 10 seconds of a
 made-up clock, against a model of the lines between them. The model answers the
 script's `wg`, `ping` and `date`; what the script sets goes back into it. A
 packet arrives only if both ends send and accept it on the same way, as in
-WireGuard. test_line_switch_netns.sh does the same with real tunnels, on Linux.
+WireGuard, and an end that goes round counts nothing as received on the direct
+tunnel but handshakes and keepalives: data that comes from an address the peer
+may not use now is dropped uncounted (wg_packet_consume_data_done, receive.c).
+test_line_switch_netns.sh does the same with real tunnels, on Linux.
 
 What takes both ends runs twice: with them in step, and with one 5 seconds later.
 
@@ -37,7 +40,7 @@ wg() {
     "show listen-port") ;;
     "show dump") say dump ;;
     "set peer")
-      [ ! -f "$D/cut-off" ] || { echo "$4 $6" >>"$D/sets"; kill -9 $$; }
+      [ ! -f "$D/cut-off" ] || [ "$5" != allowed-ips ] || { echo "$4 $6" >>"$D/sets"; kill -9 $$; }
       echo "$4 $6" >>"$D/sets"
       ;;
     *) echo "stub wg: $*" >&2; return 2 ;;
@@ -104,8 +107,11 @@ class End:
         self.rc = done.returncode
         self.log += "".join(f"{now - START:5} {self.name} {line}\n" for line in (done.stdout + done.stderr).splitlines())
         names = {k: n for n, k in key.items()}
+        self.greeted = False
         for line in (self.dir / "sets").read_text().splitlines():
             peer, value = line.split()
+            if value == "off":  # and on again in the same command: a keepalive goes out
+                self.greeted |= names[peer] == other
             if "/" not in value:
                 continue  # an endpoint
             for holder in self.holds.values():  # WireGuard takes a prefix from whoever had it
@@ -143,16 +149,20 @@ class World:
         other = AWAY if name == HOME else HOME
         end = self.ends[name]
         if end.on:
-            end.run(self.now, other, {other: self.shaken, VIA: self.via_shaken[name]}, {other: self.works() and other not in self.mute})
+            end.run(self.now, other, {other: self.shaken, VIA: self.via_shaken[name]}, {other: self.works() and other not in self.mute, VIA: self.via[name]})
+            if end.greeted and self.ends[other].on and self.to[other]:
+                self.ends[other].received += 32
 
     def go(self, seconds):
         for _ in range(seconds // 10):
             self.now += 10
             both = all(e.on for e in self.ends.values())
-            if both and all(self.to.values()) and self.now - self.shaken >= 120:
+            shook = both and all(self.to.values()) and self.now - self.shaken >= 120
+            if shook:
                 self.shaken = self.now - 1
             for name, end in self.ends.items():
-                if both and self.to[name]:  # a keepalive, or the other end's attempts to shake hands
+                # WireGuard's own keepalive is left out: any packet puts it off.
+                if shook or (both and self.to[name] and not end.round(AWAY if name == HOME else HOME)):
                     end.received += 148
                 if self.via[name] and self.now - self.via_shaken[name] >= 120:
                     self.via_shaken[name] = self.now - 1
@@ -268,8 +278,33 @@ def far_end_without(w, check):
     check("the far end cannot go round: this one tries", w.way() == "round direct" and not w.works())
     w.shaken = w.now - 70  # a break so short that the session goes on
     w.line(True)
+    w.go(60)
+    check("and is back with the next handshake", w.way() == "direct direct" and w.works())
+
+
+def false_alarm(w, check):
+    for name, other in ((HOME, AWAY), (AWAY, HOME)):
+        w.go(60)
+        at = w.now - START
+        w.mute = {other}  # only this end gets no answer, and the tunnel works
+        w.go(50)
+        w.mute = set()
+        check(f"{name} alone goes round", w.ends[name].round(other) and not w.ends[other].round(name))
+        w.go(30)
+        check("and is back before the other follows", w.way() == "direct direct" and w.lost(at) <= 3)
+        w.go(400)
+        check("and both stay", w.way() == "direct direct" and w.lost(at) <= 3)
+
+
+def returns_apart(w, check):
+    w.line(False)
+    w.go(60)
+    w.line(True)
     w.go(20)
-    check("and is back at once when the tunnel is", w.way() == "direct direct" and w.works())
+    at = w.now - START
+    (w.ends[AWAY].dir / "run" / HOME).write_text((w.ends[AWAY].dir / "run" / HOME).read_text().replace(str(w.now), "0", 1))
+    w.go(STEADY * 4)  # the one counts from later than the other, by a look that was missed
+    check("one end is back before the other: half a minute, once", w.way() == "direct direct" and w.lost(at) <= 3)
 
 
 def oracle_dies(w, check):
@@ -352,7 +387,8 @@ def no_echo(w, check):
     w.mute = {AWAY}
     w.go(600)
     check("a far end that answers no ping and cannot go round: one try, no more", w.ends[HOME].log.count("going through") == 1)
-    check("which costs half a minute at most", w.lost(0) <= 4 and w.way() == "direct direct")
+    # It sends no keepalive at every run either, so a handshake must tell.
+    check("which costs no more than the time to a handshake", w.lost(0) <= 13 and w.way() == "direct direct")
     w.line(False)
     w.go(200)
     check("a tunnel that is really dead still counts", w.ends[HOME].round(AWAY))
@@ -411,7 +447,7 @@ def cut_off(w, check):
     check("and it knew what to put back", end.holds[HOME] == end.peers[HOME]["allowed_ips"] and w.works())
 
 
-TOGETHER = [outage, back_between_the_two, one_way, second_break, reboot, reload_midway, far_end_without, oracle_dies]  # both ends matter
+TOGETHER = [outage, back_between_the_two, one_way, second_break, reboot, reload_midway, far_end_without, false_alarm, returns_apart, oracle_dies]  # both ends matter
 ALONE = [short, switched_off, no_memory, config_waits, config_written_while_round, ping_fails, clock_steps, cut_off, no_echo, one_write_fails, started_again_midway]
 
 

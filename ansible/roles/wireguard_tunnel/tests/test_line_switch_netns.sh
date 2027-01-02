@@ -283,7 +283,7 @@ watch_over() { # gateway...
     while :; do
       in_ns "$n" env WG_CHECK_CONF="$work/$n.conf" WG_CHECK_STATE="$work/state-$n" WG_CHECK_METRICS="$work/metrics-$n" \
         WG_CHECK_APPLIED=/nonexistent WG_CHECK_RELAYS="$work/$n.relay" WG_CHECK_RUN="$work/run-$n" WG_CHECK_LOST_AFTER=13 \
-        WG_CHECK_SPLIT_AFTER=8 WG_CHECK_QUIET_AFTER=7 WG_CHECK_PING_WAIT=1 WG_CHECK_STEADY_FOR=18 bash "$here/../files/wg-tunnel-check" wg0 >>"$work/log-$n" 2>&1 || true
+        WG_CHECK_SPLIT_AFTER=8 WG_CHECK_QUIET_AFTER=6 WG_CHECK_PING_WAIT=1 WG_CHECK_STEADY_FOR=18 bash "$here/../files/wg-tunnel-check" wg0 >>"$work/log-$n" 2>&1 || true
       sleep $((3 - $(date +%s) % 3))
     done &
     watcher[$n]=$!

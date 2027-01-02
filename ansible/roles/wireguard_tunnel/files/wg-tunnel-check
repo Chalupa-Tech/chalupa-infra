@@ -22,7 +22,9 @@
 # way. An end that is round goes back when the peer's own tunnel has worked for
 # 300 s, or after 25 s without an answer if that tunnel works: then the other
 # end is not round. So two ends that differ meet again: round, or on the
-# direct tunnel once it works.
+# direct tunnel once it works. For that each end sends a keepalive on the
+# peer's own tunnel at every run, whichever way it goes: data from an end that
+# is not round is dropped by one that is, and not counted as received.
 # A restart or a reload of wg0 ends the way round too.
 #
 # It never starts an interface: with wg0 down it fails, the metrics stop, and
@@ -45,7 +47,7 @@ run=${WG_CHECK_RUN:-/run/wg-tunnel-check} # in memory: a full disk does not stop
 # And what arrived before the outage must be older than quiet_after by then.
 lost_after=${WG_CHECK_LOST_AFTER:-45}
 split_after=${WG_CHECK_SPLIT_AFTER:-25}
-quiet_after=${WG_CHECK_QUIET_AFTER:-30}
+quiet_after=${WG_CHECK_QUIET_AFTER:-20} # two runs: one keepalive may be lost
 steady_for=${WG_CHECK_STEADY_FOR:-300}
 gateway=$(hostname -s)
 
@@ -63,9 +65,9 @@ peers=$(awk '
   END { out() }' "$conf")
 [ -n "$peers" ] || { echo "<3>no peer found in $conf"; exit 1; }
 
-# One read of the kernel, as "endpoint handshake received prefixes"; the first
-# line of a dump holds the private key and goes no further than awk.
-live() { wg show "$iface" dump | awk -v key="$1" 'NR > 1 && $1 == key { print $3, $5, $6, $4 }'; }
+# One read of the kernel, as "endpoint handshake received prefixes keepalive";
+# the first line of a dump holds the private key and goes no further than awk.
+live() { wg show "$iface" dump | awk -v key="$1" 'NR > 1 && $1 == key { print $3, $5, $6, $4, $8 }'; }
 
 # A config written after wg0 last started, or was last reloaded by the role, is
 # not in force yet (gateway.yml asks the same), so its endpoints are not where
@@ -129,15 +131,16 @@ unchanged() {
 }
 # These two change $round, which says whether this end goes round for $name.
 go_round() {
-  local via_key via_handshake via_ips
+  local via_key via_ips
   via_key=$(awk -v name="$via" '$1 == name { print $2 }' <<<"$peers")
-  read -r _ via_handshake _ via_ips < <(live "$via_key") || {
+  read -r _ _ _ via_ips _ < <(live "$via_key") || {
     echo "<3>$name: $via is no peer of $iface"
     rc=1
     return
   }
-  # A way round that is dead too helps nobody: this site has lost its line.
-  [ $((now - via_handshake)) -le "$dead_after" ] || return 0
+  # It must answer right now. When this site's own line drops packets, both ways
+  # lose them, and a move only adds a break (2026-12-30: four in ten minutes).
+  [ "$(result_of "$via")" = 0 ] || return 0
   if [ "$via_ips" = "(none)" ]; then via_ips=$ips; else via_ips+=,$ips; fi
   # Written down first: a run cut off in between still knows what to put back.
   moved=$ips
@@ -162,22 +165,41 @@ go_direct() { # why
   fi
 }
 
+# WireGuard's own keepalive does not do: any packet either way puts it off, a
+# ping too. Turned off and on, in one command, it sends one at once.
+greet() {
+  local every
+  read -r _ _ _ _ every < <(live "$key") && [ "$every" != off ] && unchanged || return 0
+  wg set "$iface" peer "$key" persistent-keepalive off peer "$key" persistent-keepalive "$every" || {
+    echo "<3>$name: cannot send a keepalive"
+    rc=1
+  }
+}
+
 via_of() { [ ! -f "$relays" ] || awk -v name="$1" '$1 == name { print $2 }' "$relays"; }
+is_via() { [ -f "$relays" ] && awk -v name="$1" '$2 == name { found = 1 } END { exit !found }' "$relays"; }
 # All at once, so that two dead peers take no longer than one. One answer in
 # three is enough, and it may take 3 s: on a full line the round trip was 2 s
 # (2026-12-24), and a slow tunnel is no dead one.
 pings=""
-while read -r name _ _ ips; do
-  [ -n "$(via_of "$name")" ] || continue
+while read -r name key _ ips; do
+  if [ -n "$(via_of "$name")" ]; then greet; else is_via "$name" || continue; fi
   ping -q -n -c 3 -i 0.3 -W "${WG_CHECK_PING_WAIT:-3}" "${ips%%/*}" >/dev/null 2>&1 &
   pings+="$name $!"$'\n'
 done <<<"$peers"
+results=""
+while read -r name pid; do
+  [ -n "$name" ] || continue
+  pinged=0
+  wait "$pid" || pinged=$?
+  results+="$name $pinged"$'\n'
+done <<<"$pings"
+result_of() { awk -v name="$1" '$1 == name { print $2 }' <<<"$results"; }
 
 while read -r name key _ ips; do
   via=$(via_of "$name")
-  pinged=0
-  [ -z "$via" ] || wait "$(awk -v name="$name" '$1 == name { print $2 }' <<<"$pings")" || pinged=$?
-  read -r _ handshake received has < <(live "$key") || continue
+  pinged=$(result_of "$name")
+  read -r _ handshake received has _ < <(live "$key") || continue
   # The kernel says whether this end goes round, not a file: wg0 may have been
   # started again since the last run.
   round=0
@@ -218,7 +240,7 @@ while read -r name key _ ips; do
       { [ "$mute" = 0 ] || [ $((now - handshake)) -gt "$dead_after" ]; }; then
       go_round
     fi
-  # The peer's keepalive comes every 25 s while its own tunnel works. (A
+  # The peer's keepalive comes at every run while its own tunnel works. (A
   # handshake in the future is from before the clock was set back.)
   elif [ "$handshake" -le "$now" ] && [ $((now - handshake)) -le "$dead_after" ] && [ $((now - grew)) -le $((2 * quiet_after)) ]; then
     [ "$steady" != 0 ] || steady=$now
