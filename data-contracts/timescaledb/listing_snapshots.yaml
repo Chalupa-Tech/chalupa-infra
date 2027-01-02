@@ -62,7 +62,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/014_listing_snapshots.sql), live: none }
-      compression: { declared: "after 7 days, by run_id and source, ordered by symbol, snapshot_date (migrations/079_compress_listing_snapshots.sql)", live: "not measured yet: the migration has not run" }
+      compression: { declared: "after 7 days, by run_id and source, ordered by symbol, snapshot_date (migrations/079_compress_listing_snapshots.sql)", live: "7 days, policy_compression every 12 hours (read 2027-01-01)" }
   - property: aging
     value: [{ tier: hot, until: "7 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
   - property: quality
@@ -79,4 +79,4 @@ customProperties:
   - property: sensitivity
     value: public market data # Nasdaq Trader rows under its non-commercial-use terms
   - property: measure
-    value: { kind: hypertable, target: public.listing_snapshots, timeColumn: snapshot_date, changingFrom: table }
+    value: { kind: hypertable, target: public.listing_snapshots, timeColumn: snapshot_date }

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_chance_v
 name: forward_log_chance_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How far chance alone can go: the figures of the newest saved result, once the page's first table has a figure."

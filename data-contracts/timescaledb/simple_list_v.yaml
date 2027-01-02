@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.simple_list_v
 name: simple_list_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What the monthly page shows of a month's simple list: each place, its symbol and its company, and when the list was made."

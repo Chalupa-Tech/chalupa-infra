@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_message_v
 name: monthly_message_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What the monthly Discord message says of each pick for new money: its company, how many models pick it, the main reason for and against, and whether it is new."

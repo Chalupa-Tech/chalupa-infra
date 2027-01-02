@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.simple_list_names
 name: simple_list_names
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "A month's simple list: names in order by three fixed ideas, no model and no training, made of licensed data after the forward log had closed for the month."

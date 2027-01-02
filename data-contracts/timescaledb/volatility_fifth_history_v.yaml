@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.volatility_fifth_history_v
 name: volatility_fifth_history_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How the stocks of each fifth of volatility turned out over 12 and 36 months, of the newest result: what the monthly page shows of volatility_fifth_outcomes."

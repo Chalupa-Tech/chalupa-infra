@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_against_list_v
 name: forward_log_against_list_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How the recorded picks did against the whole list, averaged over the months held 1, 3, 12 and 36 months: one line for all the models together and one for each kind of model and number of months ahead."

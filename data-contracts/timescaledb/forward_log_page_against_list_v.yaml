@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_page_against_list_v
 name: forward_log_page_against_list_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The first table of the private monthly page: the live results of the picks against the whole list, and the past ones until a live result is a year old."

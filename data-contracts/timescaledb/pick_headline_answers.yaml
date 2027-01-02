@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.derived.pick_headline_answers
 name: pick_headline_answers
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What a reader said of a pick's headlines about a deal, a notice, a dividend or a split, so that the next check need not ask again while they are the same (data-estate phase 33)."

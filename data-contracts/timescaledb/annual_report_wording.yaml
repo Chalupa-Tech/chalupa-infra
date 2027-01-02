@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.annual_report_wording
 name: annual_report_wording
 version: 0.1.0
-status: proposed
+status: active
 domain: news-signals
 description:
   purpose: "How much each company's annual report (10-K, 10-K405) was reworded since the year before, 1996 to 2019, for a test of whether the companies that reworded most fall behind."

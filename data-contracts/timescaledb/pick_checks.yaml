@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.derived.pick_checks
 name: pick_checks
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What the check of each month's first 20 picks of each live model found, so that a pick resting on a wrong price, or a company already being bought, is seen beside the list (data-estate phase 33)."

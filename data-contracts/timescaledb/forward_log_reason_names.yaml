@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_reason_names
 name: forward_log_reason_names
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The reasons and the fifth of volatility of every name in a month's ranking."

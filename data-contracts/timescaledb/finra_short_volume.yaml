@@ -49,7 +49,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/024_finra_short_volume.sql), live: none }
-      compression: { declared: "after 7 days, no segmentby, ordered by trade_report_date, symbol (migrations/072_compress_finra_short_volume.sql)", live: "not measured yet: the migration has not run" }
+      compression: { declared: "after 7 days, no segmentby, ordered by trade_report_date, symbol (migrations/072_compress_finra_short_volume.sql)", live: "7 days, policy_compression every 12 hours (read 2027-01-01)" }
   - property: aging
     value: [{ tier: hot, until: "7 days" }, { tier: compressed, until: forever }, { tier: deleted, after: never }]
   - property: quality
@@ -66,4 +66,4 @@ customProperties:
   - property: sensitivity
     value: public market data # licensed by FINRA's terms, non-commercial use
   - property: measure
-    value: { kind: hypertable, target: public.finra_short_volume, timeColumn: trade_report_date, changingFrom: table }
+    value: { kind: hypertable, target: public.finra_short_volume, timeColumn: trade_report_date }

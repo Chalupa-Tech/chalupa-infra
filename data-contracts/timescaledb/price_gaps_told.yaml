@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_gaps_told
 name: price_gaps_told
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The stocks whose gap was first stored in the last three hours, and those whose gap was first stored seven days before that and still stands."

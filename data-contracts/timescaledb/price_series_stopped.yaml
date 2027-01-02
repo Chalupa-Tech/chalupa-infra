@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_series_stopped
 name: price_series_stopped
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Listed stocks Schwab answers for, whose bars ended 10 sessions or more before the day most series end on."
