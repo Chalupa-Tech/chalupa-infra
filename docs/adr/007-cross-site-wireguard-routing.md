@@ -103,7 +103,7 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
    Read every rule that reaches oracle2 once more, and scan it from outside.
    `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, stop, and leave the rule while you mend it; if the sitting ends first, take it out, since the website opens it again in a minute.
 6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
-   `ssh ddowell@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
+   `ssh ubuntu@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
 7. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
    That run is the first login by CI itself. As with any node, a failure on oracle2 leaves the other nodes done but skips docker1: mend it and run the workflow again.
 

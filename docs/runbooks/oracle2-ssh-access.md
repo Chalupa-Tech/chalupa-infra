@@ -14,16 +14,18 @@ This repo is public, so no address is written here.
 
 ## The two private ways
 
+The login is `ubuntu`, as on `oracle1`: it has the SSH key the machine was created with.
+
 Tailscale:
 
 ```bash
-ssh ddowell@oracle2.tailbecff0.ts.net
+ssh ubuntu@oracle2.tailbecff0.ts.net
 ```
 
 WireGuard, from the home network, with `dpi2` as the step in between:
 
 ```bash
-ssh -J ddowell@<dpi2's home address> ddowell@<private>
+ssh -J ddowell@<dpi2's home address> ubuntu@<private>
 ```
 
 With `dpi2`'s Tailscale name in that command, only the second half avoids Tailscale.
@@ -41,7 +43,7 @@ Nothing on the machine refuses SSH, so that one rule is enough.
 4. **Network Security Groups**, then `oracle2-ssh`.
 5. Add a rule: direction **Ingress**, source type **CIDR**, source `<your address>/32`, protocol **TCP**, destination port **22**.
    Never `0.0.0.0/0`.
-6. `ssh ddowell@<public address>`. The address is on the instance's page, and changes if the machine is made again.
+6. `ssh ubuntu@<public address>`. The address is on the instance's page, and changes if the machine is made again.
 
 Close it again before the end of the sitting, whether or not a private way works by then; opening it again takes a minute:
 
