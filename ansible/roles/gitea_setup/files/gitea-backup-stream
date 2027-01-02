@@ -31,7 +31,7 @@ flock -n 9 || die "another backup is running"
 work=$TMP_PARENT/gitea-backup
 rm -rf "$work"
 free_kb=$(df -Pk "$TMP_PARENT" | awk 'NR == 2 { print $4 }')
-[ "$free_kb" -gt 524288 ] || die "less than 512 MiB free in $TMP_PARENT"
+[ "$free_kb" -gt 262144 ] || die "less than 256 MiB free in $TMP_PARENT"
 mkdir "$work"
 db_pid=
 cleanup() {

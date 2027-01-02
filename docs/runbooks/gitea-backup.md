@@ -131,17 +131,26 @@ To restore for real, on a host set up by `docker-node.yml`, with the same Gitea 
 2. On the server, open a root shell that holds the backup's lock, and do the rest in it: `sudo flock /run/gitea-backup.lock bash`.
    A nightly run then stops instead of reading a half restored Gitea.
    Stop Gitea: `docker stop gitea`.
-3. Unpack the settings: `tar -C /opt/gitea -xpf parts/opt-gitea.tar`, then `restorecon -R /opt/gitea` where SELinux is on.
-4. Restore into an empty database:
+3. Restore into a new database beside the old one, and swap them only when it has worked:
 
    ```bash
-   docker exec gitea-postgres dropdb -U gitea --force gitea
-   docker exec gitea-postgres createdb -U gitea gitea
-   docker exec -i gitea-postgres pg_restore -U gitea -d gitea --exit-on-error --no-owner < parts/db.dump
+   docker exec gitea-postgres createdb -U gitea gitea_new
+   docker exec -i gitea-postgres pg_restore -U gitea -d gitea_new --exit-on-error --no-owner < parts/db.dump &&
+     docker exec gitea-postgres psql -U gitea -d postgres -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE gitea RENAME TO gitea_old' -c 'ALTER DATABASE gitea_new RENAME TO gitea'
    ```
+
+4. Keep the present settings, then unpack the restored ones over them, and run `restorecon -R /opt/gitea` where SELinux is on:
+
+   ```bash
+   (umask 077; tar -C /opt/gitea --exclude=./postgres --exclude=./data/packages -cpf /root/gitea-settings-before.tar .) &&
+     tar -C /opt/gitea -xpf parts/opt-gitea.tar
+   ```
+
+   The way back is to rename the databases the other way and unpack that file.
 
 5. Put the host keys back: `docker cp - gitea:/data < parts/data-ssh.tar`.
 6. Put the package blobs back into `/opt/gitea/data/packages` from their own copy.
 7. Start Gitea: `docker start gitea`, then run `docker-node.yml` so that passwords and tokens match OpenBao.
 
-Delete `gitea.tar` and `parts` afterwards: they hold secrets.
+Once Gitea works, drop `gitea_old` and delete `/root/gitea-settings-before.tar`, `gitea.tar` and `parts`: they hold secrets.
