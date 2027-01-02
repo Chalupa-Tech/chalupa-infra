@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.security_id_joins"
+    }
+  ]
+}

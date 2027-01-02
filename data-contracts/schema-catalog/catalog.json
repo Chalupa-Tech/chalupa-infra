@@ -1,0 +1,4 @@
+{
+  "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",
+  "timescaledb": "2.32.3"
+}

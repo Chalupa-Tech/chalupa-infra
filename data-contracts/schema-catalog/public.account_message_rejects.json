@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "table",
+      "name": "public.account_message_rejects"
+    }
+  ]
+}

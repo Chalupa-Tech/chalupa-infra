@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "30 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.candles"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.candles"
+    }
+  ]
+}
