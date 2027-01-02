@@ -6,8 +6,9 @@
 //
 // It is served only in the tenant's private Grafana organization
 // (docs/runbooks/grafana-private-organization.md) and reads the forward log's
-// page views (migrations 052, 068 and 073) and the check of the picks' data
-// (082), nothing of the account and nothing of the operator's own picks.
+// page views (migrations 052, 068 and 073), the check of the picks' data (082)
+// and a month's simple list (083), nothing of the account and nothing of the
+// operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
 // never tells anyone to trade.
@@ -39,7 +40,7 @@ const (
 	// periodQuery lists the recorded months and always the current one, so
 	// the page opens on the newest of them and says so when it has nothing.
 	periodQuery = "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period" +
-		" UNION SELECT period FROM forward_log_models_v ORDER BY period DESC"
+		" UNION SELECT period FROM forward_log_models_v UNION SELECT period FROM simple_list_v ORDER BY period DESC"
 
 	// answerQuery is the top line, and moreQuery the sentence under it: where
 	// the final test stands (migration 073), from the day of its opening on. They
@@ -187,6 +188,17 @@ const (
 	aloneQuery = "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p" +
 		" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol HAVING count(*) = 1) alone"
 
+	// simpleText stands above the simple list, and simpleQuery says of the month's
+	// when it was made, or nothing where there is none (migration 083): the table
+	// says that, since it is read when the section is opened and this before.
+	simpleText = "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
+		"No model is trained for it, and nothing here says how such lists did. It is not part of the picks above. Its companies are not checked as the picks are: one of them can be in the middle of being taken over.\n\n$simple"
+
+	simpleQuery = "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') ||" +
+		" CASE WHEN s.before_trading THEN ', before the month''s first trading' WHEN NOT s.before_trading THEN ', after trading in the month had begun' ELSE '' END ||" +
+		" ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.'" +
+		" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), '') AS simple"
+
 	// riskQuery: three years. The fifths are of one size,
 	// so their plain average is that of all stocks.
 	riskQuery = "SELECT CASE h.fifth WHEN 1 THEN 'Among the calmest' WHEN 2 THEN 'Calmer than most' WHEN 3 THEN 'About average'" +
@@ -241,9 +253,8 @@ func eachPickQuery(only string) string {
 
 // eachPick is a table of eachPickQuery.
 func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
-	return wide(grid(id, "", eachPickQuery(only), y, h).
-		Filterable(true).
-		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120, "Checked": 420})
+	return wide(noRows(grid(id, "", eachPickQuery(only), y, h), none).
+		Filterable(true), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120, "Checked": 420})
 }
 
 // checkedWords is what the check of a pick's data says (migration 082): it is
@@ -299,6 +310,13 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", query)).
 		Inspect(true) // a cell opens to its whole text, however long
+}
+
+// noRows says what a table without a row means. Grafana puts a table's text for
+// "no value" into each empty cell too, where a blank is meant: an empty reason
+// against a stock said that no stock was picked.
+func noRows(p *table.PanelBuilder, says string) *table.PanelBuilder {
+	return p.NoValue(says).OverrideByRegexp("/.*/", []dashboard.DynamicConfigValue{{Id: "noValue", Value: ""}})
 }
 
 // wide gives each named column its own width and wraps its text: a table shares
@@ -405,12 +423,13 @@ func compose() (dashboard.Dashboard, error) {
 		WithVariable(said("chance", chanceQuery)).
 		WithVariable(said("late", lateQuery)).
 		WithVariable(said("alone", aloneQuery)).
+		WithVariable(said("simple", simpleQuery)).
 		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 4)).
 		WithPanel(against(111, "Our picks against the whole list", false, 4, 7)).
 		WithPanel(words(3, "", underText, 11, 5)).
 		WithPanel(words(2, "The picks for $period", whyText+" $late\n\n"+unreadText, 16, 5)).
-		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4).
-			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
+		WithPanel(wide(noRows(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4),
+			"The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
 			Description("Picks that a reader of their headlines said have agreed to a takeover, as of the day shown; a deal called off since can still stand here. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
 				"The monthly check finds the headlines that name the stock and use words of a deal, an exchange notice, a special dividend, a split or a new name, and does not read them: it says beside the pick how many have no reader's answer on record. A headline in other words can be missed.")).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).
@@ -421,7 +440,15 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 34, layout.GridWidth, 1)).
 			Collapsed(true).
 			WithPanel(eachPick(123, "= 1", "none", 35, 18))).
-		WithRow(details(35)).
+		WithRow(dashboard.NewRowBuilder("A simple list: not trained, not tested").
+			Id(902).
+			GridPos(layout.Pos(0, 35, layout.GridWidth, 1)).
+			Collapsed(true).
+			WithPanel(words(9, "", simpleText, 36, 5)).
+			WithPanel(wide(noRows(grid(125, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 41, 18),
+				"No simple list is shown for this month.").
+				Filterable(true), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
+		WithRow(details(36)).
 		Build()
 }
 
