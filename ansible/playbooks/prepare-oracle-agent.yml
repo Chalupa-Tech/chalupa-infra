@@ -16,6 +16,11 @@
 - name: Prepare an Oracle agent (hostname, users, Tailscale)
   hosts: k3s_oci_agents
   become: true
+  vars:
+    # A one-off key made for the join and kept nowhere (ADR 007, "A node behind
+    # oracle1"): a saved one lives 90 days at most, and ts_authkey was gone when
+    # oracle2 was to join. Needed only while the machine is not signed in.
+    tailscale_auth_key: "{{ lookup('ansible.builtin.env', 'TS_JOIN_KEY') }}"
   pre_tasks:
     - name: Check that the machine has the address the inventory gives it
       ansible.builtin.assert:
