@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_rehearsals
 name: monthly_rehearsals
 version: 0.1.0
-status: active
+status: proposed
 domain: data-estate
 description:
   purpose: "That a rehearsal of a monthly plan began: one row per run (data-estate phase 30)."

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_plans
 name: monthly_plans
 version: 0.1.0
-status: active
+status: proposed
 domain: data-estate
 description:
   purpose: "Which models record a month, and on which image: one text per plan, named by its sha256 (data-estate phase 30)."
