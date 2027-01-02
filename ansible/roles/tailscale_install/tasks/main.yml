@@ -86,6 +86,14 @@
     quiet: true
   when: tailscale_install_up is not skipped
 
+# With no flag at all, `up` starts a stopped machine with the login and the
+# settings it has.
+- name: Start Tailscale on a machine that is signed in and stopped
+  ansible.builtin.command: tailscale up
+  timeout: 90
+  when: (tailscale_install_state.stdout | from_json).BackendState == 'Stopped'
+  changed_when: true
+
 # `tailscale set` has no --advertise-tags flag (only `tailscale up` does),
 # so tags are applied at authentication and checked below, not set here.
 # Passing it failed every docker1 run from #175 (2026-03-29) on.

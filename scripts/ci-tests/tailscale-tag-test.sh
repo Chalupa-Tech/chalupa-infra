@@ -68,7 +68,7 @@ cat >"$D/bin/tailscale" <<'SH'
 #!/bin/sh
 case "$1" in
   status) printf '%s' "$FAKE_TS_JSON"; exit "$FAKE_TS_RC" ;;
-  up) key=$(cat); echo "up $* key=$key" >>"$FAKE_CALLS"; [ "$FAKE_UP_RC" = 0 ] || echo "backend error: invalid key $key: API key does not exist" >&2; exit "$FAKE_UP_RC" ;;
+  up) [ $# -gt 1 ] || { echo up >>"$FAKE_CALLS"; exit 0; }; key=$(cat); echo "up $* key=$key" >>"$FAKE_CALLS"; [ "$FAKE_UP_RC" = 0 ] || echo "backend error: invalid key $key: API key does not exist" >&2; exit "$FAKE_UP_RC" ;;
   *) echo "$1" >>"$FAKE_CALLS" ;;
 esac
 SH
@@ -105,7 +105,7 @@ up_ 'a refused sign-in stops the play and says why, without the key' "$LOGIN" 0 
 up_ 'nor a key of an unknown form' "$LOGIN" 0 other.SECRET/form 1 'API key does not exist' "${UP}other.SECRET/form"
 up_ 'an empty key stops before the sign-in' "$LOGIN" 0 '' 0 'tailscale_auth_key is empty' ''
 up_ 'a machine that is signed in needs no key' '{"BackendState":"Running"}' 0 '' 0 REACHED set
-up_ 'nor does one that is signed in and stopped' '{"BackendState":"Stopped"}' 0 '' 0 REACHED set
+up_ 'nor does one that is signed in and stopped, which is started' '{"BackendState":"Stopped"}' 0 '' 0 REACHED up,set
 up_ 'a silent daemon is not taken for a missing login' '' 1 tskey-auth-id-SECRET 0 'Read whether Tailscale is signed in' ''
 if [ $fail -ne 0 ]; then
   echo "FAIL: tailscale tags"; exit 1

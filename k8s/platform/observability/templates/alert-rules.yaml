@@ -209,7 +209,7 @@ spec:
             description: >-
               No mesh probe from {{ "{{" }} $labels.source_node {{ "}}" }} to {{ "{{" }} $labels.target_node {{ "}}" }}
               succeeded for 15 minutes, and {{ "{{" }} $labels.target_node {{ "}}" }} is Ready.
-              Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2) and look at
+              Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2, oracle2 uses oracle1) and look at
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
         # The next four read what wg-tunnel-check writes on each gateway every

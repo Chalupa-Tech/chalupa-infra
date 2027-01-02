@@ -289,8 +289,8 @@ Quick recovery now:
 
 ```bash
 nmcli device reapply eth0          # NetworkManager nodes
-networkctl reload && networkctl reconfigure eth0   # systemd-networkd nodes (fw1)
-ip route get 192.168.1.125         # must go via 192.168.2.24
+networkctl reload && networkctl reconfigure eth0   # systemd-networkd nodes (fw1; on oracle2 the uplink is enp0s6)
+ip route get 192.168.1.125         # must go via 192.168.2.24 (on oracle2, via 10.0.0.229)
 ```
 
 Or re-apply the config through CI: `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit=<node>`.
