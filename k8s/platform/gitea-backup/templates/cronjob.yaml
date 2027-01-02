@@ -1,0 +1,231 @@
+{{- if .Values.enabled }}
+{{- $knownHosts := required "gitea-backup: enabled needs knownHosts, the server's SSH host key line (docs/runbooks/gitea-backup.md)" .Values.knownHosts }}
+# Nightly pull of Gitea's database and settings (docs/runbooks/gitea-backup.md).
+# The server opens no connection: this job logs in to it with a key that can run one script.
+#
+# 1. credentials (OpenBao): log in with this pod's ServiceAccount and write each key to its own file.
+# 2. fetch (ssh): read the tar from the server.
+# 3. check: the manifest is there and every part matches it.
+# 4. read (PostgreSQL): pg_restore reads the whole dump, every row, into nothing.
+# 5. upload (rclone): encrypt and store in MinIO. Its user cannot delete; MinIO expires the objects.
+#
+# The backup is plaintext inside the pod, so it stays in memory.
+# A failed run is caught by CronJobFailed; a job that stops succeeding by BackupsUnhealthy.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitea-backup
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitea-backup-scripts
+  namespace: {{ .Release.Namespace }}
+data:
+  check-backup.sh: |
+{{ .Files.Get "files/check-backup.sh" | indent 4 }}
+  upload.sh: |
+{{ .Files.Get "files/upload.sh" | indent 4 }}
+  known_hosts: {{ printf "%s\n" (trim $knownHosts) | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gitea-backup
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gitea-backup
+        spec:
+          serviceAccountName: gitea-backup
+          restartPolicy: Never
+          hostAliases:
+            - ip: {{ required "gitea-backup: enabled needs address, the server's tailnet address" .Values.address | quote }}
+              hostnames: [{{ .Values.host | quote }}]
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: topology.kubernetes.io/zone
+                        operator: In
+                        values: [{{ .Values.zone | quote }}]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: credentials
+              image: {{ .Values.images.openbao | quote }}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  export BAO_ADDR={{ .Values.baoAddr }}
+                  BAO_TOKEN=$(bao write -field=token auth/kubernetes/login \
+                    role={{ .Values.authRole }} \
+                    jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
+                  export BAO_TOKEN
+                  umask 077
+                  for f in access_key secret_key crypt_password crypt_salt ssh_private_key; do
+                    bao kv get -mount=secret -field="$f" {{ .Values.keyPath }} > "/creds/$f"
+                    test -s "/creds/$f"
+                  done
+                  # ssh refuses a key file without a final newline.
+                  echo >> /creds/ssh_private_key
+                  echo "credentials: ok"
+              env:
+                - name: HOME
+                  value: /tmp
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: creds
+                  mountPath: /creds
+                - name: tmp
+                  mountPath: /tmp
+            - name: fetch
+              image: {{ .Values.images.ssh | quote }}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  umask 077
+                  # No command is sent: the server's key entry runs its own.
+                  ssh -T -F /dev/null -i /creds/ssh_private_key \
+                    -o IdentitiesOnly=yes -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    -o UserKnownHostsFile=/scripts/known_hosts -o GlobalKnownHostsFile=/dev/null \
+                    -o ConnectTimeout=30 -o ServerAliveInterval=30 \
+                    {{ printf "%s@%s" .Values.user .Values.host | quote }} > /work/backup.tar
+                  echo "fetched $(wc -c < /work/backup.tar) bytes"
+              env:
+                - name: HOME
+                  value: /tmp
+              securityContext: *restricted
+              # /work is memory, and counts against these limits.
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 640Mi
+              volumeMounts:
+                - name: creds
+                  mountPath: /creds
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+                - name: tmp
+                  mountPath: /tmp
+            - name: check
+              image: {{ .Values.images.ssh | quote }}
+              command: ["/bin/sh", "/scripts/check-backup.sh", "/work/backup.tar", "/work/parts"]
+              securityContext: *restricted
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 640Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+            - name: read
+              image: {{ .Values.images.pgRestore | quote }}
+              command: ["/bin/sh", "-c", "pg_restore -f /dev/null /work/parts/db.dump && echo 'dump: read to its end'"]
+              securityContext: *restricted
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 640Mi
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+          containers:
+            - name: upload
+              image: {{ .Values.images.rclone | quote }}
+              command: ["/bin/sh", "/scripts/upload.sh"]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: RCLONE_CONFIG
+                  value: /tmp/rclone.conf
+                - name: RCLONE_CACHE_DIR
+                  value: /tmp/rclone-cache
+                - name: RCLONE_CONFIG_MINIO_ENDPOINT
+                  value: {{ .Values.minioEndpoint | quote }}
+                - name: BACKUP_STORE
+                  value: {{ printf "minio:%s" .Values.bucket | quote }}
+              securityContext: *restricted
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 768Mi
+              volumeMounts:
+                - name: creds
+                  mountPath: /creds
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: creds
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi
+            - name: work
+              emptyDir:
+                medium: Memory
+                sizeLimit: 512Mi
+            - name: scripts
+              configMap:
+                name: gitea-backup-scripts
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

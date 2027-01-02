@@ -25,6 +25,12 @@
 #   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
 #   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags sharadar-backup
 #
+# Only the Gitea backup job's policy, role and keys, the same way
+# (docs/runbooks/gitea-backup.md). With this tag, a missing vault value fails:
+#
+#   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
+#   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags gitea-backup
+#
 # This is deliberately narrower than bootstrap.yml, which re-applies every
 # role to every node. etcd servers restart one at a time; a server that
 # does not come back ready, or cannot upload a snapshot, stops the run
@@ -120,3 +126,15 @@
       vars:
         openbao_setup_root_token: "{{ openbao_root_token }}"
       tags: [report-texts]
+
+    # Runs on its own with --tags gitea-backup, after minio.yml --tags
+    # minio-access (the gitea-backup MinIO user).
+    - name: Include Gitea backup setup from openbao_setup
+      ansible.builtin.include_role:
+        name: openbao_setup
+        tasks_from: gitea_backup_setup
+        apply:
+          tags: [gitea-backup]
+      vars:
+        openbao_setup_root_token: "{{ openbao_root_token }}"
+      tags: [gitea-backup]

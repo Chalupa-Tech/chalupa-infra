@@ -67,6 +67,13 @@ minio_sharadar_backup_access_key: sharadar-backup
 minio_sharadar_backup_secret_key: "{{ vault_minio_sharadar_backup_secret_key }}"
 minio_report_texts_access_key: report-texts
 minio_report_texts_secret_key: "{{ vault_minio_report_texts_secret_key }}"
+# Gitea's backup (docs/runbooks/gitea-backup.md). Empty until the operator adds
+# the vault values: its MinIO user and OpenBao setup are skipped until then.
+minio_gitea_backup_access_key: gitea-backup
+minio_gitea_backup_secret_key: "{{ vault_minio_gitea_backup_secret_key | default('') }}"
+gitea_backup_crypt_password: "{{ vault_gitea_backup_crypt_password | default('') }}"
+gitea_backup_crypt_salt: "{{ vault_gitea_backup_crypt_salt | default('') }}"
+gitea_backup_ssh_private_key: "{{ vault_gitea_backup_ssh_private_key | default('') }}"
 # The Sharadar backup's rclone crypt password and salt (platform phase 98b):
 # the only way to read it, so keep them in a password manager as well. A new
 # pair cannot read what the old one wrote.
