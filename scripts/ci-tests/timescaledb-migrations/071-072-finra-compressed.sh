@@ -3,6 +3,9 @@
 # Rights: marketstore loses UPDATE,DELETE on finra_short_volume
 # Rights: marketstore loses INSERT,UPDATE,DELETE on finra_short_volume_latest
 echo "== the FINRA tables become compressed hypertables with every row, right and comment; the old copy stays locked away (071, 072)"
+# A new policy's first job starts at once and locks chunks while these sections write, count locks and compress: the two
+# can deadlock. This database runs no job by itself until the last of them (079) is done.
+[ "$(sql "SELECT _timescaledb_functions.stop_background_workers()")" = t ] || fail "071: the job scheduler did not stop"
 hyper071() { sql "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema = 'public' AND hypertable_name = '$1'"; }
 rights071() { sql "SELECT string_agg(a.grantee::regrole || ':' || a.privilege_type || ':' || a.is_grantable, ' ' ORDER BY a.grantee::regrole::text COLLATE \"C\", a.privilege_type)
   FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = '$1'::regclass AND a.grantee <> c.relowner"; }
