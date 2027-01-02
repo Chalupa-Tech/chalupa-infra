@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "picks_check.forward_log_rankings"
+    }
+  ]
+}

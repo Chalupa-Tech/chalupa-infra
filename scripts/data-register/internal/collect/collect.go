@@ -63,7 +63,7 @@ type Collector struct {
 	Cfg       Config
 	Contracts []*contract.Contract
 	// Catalog is the relations the repository's migrations declare
-	// (data-contracts/schema-catalog.json).
+	// (data-contracts/schema-catalog).
 	Catalog []string
 	// Site is the cluster's own names data-contracts/names.json declares;
 	// Collect refuses to run without it.

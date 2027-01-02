@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.finra_short_volume"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.finra_short_volume"
+    }
+  ]
+}

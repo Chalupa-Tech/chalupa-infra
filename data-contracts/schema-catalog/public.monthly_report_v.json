@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.monthly_report_v"
+    }
+  ]
+}

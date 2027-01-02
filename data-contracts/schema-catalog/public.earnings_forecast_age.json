@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.earnings_forecast_age"
+    }
+  ]
+}

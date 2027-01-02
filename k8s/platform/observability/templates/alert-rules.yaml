@@ -2380,7 +2380,7 @@ spec:
 
         # The nightly Sharadar update (data-estate phase 3fb), 05:00 UTC. By 08:00 a run must have
         # succeeded since 05:00: a success means every pull on the volume that can be loaded is
-        # verified, so this is also the alert for a pull not verified. A failed run is
+        # verified and the newest stock price is at most 7 days old (from v0.29.0). A failed run is
         # CronJobFailed's too; this one also covers a run that never started or still runs.
         # 08:00 is an estimate until the first nights are measured.
         - alert: SharadarUpdateMissing
@@ -2397,8 +2397,8 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "No Sharadar pull has been loaded today"
-            description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
+            summary: "The nightly Sharadar update has not succeeded today"
+            description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only, or says that no stock price is from the last 7 days: then the pull did load, and Sharadar sent nothing new. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # Thirty days without an `update` that succeeded: the data may have ended for us, and
         # two pieces of work wait for that day (data-estate phases 7 and 39).
@@ -2422,7 +2422,7 @@ spec:
             severity: warning
           annotations:
             summary: "The nightly Sharadar update has not succeeded for 30 days"
-            description: "CronJob sharadar/update last succeeded more than 30 days ago, or was made that long ago and has not succeeded. A pull loaded by hand does not count, so look first at the day of the newest pull. If Sharadar's data has ended, start data-estate phase 7 (dividends) and phase 39 (accounts from the SEC's filings) in chalupa-brain now, whatever their dates say. If not, mend the update: k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
+            description: "CronJob sharadar/update last succeeded more than 30 days ago, or was made that long ago and has not succeeded. A pull loaded by hand does not count, so look first at the newest stock price in the database and at the Job's log: a new pull can hold old prices. If Sharadar's data has ended, start data-estate phase 7 (dividends) and phase 39 (accounts from the SEC's filings) in chalupa-brain now, whatever their dates say. If not, mend the update: k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # `update` exits 0 while a weekly pull is held (data-estate phase 3zt): CronJob
         # sharadar/weekly-held fails instead, which is CronJobFailed's. This one is for

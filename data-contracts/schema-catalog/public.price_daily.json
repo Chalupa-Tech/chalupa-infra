@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "180 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.price_daily"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.price_daily"
+    }
+  ]
+}

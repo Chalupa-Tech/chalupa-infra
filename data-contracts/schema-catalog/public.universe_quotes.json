@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "3 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.universe_quotes"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.universe_quotes"
+    }
+  ]
+}
