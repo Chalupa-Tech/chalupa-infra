@@ -98,9 +98,10 @@ database:
 # The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
 # time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
 update:
-  # v0.28.0: a verified pull is deleted once a newer one of its kind is verified. A held weekly pull
-  # fails no night (`weeklyHeld` below says it instead: move the two tags together).
-  tag: v0.28.0
+  # v0.29.0: the run fails when the newest stock price is more than 7 days old, which the alert
+  # SharadarUpdateMissing30Days rests on. A verified pull is deleted once a newer one of its kind is
+  # verified. A held weekly pull fails no night (`weeklyHeld` below says it instead: move the two tags together).
+  tag: v0.29.0
   schedule: "0 5 * * *"
   deadline: 21600
   suspend: false
@@ -109,7 +110,7 @@ update:
 # `daily.py --held`). `update` exits 0 when that is its only trouble, so this Job's failure is what says it.
 weeklyHeld:
   # v0.25.0 is the first release with `--held`: an earlier one would ignore it and run an update.
-  tag: v0.28.0
+  tag: v0.29.0
   # 12:05 UTC: after the latest the scheduled `update` can end (12:00), so none of its pulls is mid-load.
   # A run started by hand that is loading a weekly pull then is counted as waiting.
   schedule: "5 12 * * *"
