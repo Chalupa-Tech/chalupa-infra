@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: The plain table of daily stock listings as it was when migration 079 filled the compressed table listing_snapshots from it, kept for about a week in case the new table turns out to miss something.
   usage: No application reads it. A later migration compares it with listing_snapshots and drops it (market-data phase 53); this file goes with it.
-  limitations: No row is added after the migration, so it is older than listing_snapshots every day. Until it is dropped, a purge under Nasdaq Trader's terms deletes the rows of the sources nasdaqlisted and otherlisted from both tables; the rows of sec_company_tickers stay.
+  limitations: No row is added after the migration, so it is older than listing_snapshots every day. Until it is dropped, the step of a purge under Nasdaq Trader's terms that deletes the rows of the sources nasdaqlisted and otherlisted is done on both tables (sec_company_tickers stays); migrations 014, 031 and 064 name the other steps.
 servers:
   - server: timescaledb
     type: postgresql
