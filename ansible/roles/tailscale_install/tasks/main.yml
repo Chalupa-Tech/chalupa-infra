@@ -43,7 +43,15 @@
   delay: "{{ tailscale_install_status_delay | default(3) }}"
   until: >-
     tailscale_install_state.rc == 0
-    and (tailscale_install_state.stdout | from_json).BackendState | default('NoState') != 'NoState'
+    and (tailscale_install_state.stdout | from_json).BackendState | default('NoState') not in ['NoState', 'Starting']
+
+- name: Stop in a state this role does not handle
+  ansible.builtin.assert:
+    that: (tailscale_install_state.stdout | from_json).BackendState in ['Running', 'Stopped', 'NeedsLogin']
+    fail_msg: >-
+      Tailscale on {{ inventory_hostname }} is in the state {{ (tailscale_install_state.stdout | from_json).BackendState }}
+      (NeedsMachineAuth: approve the machine in Tailscale's admin console)
+    quiet: true
 
 - name: Note whether it must sign in
   ansible.builtin.set_fact:

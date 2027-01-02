@@ -68,8 +68,8 @@ cat >"$D/bin/tailscale" <<'SH'
 #!/bin/sh
 case "$1" in
   status) printf '%s' "$FAKE_TS_JSON"; exit "$FAKE_TS_RC" ;;
-  up) [ $# -gt 1 ] || { echo up >>"$FAKE_CALLS"; exit 0; }; key=$(cat); echo "up $* key=$key" >>"$FAKE_CALLS"; [ "$FAKE_UP_RC" = 0 ] || echo "backend error: invalid key $key: API key does not exist" >&2; exit "$FAKE_UP_RC" ;;
-  *) echo "$1" >>"$FAKE_CALLS" ;;
+  up) [ $# -gt 1 ] || { echo up >>"$FAKE_CALLS"; exit 0; }; key=$(cat); echo "$* key=$key" >>"$FAKE_CALLS"; [ "$FAKE_UP_RC" = 0 ] || echo "backend error: invalid key $key: API key does not exist" >&2; exit "$FAKE_UP_RC" ;;
+  *) echo "$*" >>"$FAKE_CALLS" ;;
 esac
 SH
 python3 - "$REPO/$T" "$D/up.yml" <<'PY'
@@ -87,9 +87,9 @@ up_() { # name, state, exit code of `status`, key, exit code of `up`, text to fi
   : >"$D/calls"
   rc=0
   out=$(PATH="$D/bin:$PATH" FAKE_CALLS="$D/calls" FAKE_TS_JSON="$2" FAKE_TS_RC="$3" FAKE_UP_RC="$5" ansible-playbook -i localhost, -c local "$D/up.yml" \
-    -e tailscale_install_status_retries=2 -e tailscale_install_status_delay=0 -e "{\"tailscale_tags\":\"tag:k3-node\",\"tailscale_auth_key\":\"$4\"}" 2>&1) || rc=$?
+    -e tailscale_install_status_retries=2 -e tailscale_install_status_delay=0 -e "{\"tailscale_tags\":\"tag:k3-node\",\"tailscale_accept_routes\":false,\"tailscale_short_hostname\":\"h1\",\"tailscale_advertise_routes\":\"10.9.0.0/24\",\"tailscale_auth_key\":\"$4\"}" 2>&1) || rc=$?
   flat=$(tr -s ' \n' ' ' <<<"$out")
-  calls=$(sed -E 's/^up .*(--auth-key=[^ ]+) .*( key=.*)$/up \1\2/' "$D/calls" | paste -sd, -)
+  calls=$(paste -sd, - <"$D/calls")
   good=1
   [[ $flat == *"$6"* && $flat != *SECRET* && $calls == "$7" ]] || good=0
   if [ "$6" = REACHED ]; then [ $rc -eq 0 ] || good=0; else [[ $rc -ne 0 && $flat != *REACHED* ]] || good=0; fi
@@ -99,13 +99,17 @@ up_() { # name, state, exit code of `status`, key, exit code of `up`, text to fi
   fi
 }
 LOGIN='{"BackendState":"NeedsLogin"}'
-UP='up --auth-key=file:/dev/stdin key='
+# Every argument, with settings that are not the role's defaults.
+WITH='--accept-dns=true --accept-routes=false --hostname=h1 --advertise-routes=10.9.0.0/24'
+UP="up --timeout=90s --auth-key=file:/dev/stdin $WITH --advertise-tags=tag:k3-node key="
 up_ 'the key signs in, and is no argument' "$LOGIN" 0 tskey-auth-id-SECRET 0 REACHED "${UP}tskey-auth-id-SECRET"
 up_ 'a refused sign-in stops the play and says why, without the key' "$LOGIN" 0 tskey-auth-id-SECRET 1 'API key does not exist' "${UP}tskey-auth-id-SECRET"
 up_ 'nor a key of an unknown form' "$LOGIN" 0 other.SECRET/form 1 'API key does not exist' "${UP}other.SECRET/form"
 up_ 'an empty key stops before the sign-in' "$LOGIN" 0 '' 0 'tailscale_auth_key is empty' ''
-up_ 'a machine that is signed in needs no key' '{"BackendState":"Running"}' 0 '' 0 REACHED set
-up_ 'nor does one that is signed in and stopped, which is started' '{"BackendState":"Stopped"}' 0 '' 0 REACHED up,set
+up_ 'a machine that is signed in needs no key' '{"BackendState":"Running"}' 0 '' 0 REACHED "set $WITH"
+up_ 'nor does one that is signed in and stopped, which is started' '{"BackendState":"Stopped"}' 0 '' 0 REACHED "up,set $WITH"
+up_ 'one that waits for approval says so' '{"BackendState":"NeedsMachineAuth"}' 0 tskey-auth-id-SECRET 0 'state NeedsMachineAuth' ''
+up_ 'one that is still starting is not acted on' '{"BackendState":"Starting"}' 0 tskey-auth-id-SECRET 0 'Read whether Tailscale is signed in' ''
 up_ 'a silent daemon is not taken for a missing login' '' 1 tskey-auth-id-SECRET 0 'Read whether Tailscale is signed in' ''
 if [ $fail -ne 0 ]; then
   echo "FAIL: tailscale tags"; exit 1
