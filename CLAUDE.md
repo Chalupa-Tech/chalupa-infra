@@ -2,14 +2,14 @@
 
 ## What This Is
 
-GitOps infrastructure-as-code repository managing a K3s cluster of Raspberry Pi 5s, one VM and one cloud node, at three sites. Two-stage lifecycle: Ansible bootstraps nodes and core services, then ArgoCD manages ongoing application delivery.
+GitOps infrastructure-as-code repository managing a K3s cluster of Raspberry Pi 5s, one VM and two cloud nodes, at three sites. Two-stage lifecycle: Ansible bootstraps nodes and core services, then ArgoCD manages ongoing application delivery.
 
 ## Architecture Overview
 
-- **K3s HA Cluster**: 3 control planes, each an etcd voter (`dpi2`, `dpi3`, `oracle1`), and 3 workers (`dpi1`, `fw1`, `tpi1`)
+- **K3s HA Cluster**: 3 control planes, each an etcd voter (`dpi2`, `dpi3`, `oracle1`), and 4 workers (`dpi1`, `fw1`, `tpi1`, `oracle2`)
   - `site-dpi` (Dustin's home): `dpi1` (8 GB), `dpi2` and `dpi3` (16 GB) are Raspberry Pi 5s; `fw1` (32 GB, amd64) is a VM on the Framework host, tainted `workload`, and runs MinIO
   - `site-tpi` (Tayven's home): `tpi1` (Raspberry Pi 5, 16 GB)
-  - `site-oci` (Oracle Cloud): `oracle1` (1 CPU, 6 GB), tainted as the etcd tiebreaker, so it takes no ordinary workloads
+  - `site-oci` (Oracle Cloud): `oracle1` (1 CPU, 6 GB), tainted as the etcd tiebreaker, so it takes no ordinary workloads; `oracle2` (1 CPU, 6 GB), a worker tainted `workload=feeds` for the market data feed, closed to the public internet (`docs/runbooks/oracle2-ssh-access.md`)
   - `tpi2` and `tpi3` are not in the cluster: both hung, and `tpi3` did not come back from a power cycle. They are still in the Ansible inventory, and CI excludes them
   - The sites are joined by WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); a round trip between the two homes costs about 22 ms
 - **Gitea**: Docker-hosted on docker1 (15.204.88.41), serves as Git server + container/package registry

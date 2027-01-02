@@ -10,7 +10,7 @@ The K3s cluster spans three physical sites:
 
 - **site_dustin** (192.168.2.0/24): dpi1, dpi2, dpi3, fw1
 - **site_tayven** (192.168.1.0/24): tpi1, tpi2, tpi3
-- **site_oracle** (10.0.0.0/24): oracle1
+- **site_oracle** (10.0.0.0/24): oracle1, oracle2
 
 After migrating from Tailscale CNI to flannel with `wireguard-native` backend (phase 7),
 flannel-wg auto-detects each node's physical LAN IP for WireGuard peer endpoints. These
@@ -58,11 +58,57 @@ No gateway, no double encapsulation, no additional software.
   On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
 - **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51823 to dpi3, each to the same port on the node.
   The numbers must match (`tests/test_mesh.py` checks it): with both gateways listening on 51821, the router rewrote the port of one of them, and the far end followed to a port that leads nowhere (2026-12-21 and 2026-12-23).
-  oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
+  oracle1 has a public address, and a security group of its own admits UDP 51821 from any source.
+  Not the security list of its subnet, which would open the port on oracle2 too (`docs/runbooks/oracle2-ssh-access.md`).
   Any source, because the tayven address changes; WireGuard answers no one without a listed key.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
 - **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
   `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up, and the role refuses to apply until the certificate lists the address.
+
+**A node behind oracle1 (oracle2, fw-infra phase 17)**
+
+oracle2 has no tunnel: like dpi1 at home, it sends the other sites' traffic to its site's gateway, oracle1 (10.0.0.229), and every gateway already sends 10.0.0.0/24 to oracle1.
+It adds no site: losing oracle1 cuts oracle2 off.
+Oracle's network stands between the two, unlike the switch at home, and needs three things on its website:
+
+1. On oracle1's network interface, the source/destination check is off. With it on, Oracle drops every packet that oracle1 forwards.
+2. In the subnet's route table, 192.168.1.0/24, 192.168.2.0/24 and 10.100.0.0/24 lead to oracle1's private address.
+   This table is enough by itself: on 2027-01-01 oracle2 reached both homes with no route of its own, and also with the routes step 1 below puts on it.
+3. Security rules that admit those three networks and 10.0.0.0/24 to oracle2, and 10.0.0.0/24 to oracle1. They apply between two machines of one subnet too.
+
+Two checks first:
+
+- **Oracle's rules.** Read every rule that reaches oracle2, in the subnet's list and in the machine's groups.
+  The next step takes the host firewall's REJECT rules away, and from then on Oracle's rules alone decide what gets in, so no public source may be allowed but SSH for the join itself, and that from your own address alone (`<address>/32`, TCP 22, in the group `oracle2-ssh`).
+- **The machine's identity.** `ansible.cfg` accepts any SSH host key, and the join sends a Tailscale key and the cluster's token.
+  A new machine prints its key fingerprints to the console ("SSH HOST KEY FINGERPRINTS", in the console history on Oracle's website).
+  Log in once by hand, compare before typing `yes`, and run the playbooks with `ANSIBLE_HOST_KEY_CHECKING=True`.
+
+Then, with the public address while there is no other (`-e ansible_host=<public>`), from `ansible/`:
+
+1. `ansible-playbook playbooks/wireguard.yml --limit oracle2`: the routes, `ping` (Oracle's small image has none), and Oracle's own REJECT rules out of the host firewall.
+2. From oracle2, one address behind each tunnel and in each network must answer: `for a in 10.100.0.3 10.100.0.1 192.168.2.24 192.168.2.250 192.168.2.6 192.168.1.125; do ping -c 2 -W 3 $a >/dev/null && echo "$a ok" || echo "$a FAILS"; done`.
+   Then one packet as large as the tunnel carries, to each home: `ping -M do -s 1392 -c 2 192.168.2.24` and the same to 192.168.1.125.
+   With `-s 1472` oracle1 must answer `Frag needed and DF set (mtu = 1420)`: without that answer, a large transfer hangs while small ones work.
+   Do not go on while one fails. This is the path of pods and nodes; the join itself goes over Tailscale, and the next step checks that before it installs K3s.
+3. For a machine made again, first take its old entries away: `kubectl delete node oracle2` (K3s refuses the new one's password otherwise), and the old `oracle2` in Tailscale's admin console.
+   Then `ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2` (the hostname, the users, Tailscale, and a check that the cluster's name answers), then `ansible-playbook playbooks/bootstrap.yml --limit oracle2` (K3s).
+   Run that second one over the Tailscale name, with `ansible_host` set to it and `ansible_ssh_common_args` to `-o HostKeyAlias=<public>`, so that the key you compared still counts: the first try on 2027-01-01 lost its connection when the home line dropped, and a connection over Tailscale outlives a switch of the line.
+   Tailscale's sign-in needs a key in the environment variable `TS_JOIN_KEY`, made for this join in the admin console (Settings, Keys, "Generate auth key"): not reusable, 1 day, not ephemeral, with the tag `tag:k3-node`.
+   Read it without echo, `read -rs TS_JOIN_KEY && export TS_JOIN_KEY`, run the first playbook, then `unset TS_JOIN_KEY`. Keep it nowhere: a saved key lives 90 days at most.
+   Ansible's API client cannot make one, because Tailscale lets a client give only its own tags or tags that those own (tried 2027-01-01).
+4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.
+   Ready says nothing about pod traffic, and `MeshPathDown` is blind to a path that never worked.
+   So every other node must be listed, both ways, by `sum by (source_node, target_node) (increase(telemetry_mesh_probe_total{result="success", source_node="oracle2"}[5m])) > 0` and the same with `target_node="oracle2"`.
+5. Close public SSH: prove both private ways in, a reboot between them included, then take the rule out of `oracle2-ssh` and check from that address that port 22 no longer answers.
+   Read every rule that reaches oracle2 once more, and scan it from outside.
+   `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, stop, and leave the rule while you mend it; if the sitting ends first, take it out, since the website opens it again in a minute.
+6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
+   `ssh ubuntu@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
+7. Merge the inventory only then, and watch the deploy run it starts: from that moment the nightly run, and every push that changes something Ansible applies to the nodes, include oracle2.
+   That run is the first login by CI itself. As with any node, a failure on oracle2 leaves the other nodes done but skips docker1: mend it and run the workflow again.
+
+Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
 
 **Adding a gateway or moving a path to another tunnel**
 
@@ -232,19 +278,19 @@ On 2026-11-24 a 72 s carrier loss on dpi1, dpi2 and dpi3 flushed every route thr
 `wg-static-routes` is removed from every client node. The routes now belong to whatever manages the uplink, so a link change restores them:
 
 - NetworkManager (dpi1, dpi3): `ipv4.routes` on the uplink connection (`Wired connection 1`).
-- systemd-networkd (fw1): the drop-in `/etc/systemd/network/10-netplan-eth0.network.d/60-wg-routes.conf`.
+- systemd-networkd (fw1, oracle2): the drop-in `60-wg-routes.conf` in `/etc/systemd/network/10-netplan-<uplink>.network.d/`.
 
 `deploy-infra.yml` runs `wireguard.yml` on any change to the role, a playbook or the inventory, one host at a time.
-It also runs it nightly (09:23 UTC) on the Dustin-site client nodes alone, their routes only (`wg_routes_only`), so a failed post-merge run is retried; GitHub emails a failed scheduled run to whoever last changed the cron line.
+It also runs it nightly (09:23 UTC) on the nodes behind a site gateway (dpi1, dpi3, fw1 and oracle2), their routes only (`wg_routes_only`), so routes that a failed post-merge run left out are put in by the next night's (the host firewall and the tunnels wait for the next push or a dispatch); GitHub emails a failed scheduled run to whoever last changed the cron line.
 It never restarts wg0 on a gateway as a side effect: a changed `wg0.conf` is written only on a dispatch with `gateways=true`, and otherwise the run fails, naming that dispatch.
-The `CrossSiteRouteMissing` alert fires when a Dustin-site client node lacks any of the routes via 192.168.2.24 on eth0 for 5 minutes.
+The `CrossSiteRouteMissing` alert fires when such a node lacks any of the routes via its gateway (192.168.2.24 on eth0, 10.0.0.229 on enp0s6) for 5 minutes.
 
 Quick recovery now:
 
 ```bash
 nmcli device reapply eth0          # NetworkManager nodes
-networkctl reload && networkctl reconfigure eth0   # systemd-networkd nodes (fw1)
-ip route get 192.168.1.125         # must go via 192.168.2.24
+networkctl reload && networkctl reconfigure eth0   # systemd-networkd nodes (fw1; on oracle2 the uplink is enp0s6)
+ip route get 192.168.1.125         # must go via 192.168.2.24 (on oracle2, via 10.0.0.229)
 ```
 
 Or re-apply the config through CI: `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit=<node>`.

@@ -22,7 +22,7 @@ if [ -z "$1" ]; then
   echo "  agent <server_ip>  : Join as a worker only"
   echo ""
   echo "Environment Variables:"
-  echo "  TS_AUTHKEY      (Required) Tailscale Auth Key (must be reusable or valid)"
+  echo "  TS_AUTHKEY      (Required unless Tailscale is up) Tailscale Auth Key (must be reusable or valid)"
   echo "  K3S_TOKEN       (Required for joining nodes, Optional for 1st server) Shared secret"
   echo ""
   echo "K3s configuration (flannel, labels, taints, TLS SANs) is managed via"
@@ -84,9 +84,10 @@ check_iptables() {
 check_pi_cgroups
 check_iptables
 
-# Validate Environment Variables
-if [ -z "$TS_AUTHKEY" ]; then
-  echo "Error: TS_AUTHKEY environment variable is required."
+# Validate Environment Variables. The key is for the sign-in alone: a machine
+# whose Tailscale is up already (oracle2, by prepare-oracle-agent.yml) needs none.
+if [ -z "$TS_AUTHKEY" ] && ! tailscale status &>/dev/null; then
+  echo "Error: Tailscale is not up, and the TS_AUTHKEY environment variable is empty."
   echo "Export it before running the script: export TS_AUTHKEY=tskey-..."
   exit 1
 fi

@@ -12,7 +12,8 @@ on:
     paths:
       - 'ansible/**'
 
-  # wireguard.yml on the Dustin-site client nodes, 09:23 UTC, their routes only
+  # wireguard.yml on the nodes that route through a site gateway (the Dustin
+  # site's but dpi2, and oracle2), 09:23 UTC, their routes only
   # (wg_routes_only): no gateway task runs, on dpi3 either. A client that has
   # not drifted changes nothing. GitHub emails a failure to whoever last changed
   # this cron line. CrossSiteRouteMissing pages for lost routes without waiting
@@ -384,12 +385,13 @@ jobs:
             fi
           fi
           PATTERN="$CI_LIMIT${LIMIT:+:&$LIMIT}"
-          # Nightly: the nodes that route through the Dustin-site gateway, dpi2,
-          # their routes only, and all at once: with one at a time the first
+          # Nightly: every node of the play but the two site gateways CI
+          # reaches, dpi2 and oracle1 (the play has site nodes only, so docker1
+          # is not in it). Their routes only, and all at once: with one at a time the first
           # node to fail would stop the rest from being tried.
           ROUTES_ONLY=()
           if [ -n "$SCHEDULED" ]; then
-            PATTERN="$CI_LIMIT:&site_dustin:!dpi2"
+            PATTERN="$CI_LIMIT:!dpi2:!oracle1"
             ROUTES_ONLY=(-e wg_routes_only=true -e wg_serial=100%)
           fi
           ansible-playbook \

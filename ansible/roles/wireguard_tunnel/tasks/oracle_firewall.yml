@@ -1,0 +1,34 @@
+---
+# Oracle's images ship REJECT rules that stop WireGuard (wg0 on oracle1, flannel
+# on both) and forwarding. Oracle's own rules are the perimeter. Nothing here
+# may refuse SSH: reopening it on Oracle's website must be enough to get in
+# (docs/runbooks/oracle2-ssh-access.md).
+# ping: Oracle's small Ubuntu image has none, and every check of a path uses it.
+- name: Ensure iptables-persistent and ping are installed
+  ansible.builtin.apt:
+    name:
+      - iptables-persistent
+      - iputils-ping
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 600
+
+- name: Remove OCI default REJECT rules (Oracle's security rules are the perimeter)
+  ansible.builtin.iptables:
+    chain: "{{ item }}"
+    jump: REJECT
+    reject_with: icmp-host-prohibited
+    state: absent
+  loop:
+    - INPUT
+    - FORWARD
+
+# The file the next boot loads, judged by itself: a run cut off after the task
+# above finds nothing to remove the next time, and a save that hangs on that
+# change would never come.
+- name: Remove the same rules from the saved firewall
+  ansible.builtin.lineinfile:
+    path: /etc/iptables/rules.v4
+    regexp: '^(\[\d+:\d+\] )?-A (INPUT|FORWARD) -j REJECT --reject-with icmp-host-prohibited\s*$'
+    state: absent

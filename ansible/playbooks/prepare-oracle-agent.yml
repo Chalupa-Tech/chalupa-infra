@@ -1,0 +1,75 @@
+---
+# What a new worker at the Oracle site needs before bootstrap.yml can join it.
+# Run once per machine, and again after it is made again (then first delete its
+# old entry: `kubectl delete node oracle2`, or K3s refuses the new one's password):
+#
+#   ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2 -e ansible_host=<public address>
+#
+# k3s_config asks tailscale questions before k3s_install would install it. The
+# tailscale_install role also turns the login's expiry off: with public SSH
+# closed, an expired login takes one of the two ways in away.
+#
+# Not a play of bootstrap.yml: Ansible ends a playbook when every host of a play
+# fails, and this play has one host, so an error here would keep CI from the
+# other nodes. docs/adr/007-cross-site-wireguard-routing.md has the whole join.
+
+- name: Prepare an Oracle agent (hostname, users, Tailscale)
+  hosts: k3s_oci_agents
+  become: true
+  vars:
+    # A one-off key made for the join and kept nowhere (ADR 007, "A node behind
+    # oracle1"): a saved one lives 90 days at most, and ts_authkey was gone when
+    # oracle2 was to join. Needed only while the machine is not signed in.
+    tailscale_auth_key: "{{ lookup('ansible.builtin.env', 'TS_JOIN_KEY') }}"
+  pre_tasks:
+    - name: Check that the machine has the address the inventory gives it
+      ansible.builtin.assert:
+        that: k3s_node_ip in ansible_facts['all_ipv4_addresses']
+        fail_msg: "k3s_node_ip {{ k3s_node_ip }} is none of {{ ansible_facts['all_ipv4_addresses'] }}"
+
+    # K3s names the node after the hostname, and Oracle's image takes the
+    # network interface's label for it.
+    - name: Set the hostname
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Keep cloud-init from changing it back
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-preserve-hostname.cfg
+        content: |
+          # Managed by Ansible (prepare-oracle-agent.yml).
+          preserve_hostname: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Resolve the hostname locally
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ inventory_hostname }}"
+  roles:
+    - preflight
+    # Before Tailscale: an error there (its API is asked about the expiry) must
+    # not leave a machine with no login but the image's own.
+    - user_setup
+    - tailscale_install
+  post_tasks:
+    # A machine made again while its old entry is still in the tailnet becomes
+    # oracle2-1, and everything here goes on dialling the old one.
+    - name: Check that it has its own name in the tailnet
+      ansible.builtin.assert:
+        that:
+          - (ts_status_json.stdout | from_json).Self.DNSName == inventory_hostname ~ '.tailbecff0.ts.net.'
+        fail_msg: >-
+          The tailnet calls this machine {{ (ts_status_json.stdout | from_json).Self.DNSName }}.
+          Remove the old {{ inventory_hostname }} in Tailscale's admin console and rename this one.
+        quiet: true
+
+    # The address the agent joins by, before anything of K3s is installed.
+    - name: Reach the cluster by the name K3s will use
+      ansible.builtin.wait_for:
+        host: chalupa-k3s.tailbecff0.ts.net
+        port: 6443
+        connect_timeout: 5
+        timeout: 60
