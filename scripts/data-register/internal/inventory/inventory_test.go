@@ -91,6 +91,15 @@ func TestLoadCatalog(t *testing.T) {
 	if err := os.Remove(filepath.Join(two, CatalogFile, "public.c.json")); err != nil {
 		t.Fatal(err)
 	}
+	for _, body := range []string{"null", "{}"} {
+		write(t, two, CatalogFile+"/public.c.json", body)
+		if _, err := LoadCatalog(two); err == nil || !strings.Contains(err.Error(), "no relation in it") {
+			t.Errorf("a file that holds %s was passed over: %v", body, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(two, CatalogFile, "public.c.json")); err != nil {
+		t.Fatal(err)
+	}
 	write(t, two, CatalogFile+"/public.c.json.orig", `{}`)
 	if _, err := LoadCatalog(two); err == nil || !strings.Contains(err.Error(), "not a file of the catalog") {
 		t.Errorf("a file that is not read was passed over: %v", err)

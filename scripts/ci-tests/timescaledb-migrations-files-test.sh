@@ -18,7 +18,7 @@ migrations=k8s/apps/schwab/timescaledb/migrations
 runner="$tests/timescaledb-migrations-db-test.sh"
 
 # Each file leaves out two of ShellCheck's rules, since it uses what other files set: here they apply to all of it.
-"$root/$runner" --script >"$work/joined.sh"
+"$root/$runner" --script | sed '/^# shellcheck shell=bash disable=/d' >"$work/joined.sh"
 # It is the slowest part, so it runs beside the rest and is waited for at the end.
 shellcheck --severity=warning --exclude=SC2164 "$work/joined.sh" >"$work/lint" 2>&1 &
 lint=$!
@@ -72,13 +72,15 @@ section 077 >"$dir/077-more.sh"
 refused "a second file for an old migration" "a new one is numbered higher"
 section 901 >"$dir/probe.sh"
 refused "a file without a number" "is not named <number>-<name>.sh"
-for name in 078-more.bash 078-more.SH .078-more.sh 078-more; do
+for name in 078-more.bash 078-more.SH .078-more.sh ..078-more.sh 078-more; do
   section 078 >"$dir/$name"
   case "$name" in
-    .078-more.sh) refused "the hidden file $name" "$name is not named <number>-<name>.sh" ;;
+    .*.sh) refused "the hidden file $name" "$name is not named <number>-<name>.sh" ;;
     *) refused "the file $name" "$name is no test file and would not run" ;;
   esac
 done
+ln -s nowhere.sh "$dir/901-probe.sh"
+refused "a link to no file" "901-probe.sh is gone or empty"
 printf '%s' "echo last" >>"$dir/078-price-gaps.sh"
 refused "a file without a last newline" "078-price-gaps.sh does not end with a newline"
 sed -i.bak 's/^echo "== /echo "/' "$dir/078-price-gaps.sh" && rm "$dir/078-price-gaps.sh.bak"

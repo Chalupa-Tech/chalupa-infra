@@ -96,8 +96,8 @@ plan() {
   local numbered='^([0-9]{3})(-[0-9]{3})*-[a-z][a-z0-9-]*$'
   for name in "${plan_first[@]}"; do plan_parts+=("$dir/$name.sh"); done
   # Nothing in the folder is passed over: a file that is not run must be seen.
-  for path in "$dir"/* "$dir"/.[!.]*; do
-    [ -e "$path" ] && [ "${path##*/}" != README.md ] || continue
+  for path in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    { [ -e "$path" ] || [ -L "$path" ]; } && [ "${path##*/}" != README.md ] || continue
     [[ "$path" == *.sh ]] || plan_fail "timescaledb-migrations/${path##*/} is no test file and would not run: name it <number>-<name>.sh"
     name="${path##*/}" name="${name%.sh}"
     [[ " ${plan_first[*]} ${plan_last[*]} " != *" $name "* ]] || continue

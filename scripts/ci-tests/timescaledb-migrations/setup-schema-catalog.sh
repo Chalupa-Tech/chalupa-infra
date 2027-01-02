@@ -80,6 +80,7 @@ def put(name, what):
     (out / f"{name}.json").write_text(json.dumps(what, indent=2, sort_keys=True) + "\n")
 put("catalog", {k: v for k, v in c.items() if k not in ("relations", "policies")})
 tables = {r["name"] for r in c["relations"]}
+assert len(tables) == len(c["relations"]), "two relations with one name would share a file"
 assert {p["table"] for p in c["policies"]} <= tables, "a policy on a table the catalog does not list"
 for r in c["relations"]:
     own = [p for p in c["policies"] if p["table"] == r["name"]]

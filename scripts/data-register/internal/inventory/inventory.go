@@ -110,6 +110,9 @@ func LoadCatalog(root string) (*Catalog, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", CatalogFile, f.Name(), err)
 		}
+		if len(part.Relations) == 0 && f.Name() != "catalog.json" {
+			return nil, fmt.Errorf("%s/%s: no relation in it", CatalogFile, f.Name())
+		}
 		if part.Source != "" {
 			c.Source, c.TimescaleDB = part.Source, part.TimescaleDB
 		}
