@@ -246,13 +246,16 @@ func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
 // checkedWords is what the check of a pick's data says (migration 082): it is
 // about the data behind the pick and never about the pick. A month that was not
 // checked, and a stock that its check left out, have no row.
+//
+// It says of which day it is: news since then is in no check.
 const checkedWords = "CASE WHEN k.symbol IS NULL THEN 'Not checked yet' ELSE concat_ws('. '," +
-	" CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END," +
+	" CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END" +
+	" || ' (as of ' || to_char(k.checked_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD') || ')'," +
 	" 'Found: ' || k.found, 'Still open: ' || k.still_open) END"
 
 // takenOverQuery: the month's picks that have agreed to a takeover, by the
 // reader of their headlines. They stay in the tables below: no check changes a pick.
-const takenOverQuery = "SELECT p.symbol AS \"Stock\", coalesce(max(p.company), '') AS \"Company\", count(DISTINCT p.number) AS \"Models\", max(k.found) AS \"What was found\"" +
+const takenOverQuery = "SELECT p.symbol AS \"Stock\", coalesce(max(p.company), '') AS \"Company\", count(DISTINCT p.number) AS \"Models\", max(k.found) AS \"What was found\", to_char(max(k.checked_at) AT TIME ZONE 'America/New_York', 'FMMonth FMDD') AS \"As of\"" +
 	" FROM forward_log_picks_v p JOIN pick_checks_v k ON k.period = p.period AND k.symbol = p.symbol AND k.taken_over" +
 	" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol ORDER BY p.symbol"
 

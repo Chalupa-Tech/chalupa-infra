@@ -2170,6 +2170,15 @@ if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without an
 } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
 grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||Not checked yet' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
 if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
+# What the check of a pick found, what is open and of which day it is stand beside the pick, and a takeover in the table above too (082).
+{
+  echo "BEGIN; INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version, checked_at)
+    VALUES ('00000000-0000-0000-0000-000000000082', '2099-01', '2098-12-31', '2099-01-01 02:00+00', 'AAA', 'agrees', true, '{Agreed to be bought,slow}', '{unread}', 1, 0, 'unknown', '2099-01-02 02:00+00'); SET LOCAL ROLE grafana_schwab_ddowell;"
+  page_sql 2099-01
+  echo "ROLLBACK;"
+} | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "082: a query of the page fails for a checked month"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||Not fully checked (as of January 1). Found: Agreed to be bought; slow. Still open: unread' "$work/page069" || fail "082: the check beside the pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1|Agreed to be bought; slow|January 1' "$work/page069" || fail "082: the takeover: $(cat "$work/page069")"
 {
   echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
     $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"
@@ -3322,7 +3331,7 @@ boards028="$chart/../../../platform/observability"
 asked028=" $(sed -n '/name: DB_TABLES$/{n;s/.*value: "\(.*\)"$/\1/p;}' "$boards028/templates/grafana-private-org.yaml") "
 [ "$(wc -w <<<"$asked028")" -gt 10 ] || fail "028: the tables the dashboards' Job asks for: $asked028"
 for t in $asked028; do [[ " $want028 " == *" public.$t:SELECT "* ]] || fail "028: the dashboards' Job asks for $t, which the login may not read"; done
-for t in $(grep -oE '(forward_log|volatility_fifth)_[a-z_]+' "$boards028/files/private-orgs/monthly-ranking.json" | sort -u); do
+for t in $(grep -oE '(forward_log|volatility_fifth|pick_checks)_[a-z_]+' "$boards028/files/private-orgs/monthly-ranking.json" | sort -u); do
   [[ "$asked028" == *" $t "* ]] || fail "028: the monthly page reads $t, and the dashboards' Job does not ask for it"
 done
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
@@ -5806,7 +5815,7 @@ out="$( (
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" 2>&1)" || fail "081: over rules of the same names: $out"
 [[ "$(grep '^def ' <<<"$out" | paste -sd ' ' -)" = *cardinality*agrees*differs* ]] || fail "081: rules that have only the names were kept: $out"
 if out="$( (
-  echo "BEGIN; DROP TABLE derived.pick_checks; GRANT SELECT ON public.orders TO picks_check;"
+  echo "BEGIN; DROP TABLE derived.pick_checks CASCADE; GRANT SELECT ON public.orders TO picks_check;"
   cat "$chart/migrations/081_pick_checks.sql"
   echo "ROLLBACK;"
 ) | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" 2>&1)"; then fail "081: took a role that could read already"; fi

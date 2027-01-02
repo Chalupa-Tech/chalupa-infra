@@ -80,12 +80,12 @@ spec:
                 - name: SHARADAR_PGUSER
                   valueFrom:
                     secretKeyRef:
-                      name: {{ $r.checksSecret }}
+                      name: {{ $r.loginSecret }}
                       key: username
                 - name: SHARADAR_PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: {{ $r.checksSecret }}
+                      name: {{ $r.loginSecret }}
                       key: password
                 - name: PGHOST
                   value: {{ $r.market.host }}

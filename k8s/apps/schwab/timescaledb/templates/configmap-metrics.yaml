@@ -131,7 +131,7 @@ data:
             description: "The same month as a number, YYYYMM"
         - first_open:
             usage: "GAUGE"
-            description: "The month's first open, by which its picks are to be checked, Unix time"
+            description: "When the month's recording closes, 9:30 AM New York on its first weekday, a holiday too, Unix time"
         - stocks:
             usage: "GAUGE"
             description: "Stocks the month's newest check looked at; 0 when it has none"

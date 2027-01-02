@@ -23,7 +23,7 @@ schema:
     properties:
       - { name: period, physicalType: text, description: "New York's current month, YYYY-MM" }
       - { name: period_number, physicalType: int4, description: "the same month as a number, YYYYMM" }
-      - { name: first_open, physicalType: timestamptz, description: "the month's first open, by which its picks are to be checked" }
+      - { name: first_open, physicalType: timestamptz, description: "when the month's recording closes: 9:30 AM New York on its first weekday, a holiday too" }
       - { name: stocks, physicalType: int4, description: "how many stocks the newest check looked at; 0 when the month has none" }
       - { name: differing, physicalType: int4, description: "how many of them have a price that a second source does not agree with" }
 slaProperties:

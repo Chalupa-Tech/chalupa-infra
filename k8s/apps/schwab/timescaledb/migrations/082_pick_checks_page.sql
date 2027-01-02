@@ -48,6 +48,6 @@ COMMENT ON VIEW public.pick_checks_now IS
 'Used for: the alerts on the check of the month''s picks. One row, always: New York''s current month, and counts of its newest check. No stock is named.';
 COMMENT ON COLUMN public.pick_checks_now.period IS 'New York''s current month, YYYY-MM';
 COMMENT ON COLUMN public.pick_checks_now.period_number IS 'the same month as a number, YYYYMM';
-COMMENT ON COLUMN public.pick_checks_now.first_open IS 'the month''s first open, by which its picks are to be checked';
+COMMENT ON COLUMN public.pick_checks_now.first_open IS 'when the month''s recording closes: 9:30 AM New York on its first weekday, a holiday too';
 COMMENT ON COLUMN public.pick_checks_now.stocks IS 'how many stocks the newest check looked at; 0 when the month has none';
 COMMENT ON COLUMN public.pick_checks_now.differing IS 'how many of them have a price that a second source does not agree with';

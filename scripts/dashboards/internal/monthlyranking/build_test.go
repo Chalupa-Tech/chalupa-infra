@@ -454,6 +454,7 @@ func TestCheckedBesideEachPick(t *testing.T) {
 			"LEFT JOIN pick_checks_v k ON k.period = '$period' AND k.symbol = t.symbol",
 			"WHEN k.symbol IS NULL THEN 'Not checked yet'",
 			"WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found'",
+			" || ' (as of ' || to_char(k.checked_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD') || ')'",
 			"'Found: ' || k.found", "'Still open: ' || k.still_open", "AS \"Checked\"",
 		} {
 			if strings.Count(query, want) != 1 {
