@@ -57,6 +57,9 @@ fw_refused "$(list083 "made_at=now()")" "083: a list twice" "the month has its l
 # A name that is on it and one that is not are refused alike, or the writer could ask for each name in turn.
 for name083 in AAA DDD; do
   fw_refused "$(row083 "made_at=now()" place=4 held=4 "symbol='$name083'")" "083: $name083 added later" "the month has its list"
+  for level083 in "REPEATABLE READ" SERIALIZABLE; do
+    fw_refused "BEGIN ISOLATION LEVEL $level083; $(row083 "made_at=now()" place=4 held=4 "symbol='$name083'") COMMIT" "083: $name083 at $level083" "written at read committed"
+  done
 done
 for change in "UPDATE simple_list_names SET symbol = 'ZZZ'" "DELETE FROM simple_list_names" "TRUNCATE simple_list_names"; do
   fw_refused "$change" "083: $change by the writer" "permission denied"

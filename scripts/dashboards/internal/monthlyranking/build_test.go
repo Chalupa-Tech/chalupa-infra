@@ -230,6 +230,60 @@ func TestLongTextHasRoom(t *testing.T) {
 	}
 }
 
+// What a table says when it has no row stays out of its empty cells: Grafana
+// fills both from the same setting. "not yet" is meant for the cells.
+func TestAnEmptyCellIsBlank(t *testing.T) {
+	raw, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type panel struct {
+		ID          int    `json:"id"`
+		Type        string `json:"type"`
+		FieldConfig struct {
+			Defaults struct {
+				NoValue string `json:"noValue"`
+			} `json:"defaults"`
+			Overrides []struct {
+				Matcher    struct{ ID, Options any }
+				Properties []struct {
+					ID    string `json:"id"`
+					Value any    `json:"value"`
+				} `json:"properties"`
+			} `json:"overrides"`
+		} `json:"fieldConfig"`
+		Panels []panel `json:"panels"`
+	}
+	var page panel
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	var says []int
+	var look func(panel)
+	look = func(p panel) {
+		for _, q := range p.Panels {
+			look(q)
+		}
+		if p.Type != "table" || p.FieldConfig.Defaults.NoValue == "" || p.FieldConfig.Defaults.NoValue == "not yet" {
+			return
+		}
+		says = append(says, p.ID)
+		blank := false
+		for _, o := range p.FieldConfig.Overrides {
+			for _, property := range o.Properties {
+				blank = blank || o.Matcher.ID == "byRegexp" && o.Matcher.Options == "/.*/" && property.ID == "noValue" && property.Value == ""
+			}
+		}
+		if !blank {
+			t.Errorf("panel %d puts %q into its empty cells", p.ID, p.FieldConfig.Defaults.NoValue)
+		}
+	}
+	look(page)
+	if fmt.Sprint(says) != "[124 122 123 125]" {
+		t.Errorf("the tables that say what having no row means are %v", says)
+	}
+}
+
 // A blank place in a ranking is a model that ranked fewer names than another,
 // not a month with nothing recorded, and a model's name in a heading wraps.
 func TestRankingPanels(t *testing.T) {

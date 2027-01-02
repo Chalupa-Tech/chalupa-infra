@@ -209,6 +209,18 @@
         "overrides": [
           {
             "matcher": {
+              "id": "byRegexp",
+              "options": "/.*/"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          },
+          {
+            "matcher": {
               "id": "byName",
               "options": "Company"
             },
@@ -301,6 +313,18 @@
           "noValue": "No stock was picked by two models or more, or nothing was recorded: Details says which."
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/.*/"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -499,6 +523,18 @@
               "noValue": "none"
             },
             "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/.*/"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": ""
+                  }
+                ]
+              },
               {
                 "matcher": {
                   "id": "byName",
@@ -718,6 +754,18 @@
               "noValue": "No simple list is shown for this month."
             },
             "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/.*/"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": ""
+                  }
+                ]
+              },
               {
                 "matcher": {
                   "id": "byName",

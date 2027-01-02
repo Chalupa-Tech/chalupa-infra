@@ -35,6 +35,10 @@ BEGIN
     RAISE EXCEPTION 'a list is recorded at its transaction''s own time' USING ERRCODE = 'check_violation';
   END IF;
   -- Before the rule that a symbol stands once: its error would tell the writer, which may not read a name, whether a name it tries is on the list.
+  -- An older snapshot would not see the month that the rule sees (as 031).
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'a list is written at read committed' USING ERRCODE = 'check_violation';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('simple_list_names'));
   IF EXISTS (SELECT 1 FROM public.simple_list_names n WHERE n.list = NEW.list AND n.period = NEW.period AND n.recorded_at <> now()) THEN
     RAISE EXCEPTION 'the month has its list' USING ERRCODE = 'check_violation';

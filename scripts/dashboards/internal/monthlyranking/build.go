@@ -253,9 +253,8 @@ func eachPickQuery(only string) string {
 
 // eachPick is a table of eachPickQuery.
 func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
-	return wide(grid(id, "", eachPickQuery(only), y, h).
-		Filterable(true).
-		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120, "Checked": 420})
+	return wide(noRows(grid(id, "", eachPickQuery(only), y, h), none).
+		Filterable(true), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120, "Checked": 420})
 }
 
 // checkedWords is what the check of a pick's data says (migration 082): it is
@@ -311,6 +310,13 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", query)).
 		Inspect(true) // a cell opens to its whole text, however long
+}
+
+// noRows says what a table without a row means. Grafana puts a table's text for
+// "no value" into each empty cell too, where a blank is meant: an empty reason
+// against a stock said that no stock was picked.
+func noRows(p *table.PanelBuilder, says string) *table.PanelBuilder {
+	return p.NoValue(says).OverrideByRegexp("/.*/", []dashboard.DynamicConfigValue{{Id: "noValue", Value: ""}})
 }
 
 // wide gives each named column its own width and wraps its text: a table shares
@@ -422,8 +428,8 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(against(111, "Our picks against the whole list", false, 4, 7)).
 		WithPanel(words(3, "", underText, 11, 5)).
 		WithPanel(words(2, "The picks for $period", whyText+" $late\n\n"+unreadText, 16, 5)).
-		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4).
-			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
+		WithPanel(wide(noRows(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4),
+			"The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
 			Description("Picks that a reader of their headlines said have agreed to a takeover, as of the day shown; a deal called off since can still stand here. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
 				"The monthly check finds the headlines that name the stock and use words of a deal, an exchange notice, a special dividend, a split or a new name, and does not read them: it says beside the pick how many have no reader's answer on record. A headline in other words can be missed.")).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).
@@ -439,9 +445,9 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 35, layout.GridWidth, 1)).
 			Collapsed(true).
 			WithPanel(words(9, "", simpleText, 36, 5)).
-			WithPanel(wide(grid(125, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 41, 18).
-				Filterable(true).
-				NoValue("No simple list is shown for this month."), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
+			WithPanel(wide(noRows(grid(125, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 41, 18),
+				"No simple list is shown for this month.").
+				Filterable(true), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
 		WithRow(details(36)).
 		Build()
 }
