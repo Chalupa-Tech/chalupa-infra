@@ -178,6 +178,17 @@ stringData:
           - cause = no-current-samples
         target_matchers:
           - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|WireGuardCheckStopped|ListingDayMissing|AssetTypesStale|PriceLoadMissed|ForwardLogCheckMissed|PriceFingerprintCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort|OptionLongRunMissingOrShort|OrdersNotPolled|OrdersNotTold|SharadarWeeklyCheckNotPassed|AlertRuleHasNoSeries"
+      # Without kube-state-metrics these fire because their CronJob's series are
+      # gone, and can see no real failure: on 2027-01-01 four did beside
+      # TargetDown. BackupsUnhealthy and LonghornBackupUnwatched are left out:
+      # the first also reads other sources, and both take an hour or more, so they
+      # are a second word about a loss that lasts.
+      # alert-series-test.py asks for a new rule of this kind here.
+      - source_matchers:
+          - alertname = TargetDown
+          - job = kube-state-metrics
+        target_matchers:
+          - alertname =~ "LonghornMkfsGuardNotApplied|SharadarUpdateMissing|SharadarWeeklyCheckNotPassed|SharadarDatabaseBackupMissing|SharadarBackupMissing|SharadarLockoutProbeStale|PriceLoadMissed|ForwardLogCheckMissed"
       - source_matchers:
           - severity = critical
         target_matchers:

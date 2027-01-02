@@ -1,4 +1,4 @@
-# promtool unit tests for ArgoCDOutOfSync and NodeCPUPressure (alert-triage
+# promtool unit tests for ArgoCDOutOfSync, NodeCPUPressure and PodCrashLooping (alert-triage
 # phase-32), run by longhorn-backup-alert-test.sh with the rules it writes.
 rule_files:
   - rules.yaml
@@ -63,3 +63,35 @@ tests:
       - eval_time: 130m
         alertname: NodeCPUPressure
         exp_alerts: [{exp_labels: {severity: warning, instance: a}}]
+
+  # As on 2027-01-01: kube-state-metrics gone for an hour, then back as another pod.
+  # promtool counts a new series from its first sample, so the first case passes
+  # with increase() too: VictoriaMetrics is what counted from 0.
+  - name: old restarts told by a new kube-state-metrics pod are not a crash loop
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="old"}'
+        values: '5x20 _x200'
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="new"}'
+        values: '_x80 5x100'
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="q", container="c", instance="old"}'
+        values: '5x20 _x200'
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="q", container="c", instance="new"}'
+        values: '_x22 5x100'
+    alert_rule_test:
+      - {eval_time: 35m, alertname: PodCrashLooping, exp_alerts: []}
+      - {eval_time: 95m, alertname: PodCrashLooping, exp_alerts: []}
+
+  - name: a container that restarts every 2 minutes is, also across a new kube-state-metrics pod
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="old"}'
+        values: '0 0 1 1 2 2 3 3 4 4 5 5 _x60'
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="new"}'
+        values: '_x11 6 6 7 7 8 8 9 9 10 10 11 11 12 12 12x60'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: PodCrashLooping, exp_alerts: []}
+      - eval_time: 20m
+        alertname: PodCrashLooping
+        exp_alerts: [{exp_labels: {severity: error, namespace: n, pod: p, container: c}}]
+      - {eval_time: 50m, alertname: PodCrashLooping, exp_alerts: []}

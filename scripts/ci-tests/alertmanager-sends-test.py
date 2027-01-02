@@ -175,6 +175,8 @@ PAPER = {"alertname": "PaperTraderReconcileStale", "namespace": "n", "severity":
 PAPER_W = {"alertname": "PaperTraderFillsHeld", "namespace": "n", "severity": "warning", "book_id": "b"}
 NODE_W = {"alertname": "NodeWarning", "namespace": "n", "severity": "warning", "node": "x"}
 NODE_DOWN = {"alertname": "NodeDown", "severity": "critical", "node": "x"}
+KSM_DOWN = {"alertname": "TargetDown", "namespace": "o", "severity": "warning", "job": "kube-state-metrics"}
+KSM_BLIND = {"alertname": "SharadarUpdateMissing", "namespace": "sharadar", "severity": "warning"}
 ALL = (W, JOB, BOARD, LOGIN, ERROR, CRITICAL, REFUSED, PAPER, PAPER_W)
 REPEATED = lambda g: g[0] >= 2 and g[1] == 0
 
@@ -226,6 +228,17 @@ with Run({"start_time": f"{far:02d}:00", "end_time": f"{far:02d}:10"}) as r:
         r.sent("discord-warning", "NodeWarning"),
         (1, 0),
     )
+
+    # kube-state-metrics down: one message, and what still stands is told once it is back.
+    r.post(KSM_DOWN)
+    time.sleep(3)
+    r.post(KSM_BLIND)
+    time.sleep(4)
+    check("kube-state-metrics down is told", r.sent("discord-warning", "TargetDown"), (1, 0))
+    check("a rule that only misses its series is not", r.sent("discord-warning", "SharadarUpdateMissing"), (0, 0))
+    r.post(KSM_DOWN, end=True)
+    time.sleep(4)
+    check("it is told if it stands after that", r.sent("discord-warning", "SharadarUpdateMissing"), (1, 0))
 
 PDB = {"alertname": "APdb", "namespace": "n", "severity": "warning", "poddisruptionbudget": "b1[z-a", "service": "ksm"}
 with Run({"start_time": "00:00", "end_time": "24:00"}, refuse=["discord-morning-list"]) as r:

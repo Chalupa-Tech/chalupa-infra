@@ -381,8 +381,14 @@ spec:
     # ── Error ────────────────────────────────────────────────────────
     - name: error
       rules:
+        # Not increase(): VictoriaMetrics counts a new series from 0, so a new
+        # kube-state-metrics pod made 15 containers with old restarts "crash-loop"
+        # on 2027-01-01. Counts of one container are compared across its pods.
         - alert: PodCrashLooping
-          expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+          expr: |
+            max by (namespace, pod, container) (kube_pod_container_status_restarts_total)
+              - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total[15m]))
+              > 3
           for: 10m
           labels:
             severity: error
@@ -2658,7 +2664,7 @@ spec:
           expr: |
             (time() - max(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"}) > 30 * 60)
             or absent(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"})
-          for: 5m
+          for: 15m # after TargetDown (10m), which mutes it when kube-state-metrics is down
           labels:
             severity: warning
           annotations:

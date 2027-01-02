@@ -199,6 +199,21 @@ def main():
         ]
         assert any(re.search(r"\b%s\b" % GUARD, m) for m in muted), "%s is not muted by MetricsPipelineStale" % GUARD
 
+        # kube-state-metrics down is one alert, not one for each rule that fires when its series are gone.
+        absent = re.compile(r"absent(?:_over_time)?\(kube_")
+        # The last of these already stays quiet without kube-state-metrics; the config says why for the two before it.
+        told_apart = {GUARD, "BackupsUnhealthy", "LonghornBackupUnwatched", "PriceFingerprintCheckMissed"}
+        blind = {n for n, r in rules.items() if absent.search(r["expr"])} - told_apart
+        (rule,) = [i for i in config["inhibit_rules"] if "job = kube-state-metrics" in i["source_matchers"]]
+        (names,) = [re.fullmatch(r'alertname =~ "(.*)"', m)[1] for m in rule["target_matchers"]]
+        if set(names.split("|")) != blind:
+            fail(
+                "TargetDown of kube-state-metrics mutes %s, and the rules that fire without its series are %s"
+                % (sorted(names.split("|")), sorted(blind))
+            )
+        early = [n for n in blind if rules[n]["for"] in ("1m", "2m", "5m", "10m")]
+        assert not early, "%s would be sent before TargetDown (10m) can mute it" % early
+
         # One message per metric, or Discord cuts an exporter-wide loss short.
         (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r.get("matchers", [])]
         assert "metric" in route["group_by"], "%s is not grouped by metric" % GUARD
