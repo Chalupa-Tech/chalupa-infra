@@ -68,6 +68,10 @@ SKIPPED = {
     ],
     "rendered": [
         (
+            r"^k8s/apps/ranking-rig/templates/cronjob-rehearse\.yaml$",
+            "rendered only while monthly.plan is set; model-table-alert-rules-test.sh renders it and holds its pod to rig-monthly's, which is read",
+        ),
+        (
             r"^k8s/apps/schwab/go-event-feed/templates/earnings-history\.yaml$",
             "a one-time load, rendered only while earningsHistory.run is set",
         ),

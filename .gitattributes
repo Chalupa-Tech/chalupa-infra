@@ -1,0 +1,2 @@
+# tbls writes these with plain line ends, and they are compared byte for byte.
+/docs/schema/market/*.md text eol=lf

@@ -43,7 +43,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: fetch
-              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ include "ranking-rig.monthlyVersion" $ }}"
+              image: {{ include "ranking-rig.monthlyImage" $ | quote }}
               imagePullPolicy: Always
               command: ["python", "-c", ""]
               securityContext:
