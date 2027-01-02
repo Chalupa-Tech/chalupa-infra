@@ -404,7 +404,7 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(words(3, "", underText, 11, 5)).
 		WithPanel(words(2, "The picks for $period", whyText+" $late", 16, 4)).
 		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 20, 5).
-			NoValue("None is known from headlines that somebody has read. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
+			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
 			Description("Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
 				"The monthly check finds the headlines that could tell of a takeover and does not read them: it says beside the pick how many nobody has read.")).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).

@@ -204,7 +204,7 @@
             "align": "auto",
             "inspect": true
           },
-          "noValue": "None is known from headlines that somebody has read. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."
+          "noValue": "The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."
         },
         "overrides": [
           {

@@ -1629,7 +1629,7 @@ spec:
             severity: warning
           annotations:
             summary: "The picks of {{ "{{" }} $labels.period {{ "}}" }} are not checked, and the month has opened"
-            description: "The ranking is recorded and stays as it is; the monthly page says 'Not checked yet' beside each pick. CronJob picks-check in namespace sharadar makes the check. Read its last Job's log as the operator: 'waiting: ...' says what it waits for (Sharadar's prices of the month's last day, a whole ranking, a standby that is behind), 'failed ...' that it broke. It is also so when the CronJob is suspended. Once that is put right, it checks the month at its next start, or start a Job from it. k8s/apps/sharadar/jobs/README.md, \"picks-check\", in chalupa-infra."
+            description: "At least one model's ranking is recorded, and what is recorded stays as it is; the monthly page says 'Not checked yet' beside each pick. CronJob picks-check in namespace sharadar makes the check. Read its last Job's log as the operator: 'waiting: ...' says what it waits for (Sharadar's prices of the month's last day, all four models' rankings, a standby that is behind), 'failed ...' that it broke. It is also so when the CronJob is suspended. Once that is put right, it checks the month at its next start, or start a Job from it. k8s/apps/sharadar/jobs/README.md, \"picks-check\", in chalupa-infra."
 
         # One stock that differs is on the page and asks nothing of anybody.
         # Three at once point at our prices, which every pick rests on.
@@ -1640,7 +1640,7 @@ spec:
             severity: error
           annotations:
             summary: "{{ "{{" }} $value {{ "}}" }} picks of {{ "{{" }} $labels.period {{ "}}" }} have a price that a second source does not agree with"
-            description: "So many at once point at a fault in our own prices, and not at the stocks. Change nothing in the recorded ranking. The monthly page names them under 'Checked'. Compare their last closes and large moves in price_daily (database market) with a public chart, and look at the last price load and at splits of those days. When our prices are wrong, load them again and run picks-check with --again: this ends when the newest check has fewer than three."
+            description: "So many at once point at a fault in our own prices, and not at the stocks. Change nothing in the recorded ranking. The monthly page names them under 'Checked'. Compare their last closes and large moves in price_daily (database market) with a public chart, and look at the last price load and at splits of those days. When ours are wrong, loading them again mends what comes after and not this: the check reads our prices as they stood when the ranking was made, so a second one says the same. Write down what was wrong and silence this alert until the next month."
 
         # Two hourly jobs inside the database give each listed stock its id:
         # assign_security_ids, and point_security_ids after it, which joins a
