@@ -51,6 +51,9 @@ EXCUSED = {
     "schwab_feed_universe_quote_pass_whole_timestamp_seconds": "appears with the process's first whole pass; UniverseQuotesStopped fires when that is missing",
     "vector_longhorn_csi_format_failures_total": "appears with the first log line it counts",
     "vector_nats_refusals_total": "appears with the first log line it counts",
+    "cnpg_monthly_plan_holds": "no row before a plan's first live rehearsal; MonthlyPlanNotRehearsed fires when a deployed plan has none",
+    "cnpg_monthly_plan_passed_at": "as cnpg_monthly_plan_holds",
+    "cnpg_monthly_plan_stopped": "as cnpg_monthly_plan_holds",
     # kube-state-metrics exports these only while the state holds.
     "kube_job_failed": "only while a failed Job exists",
     "kube_pod_container_status_waiting_reason": "only while a container waits",
