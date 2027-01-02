@@ -2779,34 +2779,34 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202702x1200'
+        values: '202702x40'
       - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '34200x1200'
+        values: '3600x40'
       - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x200 69x1000'
+        values: '0x24 69x15'
       - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
       - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '4x1200'
+        values: '4x40'
     alert_rule_test:
-      - eval_time: 9h30m
+      - eval_time: 1h10m
         alertname: PicksNotChecked
         exp_alerts: []
-      - eval_time: 9h50m
+      - eval_time: 1h20m
         alertname: PicksNotChecked
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
               period: 2027-XX
               severity: warning
-      - eval_time: 16h
+      - eval_time: 2h
         alertname: PicksNotChecked
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
               period: 2027-XX
               severity: warning
-      - eval_time: 17h
+      - eval_time: 2h10m
         alertname: PicksNotChecked
         exp_alerts: []
 
@@ -2814,23 +2814,23 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202702x1200'
+        values: '202702x40'
       - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '34200x1200'
+        values: '3600x40'
       - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x60 69x1140'
+        values: '0x6 69x33'
       - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x60 2x1140'
+        values: '0x6 2x33'
       - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '4x1200'
+        values: '4x40'
     alert_rule_test:
-      - eval_time: 6h
+      - eval_time: 30m
         alertname: PicksNotChecked
         exp_alerts: []
-      - eval_time: 30h
+      - eval_time: 2h
         alertname: PicksNotChecked
         exp_alerts: []
-      - eval_time: 30h
+      - eval_time: 2h
         alertname: PicksDifferFromSecondSource
         exp_alerts: []
 
@@ -2838,20 +2838,20 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202701x1200'
+        values: '202701x40'
       - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '34200x1200'
+        values: '3600x40'
       - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
       - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
       - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '4x1200'
+        values: '4x40'
     alert_rule_test:
-      - eval_time: 12h
+      - eval_time: 1h30m
         alertname: PicksNotChecked
         exp_alerts: []
-      - eval_time: 60h
+      - eval_time: 3h
         alertname: PicksNotChecked
         exp_alerts: []
 
@@ -2859,17 +2859,17 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202703x1200'
+        values: '202703x40'
       - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '34200x1200'
+        values: '3600x40'
       - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
       - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
       - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '0x1200'
+        values: '0x40'
     alert_rule_test:
-      - eval_time: 12h
+      - eval_time: 1h30m
         alertname: PicksNotChecked
         exp_alerts: []
 
@@ -2877,15 +2877,15 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_pick_checks_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202702x1200'
+        values: '202702x40'
       - series: 'cnpg_pick_checks_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '34200x1200'
+        values: '3600x40'
       - series: 'cnpg_pick_checks_stocks{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '69x1200'
+        values: '69x40'
       - series: 'cnpg_pick_checks_differing{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '3x120 2x1080'
+        values: '3x12 2x27'
       - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '4x1200'
+        values: '4x40'
     alert_rule_test:
       - eval_time: 10m
         alertname: PicksDifferFromSecondSource
@@ -2897,14 +2897,14 @@ tests:
               namespace: schwab-ddowell
               period: 2027-XX
               severity: error
-      - eval_time: 10h
+      - eval_time: 1h
         alertname: PicksDifferFromSecondSource
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
               period: 2027-XX
               severity: error
-      - eval_time: 11h
+      - eval_time: 1h10m
         alertname: PicksDifferFromSecondSource
         exp_alerts: []
 

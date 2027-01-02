@@ -197,14 +197,14 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick.",
+      "description": "Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. The monthly check finds the headlines that could tell of a takeover and does not read them: it says beside the pick how many nobody has read.",
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "auto",
             "inspect": true
           },
-          "noValue": "None that we know of. Where the tables below say \"Not checked yet\", nobody has looked."
+          "noValue": "None is known from headlines that somebody has read. A pick below can still be one where Checked says \"Not checked yet\", or that nobody has read its headlines."
         },
         "overrides": [
           {
@@ -281,7 +281,7 @@
           "refId": "A"
         }
       ],
-      "title": "Already being taken over",
+      "title": "Already being taken over, as far as the headlines have been read",
       "transparent": false,
       "type": "table"
     },

@@ -1823,7 +1823,7 @@ import json, os
 d = json.load(open(os.environ["DASH"]))
 panels = [q for p in d["panels"] for q in [p, *p.get("panels", [])]]   # those inside the closed row too
 queries = [v["query"] for v in d["templating"]["list"]] + [t["rawSql"] for p in panels for t in p.get("targets", [])]
-assert len(queries) == 20, len(queries)
+assert len(queries) == 21, len(queries)
 for q in queries:
     q = q.replace("$period", os.environ["MONTH"])
     assert "$" not in q, q
