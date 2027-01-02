@@ -36,6 +36,7 @@ Use its home address (`host_vars/dpi2/k3s.yml`) when Tailscale is what is broken
 Only when both private ways fail.
 The security group `oracle2-ssh` is attached to `oracle2` for this and has no rules: adding one opens SSH, deleting it closes SSH.
 Nothing on the machine refuses SSH, so that one rule is enough.
+Oracle's rules are code, in `terraform/oracle` of chalupa-fw-infra, and a daily check there fails while a rule added by hand stands: delete the rule and it passes again.
 
 1. Find your own public address: open `https://ifconfig.me` on the machine you will connect from.
 2. Sign in to Oracle's website, in the region `oracle2` is in.
@@ -72,7 +73,7 @@ Without a password it still shows the boot messages, and **Reboot** on the insta
 If SSH itself is broken and no user has a password, put a new system on the machine: **More actions**, **Replace boot volume**, an Ubuntu 24.04 image, and keep the old volume.
 If the website does not let you, as on 2027-01-01, terminate `oracle2`, keeping its boot volume, and create it anew: the same name, shape, subnet and SSH key, Ubuntu 24.04 for ARM, and the private address in `host_vars/oracle2/k3s.yml`.
 The free allowance has no room for both, and Oracle may have no free machine at that moment.
-A new machine has a new network interface: attach `oracle2-ssh` to it, and read every rule that reaches it.
+A new machine has a new network interface: attach `oracle2-ssh` to it by a change to `terraform/oracle` in chalupa-fw-infra, and read every rule that reaches it.
 Then join it again, its old entries in the cluster and in Tailscale taken away first (`docs/adr/007-cross-site-wireguard-routing.md`, "A node behind oracle1").
 What exists only on `oracle2` is what it has buffered and home has not copied yet; the old volume still has it.
 
@@ -98,12 +99,14 @@ Keep one SSH session to `oracle2` open throughout.
    On `oracle1`, watch the tunnel: `sudo tcpdump -ni wg0 -c 5 "tcp port 22 and host <private>"`.
    On `dpi2`, `ip route get <private>` must say `dev wg0`.
    Then log in with the very command of "The two private ways", `dpi2`'s home address in it.
+   On `oracle2`, `echo $SSH_CONNECTION` starts with `dpi2`'s address inside the tunnel, not its home address.
    The capture must show the login. Without it, the login may have gone another way.
 
 3. Reboot `oracle2`, and repeat both logins.
 
 ## What keeps it closed
 
+The rules are changed in `terraform/oracle` of chalupa-fw-infra, not on the website.
 Oracle lets a packet in when **any** rule of the subnet's security list **or** of the machine's own groups allows it.
 `oracle2` shares its subnet with `oracle1`, so a public rule in the subnet's list opens both.
 
