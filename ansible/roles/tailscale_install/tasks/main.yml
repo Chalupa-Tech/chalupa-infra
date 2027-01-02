@@ -37,16 +37,83 @@
   failed_when: false
   changed_when: false
 
+- name: Get Tailscale operator OAuth token (for the sign-in key and the key expiry)
+  ansible.builtin.uri:
+    url: "https://api.tailscale.com/api/v2/oauth/token"
+    method: POST
+    body: "client_id={{ ts_operator_client_id }}&client_secret={{ ts_operator_client_secret }}"
+    headers:
+      Content-Type: "application/x-www-form-urlencoded"
+    status_code: [200]
+  register: ts_oauth_resp
+  until: ts_oauth_resp is succeeded
+  retries: 5
+  delay: 10
+  no_log: true
+
+# A saved key lives 90 days at most (tailscale.com/kb/1085/auth-keys), and the
+# one in the vault was gone when oracle2 was to join (2027-01-01). So a host
+# without a `tailscale_auth_key` of its own gets a key for one sign-in, made now.
+- name: Make a one-time sign-in key
+  ansible.builtin.uri:
+    url: "https://api.tailscale.com/api/v2/tailnet/-/keys"
+    method: POST
+    body_format: json
+    body:
+      capabilities:
+        devices:
+          create:
+            reusable: false
+            ephemeral: false
+            preauthorized: true
+            tags: "{{ tailscale_tags.split(',') | map('trim') | list }}"
+      expirySeconds: 600
+      description: "ansible {{ inventory_hostname }}"
+    headers:
+      Authorization: "Bearer {{ ts_oauth_resp.json.access_token }}"
+    status_code: [200, 400, 401, 403, 404]
+  register: tailscale_install_new_key
+  until: tailscale_install_new_key is succeeded
+  retries: 5
+  delay: 10
+  when:
+    - ts_status.rc != 0
+    - tailscale_auth_key is not defined
+  no_log: true
+
+- name: Stop if Tailscale refused to make the key
+  ansible.builtin.assert:
+    that: tailscale_install_new_key.status == 200
+    fail_msg: >-
+      Tailscale made no sign-in key for {{ tailscale_tags }}: {{ tailscale_install_new_key.status }}
+      {{ tailscale_install_new_key.json.message | default('') }}.
+      The API client (ts_operator_client_id) needs the scope auth_keys and that very tag.
+    quiet: true
+  when: tailscale_install_new_key is not skipped
+
+# --timeout: without it `up` waits forever for an approval nobody will give.
 - name: Authenticate Tailscale with Auth Key
   ansible.builtin.command: >
-    tailscale up --authkey={{ tailscale_auth_key }} --accept-dns=true
+    tailscale up --timeout=90s
+    --authkey={{ tailscale_auth_key | default(tailscale_install_new_key.json.key) }} --accept-dns=true
     --accept-routes={{ tailscale_accept_routes | default(true) | bool | lower }}
     --hostname={{ tailscale_short_hostname | default(inventory_hostname) }}
     --advertise-routes={{ tailscale_advertise_routes | default('') }}
     {% if tailscale_tags is defined %}--advertise-tags={{ tailscale_tags }}{% endif %}
   when: ts_status.rc != 0
+  register: tailscale_install_up
   changed_when: ts_status.rc != 0
+  failed_when: false # The next task fails, and says why
   no_log: true # Mask authkey in logs
+
+- name: Stop if the sign-in failed, with Tailscale's reason and no key
+  ansible.builtin.assert:
+    that: tailscale_install_up.rc == 0
+    fail_msg: >-
+      tailscale up failed ({{ tailscale_install_up.rc }}):
+      {{ tailscale_install_up.stderr | default('') | regex_replace('tskey-[A-Za-z0-9_-]+', '(key hidden)') }}
+    quiet: true
+  when: tailscale_install_up is not skipped
 
 # `tailscale set` has no --advertise-tags flag (only `tailscale up` does),
 # so tags are applied at authentication and checked below, not set here.
@@ -101,21 +168,6 @@
   vars:
     tailscale_install_self: "{{ (tailscale_install_tag_status.stdout | from_json).Self | default({}) }}"
   when: tailscale_tags is defined
-
-- name: Get Tailscale operator OAuth token (for key expiry API)
-  ansible.builtin.uri:
-    url: "https://api.tailscale.com/api/v2/oauth/token"
-    method: POST
-    body: "client_id={{ ts_operator_client_id }}&client_secret={{ ts_operator_client_secret }}"
-    headers:
-      Content-Type: "application/x-www-form-urlencoded"
-    status_code: [200]
-  register: ts_oauth_resp
-  until: ts_oauth_resp is succeeded
-  retries: 5
-  delay: 10
-  when: ts_status_json.rc == 0
-  no_log: true
 
 - name: Disable Tailscale key expiry via API
   ansible.builtin.uri:

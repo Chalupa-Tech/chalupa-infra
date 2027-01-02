@@ -92,6 +92,8 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
    With `-s 1472` oracle1 must answer `Frag needed and DF set (mtu = 1420)`: without that answer, a large transfer hangs while small ones work.
    Do not go on while one fails. This is the path of pods and nodes; the join itself goes over Tailscale, and the next step checks that before it installs K3s.
 3. `ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2` (the hostname, the users, Tailscale, and a check that the cluster's name answers), then `ansible-playbook playbooks/bootstrap.yml --limit oracle2` (K3s).
+   Run that second one over the Tailscale name, with `ansible_host` set to it and `ansible_ssh_common_args` to `-o HostKeyAlias=<public>`, so that the key you compared still counts: the first try on 2027-01-01 lost its connection when the home line dropped, and a connection over Tailscale outlives a switch of the line.
+   The sign-in uses a key for one machine and ten minutes, made by Ansible's API client; that client needs the scope `auth_keys` and the tag of the nodes.
 4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.
    Ready says nothing about pod traffic, and `MeshPathDown` is blind to a path that never worked.
    So every other node must be listed, both ways, by `sum by (source_node, target_node) (increase(telemetry_mesh_probe_total{result="success", source_node="oracle2"}[5m])) > 0` and the same with `target_node="oracle2"`.
