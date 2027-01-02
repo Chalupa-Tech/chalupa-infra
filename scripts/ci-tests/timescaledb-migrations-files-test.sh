@@ -7,7 +7,9 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/tsdb-files.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+# Passes only from its last line: bash 3.2, the Mac's, ends with 0 on an unset variable once a trap is set.
+passed=""
+trap 'rm -rf "$work"; [ -n "$passed" ] || exit 1' EXIT
 fail() {
   echo "FAIL: $*" >&2; exit 1
 }
@@ -106,3 +108,4 @@ grep -qF "060-kalshi-books.sh ended the run" <<<"$out" || fail "a file that call
 
 wait "$lint" || fail "the files, joined, are not clean: $(cat "$work/lint")"
 echo "timescaledb-migrations files: $count files, every migration has one"
+passed=1
