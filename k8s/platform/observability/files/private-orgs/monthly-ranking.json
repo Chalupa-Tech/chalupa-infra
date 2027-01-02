@@ -177,14 +177,14 @@
     },
     {
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 24,
         "x": 0,
         "y": 16
       },
       "id": 2,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders. $late",
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders. $late\n\n**Nobody reads the news headlines of these picks.** Checked says beside each pick how many could tell of a takeover.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -267,10 +267,10 @@
         ]
       },
       "gridPos": {
-        "h": 5,
+        "h": 4,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 21
       },
       "id": 124,
       "repeatDirection": "h",

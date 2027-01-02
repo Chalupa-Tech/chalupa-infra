@@ -462,6 +462,9 @@ func TestCheckedBesideEachPick(t *testing.T) {
 			}
 		}
 	}
+	if raw, err := Render(); err != nil || strings.Count(string(raw), "Nobody reads the news headlines of these picks") != 1 {
+		t.Errorf("the page does not say once that nobody reads the headlines: %v", err)
+	}
 	if !strings.Contains(takenOverQuery, "AND k.taken_over") || !strings.Contains(takenOverQuery, aPick) {
 		t.Error("the takeovers are not those of the month's picks")
 	}
