@@ -138,13 +138,13 @@ monthly:
   # once a rehearsal of the new version has passed, and always before a month whose models change:
   # README.md, "The version that records the month". The chart refuses one before v0.26.0. Not named
   # `tag`: the release's deploy step refuses a file with two such lines.
-  version: v0.26.0
+  version: v0.29.0
   # The plan that records the month (data-estate phase 30): its sha256, which `rig plan` printed, and the digest
   # of the image it names. Merging the two approves the plan, for its month and each one after it until another
   # is merged; version, plan and digest move together. Empty: nothing is rehearsed, and a month recorded by hand
   # takes the list in the image. README.md, "The plan that records the month".
-  plan: ""
-  digest: ""
+  plan: 1dd4df3b70395ca119a6ff4c177b06934fcd923f1ce0b5bdf86d452becb4fd57
+  digest: sha256:808135d28b8b9da5a1402c8aa75293898aa4b26bb8432d38ab880a7f4c07514a
   enabled: false
   schedule: "30 1,6,8 1-3 * *"
   # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is
