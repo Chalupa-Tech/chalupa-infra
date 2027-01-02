@@ -139,6 +139,12 @@ monthly:
   # README.md, "The version that records the month". The chart refuses one before v0.26.0. Not named
   # `tag`: the release's deploy step refuses a file with two such lines.
   version: v0.26.0
+  # The plan that records the month (data-estate phase 30): its sha256, which `rig plan` printed, and the digest
+  # of the image it names. Merging the two approves the plan, for its month and each one after it until another
+  # is merged; version, plan and digest move together. Empty: nothing is rehearsed, and a month recorded by hand
+  # takes the list in the image. README.md, "The plan that records the month".
+  plan: ""
+  digest: ""
   enabled: false
   schedule: "30 1,6,8 1-3 * *"
   # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is
@@ -147,6 +153,17 @@ monthly:
   activeDeadlineSeconds: 6000
   timeZone: America/New_York
   args: ["record"]
+
+# The nightly rehearsal of monthly.plan (data-estate phase 30). 5:00 AM New York is after the night's prices
+# (00:05 to 02:15) and, in the last and first days of a month, after the 04:15 load; 1:00 PM is the second try,
+# and does nothing after a pass. A run over 50 minutes is no pass (rig/rehearse.py, SECONDS), and nothing but the deadline ends one. The
+# deadline has to stay under 2 hours: after that a run with no result counts as killed and stops the recording.
+# 05:10 and 75 minutes is 06:25, before the recording's 06:30.
+rehearse:
+  schedule: "0 5,13 * * *"
+  timeZone: America/New_York
+  startingDeadlineSeconds: 600
+  activeDeadlineSeconds: 4500
 
 # Fetches the image of `monthly.version` on every node the monthly ranking may land on, the
 # day before it is needed (platform phase 199): an unused image leaves a node
