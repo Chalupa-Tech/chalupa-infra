@@ -218,9 +218,16 @@ trap cleanup EXIT
 roles_made=1
 
 # The files, one after the other, in this shell. Not with `|| fail`: that would turn `set -e` off inside them.
+# Each gets a last line that says it came so far: a `return`, a `break` or an unclosed here-document in a file
+# passes over the rest of it, or of all of them, and says nothing.
+plan_ran=()
 for plan_part in "${plan_parts[@]}"; do
+  { cat "$plan_part" && echo "plan_ran+=(\"${plan_part##*/}\")"; } >"$work/part-${plan_part##*/}"
   # shellcheck source=/dev/null
-  source "$plan_part"
+  source "$work/part-${plan_part##*/}"
+done
+for plan_part in "${plan_parts[@]}"; do
+  [[ " ${plan_ran[*]-} " == *" ${plan_part##*/} "* ]] || plan_fail "${plan_part##*/} did not run to its last line"
 done
 plan_ended=yes
 

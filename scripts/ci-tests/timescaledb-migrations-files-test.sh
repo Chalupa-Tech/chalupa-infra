@@ -102,9 +102,14 @@ printf '#!/bin/sh\necho 0\n' >"$work/bin/psql" && chmod +x "$work/bin/psql"
 for path in "$dir"/*.sh; do printf '%s\n' "$(grep -m 1 '^# Tests: ' "$path")" 'echo "== a probe"' >"$path"; done
 PATH="$work/bin:$PATH" "$copy/$runner" >"$work/whole" 2>&1 || fail "files that only say their names do not run: $(tail -n 5 "$work/whole")"
 [ "$(grep -c '^== a probe$' "$work/whole")" = "$count" ] && [ "$(tail -n 1 "$work/whole")" = ok ] || fail "not every file ran: $(tail -n 5 "$work/whole")"
-echo 'exit 0' >>"$dir/060-kalshi-books.sh"
-if out="$(PATH="$work/bin:$PATH" "$copy/$runner" 2>&1)"; then fail "a file that calls exit 0 passed"; fi
-grep -qF "060-kalshi-books.sh ended the run" <<<"$out" || fail "a file that calls exit 0 was refused for another reason: $(tail -n 5 <<<"$out")"
+cp "$dir/060-kalshi-books.sh" "$work/whole.sh"
+# Each line would pass over the rest of its file, or of all files, and say nothing.
+for line in 'return 0' 'break' 'continue' ': <<EOF' 'exit 0'; do
+  { cat "$work/whole.sh" && printf '%s\n' "$line" "echo rest"; } >"$dir/060-kalshi-books.sh"
+  if out="$(PATH="$work/bin:$PATH" "$copy/$runner" 2>&1)"; then fail "a file with the line \"$line\" passed"; fi
+  case "$line" in "exit 0") said="ended the run" ;; *) said="did not run to its last line" ;; esac
+  grep -qF "060-kalshi-books.sh $said" <<<"$out" || fail "a file with the line \"$line\" was refused for another reason: $(tail -n 5 <<<"$out")"
+done
 
 wait "$lint" || fail "the files, joined, are not clean: $(cat "$work/lint")"
 echo "timescaledb-migrations files: $count files, every migration has one"
