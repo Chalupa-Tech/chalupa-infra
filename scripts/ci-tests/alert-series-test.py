@@ -199,20 +199,23 @@ def main():
         ]
         assert any(re.search(r"\b%s\b" % GUARD, m) for m in muted), "%s is not muted by MetricsPipelineStale" % GUARD
 
-        # kube-state-metrics down is one alert, not one for each rule that fires when its series are gone.
-        absent = re.compile(r"absent(?:_over_time)?\(kube_")
-        # The last of these already stays quiet without kube-state-metrics; the config says why for the two before it.
-        told_apart = {GUARD, "BackupsUnhealthy", "LonghornBackupUnwatched", "PriceFingerprintCheckMissed"}
-        blind = {n for n, r in rules.items() if absent.search(r["expr"])} - told_apart
-        (rule,) = [i for i in config["inhibit_rules"] if "job = kube-state-metrics" in i["source_matchers"]]
-        (names,) = [re.fullmatch(r'alertname =~ "(.*)"', m)[1] for m in rule["target_matchers"]]
-        if set(names.split("|")) != blind:
-            fail(
-                "TargetDown of kube-state-metrics mutes %s, and the rules that fire without its series are %s"
-                % (sorted(names.split("|")), sorted(blind))
-            )
-        early = [n for n in blind if rules[n]["for"] in ("1m", "2m", "5m", "10m")]
-        assert not early, "%s would be sent before TargetDown (10m) can mute it" % early
+        # kube-state-metrics away is told by TargetDown, not by each rule that fires when one of its series is gone.
+        gate = r"\s*and on \(\)\s*count\(kube_cronjob_created\)"
+        # These two come after an hour or more: a second word about a loss that lasts.
+        told_apart = {GUARD, "BackupsUnhealthy", "LonghornBackupUnwatched"}
+        for name in sorted(set(rules) - told_apart):
+            expr = rules[name]["expr"]
+            if len(re.findall(r"absent\(\s*kube_", expr)) != len(re.findall(r"absent\(kube_[^)]*\)" + gate, expr)):
+                fail(
+                    "%s fires when kube-state-metrics is down: write `absent(...) and on () count(kube_cronjob_created)`"
+                    % name
+                )
+            # VictoriaMetrics counts a new series from 0: a new kube-state-metrics pod would be a change in every one.
+            if re.search(r"\b(increase|changes|delta|i?rate|resets)(_\w+)?\(\s*kube_", expr):
+                fail(
+                    "%s counts changes in a kube-state-metrics series; compare with min_over_time() as PodCrashLooping does"
+                    % name
+                )
 
         # One message per metric, or Discord cuts an exporter-wide loss short.
         (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r.get("matchers", [])]

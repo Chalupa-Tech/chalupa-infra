@@ -65,21 +65,21 @@ tests:
         exp_alerts: [{exp_labels: {severity: warning, instance: a}}]
 
   # As on 2027-01-01: kube-state-metrics gone for an hour, then back as another pod.
-  # promtool counts a new series from its first sample, so the first case passes
-  # with increase() too: VictoriaMetrics is what counted from 0.
+  # promtool counts a new series from its first sample, so this passes with
+  # increase() too: VictoriaMetrics counts from 0. alert-series-test.py forbids it.
   - name: old restarts told by a new kube-state-metrics pod are not a crash loop
     interval: 1m
     input_series:
+      - series: 'kube_pod_created{namespace="n", pod="p", instance="old"}'
+        values: '-86400x20 _x200'
+      - series: 'kube_pod_created{namespace="n", pod="p", instance="new"}'
+        values: '_x80 -86400x100'
       - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="old"}'
         values: '5x20 _x200'
       - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c", instance="new"}'
         values: '_x80 5x100'
-      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="q", container="c", instance="old"}'
-        values: '5x20 _x200'
-      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="q", container="c", instance="new"}'
-        values: '_x22 5x100'
     alert_rule_test:
-      - {eval_time: 35m, alertname: PodCrashLooping, exp_alerts: []}
+      - {eval_time: 15m, alertname: PodCrashLooping, exp_alerts: []}
       - {eval_time: 95m, alertname: PodCrashLooping, exp_alerts: []}
 
   - name: a container that restarts every 2 minutes is, also across a new kube-state-metrics pod
@@ -93,5 +93,18 @@ tests:
       - {eval_time: 15m, alertname: PodCrashLooping, exp_alerts: []}
       - eval_time: 20m
         alertname: PodCrashLooping
-        exp_alerts: [{exp_labels: {severity: error, namespace: n, pod: p, container: c}}]
+        exp_alerts: &p [{exp_labels: {severity: error, namespace: n, pod: p, container: c}}]
       - {eval_time: 50m, alertname: PodCrashLooping, exp_alerts: []}
+
+  # A new pod in the kubelet's own back-off, first scraped after 2 restarts:
+  # without its age it would be over 3 for less than the 10 minutes.
+  - name: a new pod that crash-loops from its start fires
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_created{namespace="n", pod="p"}'
+        values: '0x60'
+      - series: 'kube_pod_container_status_restarts_total{namespace="n", pod="p", container="c"}'
+        values: '_ 2 3 4 4 5 5 5 5 5 6 6 6 6 6 7 7 7 7 7 8x40'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: PodCrashLooping, exp_alerts: []}
+      - {eval_time: 14m, alertname: PodCrashLooping, exp_alerts: *p}
