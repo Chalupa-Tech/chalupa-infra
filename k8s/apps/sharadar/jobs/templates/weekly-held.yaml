@@ -1,7 +1,7 @@
 {{- /*
 Fails while a weekly pull waits to be loaded or rejected (data-estate phase 3zt; py-ranking-rig
 scripts/sharadar_load/daily.py --held), and CronJobFailed names it. `update` exits 0 for that, so
-SharadarUpdateMissing means that nothing was loaded. It reads the volume and the `pulls` table with the
+SharadarUpdateMissing never means a pull that waits. It reads the volume and the `pulls` table with the
 checks' login, and writes nothing. README: "weekly-held".
 */}}
 {{- $v := .Values }}
