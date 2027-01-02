@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup`, `db-backup` and `recurring`, every day, `daily`, on Saturdays, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update`, `weekly-held`, `backup`, `db-backup` and `recurring`, every day, `daily`, on Saturdays, `reconcile`, on Sundays, and `picks-check`, four times a day once it is turned on; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## update: the nightly pull
 
@@ -93,6 +93,32 @@ To see what a run found, as the owner of this namespace's database, who could al
 SET default_transaction_read_only = on;
 SELECT check_name, finding, symbol, details FROM sharadar_findings.check_findings
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
+```
+
+## picks-check: each month's picks, checked by themselves
+
+`picks-check` (py-ranking-rig `scripts/picks/month.py`, data-estate phase 33) checks the first 20 of each live model once the month's ranking is recorded, and adds one row a stock to `derived.pick_checks` in the market database.
+Four starts a day ask whether there is something to do; the log says what it waits for. No start is beside the month's recording or the nightly update; start none by hand while `rig-monthly`, `update` or `update-retry` runs.
+Nothing keeps a load started by hand from running beside it: start `update-retry` just after one of its starts (10:30 AM, 12:30, 5:30 and 8:30 PM New York), or suspend it for that time.
+It reads Sharadar's rows as `sharadar_rig`, which only reads. It is off (`picksCheck.suspend`) until the operator turns it on.
+Of Sharadar's rows one word a stock leaves, `agrees` or `differs`; the table takes no other.
+`PicksNotChecked` fires four hours after the month's recording closes (9:30 AM New York on its first weekday, a holiday too) when a ranking is recorded and has no check, from February 2027 on; `PicksDifferFromSecondSource` when 3 or more picks differ at once, which is more likely a fault of one source than of the stocks. One flagged pick is on the private monthly page and sends nothing.
+
+It logs in to the market database as `picks_check` (market migration 081), which can read the ranking and not write it.
+Seed the password once, **before** the timescaledb chart syncs the role, for the reason under `reconcile`, with chalupa-infra `scripts/openbao/secret.py`:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/picks_check password --generate
+```
+
+This namespace's OpenBao role needs `sharadar-picks-check-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
+
+To check the newest recorded month again, and no older one (`create job --from` alone takes no argument):
+
+```bash
+kubectl -n sharadar create job --from=cronjob/picks-check "picks-check-again-$(date +%s)" --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--again"]' \
+  | kubectl create -f -
 ```
 
 ## backup: the encrypted copy of the files

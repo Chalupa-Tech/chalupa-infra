@@ -104,8 +104,8 @@ done <<'ROWS'
 1 stock
 Simple model, 1 year ahead|1 of its 2 mainly because: one
 Tree model, 1 month ahead|no reasons recorded
-AAA||2 of 2|one|x|bumpiest|
-CCC||1 of 2|three||calmest|new
+AAA||2 of 2|one|x|bumpiest||No check on record
+CCC||1 of 2|three||calmest|new|No check on record
 ROWS
 grep -qE '^Live\|1 month later\|0\.0600*\|0\.0500*\|1\.00*\|2\|1 of 20 picks; 7 of 200 on the list\|taken over: 1, failed: 0, not known: 0$' "$work/page069" || fail "069: the page's record: $(cat "$work/page069")"
 grep -qxF 'Live|3 years later||||0||' "$work/page069" || fail "069: an age nothing has reached: $(cat "$work/page069")"
@@ -125,8 +125,17 @@ if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without an
   page_sql 2099-01
   echo "ROLLBACK;"
 } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
-grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest|' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||No check on record' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
 if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
+# What the check of a pick found, what is open and of which day it is stand beside the pick, and a takeover in the table above too (082).
+{
+  echo "BEGIN; INSERT INTO derived.pick_checks (run_id, period, ranked_on, ranking_read_at, symbol, second_source, being_bought, found, still_open, headlines_unread, answers_known, code_version, checked_at)
+    VALUES ('00000000-0000-0000-0000-000000000082', '2099-01', '2098-12-31', '2099-01-01 02:00+00', 'AAA', 'agrees', true, '{Agreed to be bought,slow}', '{unread}', 1, 0, 'unknown', '2099-01-02 02:00+00'); SET LOCAL ROLE grafana_schwab_ddowell;"
+  page_sql 2099-01
+  echo "ROLLBACK;"
+} | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "082: a query of the page fails for a checked month"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||Not fully checked (as of January 1). Found: Agreed to be bought; slow. Still open: unread' "$work/page069" || fail "082: the check beside the pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1|Agreed to be bought; slow|January 1' "$work/page069" || fail "082: the takeover: $(cat "$work/page069")"
 {
   echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
     $(name66 "$E66" AAA "5, ARRAY[0.6, -0.2], ARRAY[0.9, 0.1], ARRAY['one'], NULL"); SET LOCAL ROLE grafana_schwab_ddowell;"

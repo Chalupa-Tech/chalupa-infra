@@ -15,6 +15,8 @@
 # monthly_open: the month those rules mean, and its first open. Always one row.
 # price_gaps: the stocks a price load did not get, for three hours after the gap opens and again a week later
 #   (PriceGapsOpened, PriceGapsStillOpen); 0 when there is none. Migration 078's view.
+# pick_checks: whether the month's picks are checked, and how many have a price that a second source does not agree
+#   with (PicksNotChecked, PicksDifferFromSecondSource). Always one row. Migration 082's view.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -116,6 +118,26 @@ data:
         - first_open:
             usage: "GAUGE"
             description: "Its first open, after which nothing is recorded for it, Unix time: by the calendar alone, so also with no plan"
+    pick_checks:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT period, period_number, EXTRACT(EPOCH FROM first_open)::float AS first_open, stocks, differing FROM public.pick_checks_now"
+      metrics:
+        - period:
+            usage: "LABEL"
+            description: "New York's current month, YYYY-MM"
+        - period_number:
+            usage: "GAUGE"
+            description: "The same month as a number, YYYYMM"
+        - first_open:
+            usage: "GAUGE"
+            description: "When the month's recording closes, 9:30 AM New York on its first weekday, a holiday too, Unix time"
+        - stocks:
+            usage: "GAUGE"
+            description: "Stocks the month's newest check looked at; 0 when it has none"
+        - differing:
+            usage: "GAUGE"
+            description: "Those with a price that a second source does not agree with"
     price_gaps:
       primary: true
       target_databases: [{{ .Values.database.name | quote }}]

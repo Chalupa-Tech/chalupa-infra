@@ -15,7 +15,7 @@ boards028="$chart/../../../platform/observability"
 asked028=" $(sed -n '/name: DB_TABLES$/{n;s/.*value: "\(.*\)"$/\1/p;}' "$boards028/templates/grafana-private-org.yaml") "
 [ "$(wc -w <<<"$asked028")" -gt 10 ] || fail "028: the tables the dashboards' Job asks for: $asked028"
 for t in $asked028; do [[ " $want028 " == *" public.$t:SELECT "* ]] || fail "028: the dashboards' Job asks for $t, which the login may not read"; done
-for t in $(grep -oE '(forward_log|volatility_fifth)_[a-z_]+' "$boards028/files/private-orgs/monthly-ranking.json" | sort -u); do
+for t in $(grep -oE '(forward_log|volatility_fifth|pick_checks)_[a-z_]+' "$boards028/files/private-orgs/monthly-ranking.json" | sort -u); do
   [[ "$asked028" == *" $t "* ]] || fail "028: the monthly page reads $t, and the dashboards' Job does not ask for it"
 done
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
