@@ -18,3 +18,20 @@ spec:
   resources:
     requests:
       storage: {{ .Values.storage.size }}
+---
+# The smaller volume that takes its place (data-estate phase 15). Retain and two replicas, as above.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.storage.next.claim }}
+  labels:
+    app.kubernetes.io/name: sharadar
+    recurring-job.longhorn.io/source: enabled
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.storage.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.next.size }}

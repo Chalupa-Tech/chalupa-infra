@@ -20,6 +20,17 @@ storage:
   storageClassName: longhorn-single
   volumeName: pvc-a375ebd7-b9b2-4885-9584-4194ff17ed91
   mountPath: /sharadar
+  # Its smaller successor (data-estate phase 15): the diffs, one nightly and one weekly pull with the nightly one
+  # that maps it, and the next ones while they load: about 11 GB at most. The first pulls are on the NAS, encrypted.
+  # No Job uses it until `copy-files` has filled it and a later change points them there.
+  next:
+    claim: sharadar-files
+    size: 16Gi
+
+# `copy-files` (templates/copy-files.yaml), suspended; the operator starts it once.
+copyFiles:
+  leave: [p1, x1, p2]                # on the NAS, read back whole on 2027-01-01
+  deadline: 7200
 
 # check 9's free-space margin: the volume holds only the pulls and the diffs.
 diskMarginGb: 2

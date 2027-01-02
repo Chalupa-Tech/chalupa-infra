@@ -156,6 +156,22 @@ kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 
 3. Swap it in as that runbook's part on `sharadar/sharadar-data` says.
 
+## copy-files: the move to a smaller volume
+
+`copy-files` (`files/copy_files.py`, data-estate phase 15) runs once: it checks the files on `sharadar-data` against their recorded hashes, copies everything but the first pulls to the claim `sharadar-files` (16 GiB), then reads both sides and compares every file's hash.
+The first pulls stay in the encrypted backup on the NAS, which `restore-check` read back whole on January 1, 2027.
+It changes and deletes nothing on `sharadar-data` (it holds that volume's lock file while it runs), and no other Job uses `sharadar-files` until a later change points them there.
+
+Start it only after a night on which `update` ran a release that keeps one pull of each kind: before that the files do not fit, and it says so and copies nothing.
+Start it when no other Job here runs, and no later than 02:30 UTC (7:30 PM Mountain standard time): it may take two hours and holds the volume's lock, and the `update` of 05:00 UTC fails while it does.
+
+```
+kubectl -n sharadar create job --from=cronjob/copy-files copy-files-1
+kubectl -n sharadar logs -f job/copy-files-1      # ends COPIED
+```
+
+Merge the change that points the Jobs at `sharadar-files` before the next `update`, or start the copy again under another name: what the old volume gains meanwhile is not on the new one. A second copy also removes from the new volume the pulls that `update` has deleted from the old one since.
+
 ## db-backup: the encrypted dump of the database
 
 `db-backup` (`files/db-backup.sh`, data-estate phase 15) dumps the database, all but the kept monthly figures, at 12:45 UTC, after the latest `update` can end, to the bucket `sharadar-db-backup` on the same MinIO.

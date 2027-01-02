@@ -1,0 +1,83 @@
+{{- /*
+The files to their smaller volume, once (data-estate phase 15; files/copy_files.py). Suspended: the
+operator starts it, after a night on which `update` pruned to one pull of each kind. README: "copy-files".
+*/}}
+{{- $v := .Values }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: copy-files
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $v.copyFiles.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: copy-files
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: copy
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $v.update.tag }}"
+              imagePullPolicy: IfNotPresent
+              # lock.py holds the old volume's lock while the copy runs: a second run exits 7.
+              command: ["python", "/app/scripts/sharadar_checks/lock.py", "python", "/scripts/copy_files.py"]
+              args: {{ toJson (concat (list $v.storage.mountPath "/files") $v.copyFiles.leave) }}
+              env:
+                - name: SHARADAR_DATA_DIR
+                  value: {{ $v.storage.mountPath | quote }}
+                - name: SHARADAR_RESULTS_DIR
+                  value: /tmp/results
+                - name: TMPDIR
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $v.backup.resources | nindent 16 }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                # Writable for the lock file alone.
+                - {name: data, mountPath: {{ $v.storage.mountPath }}}
+                - {name: files, mountPath: /files}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: scripts
+              configMap:
+                name: sharadar-backup
+            - name: data
+              persistentVolumeClaim:
+                claimName: sharadar-data
+            - name: files
+              persistentVolumeClaim:
+                claimName: {{ $v.storage.next.claim }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
