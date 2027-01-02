@@ -121,10 +121,12 @@ def problems(inv):
                     found.append(f"{host}: {relay} cannot carry {name}: it is not a peer of both")
                 elif not set(peer["allowed_ips"]) <= set(through["allowed_ips"]):
                     short.append(f"{host}: {relay} does not send {name} all of its prefixes")
+                if not int(peer.get("persistent_keepalive", 25)):
+                    found.append(f"{host}: {name} goes through {relay} at need, so it needs a persistent_keepalive")
                 if back and back[0].get("relay") != relay:
                     found.append(f"{host} reaches {name} through {relay}, but {name} does not do the same")
-                if peer["allowed_ips"][0] != f"{tunnel[name]}/32":
-                    found.append(f"{host}: {name}'s tunnel address must come first, wg-tunnel-check pings it")
+            if (relay or name in {p.get("relay") for p in gateway["wg_peers"]}) and peer["allowed_ips"][0] != f"{tunnel[name]}/32":
+                found.append(f"{host}: {name}'s tunnel address must come first, wg-tunnel-check pings it")
             for net in map(ip.ip_network, peer["allowed_ips"]):
                 if net in seen:
                     found.append(f"{host}: {net} is listed for both {seen[net]} and {name}; the last one wins")
@@ -224,6 +226,8 @@ def self_test(inv):
         ("does not do the same", lambda g, n: peer(g, "dpi2", "tpi1").pop("relay")),
         ("all of its prefixes", lambda g, n: peer(g, "dpi2", "tpi1")["allowed_ips"].append("192.168.7.0/24")),
         ("must come first", lambda g, n: peer(g, "dpi2", "tpi1")["allowed_ips"].reverse()),
+        ("oracle1's tunnel address must come first", lambda g, n: peer(g, "dpi2", "oracle1")["allowed_ips"].reverse()),
+        ("needs a persistent_keepalive", lambda g, n: peer(g, "dpi2", "tpi1").update(persistent_keepalive=0)),
         ("must be a /32", lambda g, n: g["dpi3"].update(wg_tunnel_ip="10.100.0.4/24")),
         # the way out, then only the way back
         ("leaves dpi3 for None", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].remove("10.100.0.3/32")),
