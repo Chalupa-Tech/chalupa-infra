@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.annual_report_industry
 name: annual_report_industry
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The industry code (SIC) each company had at each annual report (10-K, 10-K405) of 1996 to 2019, as the filing's header gave it, so that a past year can be read with the codes of its day."

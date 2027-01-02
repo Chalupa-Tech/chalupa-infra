@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_gaps
 name: price_gaps
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The listed stocks a price load asked Schwab for, twice, and did not get (market-data phase 68): one row per stock per run."

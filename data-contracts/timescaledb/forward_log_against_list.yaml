@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_against_list
 name: forward_log_against_list
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How a month's recorded picks did against holding every stock the model ranked: one row per month, model and number of months held, and one for all the month's models together."

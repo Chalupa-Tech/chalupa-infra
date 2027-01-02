@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_final_test
 name: forward_log_final_test
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What each look of the final test found: the opening and up to five yearly looks of one model, and whether a year of live picks lay in the range the test predicts."

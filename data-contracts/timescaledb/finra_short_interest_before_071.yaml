@@ -1,0 +1,69 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.migrations.finra_short_interest_before_071
+name: finra_short_interest_before_071
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: The plain table of FINRA short interest as it was when migration 071 filled the compressed table finra_short_interest from it, kept for about a week in case the new table turns out to miss something.
+  usage: No application reads it. A later migration compares it with finra_short_interest and drops it (market-data phase 53); this file goes with it.
+  limitations: No row is added after the migration, so it is older than finra_short_interest every day. Until it is dropped, a purge under the source's terms empties both.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: migrations
+schema:
+  - name: finra_short_interest_before_071
+    physicalName: migrations.finra_short_interest_before_071
+    physicalType: table
+    properties:
+      - { name: settlement_date, physicalType: date, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true }
+      - { name: current_short_position, physicalType: int8 }
+      - { name: previous_short_position, physicalType: int8 }
+      - { name: avg_daily_volume, physicalType: int8 }
+      - { name: days_to_cover, physicalType: numeric }
+      - { name: revision_flag, physicalType: text }
+      - { name: change_percent, physicalType: numeric }
+      - { name: row_hash, physicalType: text, required: true, primaryKey: true }
+      - { name: received_at, physicalType: timestamptz, required: true }
+      - { name: source, physicalType: text, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job; a migration drops the table" }
+customProperties:
+  - property: replaceability
+    value: derived # every row is in finra_short_interest (the migration refuses to finish otherwise)
+  - property: replay
+    value: "none (the migration kept it: no stream carries it)"
+  - property: producer
+    value: timescaledb-migrate Job, migrations/071_compress_finra_short_interest.sql, which renamed the table finra_short_interest to this name
+  - property: transport
+    value: direct, SQL in the migration
+  - property: readers
+    value:
+      - "no application: the migration took every login's rights away; the register's collector reads its size and times as pg_read_all_data"
+  - property: clock
+    value: { event: "settlement_date, FINRA's settlement date of the short position", receipt: "received_at, as in finra_short_interest" }
+  - property: policy
+    value:
+      retention: none
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "a migration drops it" }, { tier: compressed, after: never }, { tier: deleted, after: "about a week" }]
+  - property: quality
+    value: { completeness: "migration 071 compared count and a sum of a hash of every row", timeliness: "none", uniqueness: "its primary key", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - none on the table
+  - property: sensitivity
+    value: public market data # licensed by FINRA's terms, non-commercial use
+  - property: measure
+    value: { kind: table, target: migrations.finra_short_interest_before_071, timeColumn: received_at }

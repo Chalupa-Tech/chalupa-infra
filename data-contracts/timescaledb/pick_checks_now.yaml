@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.pick_checks_now
 name: pick_checks_now
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Whether the picks of New York's current month are checked, and how many have a price that a second source does not agree with: one row of counts."

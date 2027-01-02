@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.picks_check.forward_log_entries
 name: picks_check_forward_log_entries
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The recorded rankings on free data alone, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."

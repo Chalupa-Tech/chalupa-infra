@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.quotes
 name: QUOTES
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: Quotes of every listed stock read by go-schwab-feed through the regular session, held until go-market-store writes them to universe_quotes.
@@ -42,7 +42,7 @@ customProperties:
     value: { event: "qt and tt, Schwab's quote and trade times; passAt, the time the pass was due", receipt: "receivedAt, when go-schwab-feed had Schwab's answer" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/universe_quotes.go)", live: "not deployed yet" }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/universe_quotes.go)", live: "work queue, no max age, 256 MiB, discard new, 3 replicas (read 2027-01-02)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-universe-quotes" }, { tier: deleted, after: "acknowledgement" }]

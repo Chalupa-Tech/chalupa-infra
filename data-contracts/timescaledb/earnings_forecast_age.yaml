@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.earnings_forecast_age
 name: earnings_forecast_age
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How long since a new or changed row of Finnhub's calendar held an earnings forecast, or a sales forecast, whichever is longer ago; the forecast in it need not have changed."

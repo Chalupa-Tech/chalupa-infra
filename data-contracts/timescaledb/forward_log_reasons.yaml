@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_reasons
 name: forward_log_reasons
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Why a model placed each stock of a month's ranking where it did: the inputs and the base of the split of its scores."

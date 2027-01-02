@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.picks_check.security_symbols
 name: picks_check_security_symbols
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The exchanges' own symbols and their company ids, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."

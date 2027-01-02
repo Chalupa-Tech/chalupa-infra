@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_final_test_v
 name: forward_log_final_test_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Where the final test stands, in one row: not opened, missed, passed, yes or no."

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_chance
 name: forward_log_chance
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How far lists of 20 stocks picked by chance strayed from the whole list from 1998 to 2019: how many did better, and how far ahead the best tenth were."

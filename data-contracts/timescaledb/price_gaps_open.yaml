@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_gaps_open
 name: price_gaps_open
 version: 0.1.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The listed stocks without prices now, and since when."

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_plan_state
 name: monthly_plan_state
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The plan of the newest live rehearsal: when it last passed, whether it is stopped, and the month it records next."

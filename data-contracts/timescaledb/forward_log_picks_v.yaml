@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_picks_v
 name: forward_log_picks_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Why each pick of a month is where it is, in words, with its fifth of volatility: one row per model and name it would hold."

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.pick_checks_v
 name: pick_checks_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Whether the data behind each pick of a month was checked, and what was found: one row per month and stock, of the month's newest check."

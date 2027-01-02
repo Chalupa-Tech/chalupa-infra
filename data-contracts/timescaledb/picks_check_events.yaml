@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.picks_check.events
 name: picks_check_events
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The headlines of public.events and no other event, for the login picks_check, so that the check of each month's picks sees nothing it does not need (data-estate phase 33)."
