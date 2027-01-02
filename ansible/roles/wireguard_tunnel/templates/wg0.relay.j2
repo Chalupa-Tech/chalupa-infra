@@ -1,0 +1,5 @@
+# Managed by Ansible, wireguard_tunnel role, for wg-tunnel-check: a peer, and
+# the peer to go through while its own tunnel is dead.
+{% for peer in wg_peers if peer.relay | default('') %}
+{{ peer.name }} {{ peer.relay }}
+{% endfor %}

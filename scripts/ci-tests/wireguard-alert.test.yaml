@@ -170,3 +170,28 @@ tests:
         alertname: WireGuardTunnelElsewhere
         exp_alerts:
           - exp_labels: {severity: warning, gateway: oracle1, peer: dpi2}
+
+  - name: traffic that goes round a tunnel that works again fires after 20 minutes, round a dead one never
+    interval: 1m
+    input_series:
+      - series: 'wireguard_peer_relayed{gateway="tpi1", peer="dpi2"}'
+        values: '0x4 1x60'
+      - series: 'wireguard_peer_relayed{gateway="tpi1", peer="dpi3"}'
+        values: '0x4 1x60'
+      - series: 'wireguard_peer_relayed{gateway="dpi2", peer="tpi1"}'
+        values: '0x4 1x17 0x40'
+      # dpi2 is back from minute 10; dpi3 stays dead.
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="tpi1", peer="dpi2"}'
+        values: '0x9 600+60x50'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi2", peer="tpi1"}'
+        values: '0x9 600+60x50'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="tpi1", peer="dpi3"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: WireGuardTunnelStuckRound
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: WireGuardTunnelStuckRound
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: tpi1, peer: dpi2}

@@ -18,6 +18,16 @@
     group: root
     mode: "0755"
 
+# A file of its own: a line in wg0.conf would mean a restart of wg0. Without a
+# line here the check also ends a way round that is in use.
+- name: Say which peers can be reached through another one
+  ansible.builtin.template:
+    src: wg0.relay.j2
+    dest: "/etc/wireguard/{{ wg_interface }}.relay"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Install the tunnel check's service and timer
   ansible.builtin.copy:
     src: "{{ item }}"
@@ -33,7 +43,7 @@
 - name: Start the tunnel check's timer
   ansible.builtin.systemd:
     name: wg-tunnel-check.timer
-    # A changed OnUnitActiveSec takes effect only on a restart.
+    # A changed OnCalendar takes effect only on a restart.
     state: "{{ 'restarted' if wireguard_tunnel_check_units is changed else 'started' }}"
     enabled: true
     daemon_reload: true

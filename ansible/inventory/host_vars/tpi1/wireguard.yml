@@ -10,6 +10,7 @@ wg_peers:
   # The Dustin site: dpi2 carries every node but dpi3, which has its own tunnel
   # (its /32 is the longer match).
   - name: dpi2
+    relay: oracle1
     public_key: "KSSrJprn2sO7ghWts4H0OTVlTcRXYpMVq2BoMmZPGEQ="
     endpoint: "73.95.229.48:51821"
     allowed_ips:
@@ -18,6 +19,7 @@ wg_peers:
     persistent_keepalive: 25
 
   - name: dpi3
+    relay: oracle1
     public_key: "iAowZlMzCBefvJkWiJGrH3huxkUGEs25kTY18Wgmtxs="
     endpoint: "73.95.229.48:51823"
     allowed_ips:

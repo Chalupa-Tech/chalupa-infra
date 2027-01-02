@@ -973,6 +973,9 @@ jobs:
       - name: Test when the tunnel check moves a peer
         run: python3 ansible/roles/wireguard_tunnel/tests/test_tunnel_check.py
 
+      - name: Test when two gateways go round a dead tunnel
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_way_round.py
+
       # Real tunnels between network namespaces, through a router like the
       # Dustin site's: why they drifted, and that the check repairs one.
       - name: Test the tunnels behind one router
@@ -980,6 +983,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq wireguard-tools conntrack
           sudo ansible/roles/wireguard_tunnel/tests/test_tunnel_netns.sh
+
+      # The home router's two internet lines: what a switch does to each tunnel.
+      - name: Test a switch of the home internet line
+        run: sudo ansible/roles/wireguard_tunnel/tests/test_line_switch_netns.sh
 
   ansible-syntax:
     name: Ansible Syntax Check

@@ -131,7 +131,7 @@ It takes effect when K3s restarts there: `ansible-playbook playbooks/k3s-rolling
 WireGuard sends to the address a peer's last valid packet came from, so a port rewritten by the router between them sticks.
 On 2026-12-21 `dpi2` ended up sending to `oracle1` at port 2451, and on 2026-12-23 `tpi1` to `dpi3` at `dpi2`'s port; both stayed dead until someone ran `wg set` by hand.
 
-`wg-tunnel-check` runs on every gateway every 30 seconds.
+`wg-tunnel-check` runs on every gateway every 10 seconds.
 When a peer with an `Endpoint` in `/etc/wireguard/wg0.conf` has had no handshake for 180 seconds, it sets that endpoint again.
 180 seconds is WireGuard's own limit for using a session, so a tunnel that still works is never touched, whatever address it runs at.
 It reads the file on the host, not the repo, sets nothing while that file is newer than the running `wg0`, and never starts an interface.
@@ -140,6 +140,33 @@ It reads the file on the host, not the repo, sets nothing while that file is new
 To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer wg-tunnel-check.service`, and `start` the timer afterwards.
 
 CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ansible-playbook playbooks/wireguard.yml --limit tpi1`.
+
+**The way round a dead tunnel (fw-infra phase 20)**
+
+Nobody can dial the Dustin site on its T-Mobile line, and Tayven's router forwards nothing, so `tpi1` has no tunnel to `dpi2` or `dpi3` while Comcast is down.
+`oracle1` keeps both: home dials it, and so does `tpi1`.
+So these two pairs go through `oracle1` until their own tunnel works again.
+
+`relay: oracle1` on a peer in `host_vars/*/wireguard.yml` turns it on, at both ends (`test_mesh.py` refuses one end alone).
+It goes into `/etc/wireguard/wg0.relay`, not into `wg0.conf`, so turning it on or off never touches `wg0`.
+On every run `wg-tunnel-check` pings such a peer's tunnel address and `oracle1`'s, and sends the peer a keepalive on its own tunnel.
+The keepalive tells an end that goes round whether that tunnel works: WireGuard drops the other end's data there without counting it, and puts its own keepalive off at any packet.
+
+- 45 seconds without an answer: this end moves the peer's prefixes to `oracle1`'s entry with `wg set`, if `oracle1` answers in the same run. No route, port or address changes. Without that condition the home line's short losses, which hit both ways at once, would have caused switches that only added breaks (replayed from the probes of 2026-12-28 to 2027-01-01).
+- The peer's own tunnel has worked for 5 minutes: it moves them back.
+- The peer's own tunnel works, but nothing has answered for 25 seconds: it moves them back at once, because then the other end is not going round (it was restarted, its check does not run, or this end had a false alarm). An end whose check does not run sends no such keepalive, so there it takes until the next handshake, two minutes at most.
+
+WireGuard accepts a packet only from the entry that holds its source address, so the two ends must go the same way.
+They send each other no message: a ping fails at both ends alike, and when they differ, the other end goes round within seconds too, or the last rule brings both to their own tunnel once that works.
+A restart or a reload of `wg0` ends the way round at that end.
+
+`wireguard_peer_relayed` is 1 while it is in use, `journalctl -u wg-tunnel-check` has each change, and `sudo wg show wg0 allowed-ips` shows `(none)` at the peer that is reached through `oracle1`.
+`WireGuardTunnelDown` still fires for the dead tunnel, and `WireGuardTunnelStuckRound` when traffic goes round for 20 minutes although the tunnel works.
+Do not apply a changed `wg0.conf` meanwhile: the role sees prefixes that are not where the config has them, and refuses unless both ends are in the batch.
+To turn it off for good, take the `relay:` lines out and run the playbook; to turn it off now, empty `/etc/wireguard/wg0.relay` on both ends, and the next run moves everything back.
+With the check's timer stopped, nothing goes round and nothing comes back.
+Before putting back a version of the check from before phase 20, turn it off first and see that `wg show wg0 allowed-ips` has no `(none)`: the old check cannot move anything back, and only a restart of `wg0` would.
+A peer that does not answer pings is not sent round every minute: after one try, only a handshake older than 180 seconds counts.
 
 **A tunnel stuck on a site's backup internet line**
 

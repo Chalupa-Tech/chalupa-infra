@@ -1,11 +1,12 @@
 # Managed by Ansible, wireguard_tunnel role.
 [Unit]
-Description=Check the WireGuard tunnels every 30 seconds
+Description=Check the WireGuard tunnels every 10 seconds
 
 [Timer]
-OnBootSec=60
-OnUnitActiveSec=30
-AccuracySec=5
+# By the clock, so that both ends of a tunnel judge it in the same second and
+# move together.
+OnCalendar=*:*:0/10
+AccuracySec=100ms
 
 [Install]
 WantedBy=timers.target
