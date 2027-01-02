@@ -12,6 +12,7 @@ on:
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'docs/schema/**'
+      - 'docs/timescaledb-migrations.md'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -34,6 +35,7 @@ on:
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'docs/schema/**'
+      - 'docs/timescaledb-migrations.md'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -133,10 +135,18 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations-files-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations/**'
+              # The ShellCheck that reads the files joined.
+              - 'lint/requirements.txt'
+              # What the files read beside the chart.
+              - 'docs/timescaledb-migrations.md'
+              - 'data-contracts/timescaledb/statement_*.yaml'
+              - 'k8s/platform/observability/files/private-orgs/monthly-ranking.json'
+              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
               - 'scripts/ci-tests/gaps-panel-sql.py'
               # The DB test runs the register's catalog queries too.
-              - 'scripts/data-register/internal/collect/**'
-              - 'scripts/data-register/internal/source/**'
+              - 'scripts/data-register/**'
               - 'k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json'
               # The DB test runs this dashboard's queries as its login.
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
@@ -147,7 +157,7 @@ jobs:
               - 'k8s/apps/sharadar/jobs/values.yaml'
               - 'scripts/ci-tests/sharadar-db-backup-test.sh'
               - 'base-images/cnpg-timescaledb/**'
-              - 'data-contracts/schema-catalog.json'
+              - 'data-contracts/schema-catalog/**'
               - 'docs/schema/**'
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
@@ -608,6 +618,11 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-test.sh
+
+      - name: Every migration has a test, and the tests' files are one clean script
+        run: |
+          pip install "$(grep '^shellcheck-py==' lint/requirements.txt)"
+          scripts/ci-tests/timescaledb-migrations-files-test.sh
 
   grafana-private-org-test:
     name: Grafana Private Organization Test

@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "table",
+      "name": "public.sec_company_names"
+    }
+  ]
+}

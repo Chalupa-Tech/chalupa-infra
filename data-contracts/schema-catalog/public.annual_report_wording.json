@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "table",
+      "name": "public.annual_report_wording"
+    }
+  ]
+}
