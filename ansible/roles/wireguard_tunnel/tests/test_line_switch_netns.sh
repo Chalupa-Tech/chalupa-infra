@@ -405,9 +405,15 @@ alarm_part() {
 echo "== 9. a false alarm: one end alone gets no answer, and the tunnel works"
 watch_over away one two
 all_up "on cable"
+# First its whole line: then far does not answer either, and a move would not help.
 in_ns one iptables -I INPUT -i wg0 -p icmp --icmp-type echo-reply -j DROP
-check "one goes round, alone" "$(becomes "direct round direct direct" 30)" "direct round direct direct"
+sleep 25
+check "no answer from far either: nobody goes round" "$(ways)" "$direct4"
 in_ns one iptables -D INPUT -i wg0 -p icmp --icmp-type echo-reply -j DROP
+sleep 5
+in_ns one iptables -I INPUT -i wg0 -s "${address[away]}" -p icmp --icmp-type echo-reply -j DROP
+check "one goes round, alone" "$(becomes "direct round direct direct" 30)" "direct round direct direct"
+in_ns one iptables -D INPUT -i wg0 -s "${address[away]}" -p icmp --icmp-type echo-reply -j DROP
 check "and is back before away follows it" "$(becomes "$direct4" 13)" "$direct4"
 check "away never went round" "$(grep -c 'going through' "$work/log-away" || true)" 0
 all_up "direct again"
