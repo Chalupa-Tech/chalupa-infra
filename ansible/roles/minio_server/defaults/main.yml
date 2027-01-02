@@ -54,6 +54,10 @@ minio_server_buckets:
   # whether they go: no expiry. Not in offsite-copy below: the SEC serves them.
   - name: report-texts
     expire_days: 0
+  # Gitea's database and settings, encrypted by the job that writes them
+  # (k8s/platform/gitea-backup). Its user cannot delete; MinIO does.
+  - name: gitea-backup
+    expire_days: 35
 # Secret keys by access key. Kept out of minio_server_scoped_users so that
 # the tasks looping over that list (policies, attach) never hold a secret
 # in their loop item; only the no_log "Create users" task reads this.
@@ -65,7 +69,11 @@ minio_server_scoped_user_secret_keys: >-
        [minio_offsite_copy_access_key, minio_offsite_copy_secret_key],
        [minio_longhorn_backup_access_key, minio_longhorn_backup_secret_key],
        [minio_sharadar_backup_access_key, minio_sharadar_backup_secret_key],
-       [minio_report_texts_access_key, minio_report_texts_secret_key]]) }}
+       [minio_report_texts_access_key, minio_report_texts_secret_key],
+       [minio_gitea_backup_access_key, minio_gitea_backup_secret_key | default('')]]) }}
+# Users whose secret is not in Ansible Vault yet: left out, not failed.
+minio_server_skipped_users: >-
+  {{ [minio_gitea_backup_access_key] if (minio_gitea_backup_secret_key | default('') | length == 0) else [] }}
 minio_server_scoped_users:
   - access_key: "{{ minio_etcd_access_key }}"
     policy: etcd-snapshots-rw
@@ -138,3 +146,13 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:GetObject"]
         Resource: ["arn:aws:s3:::report-texts/*"]
+  # The Gitea backup job adds and reads objects in its bucket and cannot delete one.
+  - access_key: "{{ minio_gitea_backup_access_key }}"
+    policy: gitea-backup-put
+    statements:
+      - Effect: Allow
+        Action: ["s3:GetBucketLocation", "s3:ListBucket"]
+        Resource: ["arn:aws:s3:::gitea-backup"]
+      - Effect: Allow
+        Action: ["s3:GetObject", "s3:PutObject"]
+        Resource: ["arn:aws:s3:::gitea-backup/*"]

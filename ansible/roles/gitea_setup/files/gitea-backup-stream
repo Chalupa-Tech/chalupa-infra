@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Writes one tar of Gitea's database and settings to stdout (ansible/roles/gitea_setup/tasks/backup.yml).
+# Root runs it through sudo for the gitea-backup user, whose SSH key can run nothing else.
+# It takes no argument and reads nothing from its caller.
+# The tar holds db.dump, opt-gitea.tar, data-ssh.tar and, last, manifest.
+# Every part is made before the first byte is written, and a reader refuses a tar without a whole manifest.
+# Package blobs (data/packages) and the live database folder are not in it: docs/runbooks/gitea-backup.md.
+set -euo pipefail
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C
+
+GITEA_DIR=/opt/gitea
+TMP_PARENT=/run # in memory: the parts hold secrets
+
+die() {
+  echo "gitea-backup-stream: $*" >&2
+  exit 1
+}
+[ "$#" -eq 0 ] || die "takes no argument"
+
+work=$(mktemp -d "$TMP_PARENT/gitea-backup.XXXXXX")
+db_pid=
+cleanup() {
+  exec 3>&-
+  exec 4<&-
+  if [ -n "$db_pid" ]; then
+    kill "$db_pid" 2>/dev/null || true
+    wait "$db_pid" 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM PIPE
+mkdir "$work/stream"
+
+# One database session holds a snapshot: the row counts and the dump are read from it,
+# so a restore must give exactly these counts however busy the registry was.
+mkfifo "$work/to-db" "$work/from-db"
+docker exec -i gitea-postgres psql -U gitea -d gitea --no-psqlrc -Atq -v ON_ERROR_STOP=1 \
+  <"$work/to-db" >"$work/from-db" &
+db_pid=$!
+exec 3>"$work/to-db" 4<"$work/from-db"
+ask() {
+  printf '%s\n' "$1" >&3
+  IFS= read -r -t 120 answer <&4 || die "no answer from the database"
+}
+ask 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY; SELECT pg_export_snapshot();'
+snapshot=$answer
+[[ $snapshot =~ ^[0-9A-F-]+$ ]] || die "no snapshot"
+: >"$work/rows"
+for table in user access_token package package_version package_file package_blob; do
+  ask "SELECT count(*) FROM \"$table\";"
+  [[ $answer =~ ^[0-9]+$ ]] || die "no row count for $table"
+  printf 'rows\t%s\t%s\n' "$table" "$answer" >>"$work/rows"
+done
+
+docker exec gitea-postgres pg_dump -U gitea -d gitea --format=custom --snapshot="$snapshot" \
+  </dev/null >"$work/stream/db.dump" || die "pg_dump failed"
+[ "$(head -c 5 "$work/stream/db.dump")" = PGDMP ] || die "pg_dump wrote no custom-format dump"
+printf 'COMMIT;\n' >&3
+exec 3>&-
+wait "$db_pid" || die "the database session failed"
+db_pid=
+
+[ -s "$GITEA_DIR/data/conf/app.ini" ] || die "no app.ini under $GITEA_DIR"
+# Sessions are logins that come and go while tar reads: a file that vanishes fails tar.
+tar -C "$GITEA_DIR" \
+  --exclude=./postgres \
+  --exclude=./data/packages \
+  --exclude=./data/sessions \
+  --exclude=./data/indexers \
+  --exclude=./data/queues \
+  --exclude=./data/tmp --exclude=./tmp \
+  --exclude=./data/log --exclude=./data/logs --exclude=./log --exclude=./logs \
+  -cf "$work/stream/opt-gitea.tar" . || die "tar of the settings failed"
+
+# The SSH host keys are in the container's own volume.
+docker exec gitea tar -C /data -cf - ssh </dev/null >"$work/stream/data-ssh.tar" || die "tar of /data/ssh failed"
+[ -s "$work/stream/data-ssh.tar" ] || die "/data/ssh came out empty"
+
+version=$(docker exec -u git gitea gitea --version </dev/null | awk 'NR == 1 { print $3 }') || die "no Gitea version"
+[[ $version =~ ^[0-9]+\.[0-9]+ ]] || die "no Gitea version"
+
+{
+  printf 'format\t1\n'
+  printf 'taken\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf 'gitea_version\t%s\n' "$version"
+  cat "$work/rows"
+  for part in db.dump opt-gitea.tar data-ssh.tar; do
+    sum=$(sha256sum <"$work/stream/$part" | cut -c1-64)
+    size=$(wc -c <"$work/stream/$part" | tr -d ' ')
+    printf 'part\t%s\t%s\t%s\n' "$part" "$sum" "$size"
+  done
+  printf 'end\n'
+} >"$work/stream/manifest"
+
+# The manifest is the last member, so a stream cut anywhere before it has none.
+tar -C "$work/stream" -cf - db.dump opt-gitea.tar data-ssh.tar manifest

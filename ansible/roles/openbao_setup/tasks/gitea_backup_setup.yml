@@ -1,0 +1,85 @@
+---
+# The Gitea backup job (k8s/platform/gitea-backup, docs/runbooks/gitea-backup.md).
+#
+# It logs in with its own ServiceAccount through Kubernetes auth and gets a
+# 10-minute token that can read one path: its MinIO key, the rclone crypt
+# password and salt it encrypts with, and the SSH key that makes the Gitea
+# server send the backup. Ansible Vault (in git) is the copy that survives
+# losing OpenBao or the site; without the password and salt no backup opens.
+#
+# Included from main.yml, and on its own from
+# playbooks/control-plane-backups.yml (--tags gitea-backup). The vault values
+# are made by hand, so until they exist a normal run skips this, and a run
+# with that tag fails. Idempotent.
+
+- name: Find the Gitea backup values missing from Ansible Vault
+  ansible.builtin.set_fact:
+    openbao_setup_gitea_backup_missing: >-
+      {{ (['vault_minio_gitea_backup_secret_key'] if minio_gitea_backup_secret_key | length < 8 else [])
+         + (['vault_gitea_backup_crypt_password'] if gitea_backup_crypt_password | length == 0 else [])
+         + (['vault_gitea_backup_crypt_salt'] if gitea_backup_crypt_salt | length == 0 else [])
+         + (['vault_gitea_backup_ssh_private_key'] if gitea_backup_ssh_private_key | length == 0 else []) }}
+
+- name: Fail the gitea-backup tag while a value is missing
+  ansible.builtin.fail:
+    msg: "Missing or too short in inventory/group_vars/all/vault.yml: {{ openbao_setup_gitea_backup_missing | join(', ') }}"
+  when:
+    - openbao_setup_gitea_backup_missing | length > 0
+    - "'gitea-backup' in ansible_run_tags"
+
+- name: Say that the Gitea backup setup is skipped
+  ansible.builtin.debug:
+    msg: "Gitea backup not set up, missing from Ansible Vault: {{ openbao_setup_gitea_backup_missing | join(', ') }}"
+  when: openbao_setup_gitea_backup_missing | length > 0
+
+- name: Set up the Gitea backup job's access
+  when: openbao_setup_gitea_backup_missing | length == 0
+  block:
+    - name: Write gitea-backup policy
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/sys/policies/acl/gitea-backup-policy"
+        method: PUT
+        headers:
+          X-Vault-Token: "{{ openbao_setup_root_token }}"
+        body_format: json
+        body:
+          policy: |
+            path "secret/data/platform/gitea-backup" {
+              capabilities = ["read"]
+            }
+        status_code: [200, 204]
+      no_log: true
+
+    - name: Write gitea-backup K8s auth role
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/auth/kubernetes/role/gitea-backup-role"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ openbao_setup_root_token }}"
+        body_format: json
+        body:
+          bound_service_account_names: [gitea-backup]
+          bound_service_account_namespaces: [gitea-backup]
+          token_policies: [gitea-backup-policy]
+          token_no_default_policy: true
+          token_ttl: 10m
+          token_max_ttl: 10m
+        status_code: [200, 204]
+      no_log: true
+
+    - name: Seed the Gitea backup keys at secret/platform/gitea-backup
+      ansible.builtin.uri:
+        url: "{{ openbao_url }}/v1/secret/data/platform/gitea-backup"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ openbao_setup_root_token }}"
+        body_format: json
+        body:
+          data:
+            access_key: "{{ minio_gitea_backup_access_key }}"
+            secret_key: "{{ minio_gitea_backup_secret_key }}"
+            crypt_password: "{{ gitea_backup_crypt_password }}"
+            crypt_salt: "{{ gitea_backup_crypt_salt }}"
+            ssh_private_key: "{{ gitea_backup_ssh_private_key }}"
+        status_code: [200, 204]
+      no_log: true

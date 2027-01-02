@@ -35,3 +35,9 @@ gitea_service_accounts:
   - username: ci-read
     token_name: ci-read-token
     vault_path: gitea/ci-read-token
+
+# The public half of the backup job's SSH key (docs/runbooks/gitea-backup.md).
+# Empty while the file does not exist, and then no backup login is made.
+gitea_setup_backup_public_key: >-
+  {{ lookup('ansible.builtin.file', role_path ~ '/../../ssh_keys/gitea-backup.pub')
+     if (role_path ~ '/../../ssh_keys/gitea-backup.pub') is file else '' }}

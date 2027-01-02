@@ -52,7 +52,7 @@ ADMIN = re.compile(r"(sharadar|platform|observability)/.+")
 # Written by Ansible, a Job or a service: a value put there by hand is overwritten, or breaks its writer.
 MACHINE = re.compile(
     r"schwab-[a-z0-9]+/(tokens|nats)(/.+)?|schwab-[a-z0-9]+/(timescaledb/backup|report-texts)|sharadar/backup"
-    r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy)"
+    r"|platform/(nats|grafana|telemetry|openbao-snapshot)(/.+)?|platform/(longhorn-backup|offsite-copy|gitea-backup)"
 )
 # A terminal holds about 1024 bytes that no one has read yet (macOS), so a much longer paste could arrive cut.
 LONGEST = 1000

@@ -1,0 +1,27 @@
+# Nightly backup of Gitea's database and settings (docs/runbooks/gitea-backup.md).
+# Off until the keys exist: merging this runs nothing.
+enabled: false
+# UTC. Clear of the other backups: 00:00, 03:30, 04:00, 05:30, 06:00 to 07:30 and 12:30 to 12:45.
+schedule: "30 2 * * *"
+# Zone of fw1 (MinIO); the job runs there.
+zone: site-dpi
+host: gitea.tailbecff0.ts.net
+user: gitea-backup
+# The server's host key, one known_hosts line starting with the host above.
+# Required when enabled: the job trusts no other key.
+knownHosts: ""
+baoAddr: http://openbao-active.openbao.svc:8200
+authRole: gitea-backup-role
+# KV path (mount "secret") holding access_key, secret_key, crypt_password,
+# crypt_salt and ssh_private_key (openbao_setup/tasks/gitea_backup_setup.yml).
+keyPath: platform/gitea-backup
+minioEndpoint: http://192.168.2.51:9000
+bucket: gitea-backup
+activeDeadlineSeconds: 1800
+images:
+  openbao: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+  # Has the OpenSSH client, tar and sha256sum.
+  ssh: alpine/git:v2.49.1@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26
+  # PostgreSQL 16, as the server's: only `pg_restore --list` is run.
+  pgRestore: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
+  rclone: rclone/rclone:1.76.0

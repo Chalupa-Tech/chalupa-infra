@@ -312,6 +312,7 @@ class Save(Case):
             "platform/openbao-snapshot/minio",
             "platform/longhorn-backup",
             "platform/offsite-copy",
+            "platform/gitea-backup",
         ):
             self.assertIn("not by hand", self.run_it("save", path, "password", code=1))
 

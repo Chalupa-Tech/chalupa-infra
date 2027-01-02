@@ -70,6 +70,7 @@ jobs:
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
       sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
       natslogins: ${{ steps.filter.outputs.natslogins }}
+      giteabackup: ${{ steps.filter.outputs.giteabackup }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -175,6 +176,7 @@ jobs:
               - 'scripts/ci-tests/order-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/gitea-backup-alert*'
               - 'scripts/ci-tests/longhorn-space-alert*'
               - 'scripts/ci-tests/longhorn-mkfs-guard*'
               - 'k8s/platform/longhorn/**'
@@ -209,6 +211,17 @@ jobs:
               - 'k8s/apps/sharadar/jobs/**'
               - 'k8s/apps/schwab/go-schwab-feed/**'
               - 'k8s/apps/schwab/go-event-feed/values.yaml'
+              - '.github/workflows/validate-infra.yml'
+            giteabackup:
+              - 'k8s/platform/gitea-backup/**'
+              - 'k8s/bootstrap/core-apps-appset.yaml'
+              # The client version the chart pins is the server's.
+              - 'k8s/platform/openbao/values.yaml'
+              - 'ansible/roles/gitea_setup/**'
+              - 'ansible/roles/minio_server/**'
+              - 'ansible/roles/openbao_setup/tasks/gitea_backup_setup.yml'
+              - 'scripts/gitea/**'
+              - 'scripts/ci-tests/gitea-backup-test.sh'
               - '.github/workflows/validate-infra.yml'
             natslogins:
               - 'k8s/platform/nats/**'
@@ -319,6 +332,24 @@ jobs:
 
       - name: Copy made-up backups with the off-site job's script
         run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
+
+  gitea-backup-test:
+    name: Gitea Backup Test
+    needs: changes
+    if: needs.changes.outputs.giteabackup == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ansible
+        # Same pin as the ansible-lint job.
+        run: pip install ansible-core==2.20.3
+
+      - name: Run the backup's scripts on made-up files, and render its chart
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          RCLONE_IMAGE=1 scripts/ci-tests/gitea-backup-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -703,6 +734,10 @@ jobs:
       # Same job (its name is a status check): platform phase-98.
       - name: Test the LonghornBackupMissing rule
         run: scripts/ci-tests/longhorn-backup-alert-test.sh
+
+      # Same job (its name is a status check): the Gitea backup.
+      - name: Test the Gitea backup's clauses of BackupsUnhealthy
+        run: scripts/ci-tests/gitea-backup-alert-test.sh
 
       # Same job (its name is a status check): platform phase-155.
       - name: Test the Longhorn space rules

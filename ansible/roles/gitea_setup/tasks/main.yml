@@ -202,3 +202,11 @@
 # ── Provision users and clean up legacy secrets ───────────────────────────────
 - name: Provision Gitea users, tokens, and clean up legacy Nexus secrets
   ansible.builtin.include_tasks: gitea_provision.yml
+
+# The pull backup's login. Skipped while its public key does not exist.
+- name: Set up the backup login
+  ansible.builtin.include_tasks:
+    file: backup.yml
+    apply:
+      tags: [gitea-backup]
+  tags: [gitea-backup]
