@@ -290,10 +290,9 @@ class RigLedger(unittest.TestCase):
             for e in pod(docs, "rig-monthly")["containers"][0]["env"]:
                 e["value"] = e["value"].replace("-3", "-4") if e["name"] in ROOTS else e.get("value")
 
-        def scratch(docs):
-            for volume in pod(docs, "rig-monthly")["volumes"]:
-                if volume.pop("persistentVolumeClaim", None):
-                    volume["emptyDir"] = {}
+        def scratch(docs, name):
+            (data,) = [v for v in pod(docs, name)["volumes"] if v.pop("persistentVolumeClaim", None)]
+            data["emptyDir"] = {}
 
         def volume_on_a_check(docs):
             pod(docs, "rig-verify-log").setdefault("volumes", []).append(
@@ -305,7 +304,13 @@ class RigLedger(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different roots"):
             self.changed("ranking-rig", another_chain)
         with self.assertRaisesRegex(ValueError, "not on the claim"):
-            self.changed("ranking-rig", scratch)
+            self.changed("ranking-rig", lambda docs: scratch(docs, "rig-task"))
+        # A month recorded by hand is on the volume; by a plan it has no claim (the test above).
+        by_hand = manifests("ranking-rig", "monthly.plan=", "monthly.digest=")
+        self.assertEqual(counting({**self.charts, "ranking-rig": by_hand}), [COUNTS])
+        scratch(by_hand, "rig-monthly")
+        with self.assertRaisesRegex(ValueError, "not on the claim"):
+            counting({**self.charts, "ranking-rig": by_hand})
 
     def test_a_second_copy_of_the_template_is_refused(self):
         def again(docs):

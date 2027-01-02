@@ -98,9 +98,13 @@ for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local timescaledb-r.sc
 done
 helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost=timescaledb-rw.schwab-ddowell.svc.cluster.local >/dev/null || fail "the -rw service refused as writeHost"
 # rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 >"$work/rig-replica.yaml"
-python3 -I - "$work/rig-replica.yaml" <<'PY' || fail "which server each rig job names"
-import sys, yaml
+# The same holds for the rehearsal of its plan, which is there only with a plan: both charts are read, whatever values.yaml has.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 --set monthly.plan= --set monthly.digest= >"$work/rig-replica.yaml"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 --set monthly.version=v0.29.0 --set monthly.plan="$(printf 'cd%.0s' {1..32})" --set monthly.digest="sha256:$(printf 'ab%.0s' {1..32})" >"$work/rig-replica-plan.yaml"
+for case in "rig-replica.yaml rig-monthly" "rig-replica-plan.yaml rig-monthly rig-rehearse-cdcdcdcdcdcd"; do
+  read -r file onprimary <<<"$case"
+  ONPRIMARY="$onprimary" python3 -I - "$work/$file" <<'PY' || fail "which server each rig job names, $file"
+import os, sys, yaml
 primary = "timescaledb.schwab-ddowell.svc.cluster.local"
 replica = "timescaledb-ro.schwab-ddowell.svc.cluster.local"
 seen = {}
@@ -110,9 +114,11 @@ for doc in yaml.safe_load_all(open(sys.argv[1])):
             env = {e["name"]: e.get("value") for e in c.get("env", [])}
             if "PGHOST" in env:
                 seen[doc["metadata"]["name"]] = (env["PGHOST"], env["RIG_WRITE_PGHOST"])
-assert seen.pop("rig-monthly") == (primary, primary), "rig-monthly"
+for name in os.environ["ONPRIMARY"].split():
+    assert seen.pop(name) == (primary, primary), name
 assert seen and set(seen.values()) == {(replica, primary)}, seen
 PY
+done
 # The weekly price check is left out beside a rig that does not know the command.
 helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 --set database.host="$primary" >"$work/rig-19.yaml"
 [ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
