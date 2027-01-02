@@ -2147,8 +2147,8 @@ done <<'ROWS'
 1 stock
 Simple model, 1 year ahead|1 of its 2 mainly because: one
 Tree model, 1 month ahead|no reasons recorded
-AAA||2 of 2|one|x|bumpiest|
-CCC||1 of 2|three||calmest|new
+AAA||2 of 2|one|x|bumpiest||Not checked yet
+CCC||1 of 2|three||calmest|new|Not checked yet
 ROWS
 grep -qE '^Live\|1 month later\|0\.0600*\|0\.0500*\|1\.00*\|2\|1 of 20 picks; 7 of 200 on the list\|taken over: 1, failed: 0, not known: 0$' "$work/page069" || fail "069: the page's record: $(cat "$work/page069")"
 grep -qxF 'Live|3 years later||||0||' "$work/page069" || fail "069: an age nothing has reached: $(cat "$work/page069")"
@@ -2168,7 +2168,7 @@ if grep -q '^All stocks' "$work/page069"; then fail "069: a risk line without an
   page_sql 2099-01
   echo "ROLLBACK;"
 } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page069" || fail "069: a query of the page fails for the first month"
-grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest|' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
+grep -qxF 'AAA||1 of 1|a phrase|another|bumpiest||Not checked yet' "$work/page069" || fail "069: the first month's pick: $(cat "$work/page069")"
 if grep -q 'added later' "$work/page069"; then fail "069: reasons of the recording run said to be added later"; fi
 {
   echo "BEGIN; ALTER TABLE forward_log_reasons DISABLE TRIGGER guard; $three66; INSERT INTO forward_log_reasons (entry_id, inputs, base, code_sha, recorded_at) VALUES ('$E66', $two, 0.1, 'c0de', TIMESTAMPTZ '2099-09-01 12:00:00-04');
@@ -2435,7 +2435,7 @@ page74() { # month, more statements, each stock with what the page says of new: 
     page_sql "$1"
     echo "ROLLBACK;"
   } | psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/page074" || fail "074: a query of the page fails"
-  [ "$(awk -F'|' 'NF == 7 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
+  [ "$(awk -F'|' 'NF == 8 && $3 ~ /^[0-9]+ of [0-9]+$/ { print $1 ":" $7 }' "$work/page074" | paste -sd, -)" = "$3" ] || fail "074: what the page calls new: $(cat "$work/page074")"
 }
 page74 2099-11 "" "AAA:,GGG:new,FFF:" # the page's tables say the same
 page74 2099-11 "$prior74" "AAA:,GGG:,FFF:,HHH:new,JJJ:new"
@@ -2446,7 +2446,7 @@ grep -q "^\*\*This month's reasons were added later,\*\* the last of them on Nov
 page74 2099-11 "$two74 $first74" "GGG:new,AAA:,BBB:,FFF:"
 grep -q "^\*\*Some of this month's reasons were added later,\*\* on November 3, 2099, " "$work/page074" || fail "074: reasons of which some came later: $(cat "$work/page074")"
 page74 2099-09 "" "CCC:,AAA:,BBB:"
-grep -qxF 'CCC||2 of 3|nothing stands out||calmest|' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
+grep -qxF 'CCC||2 of 3|nothing stands out||calmest||Not checked yet' "$work/page074" || fail "074: the reasons of the model that has them: $(cat "$work/page074")" # not the one that places it higher
 for role in marketstore grafana grafana_schwab_ddowell forward_log_writer rig_reader; do
   is74 "$role on the message" "$(sql "SELECT has_table_privilege('$role', 'monthly_message_v', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")" f
 done
