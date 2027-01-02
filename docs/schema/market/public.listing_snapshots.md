@@ -35,14 +35,13 @@ Our own daily record of listed US securities, one row per security, source and a
 | listing_snapshots_k1_status_check | CHECK | CHECK ((((k1_status IS NULL) AND (k1_basis IS NULL) AND (k1_accession IS NULL)) OR COALESCE(<br />CASE ((k1_status || '/'::text) || k1_basis)<br />    WHEN 'none/no_sign'::text THEN (k1_accession IS NULL)<br />    WHEN 'candidate/name'::text THEN ((source <> 'sec_company_tickers'::text) AND (k1_accession IS NULL))<br />    WHEN 'issuer/report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))<br />    WHEN 'corporation/report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))<br />    WHEN 'issuer/reviewed'::text THEN ((source = 'sec_company_tickers'::text) AND COALESCE((k1_accession <> ''::text), true))<br />    WHEN 'corporation/reviewed'::text THEN ((source = 'sec_company_tickers'::text) AND COALESCE((k1_accession <> ''::text), true))<br />    WHEN 'undecided/silent'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))<br />    WHEN 'undecided/unclear'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))<br />    WHEN 'undecided/no_report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession IS NULL))<br />    WHEN 'undecided/not_read'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession IS NULL))<br />    ELSE NULL::boolean<br />END, false))) |
 | listing_snapshots_security_class_check | CHECK | CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text, 'fund'::text, 'bdc'::text]))) |
 | listing_snapshots_source_check | CHECK | CHECK ((source = ANY (ARRAY['nasdaqlisted'::text, 'otherlisted'::text, 'sec_company_tickers'::text]))) |
-| listing_snapshots_pkey | PRIMARY KEY | PRIMARY KEY (run_id, source, symbol) |
+| listing_snapshots_pkey | PRIMARY KEY | PRIMARY KEY (run_id, source, symbol, snapshot_date) |
 
 ## Indexes
 
 | Name | Definition |
 | ---- | ---------- |
-| listing_snapshots_pkey | CREATE UNIQUE INDEX listing_snapshots_pkey ON public.listing_snapshots USING btree (run_id, source, symbol) |
-| listing_snapshots_by_date | CREATE INDEX listing_snapshots_by_date ON public.listing_snapshots USING btree (snapshot_date, source, symbol) |
+| listing_snapshots_pkey | CREATE UNIQUE INDEX listing_snapshots_pkey ON public.listing_snapshots USING btree (run_id, source, symbol, snapshot_date) |
 
 ## Triggers
 
