@@ -38,6 +38,8 @@ for table in user access_token package package_version package_file package_blob
   esac
 done
 [ "$(head -c 5 "$dir/db.dump")" = PGDMP ] || die "db.dump is not a pg_dump custom-format file"
-tar -tf "$dir/opt-gitea.tar" >/dev/null || die "opt-gitea.tar cannot be read"
-tar -tf "$dir/data-ssh.tar" >/dev/null || die "data-ssh.tar cannot be read"
+settings=$(tar -tf "$dir/opt-gitea.tar") || die "opt-gitea.tar cannot be read"
+keys=$(tar -tf "$dir/data-ssh.tar") || die "data-ssh.tar cannot be read"
+echo "$settings" | grep -qx './data/conf/app.ini' || die "app.ini is not in the backup"
+echo "$keys" | grep -q '^ssh/ssh_host_.*_key$' || die "no SSH host key is in the backup"
 echo "backup: whole"

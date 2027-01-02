@@ -29,4 +29,7 @@ rclone copyto "$backup" "backups:$name"
 sent=$(sha256sum <"$backup" | cut -c1-64)
 stored=$(rclone cat "backups:$name" | sha256sum | cut -c1-64)
 [ "$stored" = "$sent" ] || die "what is stored is not what was fetched"
+# Written last. This login cannot delete, so an upload that failed stays there: without this record it is no backup.
+echo "$sent" | rclone rcat "backups:$name.ok"
+[ "$(rclone cat "backups:$name.ok")" = "$sent" ] || die "the record was not stored"
 echo "stored $name, read back and equal"

@@ -8,6 +8,16 @@
 # or gitea_setup_backup_public_key). Only these tasks:
 #   ansible-playbook playbooks/docker-node.yml -l docker_nodes --tags gitea-backup
 
+# Also how access is taken back: remove the public key file, and the next run removes these.
+- name: Keep the backup login shut while it has no public key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /home/gitea-backup/.ssh/authorized_keys
+    - /etc/sudoers.d/gitea-backup
+  when: gitea_setup_backup_public_key | trim | length == 0
+
 - name: Say that the backup login is skipped while it has no public key
   ansible.builtin.debug:
     msg: "No ansible/ssh_keys/gitea-backup.pub yet: the gitea-backup login is not set up (docs/runbooks/gitea-backup.md)."

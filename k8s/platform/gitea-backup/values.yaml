@@ -25,6 +25,6 @@ images:
   openbao: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
   # Has the OpenSSH client, tar and sha256sum.
   ssh: alpine/git:v2.49.1@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26
-  # PostgreSQL 16, as the server's: only `pg_restore --list` is run.
+  # PostgreSQL 16, as the server's: only `pg_restore -f /dev/null` is run.
   pgRestore: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
   rclone: rclone/rclone:1.76.0

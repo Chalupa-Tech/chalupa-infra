@@ -51,6 +51,10 @@ case "$*" in
     [ "${FAIL:-}" != ssh ] || exit 1
     tar -C "$WORK/data" -cf - ssh
     ;;
+  "inspect -f {{.Id}} gitea")
+    [ "${FAIL:-}" != replaced ] || echo x >>"$WORK/ids"
+    echo "id$(cat "$WORK/ids" 2>/dev/null | wc -l | tr -d ' ')"
+    ;;
   "exec -u git gitea gitea --version") echo "gitea version 1.25.5 built with made-up tools" ;;
   "run -d "* | "rm -f -v "*) ;;
   "exec gitea-restore-check-"*" pg_isready "*) ;;
@@ -60,14 +64,19 @@ case "$*" in
   *) echo "unexpected docker call: $*" >&2; exit 64 ;;
 esac
 SH
-chmod +x "$bin/docker"
+# macOS has neither. The real ones run in CI.
+# shellcheck disable=SC2016 # for the stand-in to expand
+command -v flock >/dev/null || printf '#!/bin/sh\n[ ! -e "$WORK/locked" ]\n' >"$bin/flock"
+command -v timeout >/dev/null || printf '#!/bin/sh\nshift 3\nexec bash "$@"\n' >"$bin/timeout"
+chmod +x "$bin"/*
 export WORK="$work"
 
 script="$root/ansible/roles/gitea_setup/files/gitea-backup-stream"
 sed -e "s|^PATH=.*|PATH=$bin:\$PATH|" -e "s|^GITEA_DIR=.*|GITEA_DIR=$gitea|" -e "s|^TMP_PARENT=.*|TMP_PARENT=$work/tmp|" \
   "$script" >"$work/stream.sh"
-stream() { bash "$work/stream.sh" "$@" </dev/null >"$work/backup.tar" 2>"$work/err"; }
-no_leftovers() { [ -z "$(ls -A "$work/tmp")" ] || fail "$1 left files in the temporary folder"; }
+chmod +x "$work/stream.sh"
+stream() { "$work/stream.sh" "$@" </dev/null >"$work/backup.tar" 2>"$work/err"; }
+no_leftovers() { [ "$(ls -A "$work/tmp")" = gitea-backup.lock ] || fail "$1 left files in the temporary folder"; }
 
 stream || {
   cat "$work/err"
@@ -87,11 +96,24 @@ done
 cp "$work/backup.tar" "$work/good.tar"
 
 if stream anything; then fail "the stream script took an argument"; fi
-for broken in dump count ssh; do
+for broken in dump count ssh replaced; do
   if FAIL=$broken stream; then fail "passed although $broken failed"; fi
   [ ! -s "$work/backup.tar" ] || fail "a failed $broken still wrote to stdout"
   no_leftovers "a failed $broken"
 done
+# What a killed run left is gone after the next one.
+mkdir "$work/tmp/gitea-backup" && echo secret >"$work/tmp/gitea-backup/db.dump"
+stream || fail "a killed run's leftovers stop the next one"
+no_leftovers "a run after a killed one"
+# One at a time.
+if [ -e "$bin/flock" ]; then touch "$work/locked"; else
+  exec 8>"$work/tmp/gitea-backup.lock"
+  flock -n 8
+fi
+if stream; then fail "two backups ran at once"; fi
+grep -q "another backup is running" "$work/err" || fail "the second run does not say why it stopped"
+rm -f "$work/locked"
+exec 8>&-
 mv "$gitea/data/conf/app.ini" "$work/app.ini"
 if stream; then fail "passed without app.ini"; fi
 mv "$work/app.ini" "$gitea/data/conf/app.ini"
@@ -125,6 +147,25 @@ cp "$work/manifest" "$work/edit/manifest"
 echo more >>"$work/edit/db.dump"
 pack db.dump opt-gitea.tar data-ssh.tar manifest
 refused "$work/edit.tar" "a changed dump"
+
+# Whole archives with the wrong things in them: the manifest agrees, and the checker must still refuse.
+reseal() {
+  cp "$work/manifest" "$work/edit/manifest"
+  tar -xf "$work/good.tar" -C "$work/edit" db.dump opt-gitea.tar data-ssh.tar
+  mkdir -p "$work/none/ssh" && tar -C "$work/none" -cf "$work/edit/$1" "$2"
+  python3 -I - "$work/edit" "$1" <<'PY'
+import hashlib, pathlib, sys
+d, part = pathlib.Path(sys.argv[1]), sys.argv[2]
+b = (d / part).read_bytes()
+lines = [f"part\t{part}\t{hashlib.sha256(b).hexdigest()}\t{len(b)}" if l.startswith(f"part\t{part}\t") else l for l in (d / "manifest").read_text().splitlines()]
+(d / "manifest").write_text("\n".join(lines) + "\n")
+PY
+  pack db.dump opt-gitea.tar data-ssh.tar manifest
+}
+reseal opt-gitea.tar .
+refused "$work/edit.tar" "settings without app.ini"
+reseal data-ssh.tar ssh
+refused "$work/edit.tar" "an SSH folder with no host key"
 
 restore() { PATH="$bin:$PATH" bash "$root/scripts/gitea/restore-check.sh" "$1" >"$work/out" 2>&1; }
 removed() { grep -q '^rm -f -v gitea-restore-check-' "$work/docker.log" || fail "$1: the container was not removed"; }
@@ -164,8 +205,18 @@ upload || {
   fail "the upload failed"
 }
 stored=("$work/store/daily/"gitea-*.tar.bin)
+[ -s "${stored[0]%.bin}.ok.bin" ] || fail "a good upload has no record"
 [ "$(head -c 6 "${stored[0]}")" = RCLONE ] || fail "the stored backup is not encrypted"
 if grep -q 'data/conf/app.ini' "${stored[0]}"; then fail "the stored backup can be read"; fi
+# What comes back differs: the object stays, and gets no record.
+rm -rf "$work/store" && mkdir "$work/store" "$work/badbin"
+real="$(PATH="$bin:$PATH" command -v rclone)"
+# shellcheck disable=SC2016 # for the stand-in to expand
+printf '#!/bin/sh\ncase "$1 $2" in "cat backups:"*) echo other ;; *) exec "%s" "$@" ;; esac\n' "$real" >"$work/badbin/rclone"
+chmod +x "$work/badbin/rclone"
+if bin="$work/badbin:$bin" upload; then fail "stored a backup that reads back differently"; fi
+grep -q "is not what was fetched" "$work/out" || fail "the upload failed for another reason: $(cat "$work/out")"
+if ls "$work/store/daily/"*.ok.bin >/dev/null 2>&1; then fail "a failed upload has a record"; fi
 : >"$work/creds/crypt_salt"
 if upload; then fail "uploaded with an empty salt"; fi
 
@@ -188,7 +239,7 @@ docs = {d["kind"]: d for d in yaml.safe_load_all(open(f"{work}/on.yaml")) if d}
 job = docs["CronJob"]
 pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 steps = pod["initContainers"] + pod["containers"]
-assert [c["name"] for c in steps] == ["credentials", "fetch", "check", "list", "upload"], "the upload must come after the checks"
+assert [c["name"] for c in steps] == ["credentials", "fetch", "check", "read", "upload"], "the upload must come after the checks"
 assert pod["securityContext"]["runAsNonRoot"] and all(c["securityContext"]["readOnlyRootFilesystem"] and c["resources"]["limits"] for c in steps)
 assert all(":" in c["image"] and not c["image"].endswith(":latest") for c in steps)
 fetch = steps[1]["args"][0]

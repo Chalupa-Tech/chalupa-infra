@@ -6,7 +6,7 @@
 # 1. credentials (OpenBao): log in with this pod's ServiceAccount and write each key to its own file.
 # 2. fetch (ssh): read the tar from the server.
 # 3. check: the manifest is there and every part matches it.
-# 4. list (PostgreSQL): pg_restore can read the dump.
+# 4. read (PostgreSQL): pg_restore reads the whole dump, every row, into nothing.
 # 5. upload (rclone): encrypt and store in MinIO. Its user cannot delete; MinIO expires the objects.
 #
 # The backup is plaintext inside the pod, so it stays in memory.
@@ -163,9 +163,9 @@ spec:
                   readOnly: true
                 - name: work
                   mountPath: /work
-            - name: list
+            - name: read
               image: {{ .Values.images.pgRestore | quote }}
-              command: ["/bin/sh", "-c", "pg_restore --list /work/parts/db.dump >/dev/null && echo 'dump: readable'"]
+              command: ["/bin/sh", "-c", "pg_restore -f /dev/null /work/parts/db.dump && echo 'dump: read to its end'"]
               securityContext: *restricted
               resources:
                 requests:

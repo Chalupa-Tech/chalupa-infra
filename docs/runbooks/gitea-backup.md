@@ -10,6 +10,11 @@ The server opens no connection: the job logs in as `gitea-backup` over the tailn
 - `data-ssh.tar`: `/data/ssh` from the container (the host keys).
 - `manifest`: time, Gitea version, row counts of `user`, `access_token`, `package`, `package_version`, `package_file` and `package_blob`, and the size and sha256 of each part.
 
+## What it does not protect against
+
+The job's MinIO login cannot delete, but it can write over a stored backup.
+It is held by OpenBao and the job's pod, never by the Gitea server, so a break-in there cannot reach the backups.
+
 ## What is not in it
 
 - `data/packages`, the image and package blobs, nearly all of the data.
@@ -86,8 +91,15 @@ So every merge below that touches `ansible/` acts on the server: merge it when t
 
 8. Do a restore check (below) of that first backup.
 
-To stop it, set `suspend` on the CronJob or revert step 6.
-Argo CD may refuse to prune an application down to nothing, so after a revert check that the CronJob is gone.
+To stop it, revert step 6.
+Argo CD may refuse to prune an application down to nothing, so check that the CronJob is gone, and delete it if not.
+
+To take its access back:
+
+1. Delete `ansible/ssh_keys/gitea-backup.pub` and merge: the next `docker-node.yml` run removes the login's key and its sudo right.
+2. Remove the MinIO user and the OpenBao path and role by hand: taking the vault values away only stops Ansible from making them again.
+
+The backups in the bucket stay until they expire.
 
 ## Restore
 
@@ -101,7 +113,7 @@ export RCLONE_CONFIG_BACKUPS_TYPE=crypt RCLONE_CONFIG_BACKUPS_REMOTE=minio:gitea
 export RCLONE_CONFIG_BACKUPS_FILENAME_ENCRYPTION=off RCLONE_CONFIG_BACKUPS_DIRECTORY_NAME_ENCRYPTION=false RCLONE_CONFIG_BACKUPS_SUFFIX=.bin
 read -rs p; export RCLONE_CONFIG_BACKUPS_PASSWORD="$(printf '%s' "$p" | rclone obscure -)"
 read -rs s; export RCLONE_CONFIG_BACKUPS_PASSWORD2="$(printf '%s' "$s" | rclone obscure -)"
-rclone lsf backups:daily
+rclone lsf backups:daily --include '*.ok'   # only a NAME.tar with a NAME.tar.ok beside it is a backup
 rclone copyto backups:daily/NAME.tar ./gitea.tar
 ```
 
