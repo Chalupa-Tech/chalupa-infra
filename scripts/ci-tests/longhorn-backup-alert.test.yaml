@@ -323,6 +323,8 @@ tests:
   - name: a Sharadar backup that never succeeded, or whose CronJob is gone
     interval: 30m
     input_series:
+      - series: 'kube_cronjob_created{namespace="openbao", cronjob="offsite-copy"}'
+        values: '0x20'
       - series: 'kube_cronjob_status_last_successful_time{namespace="openbao", cronjob="offsite-copy"}'
         values: '0x20'
     alert_rule_test:
@@ -337,6 +339,8 @@ tests:
   - name: an overdue Sharadar backup keeps firing when its metric is lost
     interval: 30m
     input_series:
+      - series: 'kube_cronjob_created{namespace="openbao", cronjob="offsite-copy"}'
+        values: '0x200'
       - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
         values: '0x110'
     alert_rule_test:
