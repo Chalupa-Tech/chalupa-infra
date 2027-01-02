@@ -31,40 +31,58 @@
     state: started
     enabled: true
 
-- name: Determine if Tailscale is authenticated
-  ansible.builtin.command: tailscale status
-  register: ts_status
-  failed_when: false
+# The state by name, not the exit code of `tailscale status`: that is 1 too for a
+# machine that is signed in and only stopped, which needs no key. A daemon that
+# does not answer, or has not read its state yet, fails here and is not taken
+# for a machine without a login.
+- name: Read whether Tailscale is signed in
+  ansible.builtin.command: tailscale status --json --peers=false
+  register: tailscale_install_state
   changed_when: false
+  retries: "{{ tailscale_install_status_retries | default(10) }}"
+  delay: "{{ tailscale_install_status_delay | default(3) }}"
+  until: >-
+    tailscale_install_state.rc == 0
+    and (tailscale_install_state.stdout | from_json).BackendState | default('NoState') != 'NoState'
+
+- name: Note whether it must sign in
+  ansible.builtin.set_fact:
+    tailscale_install_must_sign_in: "{{ (tailscale_install_state.stdout | from_json).BackendState == 'NeedsLogin' }}"
 
 - name: Stop if the machine must sign in and was given no key
   ansible.builtin.assert:
     that: tailscale_auth_key | default('', true) | length > 0
     fail_msg: "{{ inventory_hostname }} is not signed in to Tailscale and tailscale_auth_key is empty"
     quiet: true
-  when: ts_status.rc != 0
+  when: tailscale_install_must_sign_in
 
-# --timeout: without it `up` waits forever for an approval nobody will give.
+# The key goes in by stdin, so it is in no process list. --timeout: without it
+# `up` waits forever for an approval nobody will give.
 - name: Authenticate Tailscale with Auth Key
-  ansible.builtin.command: >
-    tailscale up --timeout=90s
-    --authkey={{ tailscale_auth_key }} --accept-dns=true
-    --accept-routes={{ tailscale_accept_routes | default(true) | bool | lower }}
-    --hostname={{ tailscale_short_hostname | default(inventory_hostname) }}
-    --advertise-routes={{ tailscale_advertise_routes | default('') }}
-    {% if tailscale_tags is defined %}--advertise-tags={{ tailscale_tags }}{% endif %}
-  when: ts_status.rc != 0
+  ansible.builtin.command:
+    cmd: >
+      tailscale up --timeout=90s
+      --auth-key=file:/dev/stdin --accept-dns=true
+      --accept-routes={{ tailscale_accept_routes | default(true) | bool | lower }}
+      --hostname={{ tailscale_short_hostname | default(inventory_hostname) }}
+      --advertise-routes={{ tailscale_advertise_routes | default('') }}
+      {% if tailscale_tags is defined %}--advertise-tags={{ tailscale_tags }}{% endif %}
+    stdin: "{{ tailscale_auth_key }}"
+  when: tailscale_install_must_sign_in
   register: tailscale_install_up
-  changed_when: ts_status.rc != 0
+  changed_when: true
   failed_when: false # The next task fails, and says why
   no_log: true # Mask authkey in logs
 
+# The key is taken out as it was given, and anything else that looks like one.
 - name: Stop if the sign-in failed, with Tailscale's reason and no key
   ansible.builtin.assert:
     that: tailscale_install_up.rc == 0
     fail_msg: >-
       tailscale up failed ({{ tailscale_install_up.rc }}):
-      {{ tailscale_install_up.stderr | default('') | regex_replace('tskey-[A-Za-z0-9_-]+', '(key hidden)') }}
+      {{ tailscale_install_up.stderr | default('')
+         | replace(tailscale_auth_key | trim, '(key hidden)')
+         | regex_replace('tskey-[A-Za-z0-9_-]+', '(key hidden)') }}
     quiet: true
   when: tailscale_install_up is not skipped
 
@@ -77,7 +95,7 @@
     --accept-routes={{ tailscale_accept_routes | default(true) | bool | lower }}
     --hostname={{ tailscale_short_hostname | default(inventory_hostname) }}
     --advertise-routes={{ tailscale_advertise_routes | default('') }}
-  when: ts_status.rc == 0
+  when: not tailscale_install_must_sign_in
   changed_when: false
 
 - name: Get Tailscale node ID (for API calls)

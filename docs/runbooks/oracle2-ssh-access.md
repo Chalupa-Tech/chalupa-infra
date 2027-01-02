@@ -73,7 +73,7 @@ If SSH itself is broken and no user has a password, put a new system on the mach
 If the website does not let you, as on 2027-01-01, terminate `oracle2`, keeping its boot volume, and create it anew: the same name, shape, subnet and SSH key, Ubuntu 24.04 for ARM, and the private address in `host_vars/oracle2/k3s.yml`.
 The free allowance has no room for both, and Oracle may have no free machine at that moment.
 A new machine has a new network interface: attach `oracle2-ssh` to it, and read every rule that reaches it.
-Then join it again (`docs/adr/007-cross-site-wireguard-routing.md`, "A node behind oracle1").
+Then join it again, its old entries in the cluster and in Tailscale taken away first (`docs/adr/007-cross-site-wireguard-routing.md`, "A node behind oracle1").
 What exists only on `oracle2` is what it has buffered and home has not copied yet; the old volume still has it.
 
 ## Check both private ways

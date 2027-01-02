@@ -62,39 +62,51 @@ case_ '-e {"tailscale_tags":"tag:docker,tag:x"}' '{"BackendState":"Running","Sel
 case_ "$TAGS" '{"BackendState":"Starting","Self":{"ID":"n"}}' 0 'ok=0 changed=0 unreachable=0 failed=1 skipped=0' 'FAILED! => {"attempts"' 'not yet connected fails as unverifiable, not missing'
 case_ "$TAGS" '' 1 'ok=0 changed=0 unreachable=0 failed=1 skipped=0' 'FAILED! => {"attempts"' 'status error fails, never skips'
 case_ '' '{}' 1 'ok=0 changed=0 unreachable=0 failed=0 skipped=2' '' 'no tailscale_tags skips both'
-# 3. The sign-in: a failure gives Tailscale's reason and never the key. The fake
-# `up` echoes its arguments, as an error that quotes the key would.
+# 3. The sign-in, with the role's own tasks from the state to the settings. The
+# fake `up` takes the key from stdin and quotes it in its error.
 cat >"$D/bin/tailscale" <<'SH'
 #!/bin/sh
-printf '%s' "$*" >"$FAKE_ARGS"
-echo "backend error: invalid key $*: $FAKE_WHY" >&2; exit "$FAKE_TS_RC"
+case "$1" in
+  status) printf '%s' "$FAKE_TS_JSON"; exit "$FAKE_TS_RC" ;;
+  up) key=$(cat); echo "up $* key=$key" >>"$FAKE_CALLS"; [ "$FAKE_UP_RC" = 0 ] || echo "backend error: invalid key $key: API key does not exist" >&2; exit "$FAKE_UP_RC" ;;
+  *) echo "$1" >>"$FAKE_CALLS" ;;
+esac
 SH
 python3 - "$REPO/$T" "$D/up.yml" <<'PY'
 import sys, yaml
 tasks = yaml.safe_load(open(sys.argv[1]))
-want = ["Stop if the machine must sign in and was given no key", "Authenticate Tailscale with Auth Key",
-        "Stop if the sign-in failed, with Tailscale's reason and no key"]
-t = [t for t in tasks if t.get("name") in want]
-assert [x["name"] for x in t] == want, "sign-in tasks missing or out of order"
-assert t[1]["no_log"] is True, t[1]
-yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": t}], open(sys.argv[2], "w"))
+names = [t.get("name") for t in tasks]
+first, last = names.index("Read whether Tailscale is signed in"), names.index("Enforce Tailscale settings (if already authenticated)")
+up = names.index("Authenticate Tailscale with Auth Key")
+assert first < up < last, names
+assert tasks[up]["no_log"] is True, tasks[up]
+tasks = tasks[first:last + 1] + [{"name": "After", "ansible.builtin.debug": {"msg": "REACHED"}}]
+yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": tasks}], open(sys.argv[2], "w"))
 PY
-up_() { # name, extra vars, exit code of `up`, text that must be there, key `up` must get
-  rm -f "$D/args"
-  out=$(PATH="$D/bin:$PATH" FAKE_ARGS="$D/args" FAKE_WHY="API key does not exist" FAKE_TS_RC="$3" ansible-playbook -i localhost, -c local \
-    "$D/up.yml" -e '{"ts_status":{"rc":1},"tailscale_tags":"tag:k3-node"}' -e "$2" 2>&1 || true)
-  used=$(grep -oE 'authkey=[^ ]+' "$D/args" 2>/dev/null || true)
+up_() { # name, state, exit code of `status`, key, exit code of `up`, text to find, calls wanted ('' is none); REACHED as text means it must pass
+  : >"$D/calls"
+  rc=0
+  out=$(PATH="$D/bin:$PATH" FAKE_CALLS="$D/calls" FAKE_TS_JSON="$2" FAKE_TS_RC="$3" FAKE_UP_RC="$5" ansible-playbook -i localhost, -c local "$D/up.yml" \
+    -e tailscale_install_status_retries=2 -e tailscale_install_status_delay=0 -e "{\"tailscale_tags\":\"tag:k3-node\",\"tailscale_auth_key\":\"$4\"}" 2>&1) || rc=$?
   flat=$(tr -s ' \n' ' ' <<<"$out")
-  if [[ $flat == *"$4"* && $flat != *tskey-* && $flat != *SECRET* && $used == "$5" ]]; then echo "ok   $1"; else
-    echo "FAIL $1: up got '$used', wanted '$5'; output: $out"
+  calls=$(sed -E 's/^up .*(--auth-key=[^ ]+) .*( key=.*)$/up \1\2/' "$D/calls" | paste -sd, -)
+  good=1
+  [[ $flat == *"$6"* && $flat != *SECRET* && $calls == "$7" ]] || good=0
+  if [ "$6" = REACHED ]; then [ $rc -eq 0 ] || good=0; else [[ $rc -ne 0 && $flat != *REACHED* ]] || good=0; fi
+  if [ $good = 1 ]; then echo "ok   $1"; else
+    echo "FAIL $1: exit $rc, calls '$calls', wanted '$7'; output: $out"
     fail=1
   fi
 }
-KEY='{"tailscale_auth_key":"tskey-auth-id-SECRET"}'
-up_ 'the key signs in' "$KEY" 0 'failed=0' 'authkey=tskey-auth-id-SECRET'
-up_ 'a refused sign-in says why, without the key' "$KEY" 1 'API key does not exist' 'authkey=tskey-auth-id-SECRET'
-up_ 'an empty key stops before the sign-in' '{"tailscale_auth_key":""}' 0 'tailscale_auth_key is empty' ''
-up_ 'a machine that is signed in needs no key' '{"tailscale_auth_key":"","ts_status":{"rc":0}}' 0 'failed=0' ''
+LOGIN='{"BackendState":"NeedsLogin"}'
+UP='up --auth-key=file:/dev/stdin key='
+up_ 'the key signs in, and is no argument' "$LOGIN" 0 tskey-auth-id-SECRET 0 REACHED "${UP}tskey-auth-id-SECRET"
+up_ 'a refused sign-in stops the play and says why, without the key' "$LOGIN" 0 tskey-auth-id-SECRET 1 'API key does not exist' "${UP}tskey-auth-id-SECRET"
+up_ 'nor a key of an unknown form' "$LOGIN" 0 other.SECRET/form 1 'API key does not exist' "${UP}other.SECRET/form"
+up_ 'an empty key stops before the sign-in' "$LOGIN" 0 '' 0 'tailscale_auth_key is empty' ''
+up_ 'a machine that is signed in needs no key' '{"BackendState":"Running"}' 0 '' 0 REACHED set
+up_ 'nor does one that is signed in and stopped' '{"BackendState":"Stopped"}' 0 '' 0 REACHED set
+up_ 'a silent daemon is not taken for a missing login' '' 1 tskey-auth-id-SECRET 0 'Read whether Tailscale is signed in' ''
 if [ $fail -ne 0 ]; then
   echo "FAIL: tailscale tags"; exit 1
 fi

@@ -91,10 +91,11 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
    Then one packet as large as the tunnel carries, to each home: `ping -M do -s 1392 -c 2 192.168.2.24` and the same to 192.168.1.125.
    With `-s 1472` oracle1 must answer `Frag needed and DF set (mtu = 1420)`: without that answer, a large transfer hangs while small ones work.
    Do not go on while one fails. This is the path of pods and nodes; the join itself goes over Tailscale, and the next step checks that before it installs K3s.
-3. `ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2` (the hostname, the users, Tailscale, and a check that the cluster's name answers), then `ansible-playbook playbooks/bootstrap.yml --limit oracle2` (K3s).
+3. For a machine made again, first take its old entries away: `kubectl delete node oracle2` (K3s refuses the new one's password otherwise), and the old `oracle2` in Tailscale's admin console.
+   Then `ansible-playbook playbooks/prepare-oracle-agent.yml --limit oracle2` (the hostname, the users, Tailscale, and a check that the cluster's name answers), then `ansible-playbook playbooks/bootstrap.yml --limit oracle2` (K3s).
    Run that second one over the Tailscale name, with `ansible_host` set to it and `ansible_ssh_common_args` to `-o HostKeyAlias=<public>`, so that the key you compared still counts: the first try on 2027-01-01 lost its connection when the home line dropped, and a connection over Tailscale outlives a switch of the line.
    Tailscale's sign-in needs a key in the environment variable `TS_JOIN_KEY`, made for this join in the admin console (Settings, Keys, "Generate auth key"): not reusable, 1 day, not ephemeral, with the tag `tag:k3-node`.
-   Read it without echo (`read -rs TS_JOIN_KEY`), and keep it nowhere: a saved key lives 90 days at most.
+   Read it without echo, `read -rs TS_JOIN_KEY && export TS_JOIN_KEY`, run the first playbook, then `unset TS_JOIN_KEY`. Keep it nowhere: a saved key lives 90 days at most.
    Ansible's API client cannot make one, because Tailscale lets a client give only its own tags or tags that those own (tried 2027-01-01).
 4. `kubectl wait --for=condition=Ready node/oracle2 --timeout=5m`: it has found the cluster by its Tailscale name.
    Ready says nothing about pod traffic, and `MeshPathDown` is blind to a path that never worked.
@@ -104,7 +105,7 @@ Then, with the public address while there is no other (`-e ansible_host=<public>
    `docs/runbooks/oracle2-ssh-access.md` has each step. If either private way fails, stop, and leave the rule while you mend it; if the sitting ends first, take it out, since the website opens it again in a minute.
 6. Check what CI will need, since CI itself can only try from `main`: over the Tailscale name, `ci` has its key and may use sudo, and the machine carries the tag of the other nodes.
    `ssh ubuntu@oracle2.tailbecff0.ts.net "sudo cat /home/ci/.ssh/authorized_keys; sudo -u ci sudo -n true && echo sudo-ok; tailscale status --json --peers=false | grep -A2 Tags"`; compare the key with `ansible/ssh_keys/ci.pub`, and the tag must be `tag:k3-node`.
-7. Merge the inventory only then, and watch the deploy run it starts: from that moment every push and the nightly run include oracle2.
+7. Merge the inventory only then, and watch the deploy run it starts: from that moment the nightly run, and every push that changes something Ansible applies to the nodes, include oracle2.
    That run is the first login by CI itself. As with any node, a failure on oracle2 leaves the other nodes done but skips docker1: mend it and run the workflow again.
 
 Oracle's interfaces carry packets of 9000 bytes, so flannel takes 8920 there and 1420 elsewhere; TCP agrees on the smaller by itself.
@@ -280,7 +281,7 @@ On 2026-11-24 a 72 s carrier loss on dpi1, dpi2 and dpi3 flushed every route thr
 - systemd-networkd (fw1, oracle2): the drop-in `60-wg-routes.conf` in `/etc/systemd/network/10-netplan-<uplink>.network.d/`.
 
 `deploy-infra.yml` runs `wireguard.yml` on any change to the role, a playbook or the inventory, one host at a time.
-It also runs it nightly (09:23 UTC) on the nodes behind a site gateway (dpi1, dpi3, fw1 and oracle2), their routes only (`wg_routes_only`), so a failed post-merge run is retried; GitHub emails a failed scheduled run to whoever last changed the cron line.
+It also runs it nightly (09:23 UTC) on the nodes behind a site gateway (dpi1, dpi3, fw1 and oracle2), their routes only (`wg_routes_only`), so routes that a failed post-merge run left out are put in by the next night's (the host firewall and the tunnels wait for the next push or a dispatch); GitHub emails a failed scheduled run to whoever last changed the cron line.
 It never restarts wg0 on a gateway as a side effect: a changed `wg0.conf` is written only on a dispatch with `gateways=true`, and otherwise the run fails, naming that dispatch.
 The `CrossSiteRouteMissing` alert fires when such a node lacks any of the routes via its gateway (192.168.2.24 on eth0, 10.0.0.229 on enp0s6) for 5 minutes.
 
