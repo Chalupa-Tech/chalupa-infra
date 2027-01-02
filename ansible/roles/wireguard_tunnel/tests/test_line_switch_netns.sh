@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 if [ $# = 0 ]; then
   logs=$(mktemp -d)
   trap 'rm -rf "$logs"' EXIT
-  parts=(today stuck relay itself oneway late reboot again)
+  parts=(today stuck relay itself oneway late reboot again alarm)
   for part in "${parts[@]}"; do
     { if bash "$0" "$part" >"$logs/$part" 2>&1; then touch "$logs/$part.ok"; fi; } &
   done
@@ -120,6 +120,9 @@ cable_returns() { mend cable; ipn router route replace default via 192.0.2.1; }
 for n in far one two away; do wg genkey >"$work/$n.key"; wg pubkey <"$work/$n.key" >"$work/$n.pub"; done
 declare -A address=([far]=10.100.0.3 [one]=10.100.0.1 [two]=10.100.0.4 [away]=10.100.0.2)
 declare -A port=([far]=51821 [one]=51821 [two]=51823 [away]=51821)
+# A third of the nodes' 25 s where the check runs by itself, as its other times:
+# with one a second the tunnels told it far more than they do on the nodes.
+case $part in today | stuck | relay) keepalive=1 ;; *) keepalive=8 ;; esac
 # What each peer may send, as in host_vars.
 declare -A prefixes=([far]="10.100.0.3/32" [one]="10.100.0.1/32,192.168.2.0/24"
   [two]="10.100.0.4/32,192.168.2.250/32" [away]="10.100.0.2/32,192.168.1.0/24")
@@ -127,8 +130,8 @@ conf() { # gateway, then "peer endpoint" pairs, endpoint "-" for one that dials 
   local n=$1; shift
   printf '[Interface]\nListenPort = %s\nPrivateKey = %s\n' "${port[$n]}" "$(<"$work/$n.key")"
   while [ $# -gt 0 ]; do
-    printf '\n[Peer]\n# %s\nPublicKey = %s\nAllowedIPs = %s\nPersistentKeepalive = 1\n' \
-      "$1" "$(<"$work/$1.pub")" "${prefixes[$1]}"
+    printf '\n[Peer]\n# %s\nPublicKey = %s\nAllowedIPs = %s\nPersistentKeepalive = %s\n' \
+      "$1" "$(<"$work/$1.pub")" "${prefixes[$1]}" "$keepalive"
     [ "$2" = - ] || printf 'Endpoint = %s\n' "$2"
     shift 2
   done
@@ -398,14 +401,29 @@ check "cable back for good: all four return" "$(becomes "$direct4" 150)" "$direc
 all_up "direct again"
 }
 
+alarm_part() {
+echo "== 9. a false alarm: one end alone gets no answer, and the tunnel works"
+watch_over away one two
+all_up "on cable"
+in_ns one iptables -I INPUT -i wg0 -p icmp --icmp-type echo-reply -j DROP
+check "one goes round, alone" "$(becomes "direct round direct direct" 30)" "direct round direct direct"
+in_ns one iptables -D INPUT -i wg0 -p icmp --icmp-type echo-reply -j DROP
+check "and is back before away follows it" "$(becomes "$direct4" 13)" "$direct4"
+check "away never went round" "$(grep -c 'going through' "$work/log-away" || true)" 0
+all_up "direct again"
+sleep 20
+check "and they stay" "$(ways)" "$direct4"
+}
+
 case $part in
-  itself | oneway | late | reboot | again)
+  itself | oneway | late | reboot | again | alarm)
     case $part in
       itself) itself_part ;;
       oneway) oneway_part ;;
       late) late_part ;;
       reboot) reboot_part ;;
       again) again_part ;;
+      alarm) alarm_part ;;
     esac
     told
     for n in "${!watcher[@]}"; do unwatch "$n"; done
