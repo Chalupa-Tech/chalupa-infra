@@ -153,7 +153,7 @@ spec:
   schedule: {{ $l.schedule | quote }}
   timeZone: {{ $l.timeZone }}
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 600
+  startingDeadlineSeconds: 300   # with recordList.deadline: both tries end before 7:30 AM
   successfulJobsHistoryLimit: 6
   failedJobsHistoryLimit: 6
   jobTemplate:

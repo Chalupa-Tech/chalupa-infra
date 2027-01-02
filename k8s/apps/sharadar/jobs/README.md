@@ -224,6 +224,8 @@ It is suspended until the operator has said yes to it, to the rig's gate (`rig/g
 The schedule fires twice on each of the first three mornings of a month, and the script works on the first weekday alone, before 7:30 AM Mountain; a second run finds the list recorded.
 A run prints one line: `recorded`, `held` (this very list was there), `not_due`, or `failed` with the kind of error and counts, and `CronJobFailed` fires on the last.
 A month not recorded by then cannot be made up.
+Nothing says yet that a month's list is missing when its run ended well or never began: `MonthlyRankingNotRecorded` leaves Sharadar's models out.
+So an alert for a missing `sharadar-three-ideas` entry comes before `recordList.suspend: false`.
 
 `rehearse-list` does everything but write, for the last month that has closed: it reads the month's closes and the ids, and asks the rig's gate, as the recording does. It is given no login that could write:
 
