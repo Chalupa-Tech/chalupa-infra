@@ -1,0 +1,5 @@
+apiVersion: v2
+name: gitea-backup
+description: Nightly pull of Gitea's database and settings into MinIO
+type: application
+version: 0.1.0

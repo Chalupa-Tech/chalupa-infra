@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "view",
+      "name": "public.simple_list_v"
+    }
+  ]
+}

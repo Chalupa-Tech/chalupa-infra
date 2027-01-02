@@ -200,6 +200,9 @@
     - name: Setup the report texts' key
       ansible.builtin.include_tasks: report_texts_setup.yml
 
+    - name: Setup Gitea backup (policy, K8s auth role, keys)
+      ansible.builtin.include_tasks: gitea_backup_setup.yml
+
     - name: Setup NATS logins (policy, K8s auth role, generated values)
       ansible.builtin.include_tasks: nats_logins_setup.yml
 

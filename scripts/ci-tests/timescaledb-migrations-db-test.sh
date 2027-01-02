@@ -129,7 +129,7 @@ plan() {
       # Whatever looks like one must be one, wherever it stands: loses() and gains() read the exact form alone.
       tolower($0) ~ /^[[:blank:]]*#+[[:blank:]]*rights?([^a-z]|$)|#[[:blank:]]*rights?[[:blank:]]*:/ {
         p = "(SELECT|INSERT|UPDATE|DELETE)"
-        if ($0 !~ "^# Rights: ((marketstore|grafana) loses (ALL|" p "(," p ")*) on|(rig_reader|grafana_schwab_ddowell) reads|forward_log_writer (reads|adds to))( [a-z0-9_]+)+$")
+        if ($0 !~ "^# Rights: ((marketstore|grafana) loses (ALL|" p "(," p ")*) on|(rig_reader|grafana_schwab_ddowell) reads|forward_log_writer (reads|adds to|inserts into))( [a-z0-9_]+)+$")
           bad(file ": a line this script does not read (timescaledb-migrations/README.md): " $0)
       }
       END {

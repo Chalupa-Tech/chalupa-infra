@@ -77,6 +77,8 @@ func TestWording(t *testing.T) {
 		"the last of the six looks is not passed",
 		"The table at the top is of all four models and decides nothing.",
 		"Past, not live",
+		// the simple list is never read as one of the models' picks (data-estate phases 11 and 3zza)
+		"A simple list: not trained, not tested", "**Not trained, not tested.**", "It is not part of the picks above.", "so it is not in that record.", "No simple list is shown for this month.",
 		// the operator's words on chance (data-estate phase 14)
 		"**How far chance alone can go:** from ", "So one good or bad year says little about skill. This is no test of our picks.",
 		"The average of 12 monthly lists strays less.", "This is no test of our picks: it shows only how far chance went in those years.",
@@ -112,10 +114,10 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.UID != "monthly-ranking" || len(page.Templating.List) != 6 || page.Templating.List[0].Name != "period" {
+	if page.UID != "monthly-ranking" || len(page.Templating.List) != 7 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true, "forward_log_chance_v": true, "pick_checks_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_picks_v": true, "volatility_fifth_history_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true, "forward_log_page_against_list_v": true, "forward_log_final_test_v": true, "forward_log_chance_v": true, "pick_checks_v": true, "simple_list_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_0-9]+)`)
 	literal := regexp.MustCompile(`'[^']*'`) // the page's own words say "from our list"
 	var queries []string
@@ -132,7 +134,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 		}
 		queries = append(queries, p.Targets[0].RawSQL)
 	}
-	if len(queries) != 21 {
+	if len(queries) != 23 {
 		t.Errorf("%d queries", len(queries))
 	}
 	report := 0
@@ -225,6 +227,60 @@ func TestLongTextHasRoom(t *testing.T) {
 		if need := float64(8*len(c.text)/c.lines + 16); widths[column] < need {
 			t.Errorf("%s is %v pixels wide; %q needs about %v", column, widths[column], c.text, need)
 		}
+	}
+}
+
+// What a table says when it has no row stays out of its empty cells: Grafana
+// fills both from the same setting. "not yet" is meant for the cells.
+func TestAnEmptyCellIsBlank(t *testing.T) {
+	raw, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type panel struct {
+		ID          int    `json:"id"`
+		Type        string `json:"type"`
+		FieldConfig struct {
+			Defaults struct {
+				NoValue string `json:"noValue"`
+			} `json:"defaults"`
+			Overrides []struct {
+				Matcher    struct{ ID, Options any }
+				Properties []struct {
+					ID    string `json:"id"`
+					Value any    `json:"value"`
+				} `json:"properties"`
+			} `json:"overrides"`
+		} `json:"fieldConfig"`
+		Panels []panel `json:"panels"`
+	}
+	var page panel
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	var says []int
+	var look func(panel)
+	look = func(p panel) {
+		for _, q := range p.Panels {
+			look(q)
+		}
+		if p.Type != "table" || p.FieldConfig.Defaults.NoValue == "" || p.FieldConfig.Defaults.NoValue == "not yet" {
+			return
+		}
+		says = append(says, p.ID)
+		blank := false
+		for _, o := range p.FieldConfig.Overrides {
+			for _, property := range o.Properties {
+				blank = blank || o.Matcher.ID == "byRegexp" && o.Matcher.Options == "/.*/" && property.ID == "noValue" && property.Value == ""
+			}
+		}
+		if !blank {
+			t.Errorf("panel %d puts %q into its empty cells", p.ID, p.FieldConfig.Defaults.NoValue)
+		}
+	}
+	look(page)
+	if fmt.Sprint(says) != "[124 122 123 125]" {
+		t.Errorf("the tables that say what having no row means are %v", says)
 	}
 }
 
@@ -397,7 +453,7 @@ func TestTheOrderAccepted(t *testing.T) {
 			}
 		}
 	}
-	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 124 122 901 900] [123 6 7 112 113 5 121 4 131 8 101 151 152 201 202 301 401]"; got != want {
+	if got, want := fmt.Sprint(ids, closed), "[1 111 3 2 124 122 901 902 900] [123 9 125 6 7 112 113 5 121 4 131 8 101 151 152 201 202 301 401]"; got != want {
 		t.Errorf("the panels are %s, not %s", got, want)
 	}
 }

@@ -104,6 +104,12 @@ spec:
             path: k8s/platform/nats
             namespace: nats
             wave: "2"
+          # Nightly pull of Gitea's database and settings; renders nothing
+          # until enabled (docs/runbooks/gitea-backup.md).
+          - name: gitea-backup
+            path: k8s/platform/gitea-backup
+            namespace: gitea-backup
+            wave: "2"
           - name: external-dns
             path: k8s/platform/external-dns
             namespace: external-dns

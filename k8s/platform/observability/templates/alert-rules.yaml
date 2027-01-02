@@ -381,14 +381,28 @@ spec:
     # ── Error ────────────────────────────────────────────────────────
     - name: error
       rules:
+        # Not increase(): VictoriaMetrics counts a new series from 0, so a new
+        # kube-state-metrics pod made 15 containers with old restarts "crash-loop"
+        # on 2027-01-01. Counts of one container are compared across its pods, over
+        # 15 minutes and the sample before them (as increase() did);
+        # a young pod's restarts are all recent, also those before its first scrape.
         - alert: PodCrashLooping
-          expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+          expr: |
+            (
+              max by (namespace, pod, container) (kube_pod_container_status_restarts_total)
+                - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total[16m]))
+                > 3
+            )
+            or (
+              max by (namespace, pod, container) (kube_pod_container_status_restarts_total) > 3
+              and on (namespace, pod) (time() - max by (namespace, pod) (kube_pod_created) < 20 * 60)
+            )
           for: 10m
           labels:
             severity: error
           annotations:
             summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} is crash-looping"
-            description: "Container {{ "{{" }} $labels.container {{ "}}" }} has restarted {{ "{{" }} $value {{ "}}" }} times in 15 minutes."
+            description: "Container {{ "{{" }} $labels.container {{ "}}" }} has restarted {{ "{{" }} $value {{ "}}" }} times in the last 15 to 20 minutes."
 
         - alert: PodImagePullBackOff
           expr: kube_pod_container_status_waiting_reason{reason="ImagePullBackOff"} == 1
@@ -663,6 +677,9 @@ spec:
         #   5. Off-site copy (phase-94a): the daily offsite-copy CronJob,
         #      which copies all three buckets to Backblaze B2, has not
         #      succeeded in 48h, or has never succeeded.
+        #   6. Gitea backup (k8s/platform/gitea-backup): its CronJob has not
+        #      succeeded in 48h. Both clauses need the CronJob's own series,
+        #      with no absent(), so nothing fires while the chart is disabled.
         - alert: BackupsUnhealthy
           expr: |
             (time() - max(cnpg_collector_last_available_backup_timestamp{namespace="schwab-ddowell"}) > 48 * 3600)
@@ -674,12 +691,14 @@ spec:
             or absent(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="openbao-snapshot"})
             or (time() - max(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="offsite-copy"}) > 48 * 3600)
             or absent(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="offsite-copy"})
+            or (time() - max(kube_cronjob_status_last_successful_time{namespace="gitea-backup",cronjob="gitea-backup"}) > 48 * 3600)
+            or ((time() - max(kube_cronjob_created{namespace="gitea-backup",cronjob="gitea-backup"}) > 48 * 3600) unless max(kube_cronjob_status_last_successful_time{namespace="gitea-backup",cronjob="gitea-backup"}))
           for: 1h
           labels:
             severity: warning
           annotations:
             summary: "A backup to MinIO on fw1, or its off-site copy, is unhealthy"
-            description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+            description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet); the Gitea backup has not succeeded in 48h (`kubectl -n gitea-backup get jobs`). All of these backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
         # The market database runs as a primary and one replica (platform phase
         # 144). With no replica streaming, writes go on with one copy
@@ -770,9 +789,9 @@ spec:
         - alert: SharadarLockoutProbeStale
           expr: |
             (time() - max(kube_cronjob_status_last_successful_time{namespace="lockout-probe",cronjob="lockout-probe"}) > 8 * 86400)
-            or absent(kube_cronjob_status_last_successful_time{namespace="lockout-probe",cronjob="lockout-probe"})
+            or (absent(kube_cronjob_status_last_successful_time{namespace="lockout-probe",cronjob="lockout-probe"}) and on () count(kube_cronjob_created))
             or (time() - max(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="canary-verify"}) > 8 * 86400)
-            or absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="canary-verify"})
+            or (absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="canary-verify"}) and on () count(kube_cronjob_created))
           for: 1h
           labels:
             severity: warning
@@ -1348,7 +1367,7 @@ spec:
               )
             ) > 7.5 * 86400
             or
-            absent(kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-prices"})
+            (absent(kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-prices"}) and on () count(kube_cronjob_created))
           for: 1h
           labels:
             severity: warning
@@ -1458,7 +1477,7 @@ spec:
               )
             ) > 2 * 86400
             or
-            absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-log"})
+            (absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-log"}) and on () count(kube_cronjob_created))
           for: 1h
           labels:
             severity: warning
@@ -2367,10 +2386,11 @@ spec:
         # 50h: one missed night is allowed, since a load can hold the volume.
         # The `or` keeps a CronJob that is gone, or never ran, from being quiet;
         # both sides carry the same labels, so losing the metric does not clear it.
+        # Losing all of kube-state-metrics does, and it is told again once that is back.
         - alert: SharadarBackupMissing
           expr: |
             (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"}) > 50 * 3600)
-            or absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"})
+            or (absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"}) and on () count(kube_cronjob_created))
           for: 2h
           labels:
             severity: warning
@@ -2392,7 +2412,7 @@ spec:
                 < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600))
               unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
             )
-            or absent(kube_cronjob_created{namespace="sharadar",cronjob="update"})
+            or (absent(kube_cronjob_created{namespace="sharadar",cronjob="update"}) and on () count(kube_cronjob_created))
           for: 15m
           labels:
             severity: warning
@@ -2436,7 +2456,7 @@ spec:
               (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}) > 50 * 3600)
               unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="weekly-held"})
             )
-            or absent(kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"})
+            or (absent(kube_cronjob_created{namespace="sharadar",cronjob="weekly-held"}) and on () count(kube_cronjob_created))
           for: 30m
           labels:
             severity: warning
@@ -2454,7 +2474,7 @@ spec:
               (time() - max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}) > 50 * 3600)
               unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="db-backup"})
             )
-            or absent(kube_cronjob_created{namespace="sharadar",cronjob="db-backup"})
+            or (absent(kube_cronjob_created{namespace="sharadar",cronjob="db-backup"}) and on () count(kube_cronjob_created))
           for: 30m
           labels:
             severity: warning
@@ -2695,7 +2715,7 @@ spec:
         - alert: LonghornMkfsGuardNotApplied
           expr: |
             (time() - max(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"}) > 30 * 60)
-            or absent(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"})
+            or (absent(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"}) and on () count(kube_cronjob_created))
           for: 5m
           labels:
             severity: warning

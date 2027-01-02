@@ -57,7 +57,7 @@ tests:
   - name: there is no CronJob
     interval: 5m
     input_series:
-      - series: 'up'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="backup"}'
         values: '1x864'
     alert_rule_test:
       - eval_time: 26h
@@ -168,7 +168,7 @@ tests:
   - name: there is no weekly check
     interval: 5m
     input_series:
-      - series: 'up'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="backup"}'
         values: '1x864'
     alert_rule_test:
       - eval_time: 1h
@@ -203,10 +203,20 @@ tests:
   - name: there is no dump CronJob
     interval: 5m
     input_series:
-      - series: 'up'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="backup"}'
         values: '1x864'
     alert_rule_test:
       - eval_time: 1h
         alertname: SharadarDatabaseBackupMissing
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: db-backup}
+  # TargetDown says it, as on 2027-01-01; what each of these asks cannot be known then.
+  - name: kube-state-metrics is away
+    interval: 5m
+    input_series:
+      - series: 'up'
+        values: '1x864'
+    alert_rule_test:
+      - {eval_time: 26h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - {eval_time: 26h, alertname: SharadarWeeklyCheckNotPassed, exp_alerts: []}
+      - {eval_time: 26h, alertname: SharadarDatabaseBackupMissing, exp_alerts: []}

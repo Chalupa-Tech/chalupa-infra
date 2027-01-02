@@ -227,7 +227,7 @@ reads() { # role privilege
           AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
           AND has_table_privilege('$1', c.oid, '$2')"
 }
-fl="$(gains forward_log_writer "adds to")"
+fl="$(gains forward_log_writer "adds to|inserts into")"
 # and the public ids its guard on each row compares (031)
 [ "$(reads forward_log_writer SELECT)" = "$(gains forward_log_writer "adds to|reads")" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"

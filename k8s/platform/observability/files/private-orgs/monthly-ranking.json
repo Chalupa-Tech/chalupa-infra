@@ -209,6 +209,18 @@
         "overrides": [
           {
             "matcher": {
+              "id": "byRegexp",
+              "options": "/.*/"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          },
+          {
+            "matcher": {
               "id": "byName",
               "options": "Company"
             },
@@ -301,6 +313,18 @@
           "noValue": "No stock was picked by two models or more, or nothing was recorded: Details says which."
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/.*/"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": ""
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -501,6 +525,18 @@
             "overrides": [
               {
                 "matcher": {
+                  "id": "byRegexp",
+                  "options": "/.*/"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": ""
+                  }
+                ]
+              },
+              {
+                "matcher": {
                   "id": "byName",
                   "options": "Checked"
                 },
@@ -684,6 +720,142 @@
         "x": 0,
         "y": 35
       },
+      "id": 902,
+      "panels": [
+        {
+          "gridPos": {
+            "h": 5,
+            "w": 24,
+            "x": 0,
+            "y": 36
+          },
+          "id": 9,
+          "options": {
+            "content": "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. No model is trained for it, and nothing here says how such lists did. It is not part of the picks above. Its companies are not checked as the picks are: one of them can be in the middle of being taken over.\n\n$simple",
+            "mode": "markdown"
+          },
+          "repeatDirection": "h",
+          "title": "",
+          "transparent": false,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "schwab-account"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "filterable": true,
+                "inspect": true
+              },
+              "noValue": "No simple list is shown for this month."
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/.*/"
+                },
+                "properties": [
+                  {
+                    "id": "noValue",
+                    "value": ""
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Company"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 500
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Place"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Stock"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "auto",
+                      "wrapText": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 18,
+            "w": 24,
+            "x": 0,
+            "y": 41
+          },
+          "id": 125,
+          "repeatDirection": "h",
+          "targets": [
+            {
+              "format": "table",
+              "rawSql": "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place",
+              "refId": "A"
+            }
+          ],
+          "title": "",
+          "transparent": false,
+          "type": "table"
+        }
+      ],
+      "title": "A simple list: not trained, not tested",
+      "type": "row"
+    },
+    {
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
       "id": 900,
       "panels": [
         {
@@ -691,7 +863,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 36
+            "y": 37
           },
           "id": 6,
           "options": {
@@ -708,7 +880,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 48
+            "y": 49
           },
           "id": 7,
           "options": {
@@ -841,7 +1013,7 @@
             "h": 18,
             "w": 24,
             "x": 0,
-            "y": 57
+            "y": 58
           },
           "id": 112,
           "repeatDirection": "h",
@@ -895,7 +1067,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 75
+            "y": 76
           },
           "id": 113,
           "repeatDirection": "h",
@@ -915,7 +1087,7 @@
             "h": 3,
             "w": 24,
             "x": 0,
-            "y": 82
+            "y": 83
           },
           "id": 5,
           "options": {
@@ -965,7 +1137,7 @@
             "h": 6,
             "w": 24,
             "x": 0,
-            "y": 85
+            "y": 86
           },
           "id": 121,
           "repeatDirection": "h",
@@ -985,7 +1157,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 91
+            "y": 92
           },
           "id": 4,
           "options": {
@@ -1018,7 +1190,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 95
+            "y": 96
           },
           "id": 131,
           "repeatDirection": "h",
@@ -1038,7 +1210,7 @@
             "h": 5,
             "w": 24,
             "x": 0,
-            "y": 103
+            "y": 104
           },
           "id": 8,
           "options": {
@@ -1126,7 +1298,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 108
+            "y": 109
           },
           "id": 101,
           "repeatDirection": "h",
@@ -1344,7 +1516,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 117
+            "y": 118
           },
           "id": 151,
           "repeatDirection": "h",
@@ -1562,7 +1734,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 133
+            "y": 134
           },
           "id": 152,
           "repeatDirection": "h",
@@ -1631,7 +1803,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 149
+            "y": 150
           },
           "id": 201,
           "repeatDirection": "h",
@@ -1711,7 +1883,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 165
+            "y": 166
           },
           "id": 202,
           "repeatDirection": "h",
@@ -1816,7 +1988,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 181
+            "y": 182
           },
           "id": 301,
           "repeatDirection": "h",
@@ -1850,7 +2022,7 @@
             "h": 4,
             "w": 24,
             "x": 0,
-            "y": 193
+            "y": 194
           },
           "id": 401,
           "repeatDirection": "h",
@@ -1889,7 +2061,7 @@
         "label": "Month",
         "multi": false,
         "name": "period",
-        "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v ORDER BY period DESC",
+        "query": "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period UNION SELECT period FROM forward_log_models_v UNION SELECT period FROM simple_list_v ORDER BY period DESC",
         "refresh": 1,
         "skipUrlSync": false,
         "type": "query"
@@ -1980,6 +2152,24 @@
         "multi": false,
         "name": "alone",
         "query": "SELECT count(*) || CASE count(*) WHEN 1 THEN ' stock' ELSE ' stocks' END FROM (SELECT p.symbol FROM forward_log_picks_v p WHERE p.period = '$period' AND p.book = 'contribution' AND p.model \u003c\u003e 'equal_weight_mix' GROUP BY p.symbol HAVING count(*) = 1) alone",
+        "refresh": 1,
+        "skipUrlSync": true,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "simple",
+        "query": "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') || CASE WHEN s.before_trading THEN ', before the month''s first trading' WHEN NOT s.before_trading THEN ', after trading in the month had begun' ELSE '' END || ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.' FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), '') AS simple",
         "refresh": 1,
         "skipUrlSync": true,
         "type": "query"

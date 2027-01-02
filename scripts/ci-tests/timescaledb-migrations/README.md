@@ -25,6 +25,7 @@ echo "== what holds after the migration, in one line (079)"
   | `grafana loses SELECT on <tables>` | the main Grafana does not read them |
   | `rig_reader reads <tables>` | the ranking rig reads them; each needs a page in `docs/schema/market` |
   | `forward_log_writer reads <tables>`, `forward_log_writer adds to <tables>` | the log's writer reads them, or reads and inserts |
+  | `forward_log_writer inserts into <tables>` | the log's writer inserts, and may not read every column |
   | `grafana_schwab_ddowell reads <tables>` | the private Grafana reads them |
 
 - End names of functions and variables with the number (`state079`), since every file shares one shell.

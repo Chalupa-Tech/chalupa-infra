@@ -61,6 +61,7 @@
   changed_when: false
 
 - name: Write user policies
+  when: item.access_key not in minio_server_skipped_users
   ansible.builtin.copy:
     dest: "/etc/minio/policies/{{ item.policy }}.json"
     content: "{{ {'Version': '2012-10-17', 'Statement': item.statements} | to_nice_json }}"
@@ -72,6 +73,7 @@
     label: "{{ item.policy }}"
 
 - name: Create or update user policies
+  when: item.access_key not in minio_server_skipped_users
   ansible.builtin.command: >-
     {{ minio_server_mc_bin }} -C {{ minio_server_mc_config_dir }}
     admin policy create local {{ item.policy }} /etc/minio/policies/{{ item.policy }}.json
@@ -80,9 +82,15 @@
     label: "{{ item.policy }}"
   changed_when: false
 
+- name: Say which users are skipped for want of a secret
+  ansible.builtin.debug:
+    msg: "Not made, their vault_* secret key is not set yet: {{ minio_server_skipped_users | join(', ') }}"
+  when: minio_server_skipped_users | length > 0
+
 # "Create users" hides its output (no_log), so a missing vault value would
 # fail it with no reason given. Check each secret by user name first.
 - name: Check every scoped user's secret key is set
+  when: item.access_key not in minio_server_skipped_users
   ansible.builtin.assert:
     that:
       - item.access_key in minio_server_scoped_user_secret_keys
@@ -96,6 +104,7 @@
 # The secret goes on stdin: fw1 is also a cluster node, and a command-line
 # argument is readable from /proc by anything sharing the host PID namespace.
 - name: Create users
+  when: item.access_key not in minio_server_skipped_users
   ansible.builtin.command:
     cmd: >-
       {{ minio_server_mc_bin }} -C {{ minio_server_mc_config_dir }}
@@ -108,6 +117,7 @@
   no_log: true
 
 - name: Attach each user's policy
+  when: item.access_key not in minio_server_skipped_users
   ansible.builtin.command: >-
     {{ minio_server_mc_bin }} -C {{ minio_server_mc_config_dir }}
     admin policy attach local {{ item.policy }} --user {{ item.access_key }}

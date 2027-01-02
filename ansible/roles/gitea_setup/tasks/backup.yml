@@ -1,0 +1,86 @@
+---
+# The pull backup's end on the Gitea server (docs/runbooks/gitea-backup.md).
+# A system user that can do one thing: its SSH key runs one root-owned script
+# that writes the database and settings to stdout. The cluster connects to us;
+# this host opens no connection.
+#
+# Nothing here runs until the public key exists (ansible/ssh_keys/gitea-backup.pub,
+# or gitea_setup_backup_public_key). Only these tasks:
+#   ansible-playbook playbooks/docker-node.yml -l docker_nodes --tags gitea-backup
+
+# Also how access is taken back: remove the public key file, and the next run removes these.
+- name: Keep the backup login shut while it has no public key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /home/gitea-backup/.ssh/authorized_keys
+    - /etc/sudoers.d/gitea-backup
+  when: gitea_setup_backup_public_key | trim | length == 0
+
+- name: Say that the backup login is skipped while it has no public key
+  ansible.builtin.debug:
+    msg: "No ansible/ssh_keys/gitea-backup.pub yet: the gitea-backup login is not set up (docs/runbooks/gitea-backup.md)."
+  when: gitea_setup_backup_public_key | trim | length == 0
+
+- name: Set up the backup login
+  when: gitea_setup_backup_public_key | trim | length > 0
+  block:
+    # The key line goes after our own options, so it may carry none of its own.
+    - name: Check the backup key is one plain public key
+      ansible.builtin.assert:
+        that:
+          - gitea_setup_backup_public_key | trim is match('^ssh-ed25519 [A-Za-z0-9+/=]+( [A-Za-z0-9@._-]+)?$')
+          - gitea_setup_backup_public_key | trim | split('\n') | length == 1
+        fail_msg: "The gitea-backup public key must be a single ssh-ed25519 line with no options"
+        quiet: true
+
+    # "*" matches no password, without marking the account locked, which sshd would refuse.
+    - name: Create the gitea-backup system user
+      ansible.builtin.user:
+        name: gitea-backup
+        system: true
+        shell: /bin/sh
+        home: /home/gitea-backup
+        create_home: true
+        password: "*"
+
+    - name: Install the backup stream script
+      ansible.builtin.copy:
+        src: gitea-backup-stream
+        dest: /usr/local/sbin/gitea-backup-stream
+        owner: root
+        group: root
+        mode: "0755"
+
+    # "" : the script may be run with no argument at all.
+    - name: Let gitea-backup run that script as root, and nothing else
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/gitea-backup
+        content: |
+          gitea-backup ALL=(root) NOPASSWD: /usr/local/sbin/gitea-backup-stream ""
+        owner: root
+        group: root
+        mode: "0440"
+        validate: visudo -cf %s
+
+    # Root owns the home and the key file, so the user cannot add a key.
+    - name: Create the login's home and .ssh, owned by root
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /home/gitea-backup
+        - /home/gitea-backup/.ssh
+
+    - name: Write its one key, tied to the script
+      ansible.builtin.copy:
+        dest: /home/gitea-backup/.ssh/authorized_keys
+        content: |
+          restrict,command="sudo -n /usr/local/sbin/gitea-backup-stream" {{ gitea_setup_backup_public_key | trim }}
+        owner: root
+        group: root
+        mode: "0644"

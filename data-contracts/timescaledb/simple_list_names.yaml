@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.simple_list_names
+name: simple_list_names
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "A month's simple list: names in order by three fixed ideas, no model and no training, made of licensed data after the forward log had closed for the month."
+  usage: "A closed section of the private monthly page, through simple_list_v. Nothing reads it to choose, rank or weigh a stock, and nothing sends it to Discord."
+  limitations: "Names and places alone: no figure, score or return. Not part of the forward log and no proof of it: a month the log took has its list there. That the names are those of the fingerprint is the writer's to check. The writer's login, which the ranking rig has too, can read every column but the symbol. Empty until a list is written."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: simple_list_names
+    physicalName: public.simple_list_names
+    physicalType: table # plain table: about a hundred rows a list
+    properties:
+      - { name: list, physicalType: text, required: true, primaryKey: true, description: "three_ideas" }
+      - { name: period, physicalType: text, required: true, primaryKey: true, description: "the month, YYYY-MM, the page shows it under" }
+      - { name: ranked_on, physicalType: date, required: true, description: "the session whose prices it was made from" }
+      - { name: made_at, physicalType: timestamptz, required: true, description: "when the list was made and its fingerprint recorded" }
+      - { name: place, physicalType: int4, required: true, primaryKey: true, description: "1 the best, no gap" }
+      - { name: symbol, physicalType: text, required: true, description: "the symbol on that day" }
+      - { name: held, physicalType: int4, required: true, description: "how many names the list has" }
+      - { name: fingerprint, physicalType: text, required: true, description: "sha256 recorded when it was made" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "when it was written here" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # made again from the licensed data, held to the fingerprint
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig, a one-time Job in namespace sharadar (data-estate phase 11), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the view simple_list_v, for the private Grafana organization's Monthly Ranking dashboard
+  - property: clock
+    value: { event: "ranked_on, made_at", receipt: recorded_at }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/083_simple_list.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every place from 1 to held", timeliness: "none: written once, by hand", uniqueness: "(list, period, place) and (list, period, symbol)", validity: "a symbol, a sha256, and a day at most ten days before the month (checks); a list is whole at commit and never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the Job that writes it fails; the page says that no simple list is shown for the month", alert: "none" }
+  - property: alerts
+    value: "none: written once, by hand"
+  - property: sensitivity
+    value: public market data # names and places made of Sharadar's licensed data; kept in our own database, and never in this public repository
+  - property: measure
+    value: { kind: table, target: public.simple_list_names }
