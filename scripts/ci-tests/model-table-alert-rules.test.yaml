@@ -1270,6 +1270,8 @@ tests:
   - name: 'PriceLoadMissed: a CronJob that is gone fires, a short gap does not'
     interval: 1m
     input_series:
+      - series: 'kube_cronjob_created{namespace="n", cronjob="another"}'
+        values: '0x400'
       - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-prices"}'
         values: '0x60 _x40 0x60 _x200'
     alert_rule_test:
@@ -1326,6 +1328,8 @@ tests:
   - name: 'ForwardLogCheckMissed: a CronJob that is gone fires, a short gap does not'
     interval: 1m
     input_series:
+      - series: 'kube_cronjob_created{namespace="n", cronjob="another"}'
+        values: '0x400'
       - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-log"}'
         values: '0x60 _x40 0x60 _x200'
     alert_rule_test:

@@ -383,13 +383,14 @@ spec:
       rules:
         # Not increase(): VictoriaMetrics counts a new series from 0, so a new
         # kube-state-metrics pod made 15 containers with old restarts "crash-loop"
-        # on 2027-01-01. Counts of one container are compared across its pods;
+        # on 2027-01-01. Counts of one container are compared across its pods, over
+        # 15 minutes and the sample before them (as increase() did);
         # a young pod's restarts are all recent, also those before its first scrape.
         - alert: PodCrashLooping
           expr: |
             (
               max by (namespace, pod, container) (kube_pod_container_status_restarts_total)
-                - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total[15m]))
+                - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total[16m]))
                 > 3
             )
             or (
