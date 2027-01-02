@@ -184,7 +184,7 @@
       },
       "id": 2,
       "options": {
-        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders. $late\n\n**Nobody reads the news headlines of these picks.** Checked says beside each pick how many could tell of a takeover.",
+        "content": "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders. $late\n\n**Nobody reads the news headlines of these picks.** Checked says beside each pick how many are about a deal, an exchange notice, a dividend or a split.",
         "mode": "markdown"
       },
       "repeatDirection": "h",
@@ -197,7 +197,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. The monthly check finds the headlines that name the stock and use the words of a deal, and does not read them: it says beside the pick how many nobody has read. A headline in other words can be missed.",
+      "description": "Picks that a reader of their headlines said have agreed to a takeover, as of the day shown; a deal called off since can still stand here. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. The monthly check finds the headlines that name the stock and use the words of a deal, an exchange notice, a special dividend or a split, and does not read them: it says beside the pick how many nobody has read. A headline in other words can be missed.",
       "fieldConfig": {
         "defaults": {
           "custom": {

@@ -48,6 +48,8 @@ customProperties:
   - property: readers
     value:
       - the view pick_checks_v, for the private Grafana organization's Monthly Ranking dashboard
+      - the view pick_checks_now, for the alerts on the check
+      - "CronJob picks-check itself: whether the month has its check"
   - property: clock
     value: { event: "ranked_on, the session the ranking stands on", receipt: "checked_at, the insert's transaction time" }
   - property: policy
@@ -65,6 +67,8 @@ customProperties:
   - property: alerts
     value:
       - "CronJobFailed: a failed scheduled run (alert-rules.yaml)"
+      - "PicksNotChecked: a recorded month with no check (alert-rules.yaml)"
+      - "PicksDifferFromSecondSource: three stocks or more whose prices differ (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # a symbol and words about it; the operator let the two words leave Sharadar's database on 2027-01-01
   - property: measure

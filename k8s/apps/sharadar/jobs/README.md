@@ -113,6 +113,14 @@ python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/picks_c
 
 This namespace's OpenBao role needs `sharadar-picks-check-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
+To check a month again that has its check (`create job --from` alone takes no argument):
+
+```bash
+kubectl -n sharadar create job --from=cronjob/picks-check picks-check-again --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--again"]' \
+  | kubectl create -f -
+```
+
 ## backup: the encrypted copy of the files
 
 `backup` (`files/backup.sh`, platform phase 98b) copies every finished pull but the nightly and weekly ones (the first pulls, `backup.expectPulls`) and every diff to the bucket `sharadar-backup` on MinIO (fw1, whose disk is the NAS), every night at 12:30 UTC. The nightly and weekly pulls are not in it: the diffs rebuild what they brought.

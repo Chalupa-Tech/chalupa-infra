@@ -147,7 +147,7 @@ const (
 		"It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders."
 
 	// unreadText is always in sight (operator, 2027-01-01): an empty list of takeovers may not pass for none.
-	unreadText = "**Nobody reads the news headlines of these picks.** Checked says beside each pick how many could tell of a takeover."
+	unreadText = "**Nobody reads the news headlines of these picks.** Checked says beside each pick how many are about a deal, an exchange notice, a dividend or a split."
 
 	// reasonsText is what the first reasons leave out, under Details.
 	reasonsText = "The reasons are those of the model that places the stock highest, of those that pick it and have reasons recorded for it; the tables below have each model's recorded reasons in full. The same words can count for one stock and against another: " +
@@ -411,8 +411,8 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(words(2, "The picks for $period", whyText+" $late\n\n"+unreadText, 16, 5)).
 		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4).
 			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
-			Description("Picks that have agreed to a takeover. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
-				"The monthly check finds the headlines that name the stock and use the words of a deal, and does not read them: it says beside the pick how many nobody has read. A headline in other words can be missed.")).
+			Description("Picks that a reader of their headlines said have agreed to a takeover, as of the day shown; a deal called off since can still stand here. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
+				"The monthly check finds the headlines that name the stock and use the words of a deal, an exchange notice, a special dividend or a split, and does not read them: it says beside the pick how many nobody has read. A headline in other words can be missed.")).
 		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).
 			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. " +
 				"Checked is about the data behind a pick: its prices, who the company is, and its headlines. It says nothing of whether the price will rise.")).
