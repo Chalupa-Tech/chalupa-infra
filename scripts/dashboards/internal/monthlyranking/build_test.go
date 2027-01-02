@@ -78,7 +78,7 @@ func TestWording(t *testing.T) {
 		"The table at the top is of all four models and decides nothing.",
 		"Past, not live",
 		// the simple list is never read as one of the models' picks (data-estate phases 11 and 3zza)
-		"A simple list: not trained, not tested", "**Not trained, not tested.**", "It is not part of the picks above.", "so it is not in that record.",
+		"A simple list: not trained, not tested", "**Not trained, not tested.**", "It is not part of the picks above.", "so it is not in that record.", "No simple list is shown for this month.",
 		// the operator's words on chance (data-estate phase 14)
 		"**How far chance alone can go:** from ", "So one good or bad year says little about skill. This is no test of our picks.",
 		"The average of 12 monthly lists strays less.", "This is no test of our picks: it shows only how far chance went in those years.",

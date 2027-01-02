@@ -715,7 +715,7 @@
                 "filterable": true,
                 "inspect": true
               },
-              "noValue": "none"
+              "noValue": "No simple list is shown for this month."
             },
             "overrides": [
               {
@@ -2121,7 +2121,7 @@
         "includeAll": false,
         "multi": false,
         "name": "simple",
-        "query": "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') || CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END || ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.' FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), 'No simple list is shown for this month.') AS simple",
+        "query": "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') || CASE WHEN s.before_trading THEN ', before the month''s first trading' WHEN NOT s.before_trading THEN ', after trading in the month had begun' ELSE '' END || ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.' FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), '') AS simple",
         "refresh": 1,
         "skipUrlSync": true,
         "type": "query"

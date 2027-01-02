@@ -53,8 +53,11 @@ fw_refused "INSERT INTO simple_list_names VALUES ('three_ideas', '2027-01', '202
 fw "$(list083 "made_at=now() - INTERVAL '1 minute'")"
 [ "$(sql "SELECT count(*) FROM simple_list_names")" = 3 ] || fail "083: a list is not kept"
 # The month is there: neither the list again, nor a name more.
-fw_refused "$(list083 "made_at=now()")" "083: a list twice" "duplicate key"
-fw_refused "$(row083 "made_at=now()" place=4 held=4 "symbol='DDD'")" "083: a name added later" "$whole083"
+fw_refused "$(list083 "made_at=now()")" "083: a list twice" "the month has its list"
+# A name that is on it and one that is not are refused alike, or the writer could ask for each name in turn.
+for name083 in AAA DDD; do
+  fw_refused "$(row083 "made_at=now()" place=4 held=4 "symbol='$name083'")" "083: $name083 added later" "the month has its list"
+done
 for change in "UPDATE simple_list_names SET symbol = 'ZZZ'" "DELETE FROM simple_list_names" "TRUNCATE simple_list_names"; do
   fw_refused "$change" "083: $change by the writer" "permission denied"
   if out="$(sql "$change" 2>&1)"; then fail "083: the owner ran $change"; fi
@@ -92,6 +95,8 @@ done <<'MADE'
 2027-01|2026-12-30|2027-01-01 15:08-07|t
 2027-02|2027-01-29|2027-02-01 09:29:59-05|t
 2027-02|2027-01-29|2027-02-01 09:30-05|f
+2030-12|2030-11-29|2030-12-02 09:29:59-05|t
+2031-01|2030-12-31|2031-01-01 15:08-07|
 MADE
 [ "$(grep -oE "^(CREATE TABLE|CREATE OR REPLACE (FUNCTION|VIEW)|LOCK TABLE|CREATE TRIGGER|CREATE CONSTRAINT TRIGGER|REVOKE ALL|GRANT SELECT)|refusing to adopt" \
   "$chart/migrations/083_simple_list.sql" | uniq | paste -sd ',' -)" \
@@ -122,6 +127,5 @@ grep -qxF '2026-12' <<<"$got083" || fail "083: the page does not offer a month w
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/page083.sql" >"$work/page083" || fail "083: a query of the page fails"
 [ "$(grep -cE "^Made on .*, after trading in the month had begun, from prices up to December 31, 2026\. It came after the permanent record's own deadline, so it is not in that record\.$|^Made on .*, before the month's first trading, from prices up to December 31, 2026\. It came after the permanent record's own deadline, so it is not in that record\.$" "$work/page083")" = 1 ] ||
   fail "083: when the list was made: $(grep 'Made on' "$work/page083")"
-grep -qxF 'No simple list is shown for this month.' "$work/page083" || fail "083: a month without a list does not say so"
 grep -qE '^2\|BRK\.B\|' "$work/page083" || fail "083: the page's list: $(cat "$work/page083")"
 sql "BEGIN; ALTER TABLE simple_list_names DISABLE TRIGGER USER; DELETE FROM simple_list_names; ALTER TABLE simple_list_names ENABLE TRIGGER USER; COMMIT"

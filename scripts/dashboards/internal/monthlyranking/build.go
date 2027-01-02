@@ -189,14 +189,15 @@ const (
 		" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol HAVING count(*) = 1) alone"
 
 	// simpleText stands above the simple list, and simpleQuery says of the month's
-	// when it was made, or that there is none (migration 083).
+	// when it was made, or nothing where there is none (migration 083): the table
+	// says that, since it is read when the section is opened and this before.
 	simpleText = "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
 		"No model is trained for it, and nothing here says how such lists did. It is not part of the picks above. Its companies are not checked as the picks are: one of them can be in the middle of being taken over.\n\n$simple"
 
 	simpleQuery = "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') ||" +
-		" CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END ||" +
+		" CASE WHEN s.before_trading THEN ', before the month''s first trading' WHEN NOT s.before_trading THEN ', after trading in the month had begun' ELSE '' END ||" +
 		" ', from prices up to ' || to_char(s.ranked_on, 'FMMonth FMDD, YYYY') || '. It came after the permanent record''s own deadline, so it is not in that record.'" +
-		" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), 'No simple list is shown for this month.') AS simple"
+		" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place LIMIT 1), '') AS simple"
 
 	// riskQuery: three years. The fifths are of one size,
 	// so their plain average is that of all stocks.
@@ -440,7 +441,7 @@ func compose() (dashboard.Dashboard, error) {
 			WithPanel(words(9, "", simpleText, 36, 5)).
 			WithPanel(wide(grid(125, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 41, 18).
 				Filterable(true).
-				NoValue("none"), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
+				NoValue("No simple list is shown for this month."), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
 		WithRow(details(36)).
 		Build()
 }

@@ -28,7 +28,7 @@ schema:
       - { name: company, physicalType: text, description: "the company's newest name in the listing; NULL when it is not known" }
       - { name: ranked_on, physicalType: date, description: "the session whose prices it was made from" }
       - { name: made_at, physicalType: timestamptz, description: "when it was made" }
-      - { name: before_trading, physicalType: bool, description: "whether that was before the month's first session opened" }
+      - { name: before_trading, physicalType: bool, description: "whether that was before the month's first session opened; NULL where nyse_closures does not reach past the month's first two weeks" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:

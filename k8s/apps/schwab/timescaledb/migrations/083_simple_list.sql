@@ -34,6 +34,11 @@ BEGIN
   IF NEW.recorded_at IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'a list is recorded at its transaction''s own time' USING ERRCODE = 'check_violation';
   END IF;
+  -- Before the rule that a symbol stands once: its error would tell the writer, which may not read a name, whether a name it tries is on the list.
+  PERFORM pg_advisory_xact_lock(hashtext('simple_list_names'));
+  IF EXISTS (SELECT 1 FROM public.simple_list_names n WHERE n.list = NEW.list AND n.period = NEW.period AND n.recorded_at <> now()) THEN
+    RAISE EXCEPTION 'the month has its list' USING ERRCODE = 'check_violation';
+  END IF;
   -- So the page may say of every list here that it came after the log's deadline (018). A month that is none is for the table's own rule.
   IF NEW.period ~ '^\d{4}-(0[1-9]|1[0-2])$' AND NEW.made_at < public.forward_log_first_open(NEW.period) THEN
     RAISE EXCEPTION 'a list made before the forward log closed for its month belongs in the log' USING ERRCODE = 'check_violation';
@@ -42,7 +47,7 @@ BEGIN
 END;
 $$;
 
--- At commit. No place is above `held` and none is there twice, so as many rows as `held` are the places 1 to `held`. A name added to a list later is one too many.
+-- At commit. No place is above `held` and none is there twice, so as many rows as `held` are the places 1 to `held`.
 CREATE OR REPLACE FUNCTION public.simple_list_names_whole() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -56,12 +61,14 @@ $$;
 
 -- What the page shows. The company is the one the symbol named on the day of the list, by its newest name in the listing, without the kind of share (as 068).
 -- before_trading: the list was made before the month's first session opened, so no price of the month was known.
+-- It is not known for a month that the calendar of closures (040) does not reach past.
 CREATE OR REPLACE VIEW public.simple_list_v AS
 SELECT n.list, n.period, n.place, n.symbol,
        nullif(btrim(regexp_replace(y.name, '\s*(\s-\s.*|\(?(Class|Series) [A-Z]\M.*|(Common|Ordinary|Capital|Voting) (Stock|Shares?)\M.*|(American|Global) Depositary.*|Depositary (Shares?|Receipts?)\M.*)$', '', 'i'), ' ,-'), '') AS company,
        n.ranked_on, n.made_at,
-       n.made_at < ((SELECT min(d.day)::date FROM generate_series(to_date(n.period, 'YYYY-MM')::timestamp, to_date(n.period, 'YYYY-MM') + INTERVAL '13 days', INTERVAL '1 day') d(day)
-                      WHERE extract(isodow FROM d.day) < 6 AND NOT EXISTS (SELECT 1 FROM public.nyse_closures c WHERE c.closed_on = d.day::date)) + TIME '09:30') AT TIME ZONE 'America/New_York' AS before_trading
+       CASE WHEN EXISTS (SELECT 1 FROM public.nyse_closures c WHERE c.closed_on >= to_date(n.period, 'YYYY-MM') + 14) THEN
+         n.made_at < ((SELECT min(d.day)::date FROM generate_series(to_date(n.period, 'YYYY-MM')::timestamp, to_date(n.period, 'YYYY-MM') + INTERVAL '13 days', INTERVAL '1 day') d(day)
+                        WHERE extract(isodow FROM d.day) < 6 AND NOT EXISTS (SELECT 1 FROM public.nyse_closures c WHERE c.closed_on = d.day::date)) + TIME '09:30') AT TIME ZONE 'America/New_York' END AS before_trading
   FROM public.simple_list_names n
   LEFT JOIN public.security_symbols s ON s.source = 'listing' AND s.vendor = 'free' AND s.symbol = n.symbol
                                      AND s.valid_from <= n.ranked_on AND coalesce(s.valid_to, n.ranked_on) >= n.ranked_on
@@ -125,4 +132,4 @@ COMMENT ON COLUMN public.simple_list_v.symbol IS 'the symbol on the day of the l
 COMMENT ON COLUMN public.simple_list_v.company IS 'the newest name in the listing of the company that symbol named that day; NULL when it is not known';
 COMMENT ON COLUMN public.simple_list_v.ranked_on IS 'the session whose prices it was made from';
 COMMENT ON COLUMN public.simple_list_v.made_at IS 'when it was made';
-COMMENT ON COLUMN public.simple_list_v.before_trading IS 'whether that was before the month''s first session opened';
+COMMENT ON COLUMN public.simple_list_v.before_trading IS 'whether that was before the month''s first session opened; NULL where nyse_closures does not reach past the month''s first two weeks';
