@@ -82,10 +82,41 @@ for switch in enabled suspend; do
   grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
 done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
+# Reads go to the replica only from v0.27.0, which waits for it and writes to the primary. An earlier rig writes
+# where PGHOST says, so it renders with both names on the primary and not otherwise.
+primary=timescaledb.schwab-ddowell.svc.cluster.local
+if helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 >/dev/null 2>"$work/refused.txt"; then
+  fail "rig v0.26.0 renders with its reads on the replica"
+fi
+grep -q "rig v0.26.0 writes where PGHOST says and waits for no replica" "$work/refused.txt" || fail "rig v0.26.0 refused for another reason: $(cat "$work/refused.txt")"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.26.0 --set database.host="$primary" >/dev/null || fail "rig v0.26.0 refused with its reads on the primary"
+for wrong in "" timescaledb-ro.schwab-ddowell.svc.cluster.local timescaledb-r.schwab-ddowell.svc.cluster.local; do
+  if helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost="$wrong" >/dev/null 2>"$work/refused.txt"; then
+    fail "the rig renders with database.writeHost '$wrong'"
+  fi
+  grep -q "database.writeHost is the primary's service" "$work/refused.txt" || fail "writeHost '$wrong' refused for another reason: $(cat "$work/refused.txt")"
+done
+helm template rig "$root/k8s/apps/ranking-rig" --set database.writeHost=timescaledb-rw.schwab-ddowell.svc.cluster.local >/dev/null || fail "the -rw service refused as writeHost"
+# rig-monthly keeps both names on the primary, so its own version is asked nothing about the replica.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.27.0 >"$work/rig-replica.yaml"
+python3 -I - "$work/rig-replica.yaml" <<'PY' || fail "which server each rig job names"
+import sys, yaml
+primary = "timescaledb.schwab-ddowell.svc.cluster.local"
+replica = "timescaledb-ro.schwab-ddowell.svc.cluster.local"
+seen = {}
+for doc in yaml.safe_load_all(open(sys.argv[1])):
+    if doc and doc["kind"] == "CronJob":
+        for c in doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]:
+            env = {e["name"]: e.get("value") for e in c.get("env", [])}
+            if "PGHOST" in env:
+                seen[doc["metadata"]["name"]] = (env["PGHOST"], env["RIG_WRITE_PGHOST"])
+assert seen.pop("rig-monthly") == (primary, primary), "rig-monthly"
+assert seen and set(seen.values()) == {(replica, primary)}, seen
+PY
 # The weekly price check is left out beside a rig that does not know the command.
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 >"$work/rig-19.yaml"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 --set database.host="$primary" >"$work/rig-19.yaml"
 [ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
-helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 >"$work/rig-20.yaml"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 --set database.host="$primary" >"$work/rig-20.yaml"
 # The monthly ranking is refused before v0.26.0, which has February 2027's models, suspended or not: on its own version, not image.tag.
 for tag in v0.25.9 v0.9.1; do
   if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.version="$tag" >/dev/null 2>"$work/refused.txt"; then
@@ -93,15 +124,40 @@ for tag in v0.25.9 v0.9.1; do
   fi
   grep -q "monthly.version $tag has no list of models for February 2027" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
 done
+# A month is recorded by itself only by an approved plan, on the image that plan names (data-estate phase 30).
+plan="$(printf 'cd%.0s' {1..32})"
+digest="sha256:$(printf 'ab%.0s' {1..32})"
+none=(--set monthly.plan= --set monthly.digest=)
+planned=(--set monthly.plan="$plan" --set monthly.digest="$digest")
 for tag in v0.26.0 v0.26.1 v1.0.0; do
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set monthly.version="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
-  [ "$(suspended "$work/rig-on.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
-  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set monthly.version="$tag" >"$work/rig-off.yaml"
+  helm template rig "$root/k8s/apps/ranking-rig" "${none[@]}" --set monthly.enabled=false --set monthly.version="$tag" >"$work/rig-off.yaml" || fail "rig $tag refused without a plan"
   [ "$(suspended "$work/rig-off.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
+  [ "$(suspended "$work/rig-off.yaml" "rig-rehearse-${plan:0:12}")" = absent ] || fail "a rehearsal of no plan on rig $tag"
+done
+# refuse TEXT SETTING...: the chart does not render with these, for this reason.
+refuse() {
+  local text="$1"
+  shift
+  if helm template rig "$root/k8s/apps/ranking-rig" "$@" >/dev/null 2>"$work/refused.txt"; then fail "rendered with $*"; fi
+  grep -qF "$text" "$work/refused.txt" || fail "$* refused for another reason: $(cat "$work/refused.txt")"
+}
+refuse "monthly.enabled needs monthly.plan" "${none[@]}" --set monthly.enabled=true --set monthly.version=v1.0.0
+refuse "are set together" --set monthly.version=v1.0.0 --set monthly.plan="$plan" --set monthly.digest=
+refuse "are set together" --set monthly.version=v1.0.0 --set monthly.plan= --set monthly.digest="$digest"
+refuse "are set together" --set monthly.version=v1.0.0 --set monthly.plan="${plan:1}" --set monthly.digest="$digest"
+refuse "are set together" --set monthly.version=v1.0.0 --set monthly.plan="$plan" --set monthly.digest="${digest#sha256:}"
+refuse "needs rig v0.29.0 or later" --set monthly.version=v0.28.9 "${planned[@]}"
+for tag in v0.29.0 v1.0.0; do
+  for on in true false; do
+    helm template rig "$root/k8s/apps/ranking-rig" "${planned[@]}" --set monthly.enabled=$on --set monthly.version="$tag" >"$work/rig-plan-$on.yaml" || fail "a plan refused on rig $tag"
+    [ "$(suspended "$work/rig-plan-$on.yaml" "rig-rehearse-${plan:0:12}")" = None ] || fail "the rehearsal is suspended on rig $tag"
+  done
+  [ "$(suspended "$work/rig-plan-true.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
+  [ "$(suspended "$work/rig-plan-false.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
 done
 [ "$(suspended "$work/rig.yaml" rig-monthly)" = True ] || fail "rig-monthly is not suspended by default"
 
-ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered charts"
+ROOT="$root" WORK="$work" PLAN="$plan" DIGEST="$digest" python3 -I - <<'PY' || fail "the rendered charts"
 import os, re, yaml
 root, work = os.environ["ROOT"], os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
@@ -115,7 +171,8 @@ assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", 
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
-                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing", "SecurityIdsNotRead",
+                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing",
+                 "MonthlyPlanNotRehearsed", "MonthlyPlanNotReady", "MonthlyPlanInUse", "SecurityIdsNotRead",
                  "EarningsForecastsStopped"], names
 
 # A fixture must exist for every rule, firing and quiet.
@@ -188,6 +245,35 @@ assert longest(monthly) < 2 * 3600, "a hung 06:30 ranking blocks the 08:30 one"
 env = {e["name"]: e.get("value") for e in load["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
 assert env["PRICES_MONTH_END"] == "true" and env["PRICES_IN_FLIGHT_FOR"] == "15m", "the 04:15 load leaves a dead run's symbols alone"
 assert (load["schedule"], load["timeZone"]) == ("15 0,4 1-3,25-31 * *", "America/New_York"), load["schedule"]
+# The rehearsal is the recording but for its command and its login: what passes at night is what will run.
+by_plan = cronjobs("rig-plan-true.yaml")
+rehearse, record = by_plan["rig-rehearse-" + os.environ["PLAN"][:12]], by_plan["rig-monthly"]
+assert (rehearse["schedule"], rehearse["timeZone"]) == ("0 5,13 * * *", "America/New_York"), "MonthlyPlanNotRehearsed allows for these runs"
+assert rehearse["concurrencyPolicy"] == "Forbid"
+# Gone before the 06:30 recording, and before the rig takes a run with no result for a killed one (2 hours).
+assert longest(rehearse) <= 90 * 60, longest(rehearse)
+def taken_apart(job):
+    spec = yaml.safe_load(yaml.safe_dump(job["jobTemplate"]["spec"]))
+    spec.pop("activeDeadlineSeconds")
+    (box,) = spec["template"]["spec"]["containers"]
+    return spec, box.pop("args"), {e["name"]: e for e in box.pop("env")}
+(pod_r, args_r, env_r), (pod_m, args_m, env_m) = taken_apart(rehearse), taken_apart(record)
+assert pod_r == pod_m, "the rehearsal's pod is not the recording's"
+assert (args_r, args_m) == (["rehearse", "--live"], ["record"]), (args_r, args_m)
+log, own_login = {"RIG_LOG_PGUSER", "RIG_LOG_PGPASSWORD"}, {"RIG_REHEARSAL_PGUSER", "RIG_REHEARSAL_PGPASSWORD"}
+assert set(env_m) - set(env_r) == log and set(env_r) - set(env_m) == own_login, sorted(set(env_m) ^ set(env_r))
+assert all(env_r[n] == env_m[n] for n in set(env_r) & set(env_m))
+secrets = lambda env: {e["valueFrom"]["secretKeyRef"]["name"] for e in env.values() if "valueFrom" in e}
+assert secrets(env_r) == {"rig-reader-db", "monthly-rehearsal-writer-db"}, secrets(env_r)
+own_key = env_r["RIG_REHEARSAL_PGPASSWORD"]["valueFrom"]["secretKeyRef"]
+assert env_r["RIG_REHEARSAL_PGUSER"]["value"] == "monthly_rehearsal_writer", env_r["RIG_REHEARSAL_PGUSER"]
+assert (own_key["name"], own_key["key"]) == ("monthly-rehearsal-writer-db", "password"), own_key
+(box,) = pod_r["template"]["spec"]["containers"]
+assert box["image"].endswith(":v1.0.0@" + os.environ["DIGEST"]), box["image"]
+assert env_r["RIG_IMAGE"]["value"] == box["image"] and env_r["RIG_PLAN"]["value"] == os.environ["PLAN"]
+assert env_r["PGHOST"]["value"] == env_r["RIG_WRITE_PGHOST"]["value"], "both read the primary"
+assert not [v for v in pod_r["template"]["spec"]["volumes"] if "persistentVolumeClaim" in v], "neither may wait for the rig's volume"
+assert not {"RIG_PLAN", "RIG_IMAGE"} & {e["name"] for e in cronjobs("rig-off.yaml")["rig-monthly"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}, "an empty RIG_PLAN is refused by the rig"
 metrics = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 month = yaml.safe_load(metrics["data"]["queries"])["forward_log_month"]
 own = {"cnpg_forward_log_month_" + k for m in month["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}
@@ -195,6 +281,15 @@ read = {m for r in rules for m in re.findall(r"cnpg_forward_log_month_\w+", r["e
 cluster = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "Cluster"][0]
 assert month["target_databases"] == [cluster["spec"]["bootstrap"]["initdb"]["database"]], "the log is in the application database"
 assert month["primary"] is True and read == own, (read, own)
+plans = yaml.safe_load(metrics["data"]["queries"])["monthly_plan"]
+own = {"cnpg_monthly_plan_" + k for m in plans["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}
+read = {m for r in rules for m in re.findall(r"cnpg_monthly_plan_\w+", r["expr"])}
+assert read == own and plans["primary"] is True and plans["target_databases"] == month["target_databases"], (read, own)
+coming = yaml.safe_load(metrics["data"]["queries"])["monthly_open"]
+assert coming["primary"] is True and coming["target_databases"] == month["target_databases"], coming
+usage = lambda query: [(k, v["usage"]) for m in query["metrics"] for k, v in m.items()]
+assert usage(coming) == [("period", "LABEL"), ("first_open", "GAUGE")], usage(coming)
+assert [k for k, u in usage(plans) if u == "LABEL"] == ["plan", "from_period", "coming_period"], usage(plans)
 forecast = yaml.safe_load(metrics["data"]["queries"])["earnings_forecast"]
 assert forecast["target_databases"] == month["target_databases"] and forecast["primary"] is True, forecast
 assert [(k, v["usage"]) for m in forecast["metrics"] for k, v in m.items()] == [("age_seconds", "GAUGE")], forecast["metrics"]

@@ -1,7 +1,10 @@
 # Data contracts
 
 One file per dataset the running engines produce: what it is, who writes and reads it, how it ages, what governs it and what would show that it is lost.
-`REPORT.md` is generated from these files and from `measured.json`, the last read-only collection from the cluster; do not edit either by hand.
+`go run ./cmd/data-register report` writes two pages to read from these files and from `measured.json`, the last read-only collection from the cluster: `REPORT.md`, everything known of each dataset, and `INVENTORY.md`, what we hold and what it is for.
+Git keeps neither since 2027-01-01 (platform phase 211): every change of a contract rewrote both, and `REPORT.md` was in 20 of a week's 38 merge conflicts.
+They come from committed files alone, so the command gives those of any past commit too; CI keeps a change's for 30 days as the artifact `data-register-pages`.
+Do not edit `measured.json` by hand.
 
 Scope: the `schwab-ddowell` tenant and the platform stores it depends on (NATS, TimescaleDB, VictoriaMetrics, VictoriaLogs, VictoriaTraces, Grafana, OpenBao, backups).
 Other tenant namespaces are not covered.
@@ -13,11 +16,11 @@ From `scripts/data-register/`:
 
 ```bash
 go run ./cmd/data-register collect   # read-only, under a minute; a Claude session can run it; writes ../../data-contracts/measured.json
-go run ./cmd/data-register report    # offline; writes ../../data-contracts/REPORT.md
+go run ./cmd/data-register report    # offline; writes ../../data-contracts/REPORT.md and INVENTORY.md, which Git ignores
 go run ./cmd/data-register check     # offline; what CI runs
 ```
 
-`check` fails when a stream or table has no contract, when a contract lacks a required label, or when `REPORT.md` is not what `report` would write.
+`check` fails when a stream or table has no contract, when a contract lacks a required label, or when a table's schema page does not say what the table is for.
 Streams are declared in the services' Go code, not here, so `check` takes stream names from `measured.json` and from the alert rules, and table names from the TimescaleDB migrations, its init SQL and `measured.json`.
 Run `collect` and commit its output after adding a stream or a table that a service creates for itself.
 A Claude session runs it with its own `kubectl` (user `claude-session`), and needs nobody else for it (data-estate phase 3zu).

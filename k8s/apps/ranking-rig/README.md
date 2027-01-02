@@ -13,6 +13,14 @@ The password is seeded once, by hand, before the timescaledb chart first syncs t
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/rig_reader password=-'
 ```
 
+`PGHOST` is the read replica's service (`database.host`) and `RIG_WRITE_PGHOST` the primary's (`database.writeHost`).
+A Job reads the replica once it has replayed what the primary had when the connection was made, and is refused after 10 minutes behind; no Job retries by itself, so it is run again.
+Every write goes to the primary, and so do these reads: `rig record`, `reasons` and `import-preview`; what runs on a writer's login (`verify-log`, so the daily `rig-verify-log`, `event`, `action`, `kalshi` and `previews`); and a purge's count.
+The weekly `rig-verify-prices` checks the replica's copy, so damage to the primary's disk alone does not show in it.
+`rig-monthly` has the primary in `PGHOST` too (`ranking-rig.monthlyContext`), so the replica asks nothing of `monthly.version`.
+With no replica to read, set `database.host` to the same name as `database.writeHost`.
+A checkout of py-ranking-rig from before v0.27.0 leaves `RIG_WRITE_PGHOST` out of a preview's Job, which then refuses to store: update the checkout.
+
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
 
 The rig's Jobs in the namespace `sharadar` have the same login, from their own copy of the password (ExternalSecret `sharadar-rig-market-db`, policy `sharadar-rig-reader-policy`; data-estate phase 3o), which the steps below name beside the rig's own.
@@ -51,9 +59,10 @@ The monthly CronJob runs `rig record` at 1:30, 6:30 and 8:30 AM New York on days
 
 `monthly.version` in `values.yaml` is the release `rig-monthly` runs, and the one `rig-image-fetch-*` fetches the day before (platform phase 208).
 A release of the rig moves `image.tag`, which every other Job here runs, and leaves `monthly.version` alone, so no release has to wait for a month's ranking.
-Until data-estate phase 30 rehearses each night, the rehearsal is a rule for people: CI checks that the version exists, not that anybody rehearsed it.
+While `monthly.plan` is empty, the rehearsal is a rule for people: CI checks that the version exists, not that anybody rehearsed it.
+Once a plan is set, the version moves with the plan (next section) and the program itself refuses a version that did not pass.
 
-To move it, after a release:
+To move it with no plan set, after a release:
 
 1. Rehearse the new version. `rig_job.py preview`, with the files under py-ranking-rig's `criteria/monthly/` that have the names `rig/production.yaml` lists, runs on `rig-task`, so on `image.tag`, and writes no entry to the forward log.
    It ranks as `rig record` does, but does not read the list in `production.yaml` and does not write the log.
@@ -68,6 +77,32 @@ A fix reaches the month's recording only when `monthly.version` names a release 
 The rest of the chart is shared, and `preview` rehearses `image.tag` alone.
 So after a change to a setting, to the database or to a login, move `monthly.version` to the release that was rehearsed with it.
 `preview` does not have the forward log's login. After a change to that one, start a Job from `rig-verify-log`, which reads the log with it; that it may still write shows only when a month is recorded.
+
+### The plan that records the month (data-estate phase 30)
+
+A plan names the models, the comparison funds and the image that record a month; py-ranking-rig's README has what it holds and when a recording takes it.
+It is stored in the market database (migration 080), and storing approves nothing: **merging `monthly.version`, `monthly.plan` and `monthly.digest` here is the approval.**
+It holds for its month and each one after it, until another is merged.
+
+`rig-rehearse-<the plan's first 12 characters>` runs that plan every night at 5:00 AM New York, as far as the insert, on the image that will record, with the recording's own settings and without the forward log's login.
+A second run at 1:00 PM does nothing after a pass.
+`rig-monthly` records only after a pass of the last 7 days with no fault of the plan since, and it starts by itself only with `monthly.enabled: true`, which the chart refuses without a plan.
+Neither mounts the rig's volume, so no other Job can keep them waiting for it.
+
+| Alert | It means |
+|---|---|
+| `MonthlyPlanNotRehearsed` | no pass for 34 hours, or a fault of the plan stands; or the month's first open cannot be read, so nothing says how near it is |
+| `MonthlyPlanNotReady` | the same in the last 8 days before the month's first open, or the plan is for a later month |
+| `MonthlyPlanInUse` | told once, 8 days before: which plan will record the month if nobody changes it |
+
+To replace the plan, or to take a newer version:
+
+1. Store a plan made by the new version's own image (py-ranking-rig's README), and rehearse it there as a candidate.
+2. Open a pull request that sets the three values together, and say in it which models it holds and how its rehearsal ended.
+3. After the merge, start a Job from its `rig-rehearse-...` at once rather than wait for the night: in the last 8 days before a month an alert comes after 3 hours without a pass.
+
+The way back is a revert of that pull request and a rehearsal of the older plan.
+Do not change the plan while a month is recorded in part: the rig refuses to finish a month with another plan than the one that began it.
 
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
@@ -113,6 +148,20 @@ Rotation follows the reader's steps above, with this writer's names (`timescaled
 Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
 In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
 The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
+
+## The monthly rehearsals' writer (data-estate phase 30)
+
+`rig plan` and `rig rehearse` store monthly plans and their rehearsals (migration 080) as `monthly_rehearsal_writer`: INSERT and SELECT on `monthly_plans`, `monthly_rehearsals` and `monthly_rehearsal_results`, and SELECT on the forward log.
+It cannot write the forward log, and each rehearsal asks the database whether that is still so.
+The SecretStore reads it through the policy `ranking-rig-rehearsal-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/monthly_rehearsal_writer`; the timescaledb chart gives CloudNativePG the same value.
+The deploy workflow writes the policy and adds it to `ranking-rig-role` when the change merges; until it has, `monthly-rehearsal-writer-db` does not sync.
+The password is made before the merge, since the timescaledb chart needs it at its first sync of the role:
+
+```
+python3 scripts/openbao/secret.py save secret/schwab-ddowell/timescaledb/monthly_rehearsal_writer password --generate
+```
+
+Rotation and removal follow the practice writer's section above, with this writer's names.
 
 ## Known limits
 

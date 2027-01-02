@@ -32,8 +32,8 @@ const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors
            refuses if any dataset has errors or there are warnings, unless -allow-errors
   checks   run the model's data checks on the market database (read-only) and write data-contracts/checks.json
   report   write data-contracts/REPORT.md from the contracts and measured.json, and data-contracts/INVENTORY.md
-           from them, the table comments (docs/schema/market/schema.json) and checks.json
-  check    fail on a missing or invalid contract, or a stale REPORT.md or INVENTORY.md`
+           from them, the table comments (the pages in docs/schema/market) and checks.json; Git keeps neither
+  check    fail on a missing or invalid contract; what CI runs`
 
 func main() {
 	// Helm logs a warning for each value a chart overrides with another shape;
@@ -621,8 +621,9 @@ func writeReport(root string) error {
 	return nil
 }
 
+// check judges the contracts and what they describe. The two pages report
+// writes are not kept in Git, so there is no copy to compare with them.
 func check(root string) error {
-	_, _, rpath := paths(root)
 	s, err := build(root)
 	if err != nil {
 		return err
@@ -631,21 +632,10 @@ func check(root string) error {
 	for _, u := range s.uncovered {
 		probs = append(probs, "no contract: "+u)
 	}
-	got, err := os.ReadFile(rpath)
-	if err != nil {
-		probs = append(probs, "REPORT.md: "+err.Error())
-	} else if string(got) != s.render() {
-		probs = append(probs, "data-contracts/REPORT.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
-	}
-	if got, err := os.ReadFile(filepath.Join(root, checks.InventoryPath)); err != nil {
-		probs = append(probs, "INVENTORY.md: "+err.Error())
-	} else if string(got) != s.inventory() {
-		probs = append(probs, "data-contracts/INVENTORY.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
-	}
 	if len(probs) > 0 {
 		return fmt.Errorf("data-register check: %d problems\n  %s", len(probs), strings.Join(probs, "\n  "))
 	}
-	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered, report current\n", len(s.contracts), len(s.wanted))
+	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered\n", len(s.contracts), len(s.wanted))
 	return nil
 }
 

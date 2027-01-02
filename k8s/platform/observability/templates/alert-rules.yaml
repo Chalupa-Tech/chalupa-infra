@@ -1548,7 +1548,7 @@ spec:
             severity: error
           annotations:
             summary: "No ranking is recorded for {{ "{{" }} $labels.period {{ "}}" }}"
-            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob. rig-monthly runs monthly.version of the ranking-rig chart: a fix released since is not in it until that names the release."
+            description: "The forward log holds no model's ranking on free data for the month (a list made of Sharadar's data does not count), and takes none after 9:30 AM New York on its first weekday: a month missed cannot be recorded later. Check in this order: the last session's prices (the log of the last go-schwab-feed-prices-month-end Job in schwab-ddowell, 'month end coverage'), then the rig-monthly CronJob in ranking-rig (suspended, or its last Job's log, 'refused' and 'notes'). A price load by history alone takes about 3 hours. Start either as a Job from its CronJob. rig-monthly runs monthly.version of the ranking-rig chart: a fix released since is not in it until that names the release. With a plan set it also waits for the plan's rehearsal: MonthlyPlanNotReady says so up to the first open, and after it the last rig-monthly Job's log, 'refused', and SELECT * FROM monthly_plan_state (database market)."
 
         - alert: MonthlyRankingCheckMissing
           expr: absent(max(cnpg_forward_log_month_model_entries{namespace="schwab-ddowell"}))
@@ -1558,6 +1558,75 @@ spec:
           annotations:
             summary: "Nothing says whether the month's ranking is recorded"
             description: "The market database exports no cnpg_forward_log_month_model_entries, so MonthlyRankingNotRecorded cannot fire. The query is in ConfigMap timescaledb-metrics (schwab-ddowell) and reads as pg_monitor, by the grants of migration 034; the postgres container's log names its error."
+
+        # The plan the month will be recorded by, and its nightly rehearsal (data-estate phase 30). Which plan is
+        # deployed, and since when, is said by its CronJob, rig-rehearse-<the first 12 characters of the plan>: what the
+        # database knows is the plan rehearsed last (migration 080's view), and counts only when it is that one.
+        # It runs at 5:00 AM New York and again at 1:00 PM, which does nothing after a pass. No pass for 34 hours: both
+        # tries of a day have failed, 75 minutes each at most. Stopped: a fault of the plan, or a run that was killed,
+        # and the recording refuses until a pass. Two rules, one at a time: a warning while there is time, told once, and an
+        # error in the last 8 days before the month's first open, which are five trading days or more in any week with
+        # a holiday. Then a new plan has 3 hours for its first pass: who merges one so late rehearses it at once.
+        # The last value stands in through a gap in the metrics. What the database says of a plan, for 30 minutes: after a
+        # change of the primary a fault that ended in that time is still told for the rest of it. Which plan is deployed,
+        # for 3 hours, and only while the cluster lists no CronJob of this namespace at all: a plan that was replaced is
+        # gone at once (and back for the rest of those 3 hours if that list then fails: one message too many at worst).
+        # The first open, for 3 hours, since it does not move; one that is past counts for nothing. With none to read for
+        # 30 minutes a deployed plan is told as a warning an hour later, beside an error that stands: soon nothing says
+        # how near the month is.
+        {{- $deployed := `max by (namespace, plan) (label_replace(kube_cronjob_created{namespace="ranking-rig",cronjob=~"rig-rehearse-[0-9a-f]{12}"} or (last_over_time(kube_cronjob_created{namespace="ranking-rig",cronjob=~"rig-rehearse-[0-9a-f]{12}"}[3h]) unless on () max(kube_cronjob_created{namespace="ranking-rig"})), "plan", "$1", "cronjob", "rig-rehearse-(.+)"))` }}
+        {{- $ofPlan := `max by (plan) (last_over_time(cnpg_monthly_plan_%s{namespace="schwab-ddowell"}[30m]))` }}
+        {{- $firstOpen := `max(last_over_time(cnpg_monthly_open_first_open{namespace="schwab-ddowell"}[%s]))` }}
+        {{- $toOpen := printf `(%s - time())` (printf $firstOpen "3h") }}
+        {{- $unfit := printf `(
+                (time() - %s) > %%d * 3600
+                unless on (plan) (time() - %s) <= 34 * 3600
+              )
+              or
+              (%s and on (plan) %s == 1)` $deployed (printf $ofPlan "passed_at") $deployed (printf $ofPlan "stopped") }}
+        - alert: MonthlyPlanNotRehearsed
+          expr: |
+            max by (namespace, plan) (
+              (
+                {{ printf $unfit 34 }}
+              )
+              unless on () ({{ $toOpen }} > 0 < 8 * 86400)
+            )
+            or
+            ({{ $deployed }} unless on () {{ printf $firstOpen "30m" }})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The monthly plan {{ "{{" }} $labels.plan {{ "}}" }} has no good rehearsal, or nothing says how near the month is"
+            description: "The month is recorded only after one. No cnpg_monthly_open_first_open: the query monthly_open in ConfigMap timescaledb-metrics (schwab-ddowell) fails, and the postgres container's log says why. Else read why: SELECT r.began_at, x.outcome, x.document FROM monthly_rehearsals r LEFT JOIN monthly_rehearsal_results x USING (run_id) ORDER BY r.began_at DESC LIMIT 3 (database market); no row for last night: the newest Job of the CronJob rig-rehearse-{{ "{{" }} $labels.plan {{ "}}" }} in ranking-rig. Outcome night: the prices, the list or the node, and the next night may mend it. Outcome plan, or none: the code, the data or the chart changed something the recording needs. Find the merge that did, repair it, and write what let it through in the brain's workstreams/data-estate/monthly-failures.md. Another try now: a Job from that CronJob."
+
+        - alert: MonthlyPlanNotReady
+          expr: |
+            max by (namespace, plan) (
+              {{ printf $unfit 3 }}
+              or
+              ({{ $deployed }} and on (plan) {{ printf $ofPlan "holds" }} == 0)
+            )
+            and on () ({{ $toOpen }} > 0 < 8 * 86400)
+          for: 15m
+          labels:
+            severity: error
+          annotations:
+            summary: "The coming month cannot be recorded yet, or may not be: plan {{ "{{" }} $labels.plan {{ "}}" }} has no good rehearsal, is for a later month, or nothing is known of it"
+            description: "The month's first open is less than 8 days away, and nothing is recorded after it. The recording refuses while a fault of the plan stands, when its last pass is over 7 days old, and when the plan's first month is a later one. Which it is: SELECT * FROM monthly_plan_state (database market); no row, or another plan's: this one has not run since it was deployed; a good row: the exporter does not give it (the query monthly_plan in ConfigMap timescaledb-metrics, and the postgres container's log). Then read why as MonthlyPlanNotRehearsed says (monthly_rehearsals and monthly_rehearsal_results, or the newest Job's log), repair it, and start a Job from the CronJob rig-rehearse-{{ "{{" }} $labels.plan {{ "}}" }} in ranking-rig. The way back is the plan before this one: revert the ranking-rig chart's monthly.version, plan and digest together, and rehearse that."
+
+        # Told once, a day long: it says what will happen if nobody does anything.
+        - alert: MonthlyPlanInUse
+          expr: |
+            {{ $deployed }}
+            and on (plan) {{ printf $ofPlan "holds" }} == 1
+            and on () ({{ $toOpen }} > 7 * 86400 < 8 * 86400)
+          labels:
+            severity: warning
+          annotations:
+            summary: "The coming month is set to be recorded by plan {{ "{{" }} $labels.plan {{ "}}" }}"
+            description: "Nothing to do to keep it: MonthlyPlanNotReady tells it if the plan cannot record, and while rig-monthly is suspended a person starts the recording. To record the month by other models or another version, merge another plan into the ranking-rig chart in time for a rehearsal or two (its README, 'The plan that records the month'). What is in this one: SELECT document FROM monthly_plans WHERE starts_with(plan_sha256, '{{ "{{" }} $labels.plan {{ "}}" }}') (database market)."
 
         # Two hourly jobs inside the database give each listed stock its id:
         # assign_security_ids, and point_security_ids after it, which joins a
@@ -1791,6 +1860,7 @@ spec:
               "cnpg_forward_log_month_model_entries"
               "cnpg_forward_log_month_month_start"
               "cnpg_forward_log_month_period_number"
+              "cnpg_monthly_open_first_open"
               "cnpg_pg_replication_in_recovery"
               "cnpg_pg_replication_lag"
               "cnpg_pg_replication_slots_pg_wal_lsn_diff"
@@ -2036,7 +2106,7 @@ spec:
             unless on (namespace, job_name) (
               kube_job_owner{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+"}
               or
-              kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-(log|prices)-.+"}
+              kube_job_owner{namespace="ranking-rig",job_name=~"rig-(verify-(log|prices)|rehearse-[0-9a-f]{12})-.+"}
             )
             {{- $owner := `max by (namespace, job_name, owner_name) (kube_job_owner{owner_kind="CronJob"})` }}
             {{- $made := printf "(max by (namespace, job_name) (kube_job_created) * on (namespace, job_name) group_left (owner_name) %s)" $owner }}
@@ -2311,6 +2381,30 @@ spec:
           annotations:
             summary: "No Sharadar pull has been loaded today"
             description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
+
+        # Thirty days without an `update` that succeeded: the data may have ended for us, and
+        # two pieces of work wait for that day (data-estate phases 7 and 39).
+        # It reads the CronJob's own record alone. A pull loaded by hand (`fix-pull`) does not
+        # count, and a CronJob made anew starts the 30 days again: the metrics store keeps 14
+        # days, so the older record is gone. SharadarUpdateMissing fires all that time.
+        # A vendor that serves its last files again is no success: `update` fails once its newest
+        # price is 7 days old (py-ranking-rig #277), so this fires about 37 days after the last
+        # price. With the CronJob gone nobody knows how long it has been: SharadarUpdateMissing tells that.
+        - alert: SharadarUpdateMissing30Days
+          expr: |
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+              < time() - 30 * 86400
+            or (
+              (max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="update"})
+                < time() - 30 * 86400)
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The nightly Sharadar update has not succeeded for 30 days"
+            description: "CronJob sharadar/update last succeeded more than 30 days ago, or was made that long ago and has not succeeded. A pull loaded by hand does not count, so look first at the day of the newest pull. If Sharadar's data has ended, start data-estate phase 7 (dividends) and phase 39 (accounts from the SEC's filings) in chalupa-brain now, whatever their dates say. If not, mend the update: k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # `update` exits 0 while a weekly pull is held (data-estate phase 3zt): CronJob
         # sharadar/weekly-held fails instead, which is CronJobFailed's. This one is for

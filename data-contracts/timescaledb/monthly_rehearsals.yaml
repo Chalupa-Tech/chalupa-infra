@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_rehearsals
+name: monthly_rehearsals
+version: 0.1.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "That a rehearsal of a monthly plan began: one row per run (data-estate phase 30)."
+  usage: "Join monthly_rehearsal_results on run_id for how it ended. A run without a result after two hours was killed."
+  limitations: "Created by migration 080_monthly_plans.sql. role says what the chart had that night; a Job started by hand can say live too."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_rehearsals
+    physicalName: public.monthly_rehearsals
+    physicalType: table # plain table: one or two rows a night
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "this rehearsal's id" }
+      - { name: plan_sha256, physicalType: text, required: true, description: "the plan rehearsed" }
+      - { name: image, physicalType: text, required: true, description: "the image it ran on: the plan's own" }
+      - { name: role, physicalType: text, required: true, description: "live: the plan the chart had for the recording that night; candidate: another" }
+      - { name: began_at, physicalType: timestamptz, required: true, description: "when it began" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # when a run began is known only then
+  - property: replay
+    value: "none (written straight to the database: no stream carries it)"
+  - property: producer
+    value: "Chalupa-Tech/py-ranking-rig rig/rehearse.py (rig rehearse), as monthly_rehearsal_writer"
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - "rig record, as forward_log_writer (rig/plan.py, may_record)"
+      - "rig rehearse, as monthly_rehearsal_writer"
+      - "monthly_plan_state (migration 080)"
+  - property: clock
+    value: { event: "began_at, the database's clock", receipt: "began_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/080_monthly_plans.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "written before anything else of a run", timeliness: "as the run begins", uniqueness: "run_id", validity: "a stored plan (foreign key) and the transaction's own time (trigger); never updated or deleted" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a night without a row leaves passed_at of monthly_plan_state old", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: internal
+  - property: measure
+    value: { kind: table, target: public.monthly_rehearsals, timeColumn: began_at }
