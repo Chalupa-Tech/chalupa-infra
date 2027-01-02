@@ -401,7 +401,7 @@ spec:
             severity: error
           annotations:
             summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} is crash-looping"
-            description: "Container {{ "{{" }} $labels.container {{ "}}" }} has restarted {{ "{{" }} $value {{ "}}" }} times in 15 minutes."
+            description: "Container {{ "{{" }} $labels.container {{ "}}" }} has restarted {{ "{{" }} $value {{ "}}" }} times in the last 15 to 20 minutes."
 
         - alert: PodImagePullBackOff
           expr: kube_pod_container_status_waiting_reason{reason="ImagePullBackOff"} == 1
@@ -2342,6 +2342,7 @@ spec:
         # 50h: one missed night is allowed, since a load can hold the volume.
         # The `or` keeps a CronJob that is gone, or never ran, from being quiet;
         # both sides carry the same labels, so losing the metric does not clear it.
+        # Losing all of kube-state-metrics does, and it is told again once that is back.
         - alert: SharadarBackupMissing
           expr: |
             (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"}) > 50 * 3600)
