@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: The plain table of FINRA short interest as it was when migration 071 filled the compressed table finra_short_interest from it, kept for about a week in case the new table turns out to miss something.
-  usage: Nobody reads it. A later migration compares it with finra_short_interest and drops it (market-data phase 53); this file goes with it.
+  usage: No application reads it. A later migration compares it with finra_short_interest and drops it (market-data phase 53); this file goes with it.
   limitations: No row is added after the migration, so it is older than finra_short_interest every day. Until it is dropped, a purge under the source's terms empties both.
 servers:
   - server: timescaledb
@@ -45,7 +45,7 @@ customProperties:
     value: direct, SQL in the migration
   - property: readers
     value:
-      - "none: only the owner of the table can read it"
+      - "no application: the migration took every login's rights away; the register's collector reads its size and times as pg_read_all_data"
   - property: clock
     value: { event: "settlement_date, FINRA's settlement date of the short position", receipt: "received_at, as in finra_short_interest" }
   - property: policy

@@ -7,8 +7,8 @@ status: active
 domain: market-data
 description:
   purpose: The plain table of daily stock listings as it was when migration 079 filled the compressed table listing_snapshots from it, kept for about a week in case the new table turns out to miss something.
-  usage: Nobody reads it. A later migration compares it with listing_snapshots and drops it (market-data phase 53); this file goes with it.
-  limitations: No row is added after the migration, so it is older than listing_snapshots every day. Until it is dropped, a purge under the source's terms empties both.
+  usage: No application reads it. A later migration compares it with listing_snapshots and drops it (market-data phase 53); this file goes with it.
+  limitations: No row is added after the migration, so it is older than listing_snapshots every day. Until it is dropped, a purge under Nasdaq Trader's terms deletes the rows of the sources nasdaqlisted and otherlisted from both tables; the rows of sec_company_tickers stay.
 servers:
   - server: timescaledb
     type: postgresql
@@ -52,7 +52,7 @@ customProperties:
     value: direct, SQL in the migration
   - property: readers
     value:
-      - "none: only the owner of the table can read it"
+      - "no application: the migration took every login's rights away; the register's collector reads its size and times as pg_read_all_data"
   - property: clock
     value: { event: "snapshot_date, the New York date the poll ran", receipt: "received_at, as in listing_snapshots" }
   - property: policy
