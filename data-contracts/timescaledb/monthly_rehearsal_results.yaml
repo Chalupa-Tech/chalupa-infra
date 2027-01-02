@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_rehearsal_results
 name: monthly_rehearsal_results
 version: 0.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "How a rehearsal of a monthly plan ended, what it met and what it ranked (data-estate phase 30)."
