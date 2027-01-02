@@ -149,11 +149,12 @@ So these two pairs go through `oracle1` until their own tunnel works again.
 
 `relay: oracle1` on a peer in `host_vars/*/wireguard.yml` turns it on, at both ends (`test_mesh.py` refuses one end alone).
 It goes into `/etc/wireguard/wg0.relay`, not into `wg0.conf`, so turning it on or off never touches `wg0`.
-On every run `wg-tunnel-check` pings such a peer's tunnel address.
+On every run `wg-tunnel-check` pings such a peer's tunnel address and `oracle1`'s, and sends the peer a keepalive on its own tunnel.
+The keepalive tells an end that goes round whether that tunnel works: WireGuard drops the other end's data there without counting it, and puts its own keepalive off at any packet.
 
-- 45 seconds without an answer: this end moves the peer's prefixes to `oracle1`'s entry with `wg set`, if `oracle1` itself is there. No route, port or address changes.
+- 45 seconds without an answer: this end moves the peer's prefixes to `oracle1`'s entry with `wg set`, if `oracle1` answers in the same run. No route, port or address changes. Without that condition the home line's short losses, which hit both ways at once, would have caused switches that only added breaks (replayed from the probes of 2026-12-28 to 2027-01-01).
 - The peer's own tunnel has worked for 5 minutes: it moves them back.
-- The peer's own tunnel works, but nothing has answered for 25 seconds: it moves them back at once, because then the other end is not going round (it was restarted, or its check does not run).
+- The peer's own tunnel works, but nothing has answered for 25 seconds: it moves them back at once, because then the other end is not going round (it was restarted, its check does not run, or this end had a false alarm). An end whose check does not run sends no such keepalive, so there it takes until the next handshake, two minutes at most.
 
 WireGuard accepts a packet only from the entry that holds its source address, so the two ends must go the same way.
 They send each other no message: a ping fails at both ends alike, and when they differ, the other end goes round within seconds too, or the last rule brings both to their own tunnel once that works.
