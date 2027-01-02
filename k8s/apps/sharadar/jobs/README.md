@@ -216,3 +216,23 @@ Two ledgers that count would each miss the other's looks, so the count moves her
 5. Run `init-ledger` in `ranking-rig`, and one trial on made-up data: free trials can go on there, uncounted, and the trial shows that this release takes all of `main`'s criteria files before step 6 rests on it.
 6. Check that the live `rig-task` here shows `counted` and the release of your checkout (the two charts sync apart), and run `init-ledger` here. In the checkout that will take the copy, move the old chain's `identity.json` and `trials.jsonl` to `ledger/closed/<its id>/` first, and only then publish into it: with the old chain still in `ledger/`, a publish asks for the lines after its last and fails.
    One pull request brings both, since py-ranking-rig refuses the new chain without the closed one (its README, "A closed chain"). Merge it before the first counted trial.
+
+## record-list: the month's list into the permanent record
+
+`record-list` (data-estate phase 22) makes the list of three ideas and writes its ticker symbols and their places, and nothing else of Sharadar's, to the forward log in the market database.
+It is suspended until the operator has said yes to it, to the rig's gate (`rig/gates.yaml`, `sharadar: database`) and to a release that holds both (`recordList.tag`).
+The schedule fires twice on each of the first three mornings of a month, and the script works on the first weekday alone, before 7:30 AM Mountain; a second run finds the list recorded.
+A run prints one line: `recorded`, `held` (this very list was there), `not_due`, or `failed` with the kind of error and counts, and `CronJobFailed` fires on the last.
+A month not recorded by then cannot be made up.
+Nothing says yet that a month's list is missing when its run ended well or never began: `MonthlyRankingNotRecorded` leaves Sharadar's models out.
+So an alert for a missing `sharadar-three-ideas` entry comes before `recordList.suspend: false`.
+
+`rehearse-list` does everything but write, for the last month that has closed: it reads the month's closes and the ids, and asks the rig's gate, as the recording does. It is given no login that could write:
+
+```bash
+sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config -n sharadar create job --from=cronjob/rehearse-list rehearse-list-1
+```
+
+The writer's password is asked for once `recordList.suspend` is false, and `sharadar-role` may not read it yet.
+So before that a change of its own gives the role the policy (`ansible/roles/openbao_setup/tasks/platform_setup.yml`): merging anything under `ansible/` runs the playbook by itself, so that merge is the grant.
+Once `record-list` is on, `kubectl -n sharadar get externalsecret sharadar-forward-log-writer` must say `SecretSynced`.
