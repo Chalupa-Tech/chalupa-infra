@@ -71,7 +71,7 @@ SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
 # One file a relation, with its policies, and catalog.json for the rest: two migrations meet in none.
-python3 -I -c 'import json, pathlib, sys
+python3 -I -c 'import json, pathlib, re, sys
 c, out = json.load(open(sys.argv[1])), pathlib.Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 for old in out.glob("*.json"):
@@ -81,6 +81,8 @@ def put(name, what):
 put("catalog", {k: v for k, v in c.items() if k not in ("relations", "policies")})
 tables = {r["name"] for r in c["relations"]}
 assert len(tables) == len(c["relations"]), "two relations with one name would share a file"
+odd = [t for t in tables if not re.fullmatch("[a-z0-9_]+[.][a-z0-9_]+", t)]
+assert not odd, f"a name that is no plain file name could be written elsewhere, or over another: {odd}"
 assert {p["table"] for p in c["policies"]} <= tables, "a policy on a table the catalog does not list"
 for r in c["relations"]:
     own = [p for p in c["policies"] if p["table"] == r["name"]]
