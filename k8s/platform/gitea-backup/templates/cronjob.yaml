@@ -50,6 +50,9 @@ spec:
         spec:
           serviceAccountName: gitea-backup
           restartPolicy: Never
+          hostAliases:
+            - ip: {{ required "gitea-backup: enabled needs address, the server's tailnet address" .Values.address | quote }}
+              hostnames: [{{ .Values.host | quote }}]
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:

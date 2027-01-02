@@ -6,6 +6,9 @@ schedule: "30 2 * * *"
 # Zone of fw1 (MinIO); the job runs there.
 zone: site-dpi
 host: gitea.tailbecff0.ts.net
+# Its tailnet address. The cluster's DNS does not know tailnet names (k3s_config's resolv.conf.j2),
+# so the pod gets this name and address in /etc/hosts. A new server has a new one.
+address: 100.93.187.68
 user: gitea-backup
 # The server's host key, one known_hosts line starting with the host above.
 # Required when enabled: the job trusts no other key.

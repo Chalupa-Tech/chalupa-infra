@@ -74,6 +74,8 @@ So every merge below that touches `ansible/` acts on the server: merge it when t
 5. Check from the server that `sshd` on port 22 answers on the tailnet address with that host key.
    If Tailscale SSH is on for this host, it answers port 22 on the tailnet itself and ignores `authorized_keys`: it must be off.
    The tailnet's access rules must let the cluster's nodes reach the server on port 22.
+   On 2027-01-01 a pod on dpi3 reached it by address and got OpenSSH's greeting; the name did not resolve, because the cluster's DNS does not know tailnet names.
+   So the chart carries the address (`address` in `values.yaml`): check it with `tailscale ip -4` on the server, and change it when the server is replaced.
 6. Set `enabled: true` and `knownHosts` in `k8s/platform/gitea-backup/values.yaml`, and merge.
 7. Run it once and read the logs of each step:
 

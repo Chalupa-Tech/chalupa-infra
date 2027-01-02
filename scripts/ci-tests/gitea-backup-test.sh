@@ -195,6 +195,10 @@ fetch = steps[1]["args"][0]
 assert "StrictHostKeyChecking=yes" in fetch and f'"{values["user"]}@{values["host"]}"' in fetch
 assert docs["ConfigMap"]["data"]["check-backup.sh"].strip() == text("k8s/platform/gitea-backup/files/check-backup.sh").strip()
 env = {e["name"]: e["value"] for e in steps[-1]["env"]}
+# The cluster's DNS knows no tailnet name: the pod must carry the server's address itself.
+pod = docs["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+assert pod["hostAliases"] == [{"ip": values["address"], "hostnames": [values["host"]]}], pod.get("hostAliases")
+assert re.fullmatch(r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+", values["address"]), "not a tailnet address: no public one goes in this repository"
 
 # One bucket name everywhere, and a user that cannot delete.
 minio = load("ansible/roles/minio_server/defaults/main.yml")
