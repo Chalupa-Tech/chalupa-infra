@@ -1,0 +1,17 @@
+{
+  "policies": [
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.listing_snapshots"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.listing_snapshots"
+    }
+  ]
+}

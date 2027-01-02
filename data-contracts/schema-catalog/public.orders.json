@@ -1,0 +1,8 @@
+{
+  "relations": [
+    {
+      "kind": "hypertable",
+      "name": "public.orders"
+    }
+  ]
+}

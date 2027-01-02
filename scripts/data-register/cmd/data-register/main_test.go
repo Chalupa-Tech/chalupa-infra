@@ -103,7 +103,7 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 			t.Fatal(err)
 		}
 	}
-	put(inventory.CatalogFile, `{"source":"s","timescaledb":"x","relations":[{"name":"public.x","kind":"table"}]}`)
+	put(inventory.CatalogFile+"/catalog.json", `{"source":"s","timescaledb":"x","relations":[{"name":"public.x","kind":"table"}]}`)
 	names, err := os.ReadFile("../../../../" + inventory.NamesFile)
 	if err != nil {
 		t.Fatal(err)

@@ -6,8 +6,9 @@
 //
 // It is served only in the tenant's private Grafana organization
 // (docs/runbooks/grafana-private-organization.md) and reads the forward log's
-// page views (migrations 052, 068, 073 and 083), nothing of the account and nothing
-// of the operator's own picks.
+// page views (migrations 052, 068 and 073), the check of the picks' data (082)
+// and a month's simple list (083), nothing of the account and nothing of the
+// operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
 // never tells anyone to trade.
@@ -146,6 +147,9 @@ const (
 	whyText = "**Why the model placed it here.** These are patterns it learned from past prices and trading, not causes. " +
 		"It is not a forecast, and the model does not read news. It sees nothing of the business: not profits, not debt. **Untested.** The app places no orders."
 
+	// unreadText is always in sight (operator, 2027-01-01): an empty list of takeovers may not pass for none.
+	unreadText = "**Nobody reads the news headlines of these picks.** Checked says beside each pick how many stored ones hold words that could matter."
+
 	// reasonsText is what the first reasons leave out, under Details.
 	reasonsText = "The reasons are those of the model that places the stock highest, of those that pick it and have reasons recorded for it; the tables below have each model's recorded reasons in full. The same words can count for one stock and against another: " +
 		"a model may have learned that a weak last month counts for a stock. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. The past year leaves out the latest month. " +
@@ -187,7 +191,7 @@ const (
 	// simpleText stands above the simple list, and simpleQuery says of the month's
 	// when it was made, or that there is none (migration 083).
 	simpleText = "**Not trained, not tested.** A simple list puts companies from the 1,000 largest in order by three fixed ideas that count the same: profitable, cheap for what the company owns and earns, and few new shares. " +
-		"No model is trained for it, and nothing here says how such lists did. It is not part of the picks above.\n\n$simple"
+		"No model is trained for it, and nothing here says how such lists did. It is not part of the picks above. Its companies are not checked as the picks are: one of them can be in the middle of being taken over.\n\n$simple"
 
 	simpleQuery = "SELECT coalesce((SELECT 'Made on ' || to_char(s.made_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY') ||" +
 		" CASE WHEN s.before_trading THEN ', before the month''s first trading' ELSE ', after trading in the month had begun' END ||" +
@@ -235,12 +239,14 @@ func eachPickQuery(only string) string {
 	return "SELECT t.symbol AS \"Stock\", coalesce(t.company, '') AS \"Company\", t.n || ' of ' || t.models AS \"Models\", split_part(t.counted_for, '; ', 1) AS \"Main reason for it\"," +
 		" coalesce(t.counted_against, '') AS \"Main reason against it\"," +
 		" CASE t.fifth WHEN 1 THEN 'calmest' WHEN 2 THEN 'calm' WHEN 3 THEN 'average' WHEN 4 THEN 'bumpy' WHEN 5 THEN 'bumpiest' ELSE '' END AS \"Risk\"," +
-		" CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\"" +
+		" CASE WHEN b.symbols IS NULL THEN '' WHEN t.symbol = ANY (b.symbols) THEN '' ELSE 'new' END AS \"New this month\"," +
+		" " + checkedWords + " AS \"Checked\"" +
 		" FROM (SELECT DISTINCT ON (p.symbol) p.symbol, p.company, p.counted_for, p.counted_against, p.fifth, p.rank," +
 		" count(*) OVER (PARTITION BY p.symbol) AS n, (SELECT count(DISTINCT p.number) FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick + ") AS models" +
 		" FROM forward_log_picks_v p WHERE p.period = '$period' AND " + aPick +
 		" ORDER BY p.symbol, p.counted_for LIKE 'no reasons%', p.rank, p.number) t" +
 		" CROSS JOIN " + lastMonth +
+		" LEFT JOIN pick_checks_v k ON k.period = '$period' AND k.symbol = t.symbol" +
 		" WHERE t.n " + only + " ORDER BY t.n DESC, t.rank, t.symbol"
 }
 
@@ -248,8 +254,24 @@ func eachPickQuery(only string) string {
 func eachPick(id uint32, only, none string, y, h int) *table.PanelBuilder {
 	return wide(grid(id, "", eachPickQuery(only), y, h).
 		Filterable(true).
-		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120})
+		NoValue(none), map[string]int{"Stock": 80, "Company": 300, "Models": 80, "Main reason for it": 380, "Main reason against it": 380, "Risk": 90, "New this month": 120, "Checked": 420})
 }
+
+// checkedWords is what the check of a pick's data says (migration 082): it is
+// about the data behind the pick and never about the pick. A month that was not
+// checked, and a stock that its check left out, have no row.
+//
+// It says of which day it is: news since then is in no check.
+const checkedWords = "CASE WHEN k.symbol IS NULL THEN 'No check on record' ELSE concat_ws('. '," +
+	" CASE WHEN NOT k.checked THEN 'Not fully checked' WHEN k.found IS NULL THEN 'Checked, nothing found' ELSE 'Checked' END" +
+	" || ' (as of ' || to_char(k.checked_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD') || ')'," +
+	" 'Found: ' || k.found, 'Still open: ' || k.still_open) END"
+
+// takenOverQuery: the month's picks that have agreed to a takeover, by the
+// reader of their headlines. They stay in the tables below: no check changes a pick.
+const takenOverQuery = "SELECT p.symbol AS \"Stock\", coalesce(max(p.company), '') AS \"Company\", count(DISTINCT p.number) AS \"Models\", max(k.found) AS \"What was found\", to_char(max(k.checked_at) AT TIME ZONE 'America/New_York', 'FMMonth FMDD') AS \"As of\"" +
+	" FROM forward_log_picks_v p JOIN pick_checks_v k ON k.period = p.period AND k.symbol = p.symbol AND k.taken_over" +
+	" WHERE p.period = '$period' AND " + aPick + " GROUP BY p.symbol ORDER BY p.symbol"
 
 // atLeast is a past share as text. A count too small to tell of is stored as nought.
 func atLeast(column string) string {
@@ -398,23 +420,28 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(words(1, "Can the models be trusted yet?", trustText, 0, 4)).
 		WithPanel(against(111, "Our picks against the whole list", false, 4, 7)).
 		WithPanel(words(3, "", underText, 11, 5)).
-		WithPanel(words(2, "The picks for $period", whyText+" $late", 16, 4)).
-		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 20, 9).
-			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons.")).
+		WithPanel(words(2, "The picks for $period", whyText+" $late\n\n"+unreadText, 16, 5)).
+		WithPanel(wide(grid(124, "Already being taken over, as far as the headlines have been read", takenOverQuery, 21, 4).
+			NoValue("The monthly check has none on record, and it does not read headlines itself. A pick below can still be one where Checked says \"No check on record\", or that nobody has read its headlines."), map[string]int{"Stock": 80, "Company": 300, "Models": 80}).
+			Description("Picks that a reader of their headlines said have agreed to a takeover, as of the day shown; a deal called off since can still stand here. Such a price mostly stands still near the agreed one. They stay in the tables below: no check changes a pick. " +
+				"The monthly check finds the headlines that name the stock and use words of a deal, an exchange notice, a special dividend, a split or a new name, and does not read them: it says beside the pick how many have no reader's answer on record. A headline in other words can be missed.")).
+		WithPanel(eachPick(122, "> 1", "No stock was picked by two models or more, or nothing was recorded: Details says which.", 25, 9).
+			Description("The stocks that two models or more pick, a row each, the one most models pick first. An empty reason against means that nothing stands out, unless the reason for says that there are no reasons. " +
+				"Checked is about the data behind a pick: its prices, who the company is, and its headlines. It says nothing of whether the price will rise.")).
 		WithRow(dashboard.NewRowBuilder("Picked by one model alone: $alone").
 			Id(901).
-			GridPos(layout.Pos(0, 29, layout.GridWidth, 1)).
+			GridPos(layout.Pos(0, 34, layout.GridWidth, 1)).
 			Collapsed(true).
-			WithPanel(eachPick(123, "= 1", "none", 30, 18))).
+			WithPanel(eachPick(123, "= 1", "none", 35, 18))).
 		WithRow(dashboard.NewRowBuilder("A simple list: not trained, not tested").
 			Id(902).
-			GridPos(layout.Pos(0, 30, layout.GridWidth, 1)).
+			GridPos(layout.Pos(0, 35, layout.GridWidth, 1)).
 			Collapsed(true).
-			WithPanel(words(9, "", simpleText, 31, 5)).
-			WithPanel(wide(grid(124, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 36, 18).
+			WithPanel(words(9, "", simpleText, 36, 5)).
+			WithPanel(wide(grid(125, "", "SELECT s.place AS \"Place\", s.symbol AS \"Stock\", coalesce(s.company, '') AS \"Company\" FROM simple_list_v s WHERE s.period = '$period' ORDER BY s.place", 41, 18).
 				Filterable(true).
 				NoValue("none"), map[string]int{"Place": 80, "Stock": 100, "Company": 500}))).
-		WithRow(details(31)).
+		WithRow(details(36)).
 		Build()
 }
 

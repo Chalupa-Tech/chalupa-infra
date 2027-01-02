@@ -37,8 +37,8 @@ RELEASES = {"ranking-rig": "ranking-rig", "sharadar": "sharadar-jobs"}
 CLAIMS = {"ranking-rig": "ranking-rig-data", "sharadar": "sharadar-rig"}
 SOURCE = {"repoURL": "https://github.com/Chalupa-Tech/chalupa-infra.git", "targetRevision": "HEAD", "path": "{{path}}"}
 ROLE = "CHALUPA_RIG_LEDGER"
-# The daily and weekly checks read the database only and mount no volume.
-DATABASE_ONLY = {("CronJob", "rig-verify-log"), ("CronJob", "rig-verify-prices")}
+# The daily and weekly checks and the nightly rehearsal read the database only and mount no volume.
+DATABASE_ONLY = re.compile(r"rig-verify-log|rig-verify-prices|rig-rehearse-[0-9a-f]{12}")
 ROOTS = ("CHALUPA_RIG_EVAL_DIR", "CHALUPA_RIG_CACHE", "CHALUPA_RIG_STATE", "CHALUPA_RIG_FILES")
 # Each root's own directory and a chain's number, written out: Kubernetes would expand a $(NAME).
 PLACES = {
@@ -124,7 +124,9 @@ def ledgers(docs, claim):
                 raise ValueError(f"{where}: the ledger's role is {values[ROLE]!r}")
             if not all(PLACES[root].fullmatch(str(values[root])) for root in ROOTS):
                 raise ValueError(f"{where}: a root is not its own directory in plain text")
-            if where in DATABASE_ONLY:
+            # A month recorded by an approved plan keeps its storage in /tmp (data-estate phase 30).
+            by_plan = where == ("CronJob", "rig-monthly") and any(e["name"] == "RIG_PLAN" for e in env)
+            if (where[0] == "CronJob" and DATABASE_ONLY.fullmatch(where[1])) or by_plan:
                 if any("persistentVolumeClaim" in v for v in pod.get("volumes") or []):
                     raise ValueError(f"{where}: it is listed as reading the database only, and has a claim")
             elif not on_a_volume(pod, container, values, claim):
@@ -185,6 +187,22 @@ class RigLedger(unittest.TestCase):
         # On the one chain there: other directories would be a new, empty count.
         ((_, _, values),) = ledgers(self.charts[COUNTS], CLAIMS[COUNTS])
         self.assertEqual([values[root] for root in ROOTS], ["/rig/eval", "/rig/cache", "/rig/state", "/rig/files"])
+
+    def test_a_month_recorded_by_plan_and_its_rehearsal_have_no_claim(self):
+        planned = ("monthly.version=v0.29.0", "monthly.plan=" + "cd" * 32, "monthly.digest=sha256:" + "ab" * 32)
+        docs = manifests("ranking-rig", *planned)
+        by_plan = ("rig-monthly", "rig-rehearse-" + "cd" * 6)
+        self.assertEqual({d["metadata"]["name"] for d in docs if d["metadata"]["name"] in by_plan}, set(by_plan))
+        self.assertEqual(counting({**self.charts, "ranking-rig": docs}), [COUNTS])
+        for name in by_plan:
+            changed = copy.deepcopy(docs)
+            (job,) = [d for d in changed if (d["kind"], d["metadata"]["name"]) == ("CronJob", name)]
+            pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+            pod.setdefault("volumes", []).append(
+                {"name": "data", "persistentVolumeClaim": {"claimName": "ranking-rig-data"}}
+            )
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "has a claim"):
+                counting({**self.charts, "ranking-rig": changed})
 
     def test_argo_cd_deploys_the_charts_as_this_test_renders_them(self):
         """From this repository's main, with the chart's own values: nothing in an ApplicationSet that names one, in a
@@ -272,10 +290,9 @@ class RigLedger(unittest.TestCase):
             for e in pod(docs, "rig-monthly")["containers"][0]["env"]:
                 e["value"] = e["value"].replace("-3", "-4") if e["name"] in ROOTS else e.get("value")
 
-        def scratch(docs):
-            for volume in pod(docs, "rig-monthly")["volumes"]:
-                if volume.pop("persistentVolumeClaim", None):
-                    volume["emptyDir"] = {}
+        def scratch(docs, name):
+            (data,) = [v for v in pod(docs, name)["volumes"] if v.pop("persistentVolumeClaim", None)]
+            data["emptyDir"] = {}
 
         def volume_on_a_check(docs):
             pod(docs, "rig-verify-log").setdefault("volumes", []).append(
@@ -287,7 +304,19 @@ class RigLedger(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different roots"):
             self.changed("ranking-rig", another_chain)
         with self.assertRaisesRegex(ValueError, "not on the claim"):
-            self.changed("ranking-rig", scratch)
+            self.changed("ranking-rig", lambda docs: scratch(docs, "rig-task"))
+        # A month recorded by hand is on the volume; by a plan it has no claim (the test above).
+        # v0.26.0: what a revert of the first plan brings back.
+        by_hand = manifests("ranking-rig", "monthly.version=v0.26.0", "monthly.plan=", "monthly.digest=")
+        self.assertEqual(counting({**self.charts, "ranking-rig": by_hand}), [COUNTS])
+        for change, said in (
+            (another_chain, "different roots"),
+            (lambda docs: scratch(docs, "rig-monthly"), "not on the claim"),
+        ):
+            changed = copy.deepcopy(by_hand)
+            change(changed)
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                counting({**self.charts, "ranking-rig": changed})
 
     def test_a_second_copy_of_the_template_is_refused(self):
         def again(docs):

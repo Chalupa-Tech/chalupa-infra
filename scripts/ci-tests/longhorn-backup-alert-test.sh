@@ -27,7 +27,7 @@ import os, subprocess, yaml
 work = os.environ["WORK"]
 import re
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMissing", "ArgoCDAutoSyncPaused", "ArgoCDOutOfSync", "NodeCPUPressure")
+names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMissing", "ArgoCDAutoSyncPaused", "ArgoCDOutOfSync", "NodeCPUPressure", "PodCrashLooping")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:

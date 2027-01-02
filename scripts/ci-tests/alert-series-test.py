@@ -51,6 +51,9 @@ EXCUSED = {
     "schwab_feed_universe_quote_pass_whole_timestamp_seconds": "appears with the process's first whole pass; UniverseQuotesStopped fires when that is missing",
     "vector_longhorn_csi_format_failures_total": "appears with the first log line it counts",
     "vector_nats_refusals_total": "appears with the first log line it counts",
+    "cnpg_monthly_plan_holds": "no row before a plan's first live rehearsal; MonthlyPlanNotRehearsed fires when a deployed plan has none",
+    "cnpg_monthly_plan_passed_at": "as cnpg_monthly_plan_holds",
+    "cnpg_monthly_plan_stopped": "as cnpg_monthly_plan_holds",
     # kube-state-metrics exports these only while the state holds.
     "kube_job_failed": "only while a failed Job exists",
     "kube_pod_container_status_waiting_reason": "only while a container waits",
@@ -195,6 +198,25 @@ def main():
             for m in i["target_matchers"]
         ]
         assert any(re.search(r"\b%s\b" % GUARD, m) for m in muted), "%s is not muted by MetricsPipelineStale" % GUARD
+
+        # kube-state-metrics away is told by TargetDown, not by each rule that fires when one of its series is gone.
+        gate = r"\s*and on \(\)\s*count\(kube_cronjob_created\)"
+        inner = r"(?:[\w\s,)]*\()*\s*kube_"  # also inside other functions and brackets
+        # These two come after an hour or more: a second word about a loss that lasts.
+        told_apart = {GUARD, "BackupsUnhealthy", "LonghornBackupUnwatched"}
+        for name in sorted(set(rules) - told_apart):
+            expr = rules[name]["expr"]
+            if len(re.findall(r"\babsent\w*\(" + inner, expr)) != len(re.findall(r"absent\(kube_[^)]*\)" + gate, expr)):
+                fail(
+                    "%s fires when kube-state-metrics is down: write `absent(...) and on () count(kube_cronjob_created)`"
+                    % name
+                )
+            # VictoriaMetrics counts a new series from 0: a new kube-state-metrics pod would be a change in every one.
+            if re.search(r"\b(increase|changes|deriv|i?delta|i?rate|resets|rollup)\w*\(" + inner, expr):
+                fail(
+                    "%s counts changes in a kube-state-metrics series; compare with min_over_time() as PodCrashLooping does"
+                    % name
+                )
 
         # One message per metric, or Discord cuts an exporter-wide loss short.
         (route,) = [r for r in config["route"]["routes"] if "alertname = %s" % GUARD in r.get("matchers", [])]

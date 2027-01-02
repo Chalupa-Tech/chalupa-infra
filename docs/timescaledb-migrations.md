@@ -29,7 +29,8 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
 1. Add `migrations/NNN_name.sql` with the next number. Do not edit an existing file.
 2. Write forward-only SQL. It runs inside a transaction, so no `BEGIN`/`COMMIT`, and nothing that cannot run in a transaction (for example creating a continuous aggregate `WITH DATA`).
 3. Make it safe to read: the Job takes locks on what it changes, and on this single-instance cluster that is a brief stall, not a failover.
-4. Merge. ArgoCD syncs, the Job applies the file, and `SELECT * FROM migrations.schema_migrations` lists it.
+4. Add its test, `scripts/ci-tests/timescaledb-migrations/NNN-name.sh`: a migration without one fails CI. The `README.md` there says how such a file starts, and how it states what the migration changes for a login.
+5. Merge. ArgoCD syncs, the Job applies the file, and `SELECT * FROM migrations.schema_migrations` lists it.
 
 If a migration has a first line `-- baseline-if: <one-line SQL returning boolean>`, the Job records the file as applied without running it when that query is true while the file is still unrecorded.
 Migrations 001 and 002 use it with a fingerprint of the live definitions (and, for 002, the three scheduled jobs at their intervals, enabled), so a cluster whose objects differ runs the file instead of recording it.
