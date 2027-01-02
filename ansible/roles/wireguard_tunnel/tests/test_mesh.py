@@ -126,7 +126,7 @@ def problems(inv):
                 if back and back[0].get("relay") != relay:
                     found.append(f"{host} reaches {name} through {relay}, but {name} does not do the same")
             if (relay or name in {p.get("relay") for p in gateway["wg_peers"]}) and peer["allowed_ips"][0] != f"{tunnel[name]}/32":
-                found.append(f"{host}: {name}'s tunnel address must come first, wg-tunnel-check pings it")
+                short.append(f"{host}: {name}'s tunnel address must come first, wg-tunnel-check pings it")
             for net in map(ip.ip_network, peer["allowed_ips"]):
                 if net in seen:
                     found.append(f"{host}: {net} is listed for both {seen[net]} and {name}; the last one wins")
